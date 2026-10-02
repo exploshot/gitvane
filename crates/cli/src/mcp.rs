@@ -50,7 +50,9 @@ const MCP_VALUE_OVERHEAD_BYTES: usize = 16;
 const MCP_JSON_SEPARATOR_BYTES: usize = 1;
 const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
 const MCP_PARTIAL_FAILURE_BUDGET_DIVISOR: usize = 2;
+const MCP_EMBEDDED_REPLY_COPIES: usize = 2;
 const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
+const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -421,20 +423,94 @@ async fn call(
         Err(failure) => (Reply::failure(&failure), true),
     };
     bound_failure_reply(&mut reply)?;
-    let text = reply.to_json()?;
-    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
-    Ok(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "content": [{"type": "text", "text": text}],
-            "structuredContent": structured,
-            "isError": is_error
-        }
-    }))
+    tool_response(id, reply, is_error)
 }
 
 pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
+    bound_failure_reply_to_budget(reply, MCP_OUTPUT_BUDGET_BYTES)
+}
+
+fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
+    let mut budget = MCP_OUTPUT_BUDGET_BYTES;
+    loop {
+        let text = reply.to_json()?;
+        let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
+        let response = json!({
+            "jsonrpc": "2.0",
+            "id": id.clone(),
+            "result": {
+                "content": [{"type": "text", "text": text}],
+                "structuredContent": structured,
+                "isError": is_error
+            }
+        });
+        let response_bytes = serde_json::to_vec(&response).map_err(json_error)?.len();
+        if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
+            return Ok(response);
+        }
+        budget = budget.saturating_sub(
+            (response_bytes - MCP_OUTPUT_BUDGET_BYTES) / MCP_EMBEDDED_REPLY_COPIES + 1,
+        );
+        if budget == 0 {
+            return Err(Error::Repo {
+                operation: JSON_OPERATION,
+                path: None,
+                detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
+            });
+        }
+        bound_tool_reply_to_budget(&mut reply, budget)?;
+    }
+}
+
+fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
+    let (skeleton, result, warning) = match reply {
+        Reply::Success { schema_version, command, result, warning } => (
+            Reply::Success {
+                schema_version: *schema_version,
+                command: *command,
+                result: Value::Null,
+                warning: None,
+            },
+            result,
+            warning,
+        ),
+        Reply::Incomplete { schema_version, code, class, message, command, result, warning } => (
+            Reply::Incomplete {
+                schema_version: *schema_version,
+                code: *code,
+                class: *class,
+                message: *message,
+                command: *command,
+                result: Value::Null,
+                warning: None,
+            },
+            result,
+            warning,
+        ),
+        Reply::Failure { .. } | Reply::PartialFailure { .. } => {
+            return bound_failure_reply_to_budget(reply, limit);
+        }
+    };
+    let empty_result_bytes = serde_json::to_string(&Value::Null).map_err(json_error)?.len();
+    let envelope_bytes = skeleton.to_json()?.len() - empty_result_bytes;
+    let mut budget = limit
+        .saturating_sub(envelope_bytes + MCP_TRUNCATION_WARNING.len() + MCP_VALUE_OVERHEAD_BYTES);
+    let result_truncated = bound_value(result, &mut budget)?;
+    let warning_truncated = match warning.as_mut() {
+        Some(value) if budget <= MCP_VALUE_OVERHEAD_BYTES => {
+            value.clear();
+            true
+        }
+        Some(value) => bound_string(value, &mut budget)?,
+        None => false,
+    };
+    if result_truncated || warning_truncated {
+        *warning = Some(MCP_TRUNCATION_WARNING.to_owned());
+    }
+    Ok(())
+}
+
+fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
     let (skeleton, message, warning, mut result) = match reply {
         Reply::Failure { schema_version, code, class, message, warning } => (
             Reply::Failure {
@@ -478,7 +554,7 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
         None => 0,
     };
     let envelope_bytes = skeleton.to_json()?.len() - empty_message_bytes - empty_result_bytes;
-    let mut budget = MCP_OUTPUT_BUDGET_BYTES
+    let mut budget = limit
         .saturating_sub(envelope_bytes + MCP_TRUNCATION_WARNING.len() + MCP_VALUE_OVERHEAD_BYTES);
     let result_truncated = match result.as_mut() {
         Some(value) => {

@@ -26,6 +26,7 @@ const OWNER_BYTES: usize = 512;
 const LOCAL_OWNER: &str = "gitvane:in-process";
 const OWNER_INVALID: &str = "history index owner is invalid";
 const OWNER_SCOPE_SEPARATOR: char = ':';
+const MAX_RETIREMENT_FAILURES: usize = 256;
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +190,24 @@ fn settle(failures: Vec<Error>) -> Result<()> {
             .collect::<Vec<_>>()
             .join(FAILURE_SEPARATOR),
     ))
+}
+
+fn retain_retirement_failures(
+    failures: &Mutex<Vec<(HistoryOwner, Error)>>,
+    owner: &HistoryOwner,
+    errors: Vec<Error>,
+) -> Result<()> {
+    let mut retained = failures.lock().map_err(|_| invalid("retired pin failure lock poisoned"))?;
+    let remaining = MAX_RETIREMENT_FAILURES.saturating_sub(retained.len());
+    let dropped = errors.len().saturating_sub(remaining);
+    retained.extend(errors.into_iter().take(remaining).map(|error| (owner.clone(), error)));
+    if dropped > 0 {
+        return Err(Error::HistoryPinRetirementOverflow {
+            limit: MAX_RETIREMENT_FAILURES,
+            dropped,
+        });
+    }
+    Ok(())
 }
 
 fn live_status(status: CommitIndexStatus, total: &AtomicU64) -> HistoryIndexStatus {
@@ -1189,10 +1208,7 @@ impl HistoryIndexService {
             .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
         let retired = reap_retired_pin_workers(entry);
         if !retired.is_empty() {
-            self.retirement_failures
-                .lock()
-                .map_err(|_| invalid("retired pin failure lock poisoned"))?
-                .extend(retired.into_iter().map(|error| (entry.authority.owner.clone(), error)));
+            retain_retirement_failures(&self.retirement_failures, &entry.authority.owner, retired)?;
         }
         entry.authority.checkpoint()?;
         if let Some(error) =

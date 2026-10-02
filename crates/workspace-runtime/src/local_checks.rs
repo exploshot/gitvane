@@ -284,13 +284,17 @@ async fn execute_in_worktree(
             });
         }
     };
-    let waited = process.wait().await;
-    let mut excerpt = String::new();
-    while let Some(update) = output.recv().await {
-        if let WorkerOutputUpdate::Chunk { text, .. } = update {
-            append_excerpt(&mut excerpt, text.as_str());
+    let drain = tokio::spawn(async move {
+        let mut excerpt = String::new();
+        while let Some(update) = output.recv().await {
+            if let WorkerOutputUpdate::Chunk { text, .. } = update {
+                append_excerpt(&mut excerpt, text.as_str());
+            }
         }
-    }
+        excerpt
+    });
+    let waited = process.wait().await;
+    let excerpt = drain.await.map_err(|error| Error::Ipc { detail: error.to_string() })?;
     let status = classify_wait(waited);
     Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt })
 }

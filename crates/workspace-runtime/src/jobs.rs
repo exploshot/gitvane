@@ -633,6 +633,16 @@ impl GitScheduler {
                 });
             }
         }
+        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
+            if matches!(error, tokio::sync::TryAcquireError::Closed) {
+                ipc(CLOSED)
+            } else {
+                Error::SchedulerSaturated {
+                    queued: self.inner.limits.admitted as u32,
+                    capacity: self.inner.limits.admitted as u32,
+                }
+            }
+        })?;
         if explicit {
             state
                 .sequence_ledger
@@ -649,16 +659,6 @@ impl GitScheduler {
                 }
             }
         }
-        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
-            if matches!(error, tokio::sync::TryAcquireError::Closed) {
-                ipc(CLOSED)
-            } else {
-                Error::SchedulerSaturated {
-                    queued: self.inner.limits.admitted as u32,
-                    capacity: self.inner.limits.admitted as u32,
-                }
-            }
-        })?;
         if let Some(index) = removable {
             let id = state
                 .order

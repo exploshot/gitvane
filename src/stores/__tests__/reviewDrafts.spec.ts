@@ -5,6 +5,7 @@ import { effectScope, nextTick, watchEffect } from 'vue'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DraftCommentDto, ReviewDraftDto, SaveReviewDraftRequest, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -77,8 +78,8 @@ function comment(overrides: Partial<DraftCommentDto> = {}): DraftCommentDto {
 }
 
 
-function seedAvailableRecord(store: ReturnType<typeof useReviewDraftsStore>, overrides: Partial<ReviewDraftTabState> = {}): void {
-  store.records[TAB_ID] = {
+function seedAvailableRecord(store: ReturnType<typeof useReviewDraftsStore>, overrides: Partial<ReviewDraftTabState> = {}, id = TAB_ID): void {
+  store.records[id] = {
     context: context(),
     localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID,
     repoPath: null,
@@ -929,6 +930,52 @@ describe('useReviewDraftsStore close (NGG-232 M4)', () => {
 
     expect(store.records[TAB_ID]?.draft).toEqual(localDraft)
     expect(store.records[TAB_ID]?.syncState).toBe('error')
+  })
+
+  it('keeps edits made while a closing save is in flight', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'unsynced' })
+    let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+    const closing = store.close(TAB_ID)
+    store.records[TAB_ID]!.draft!.comments[0]!.body = 'edit after save began'
+    resolveSave({ status: 'ok', data: draft({ comments: [comment()] }) })
+    await closing
+
+    expect(store.records[TAB_ID]?.draft?.comments[0]?.body).toBe('edit after save began')
+    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
+  })
+
+  it('keeps an unsynced draft when its repository binding is unavailable', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft({ comments: [comment()] }),
+      localRepositoryId: null,
+      syncState: 'unavailable',
+    })
+
+    await store.close(TAB_ID)
+
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(1)
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+  })
+
+  it('keeps the review tab open after a failed closing save and closes it after a retry', async () => {
+    const workspace = useWorkspaceStore()
+    const store = useReviewDraftsStore()
+    const id = workspace.openReviewTab(context(), 'Review')
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'unsynced' }, id)
+    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'save failed' } })
+
+    expect(workspace.closeTab(id)).toBe(id)
+    await vi.waitFor(() => expect(store.records[id]?.syncState).toBe('error'))
+    expect(workspace.tabs.map(tab => tab.id)).toContain(id)
+
+    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'ok', data: draft({ comments: [comment()] }) })
+    workspace.closeTab(id)
+
+    await vi.waitFor(() => expect(workspace.tabs.map(tab => tab.id)).not.toContain(id))
   })
 
   it('does not discard a replacement tab while an older close waits for its save', async () => {

@@ -303,6 +303,7 @@ const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
 const OSC_BEL_TERMINATOR: char = '\u{7}';
 const OSC_ST_TERMINATOR: char = '\\';
+const MAX_UTF8_CONTINUATION_BYTES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobLogLine {
@@ -333,7 +334,7 @@ fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
     }
     let mut truncated = bytes;
     truncated.truncate(cap);
-    let tail_start = truncated.len().saturating_sub(3);
+    let tail_start = truncated.len().saturating_sub(MAX_UTF8_CONTINUATION_BYTES);
     for start in tail_start..truncated.len() {
         if let Err(error) = std::str::from_utf8(&truncated[start..])
             && error.valid_up_to() == 0

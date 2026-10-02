@@ -378,6 +378,15 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeTab(id: TabId): TabId | null {
       const index = this.tabs.findIndex((tab) => tab.id === id)
       if (index === NO_TAB_INDEX) return this.activeTabId
+      const drafts = useReviewDraftsStore()
+      const draftRecord = drafts.records[id]
+      if (draftRecord !== undefined && draftRecord.draft !== null
+        && (drafts.timers[id] !== undefined || draftRecord.syncState !== 'saved')) {
+        void drafts.close(id).then(() => {
+          if (drafts.records[id] === undefined && this.tabs.some(tab => tab.id === id)) this.closeTab(id)
+        })
+        return this.activeTabId
+      }
       const closingActive = this.activeTabId === id
       const repository = useRepositoryStore()
       const closingRepoPath = repository.resolveTab(id)?.state.repoPath
@@ -395,7 +404,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (closingRepoPath !== undefined && localPullRequests.repoPath === closingRepoPath) {
         localPullRequests.clearRepository()
       }
-      void useReviewDraftsStore().close(id)
+      void drafts.close(id)
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]
       }

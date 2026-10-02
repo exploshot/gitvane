@@ -1431,6 +1431,26 @@ fn script_extensionless_import_resolves_to_typescript_declaration() {
 }
 
 #[test]
+fn script_extensionless_import_prefers_typescript_implementation_over_declaration() {
+    let files = [
+        ("src/types.d.ts", "export type OldType = string;\n", "export type Value = number;\n"),
+        ("src/types.ts", "export const oldValue = 1;\n", "export const Value = 2;\n"),
+        (
+            "src/importer.ts",
+            "export const oldImport = 1;\n",
+            "import { Value } from './types';\nexport const result = Value;\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let imports = import_sources(&analysis, "src/importer.ts");
+
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(!imports.is_empty());
+    assert_eq!(imports, BTreeSet::from(["src/types.ts".to_string()]));
+}
+
+#[test]
 fn script_import_resolves_uppercase_extension_to_extensionless_key() {
     let files = [
         ("src/foo.TS", "export const oldValue = 1;\n", "export const value = 2;\n"),

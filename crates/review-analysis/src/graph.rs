@@ -603,10 +603,20 @@ fn import_relations(
     let mut by_typescript_key: BTreeMap<String, usize> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         by_path.insert(file.path.as_str(), index);
-        by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
-        if path_extension(&file.path)
-            .is_some_and(|extension| TYPESCRIPT_EXTENSIONS.contains(&extension))
+        let declaration = file.path.to_ascii_lowercase().ends_with(TYPESCRIPT_DECLARATION_SUFFIX);
+        if !declaration {
+            by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
+        }
+        if !declaration
+            && path_extension(&file.path)
+                .is_some_and(|extension| TYPESCRIPT_EXTENSIONS.contains(&extension))
         {
+            by_typescript_key.entry(script_resolution_key(&file.path)).or_insert(index);
+        }
+    }
+    for (index, file) in files.iter().enumerate() {
+        if file.path.to_ascii_lowercase().ends_with(TYPESCRIPT_DECLARATION_SUFFIX) {
+            by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
             by_typescript_key.entry(script_resolution_key(&file.path)).or_insert(index);
         }
     }

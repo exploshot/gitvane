@@ -436,14 +436,15 @@ impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
         }
     }
     fn release(mut self) -> LeaseResult<()> {
-        self.active = false;
         #[cfg(feature = "lease-test-support")]
         if let Some(error) =
             self.permit.backend.hook.as_ref().and_then(|hook| hook.publication_unlock_failure())
         {
             return Err(error);
         }
-        flock(&self.permit.control, FlockOperation::Unlock).map_err(io)
+        flock(&self.permit.control, FlockOperation::Unlock).map_err(io)?;
+        self.active = false;
+        Ok(())
     }
 }
 impl RepositoryLeasePermit for RepositoryLocalLeasePermit {

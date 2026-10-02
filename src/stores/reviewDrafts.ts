@@ -290,9 +290,12 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const timer = this.timers[id]
       const record = this.records[id]
       if (timer !== undefined) { clearTimeout(timer); delete this.timers[id] }
-      if (record !== undefined && record.draft !== null && (timer !== undefined || record.syncState !== 'saved')
-        && record.localRepositoryId !== null && record.pullRequestId !== null
-        && !await this.saveDraftNow(id)) return
+      if (record !== undefined && record.draft !== null) {
+        const needsSave = timer !== undefined || record.syncState !== 'saved'
+        if (needsSave && (record.localRepositoryId === null || record.pullRequestId === null
+          || !await this.saveDraftNow(id))) return
+        if (this.records[id] === record && record.syncState !== 'saved') return
+      }
       if (this.records[id] !== record) return
       delete this.records[id]
       delete this.refreshGenerations[id]

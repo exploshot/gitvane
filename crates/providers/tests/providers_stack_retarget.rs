@@ -148,6 +148,18 @@ fn github_pull(instance: &ProviderInstance, base_ref: &str, same_repo_head: bool
         "html_url":format!("{}/group/project/pull/7",instance.web_origin().canonical()),
         "created_at":CREATED,"updated_at":CREATED})
 }
+fn github_pull_number(
+    instance: &ProviderInstance,
+    base_ref: &str,
+    same_repo_head: bool,
+    number: u64,
+) -> Value {
+    let mut pull = github_pull(instance, base_ref, same_repo_head);
+    pull["number"] = json!(number);
+    pull["html_url"] =
+        json!(format!("{}/group/project/pull/{number}", instance.web_origin().canonical()));
+    pull
+}
 fn gitlab_merge(instance: &ProviderInstance, target_branch: &str) -> Value {
     gitlab_merge_with_head(instance, target_branch, HEAD)
 }
@@ -550,7 +562,7 @@ async fn github_create_stack_confirms_after_matching_readback() {
         response(github_repository(scope.instance())),
         response(github_pull(scope.instance(), "main", true)),
         response(github_repository(scope.instance())),
-        response(github_pull(scope.instance(), "main", true)),
+        response(github_pull_number(scope.instance(), "main", true, DIFFERENT_NUMBER)),
         response(github_repository(scope.instance())),
         response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
         response(github_repository(scope.instance())),
@@ -633,7 +645,7 @@ async fn github_add_to_stack_confirms_after_matching_readback() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
-        response(github_pull(scope.instance(), "main", true)),
+        response(github_pull_number(scope.instance(), "main", true, DIFFERENT_NUMBER)),
         response(github_repository(scope.instance())),
         response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
         response(github_repository(scope.instance())),
@@ -653,7 +665,7 @@ async fn github_add_to_stack_readback_missing_member_is_post_send_without_retry(
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
-        response(github_pull(scope.instance(), "main", true)),
+        response(github_pull_number(scope.instance(), "main", true, DIFFERENT_NUMBER)),
         response(github_repository(scope.instance())),
         response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
         response(github_repository(scope.instance())),
@@ -670,7 +682,7 @@ async fn github_add_to_stack_readback_repository_error_has_sanitized_detail() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
-        response(github_pull(scope.instance(), "main", true)),
+        response(github_pull_number(scope.instance(), "main", true, DIFFERENT_NUMBER)),
         response(github_repository(scope.instance())),
         response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
         response_with(StatusCode::NOT_FOUND, &[]),

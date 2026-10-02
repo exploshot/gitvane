@@ -687,6 +687,22 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
     let gate = PullRequestInboxGate::default();
     let sink = RecordingSink::default();
     let provider_account_id = register_account(&store, "3001").await;
+    for bucket in [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested] {
+        let sweep = store
+            .begin_pull_request_inbox_sweep(
+                provider_account_id.clone(),
+                bucket.into(),
+                BASE_TIMESTAMP,
+            )
+            .await
+            .unwrap();
+        let prior_outcome = if bucket == PrInboxBucket::Authored {
+            store::PullRequestInboxSweepOutcome::Failed(store::PullRequestSyncFailure::RateLimited)
+        } else {
+            store::PullRequestInboxSweepOutcome::Complete
+        };
+        store.finish_pull_request_inbox_sweep(sweep, prior_outcome, BASE_TIMESTAMP).await.unwrap();
+    }
     let source = FakeSource::new("3001");
     let scope_id = source.scope.id();
     source.script_signal(Ok(changed_signal(&source.scope)));

@@ -21,6 +21,8 @@ const CACHED_TITLE: &str = "Fact refresh";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 const INBOX_BUCKETS: [&str; 2] = ["authored", "review_requested"];
+const INBOX_GRAPHQL_QUERY_NAME: &str = "PullRequestInboxPage";
+const GRAPHQL_PATH: &str = "/graphql";
 
 struct NoopInboxSink;
 
@@ -63,6 +65,14 @@ impl HttpTransport for RefreshTransport {
     fn send(&self, request: reqwest::Request) -> ResponseFuture<'_> {
         let path = request.url().path().to_owned();
         self.paths.lock().unwrap().push(path.clone());
+        let inbox_query = path == GRAPHQL_PATH
+            && serde_json::from_slice::<serde_json::Value>(
+                request.body().unwrap().as_bytes().unwrap(),
+            )
+            .unwrap()["query"]
+                .as_str()
+                .unwrap()
+                .contains(INBOX_GRAPHQL_QUERY_NAME);
         Box::pin(async move {
             let body = match path.as_str() {
                 "/user" => json!({ "id": 1, "login": "fixture-user" }),
@@ -75,7 +85,14 @@ impl HttpTransport for RefreshTransport {
                     "fork": false,
                     "html_url": "https://github.com/team/repo"
                 }),
-                "/graphql" => json!({ "data": { "repository": {
+                GRAPHQL_PATH if inbox_query => json!({ "data": {
+                    "viewer": { "databaseId": ACCOUNT_ID.parse::<u64>().unwrap(), "login": "fixture-user" },
+                    "search": {
+                        "nodes": [],
+                        "pageInfo": { "hasNextPage": false, "endCursor": null }
+                    }
+                } }),
+                GRAPHQL_PATH => json!({ "data": { "repository": {
                     "databaseId": 42,
                     "pullRequests": {
                         "nodes": [{

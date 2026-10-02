@@ -14,7 +14,7 @@ const REMOTE_ID: &str = "42";
 const BRANCH: &str = "stack/one";
 const OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FORK_SOURCE_ID: &str = "99";
-const BOUND_FORK_PUSH_URL: &str = "https://github.com:1/fixture/repository.git";
+const BOUND_FORK_PUSH_URL: &str = "https://github.com:443/fixture/repository.git";
 const BOUND_FORK_OBSERVATION_ROUNDS: usize = 2;
 const FORK_OBSERVATION_REQUEST_COUNT: usize = 4;
 

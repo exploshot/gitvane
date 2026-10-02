@@ -3,6 +3,7 @@ use providers::contract::identity::{
 };
 use providers::contract::time::Timestamp;
 use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::RateLimit;
 use providers::transport::rate_limit::{
     MAX_RETRY_AFTER_SECONDS, MAX_TRACKED_RATE_LIMIT_ACCOUNTS, MIN_RATE_LIMIT_COOLOFF_SECONDS,
     RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
@@ -144,6 +145,15 @@ fn an_http_date_retry_after_sets_the_cool_off() {
             ..
         }
     ));
+}
+
+#[test]
+fn multiple_http_date_retry_after_values_are_rejected() {
+    let mut dated = HeaderMap::new();
+    dated.append("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
+    dated.append("retry-after", HeaderValue::from_static("Tue, 14 Nov 2023 22:16:20 GMT"));
+
+    assert!(RateLimit::from_headers(&dated, || Ok(now())).is_err());
 }
 
 #[test]

@@ -161,6 +161,16 @@ pub(crate) struct RustLineScope {
 #[derive(Clone, Default)]
 pub(crate) struct CommentLineStates(Vec<CommentLexState>);
 
+impl CommentLineStates {
+    pub(crate) fn is_python_triple_string_line(&self, line_number: u32) -> bool {
+        usize::try_from(line_number)
+            .ok()
+            .and_then(|line| line.checked_sub(1))
+            .and_then(|line| self.0.get(line))
+            .is_some_and(|state| state.python_triple_quote.is_some())
+    }
+}
+
 pub(crate) fn path_extension(path: &str) -> Option<&str> {
     let name = path.rsplit('/').next()?;
     let (_, extension) = name.rsplit_once('.')?;

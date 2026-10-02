@@ -152,6 +152,35 @@ fn single_file_fixture() -> Fixture {
     }
 }
 
+fn python_fixture(base_content: &str, head_content: &str) -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write_files(directory.path(), &[("src/docstring.py", base_content)]);
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &[("src/docstring.py", head_content)]);
+    let head_oid = commit(&repository, "head");
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: "repository-1".to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files: vec![ReviewInventoryFile {
+                id: "file-python".to_string(),
+                path: "src/docstring.py".to_string(),
+                previous_path: None,
+                line_coverage: ReviewFileLineCoverage::Complete,
+            }],
+        },
+    }
+}
+
 fn rust_import_fixture(head_content: &str) -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
@@ -322,6 +351,22 @@ fn small_text_pr_builds_real_old_and_new_anchors() {
     assert_eq!(sides, vec![shared_types::DiffSide::Old, shared_types::DiffSide::New]);
     assert!(anchors.iter().all(|anchor| anchor.context_hash.len() == 64));
     assert!(anchors.iter().all(|anchor| anchor.target_hash.len() == 64));
+}
+
+#[test]
+fn blank_line_changes_inside_python_triple_strings_are_runtime_changes() {
+    let fixture = python_fixture(
+        "def value():\n    text = \"\"\"first\nlast\"\"\"\n",
+        "def value():\n    text = \"\"\"first\n\nlast\"\"\"\n",
+    );
+    let analysis = analyze_pull_request(
+        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+        &fixture.inventory,
+    )
+    .expect("analyze Python triple string change");
+
+    assert_eq!(analysis.files.len(), fixture.inventory.files.len());
+    assert_eq!(analysis.files[0].change_kind, ReviewChangeKind::Runtime);
 }
 
 #[test]

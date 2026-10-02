@@ -47,13 +47,14 @@ async function copyDigest(sha256: string): Promise<void> {
 }
 
 function onDecline(): void {
+  if (granting.value) return
   approvalGeneration += 1
   invalidatePrepare()
   emit('decline')
 }
 
 async function onApprove(): Promise<void> {
-  if (!props.open || !matchesRequest(props.target) || request.value === null) return
+  if (granting.value || !props.open || !matchesRequest(props.target) || request.value === null) return
   const approvedRequest = request.value
   const generation = approvalGeneration
   const granted = await grant(approvedRequest)
@@ -129,7 +130,7 @@ async function onApprove(): Promise<void> {
       <p v-if="grantError !== null" role="alert" data-ui="remote-consent.grant-error" class="text-gc-12 text-red">{{ copy.grantFailedPrefix }}{{ grantError.message }}</p>
 
       <div class="flex gap-gc-8">
-        <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
+        <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
         <GcButton
           data-ui="remote-consent.approve" variant="primary" :disabled="request === null || preparing || granting || !matchesRequest(target)"
           :aria-busy="granting" :aria-label="copy.approve" @click="onApprove"

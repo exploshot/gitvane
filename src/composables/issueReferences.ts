@@ -51,23 +51,27 @@ export function issueWorkBranchName(id: string, slug: string): string | null {
 }
 
 export function parseIssueReferences(text: string): ParsedIssueReference[] {
+  const scannedText = text.slice(0, ISSUE_HOVER.maxScanLength)
+  const endsAtTruncatedWord = (end: number): boolean => end === scannedText.length && scannedText.length < text.length && /[A-Za-z0-9_]/.test(text[end])
   const found: ParsedIssueReference[] = []
-  for (const match of text.matchAll(TRACKER_PATTERN)) {
+  for (const match of scannedText.matchAll(TRACKER_PATTERN)) {
     if (match[1] === 'issue' && text[match.index + match[0].length] === '-') continue
+    if (endsAtTruncatedWord(match.index + match[0].length)) continue
     if (match[1].length > ISSUE_HOVER.maxPrefixBytes || match[2].length > ISSUE_HOVER.maxIssueNumberDigits) continue
     found.push({ kind: 'tracker', issueId: `${match[1].toUpperCase()}-${match[2]}`, repository: null, start: match.index, end: match.index + match[0].length })
   }
-  for (const match of text.matchAll(QUALIFIED_PATTERN)) {
+  for (const match of scannedText.matchAll(QUALIFIED_PATTERN)) {
+    if (endsAtTruncatedWord(match.index + match[0].length)) continue
     if (match[3].length > ISSUE_HOVER.maxIssueNumberDigits) continue
     found.push({ kind: match[2] === '!' ? 'mergeRequest' : 'provider', issueId: `${match[2]}${match[3]}`, repository: match[1], start: match.index, end: match.index + match[0].length })
   }
-  for (const match of text.matchAll(NUMBER_PATTERN)) {
+  for (const match of scannedText.matchAll(NUMBER_PATTERN)) {
     if (match[2].length > ISSUE_HOVER.maxIssueNumberDigits) continue
     const start = match.index
-    if (found.some(reference => reference.start <= start && reference.end > start)) continue
+    if (endsAtTruncatedWord(start + match[0].length)) continue
     found.push({ kind: match[1] === '!' ? 'mergeRequest' : 'provider', issueId: `${match[1]}${match[2]}`, repository: null, start, end: start + match[0].length })
   }
-  const branch = ISSUE_WORK_BRANCH_PATTERN.exec(text)
+  const branch = text.length <= ISSUE_HOVER.maxScanLength ? ISSUE_WORK_BRANCH_PATTERN.exec(scannedText) : null
   if (branch !== null && /^[0-9]+$/.test(branch[1]) && branch[1].length <= ISSUE_HOVER.maxIssueNumberDigits) {
     const start = ISSUE_WORK_BRANCH_PREFIX.length
     found.push({ kind: 'provider', issueId: `#${branch[1]}`, repository: null, start, end: start + branch[1].length })

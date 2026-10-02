@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { branchIssueReferences, issueReferences, issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences } from '@/composables/issueReferences'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import { ISSUE_HOVER } from '@/constants/issueHover'
 
 describe('configured issue references', () => {
   const bindings = [{ connectionId: 'tracker', prefixes: ['NGG', 'MY_PROJECT'] }]
@@ -51,6 +52,19 @@ it('detects a tracker key in the short name of a remote Start work branch', () =
 it('matches qualified references against the complete repository path', () => {
   const provider = { connectionId: 'gitlab', fullPath: 'team/repo' }
   expect(issueReferences('other/team/repo#973 TEAM/REPO#974', [], provider).map(reference => reference.issueId)).toEqual(['#974'])
+})
+
+it('bounds parsing of repeated references without accepting a truncated number', () => {
+  const occurrence = '#1 '
+  const count = Math.floor(ISSUE_HOVER.maxScanLength / occurrence.length)
+  const text = occurrence.repeat(count) + 'NGG-99'
+  const references = parseIssueReferences(text)
+  expect(references.length).toBeGreaterThan(1_000)
+  expect(references).toHaveLength(count)
+  expect(references[0]?.start).toBe(0)
+  expect(references[count - 1]?.start).toBe((count - 1) * occurrence.length)
+  const cutNumber = `${' '.repeat(ISSUE_HOVER.maxScanLength - 2)}#123`
+  expect(parseIssueReferences(cutNumber)).toEqual([])
 })
 
 it('ignores numeric release segments and round-trips every generated issue branch shape', () => {

@@ -10,6 +10,7 @@ import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/t
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'
 export const MAX_PENDING_REMOTE_FRAMES_PER_JOB = 16
 export const MAX_PENDING_REMOTE_JOB_IDS = 8
+export const MAX_RETAINED_TERMINAL_REMOTE_JOBS = 32
 
 // see NGG-335: the shape GcCloneProgress.vue renders, shared by the remote
 // (session/incarnation-scoped) and local (single-host) clone job records.
@@ -146,6 +147,16 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       if (!Number.isSafeInteger(sequence) || sequence <= job.lastSequence) return
       job.lastSequence = sequence
       applyCloneUpdate(job, frame.update)
+      if (TERMINAL_STATUSES.includes(job.status)) this.pruneTerminalJobs()
+    },
+    pruneTerminalJobs(): void {
+      const terminalJobIds = Object.values(this.jobs)
+        .filter(candidate => TERMINAL_STATUSES.includes(candidate.status))
+        .map(candidate => candidate.jobId)
+      while (terminalJobIds.length > MAX_RETAINED_TERMINAL_REMOTE_JOBS) {
+        const oldestJobId = terminalJobIds.shift()
+        if (oldestJobId !== undefined) delete this.jobs[oldestJobId]
+      }
     },
   },
 })

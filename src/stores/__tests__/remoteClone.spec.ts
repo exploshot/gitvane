@@ -10,7 +10,12 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const { MAX_PENDING_REMOTE_FRAMES_PER_JOB, MAX_PENDING_REMOTE_JOB_IDS, useRemoteCloneStore } = await import('@/stores/remoteClone')
+const {
+  MAX_PENDING_REMOTE_FRAMES_PER_JOB,
+  MAX_PENDING_REMOTE_JOB_IDS,
+  MAX_RETAINED_TERMINAL_REMOTE_JOBS,
+  useRemoteCloneStore,
+} = await import('@/stores/remoteClone')
 
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
@@ -210,6 +215,31 @@ describe('useRemoteCloneStore cancelClone', () => {
     const accepted = await store.cancelClone(JOB)
     expect(accepted).toBe(false)
     expect(commands.cancelRemoteClone).not.toHaveBeenCalled()
+  })
+})
+
+describe('useRemoteCloneStore terminal retention', () => {
+  it('caps retained terminal jobs while keeping the newest completion', () => {
+    const store = useRemoteCloneStore()
+    const jobCount = MAX_RETAINED_TERMINAL_REMOTE_JOBS + 2
+    for (let index = 0; index < jobCount; index += 1) {
+      const jobId = `terminal-remote-job-${index}`
+      store.jobs[jobId] = {
+        jobId, sessionId: SESSION, incarnation: INCARNATION,
+        url: DRAFT.url, destination: DRAFT.destination,
+        status: 'starting', stage: null, completedUnits: 0, totalUnits: null,
+        headOid: null, failure: null, failureDetail: null, lastSequence: 0,
+      }
+      store.applyProgressFrame(frame({
+        jobId,
+        update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } },
+      }))
+    }
+    const retainedJobs = Object.values(store.jobs)
+    expect(retainedJobs.length).toBeGreaterThan(0)
+    expect(retainedJobs).toHaveLength(MAX_RETAINED_TERMINAL_REMOTE_JOBS)
+    expect(store.jobFor(`terminal-remote-job-${jobCount - 1}`)?.status).toBe('succeeded')
+    expect(store.jobFor('terminal-remote-job-0')).toBeNull()
   })
 })
 

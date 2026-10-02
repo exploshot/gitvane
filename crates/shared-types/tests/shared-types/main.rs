@@ -48,6 +48,8 @@ mod remote_consent_artifacts;
 mod remote_events;
 #[path = "../remote_host_credential.rs"]
 mod remote_host_credential;
+#[path = "../remote_host_specs_request.rs"]
+mod remote_host_specs_request;
 #[path = "../remote_leases.rs"]
 mod remote_leases;
 #[path = "../remote_path.rs"]

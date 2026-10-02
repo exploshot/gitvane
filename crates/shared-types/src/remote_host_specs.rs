@@ -42,6 +42,9 @@ impl TryFrom<WireHostSpecsRequest> for RemoteHostSpecsRequest {
         if wire.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
             return Err(invalid_request("user"));
         }
+        if wire.port == 0 {
+            return Err(invalid_request("port"));
+        }
         Ok(Self {
             schema_version: wire.schema_version,
             host: wire.host,

@@ -21,7 +21,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1898),
     'gitvane-core': ('issue_tracker_origin', 20),
-    'store': ('store_integration', 654),
+    'store': ('store_integration', 655),
     'ngg': ('ngg_integration', 412),
     'providers': ('providers_integration', 693),
     'shared-types': ('shared_types_integration', 294),
@@ -47,9 +47,9 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 364)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': 'e939742b1cd5ff6d0cfcc9a1122088f38f1d50943bbe50fecfc5468c49440610',
+    'git-engine': 'e6cc3b29b5ea153beb298e4f31dde9820f272332567c1b4777e1b116c0d62abe',
     'gitvane-core': '9f93b9dde6aa6ed215b1d0cfc62162183c477e10d91b46f2ae4a28205f9f858c',
-    'store': 'ffefbe7284a400de48f1d63fece8579fee5df13ce16d331726556ef54bd4daa6',
+    'store': '921a434f24b3cb2f61b0ab8fc7c04f78519c8db5a0035eed8206e80ce5ce178b',
     'ngg': 'a392c0da6bd254d8edf29894ece43639723c150cff1c328affcb56bbc9f0bc47',
     'providers': 'e272f3d2b265c2ef8408541314db7dd4f1f3f2998dfe4c05b079daba42c33dce',
     'shared-types': 'a4e1986011d9e53d01b631ba3ac0c0ec4a787ef6fd0cb4be0ae90601488d7100',
@@ -59,17 +59,13 @@ EXPECTED_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1897),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 653),
-}
-ADDED_TEST_NAMES = {
-    'git-engine': ('merge_output_limit::merge_driver_stderr_is_capped',),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 654),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
         'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
         'branches_batch::independent_pairs_stop_at_their_own_shared_history',
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
-        *ADDED_TEST_NAMES['git-engine'],
     ),
 }
 
@@ -210,11 +206,7 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        baseline_names = (
-            name for name in names
-            if (package != 'git-engine' or not name.startswith('commit_row_actions::'))
-            and name not in ADDED_TEST_NAMES.get(package, ())
-        )
+        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:

@@ -1552,6 +1552,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
         ("job_cancelled", IpcErrorCode::JobCancelled),
         ("review_analysis_cancelled", IpcErrorCode::JobCancelled),
+        ("review_analysis_inventory_limit_exceeded", IpcErrorCode::Refused),
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
         ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),

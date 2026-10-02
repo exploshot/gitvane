@@ -257,6 +257,7 @@ define_ipc_error_codes! {
     shared_errors::Error::GraphCursorRejected { .. } => GraphCursor,
     shared_errors::Error::JobCancelled { .. } => JobCancelled,
     shared_errors::Error::ReviewAnalysisCancelled => JobCancelled,
+    shared_errors::Error::ReviewAnalysisInventoryLimitExceeded { .. } => Refused,
     shared_errors::Error::JobNotFound { .. } => JobNotFound,
     shared_errors::Error::SchedulerSaturated { .. } => SchedulerSaturated,
     shared_errors::Error::HistoryPinRetirementOverflow { .. } => HistoryPinRetirementOverflow,

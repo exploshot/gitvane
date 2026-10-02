@@ -12,6 +12,7 @@ pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
 pub const AUTHORIZED_REPOSITORY_MAX_PATH_BYTES: usize = 4096;
 pub const AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES: usize = 1024;
 pub const AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES: usize = 8 * 1024;
+pub const AUTHORIZED_REPOSITORY_LIST_LIMIT: i64 = 4_096;
 
 const VALIDATION_OPERATION: &str = "authorized_repository_validation";
 
@@ -79,6 +80,8 @@ pub fn load_authorized_repositories(
             connection,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             grantee.as_str(),
+            AUTHORIZED_REPOSITORY_LIST_LIMIT,
+            AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
         )?;
         let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };
         for row in rows {

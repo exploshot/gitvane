@@ -60,6 +60,11 @@ pub fn put_remote_deployment_consent(
                     connection,
                     DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
                     grantee.as_str(),
+                    i64::try_from(REMOTE_DEPLOYMENT_CONSENT_LIMIT).map_err(store_err(
+                        PUT_OPERATION,
+                        DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+                    ))?,
+                    REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
                 )?
                 .len() as u64;
                 if existing.is_none() && population >= REMOTE_DEPLOYMENT_CONSENT_LIMIT {
@@ -109,14 +114,12 @@ pub fn list_remote_deployment_consent(
             connection,
             DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
             grantee.as_str(),
-        )?;
-        if rows.len() as u64 > REMOTE_DEPLOYMENT_CONSENT_LIMIT {
-            return Err(store_failure(
+            i64::try_from(REMOTE_DEPLOYMENT_CONSENT_LIMIT).map_err(store_err(
                 VALIDATION_OPERATION,
                 DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
-                "remote deployment consent table exceeds its row limit",
-            ));
-        }
+            ))?,
+            REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
+        )?;
         let mut load = RemoteDeploymentConsentLoad { grants: Vec::new(), recoveries: Vec::new() };
         for row in rows {
             match decode_grant(&row.record_key, &row.payload) {

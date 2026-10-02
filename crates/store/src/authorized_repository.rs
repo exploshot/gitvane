@@ -81,6 +81,7 @@ pub fn load_authorized_repositories(
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             grantee.as_str(),
             AUTHORIZED_REPOSITORY_LIST_LIMIT,
+            AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES,
             AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
         )?;
         let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };

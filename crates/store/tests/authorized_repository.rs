@@ -179,4 +179,22 @@ fn security_listing_bounds_rows_and_payloads_before_decoding() {
             if table == "durable_authorized_repositories"
                 && detail == format!("durable payload exceeds budget {AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES} bytes")
     ));
+
+    assert_eq!(
+        connection
+            .execute(
+                "DELETE FROM durable_authorized_repositories WHERE grantee = 'gui' AND record_key = ?1",
+                params!["directory:0000"],
+            )
+            .unwrap(),
+        1
+    );
+    let oversized_identity = "x".repeat(AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES + 1);
+    insert_grant(&connection, &oversized_identity);
+    assert!(matches!(
+        load_authorized_repositories(&store, DurableGrantee::Gui),
+        Err(Error::Store { operation: "durable_security_list", table, detail })
+            if table == "durable_authorized_repositories"
+                && detail == format!("security key exceeds budget {AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES} bytes")
+    ));
 }

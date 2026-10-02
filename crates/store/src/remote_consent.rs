@@ -64,6 +64,7 @@ pub fn put_remote_deployment_consent(
                         PUT_OPERATION,
                         DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
                     ))?,
+                    MAX_REMOTE_CONSENT_KEY_BYTES,
                     REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
                 )?
                 .len() as u64;
@@ -118,6 +119,7 @@ pub fn list_remote_deployment_consent(
                 VALIDATION_OPERATION,
                 DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
             ))?,
+            MAX_REMOTE_CONSENT_KEY_BYTES,
             REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
         )?;
         let mut load = RemoteDeploymentConsentLoad { grants: Vec::new(), recoveries: Vec::new() };

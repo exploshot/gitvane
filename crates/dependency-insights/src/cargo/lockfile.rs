@@ -127,20 +127,27 @@ fn classify_source(source: Option<&str>) -> PackageSource {
 pub(super) fn resolve<'a>(
     declaration: &Declaration,
     packages: &'a LockedPackages,
-    package_name: Option<&str>,
+    package_identity: Option<(&str, Option<&str>)>,
     path: &str,
 ) -> Result<Vec<&'a LockedPackage>> {
     let requirement = semver::VersionReq::parse(&declaration.requirement)
         .map_err(|_| input::manifest_error(path, INVALID_REQUIREMENT))?;
-    let Some(package_name) = package_name else {
+    let Some((package_name, package_version)) = package_identity else {
         return Ok(Vec::new());
     };
-    let Some(root) = packages
-        .get(package_name)
-        .and_then(|candidates| candidates.iter().find(|package| package.source.is_none()))
-    else {
+    let Some(root_candidates) = packages.get(package_name) else {
         return Ok(Vec::new());
     };
+    let mut roots = root_candidates.iter().filter(|package| {
+        package.source.is_none()
+            && package_version.is_none_or(|version| package.resolved.version == version)
+    });
+    let Some(root) = roots.next() else {
+        return Ok(Vec::new());
+    };
+    if roots.next().is_some() {
+        return Ok(Vec::new());
+    }
     let Some(candidates) = packages.get(&declaration.name) else {
         return Ok(Vec::new());
     };

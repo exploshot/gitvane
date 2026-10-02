@@ -72,10 +72,14 @@ pub(super) struct Manifest {
 #[derive(Debug, Deserialize)]
 struct ManifestPackage {
     name: String,
+    version: Option<Value>,
 }
 
-pub(super) fn package_name(manifest: &Manifest) -> Option<&str> {
-    manifest.package.as_ref().map(|package| package.name.as_str())
+pub(super) fn package_identity(manifest: &Manifest) -> Option<(&str, Option<&str>)> {
+    manifest
+        .package
+        .as_ref()
+        .map(|package| (package.name.as_str(), package.version.as_ref().and_then(Value::as_str)))
 }
 
 #[derive(Debug, Deserialize)]

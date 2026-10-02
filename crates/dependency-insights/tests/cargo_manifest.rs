@@ -275,6 +275,17 @@ fn cargo_direct_resolution_excludes_transitive_version_in_same_range() {
 }
 
 #[test]
+fn cargo_direct_resolution_selects_the_manifest_package_version() {
+    let manifest = "[package]\nname = 'demo'\nversion = '2.0.0'\n[dependencies]\nshared = '^1'\n";
+    let lock = "version = 4\n[[package]]\nname = 'demo'\nversion = '1.0.0'\ndependencies = ['shared 1.0.0']\n[[package]]\nname = 'demo'\nversion = '2.0.0'\ndependencies = ['shared 1.1.0']\n[[package]]\nname = 'shared'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n[[package]]\nname = 'shared'\nversion = '1.1.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n";
+    let insights = analyze(manifest, Some(lock)).expect("manifest package identity");
+    populated(manifest, &insights);
+    assert_eq!(insights.len(), 1);
+    assert_eq!(insights[0].resolution_state, ResolutionState::Resolved);
+    assert_eq!(insights[0].resolved.as_ref().expect("direct version").version, "1.1.0");
+}
+
+#[test]
 fn cargo_private_lock_sources_cannot_be_transmitted() {
     for source in [
         "registry+https://private.invalid/index",

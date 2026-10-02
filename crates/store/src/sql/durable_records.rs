@@ -188,6 +188,7 @@ pub(crate) fn security_list(
     table: &'static str,
     grantee: &'static str,
     row_limit: i64,
+    key_budget_bytes: usize,
     payload_budget_bytes: usize,
 ) -> Result<Vec<DurableRecordRow>> {
     let row_limit_usize =
@@ -199,9 +200,13 @@ pub(crate) fn security_list(
         payload_budget_bytes.checked_add(PAYLOAD_OVERFLOW_PROBE_BYTES).ok_or_else(|| {
             sql_failure("durable_security_list", table, "security payload cap overflow".to_owned())
         })?;
+    let read_key_chars =
+        key_budget_bytes.checked_add(PAYLOAD_OVERFLOW_PROBE_BYTES).ok_or_else(|| {
+            sql_failure("durable_security_list", table, "security key cap overflow".to_owned())
+        })?;
     let rows: Vec<DurableRecordRow> = diesel::sql_query(format!(
-        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {read_bytes}) AS payload FROM {table} WHERE grantee = ?1 \
-         ORDER BY record_key LIMIT {query_limit}"
+        "SELECT substr(record_key, 1, {read_key_chars}) AS record_key, substr(CAST(payload AS BLOB), 1, {read_bytes}) AS payload FROM {table} WHERE grantee = ?1 \
+         ORDER BY {table}.record_key LIMIT {query_limit}"
     ))
     .bind::<Text, _>(grantee)
     .load(connection)
@@ -210,6 +215,13 @@ pub(crate) fn security_list(
         return Err(list_limit_exceeded("durable_security_list", table, row_limit));
     }
     for row in &rows {
+        if row.record_key.len() > key_budget_bytes {
+            return Err(sql_failure(
+                "durable_security_list",
+                table,
+                format!("security key exceeds budget {key_budget_bytes} bytes"),
+            ));
+        }
         validate_payload(table, &row.payload, payload_budget_bytes)?;
     }
     Ok(rows)

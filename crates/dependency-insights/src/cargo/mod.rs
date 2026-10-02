@@ -84,7 +84,7 @@ pub(crate) fn analyze_cargo_cached(
         .manifests
         .get(input.manifest_path)
         .ok_or_else(|| input::manifest_error(input.manifest_path, "manifest was not parsed"))?;
-    let package_name = manifest::package_name(&manifest.0);
+    let package_identity = manifest::package_identity(&manifest.0);
     let locked = input
         .lockfile
         .map(|lock| match cache.lockfiles.entry(lock.path.to_owned()) {
@@ -127,7 +127,7 @@ pub(crate) fn analyze_cargo_cached(
             continue;
         };
         let matches =
-            lockfile::resolve(&declaration, &packages.0, package_name, input.manifest_path)?;
+            lockfile::resolve(&declaration, &packages.0, package_identity, input.manifest_path)?;
         if matches.is_empty() {
             push(&mut insights, base, input.manifest_path)?;
         } else {

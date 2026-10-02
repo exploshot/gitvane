@@ -13,14 +13,22 @@ const PR_FACT_REFRESH_ERROR_TOAST_KEY = 'pr-fact-refresh-error'
 
 export interface PrFactRefreshEvent {
   providerAccountId: string
-  outcome: 'succeeded' | 'syncFailed' | 'targetListingFailed'
+  outcome: 'succeeded' | { syncFailed: { errorCode: string | null } } | 'targetListingFailed'
 }
 
 export function isPrFactRefreshEvent(value: unknown): value is PrFactRefreshEvent {
   if (typeof value !== 'object' || value === null) return false
   const event = value as Record<string, unknown>
+  const outcome = event.outcome
+  const syncFailed = typeof outcome === 'object' && outcome !== null
+    ? (outcome as Record<string, unknown>).syncFailed
+    : null
+  const hasSyncErrorCode = typeof syncFailed === 'object' && syncFailed !== null
+    && (syncFailed as Record<string, unknown>).errorCode !== undefined
+    && ((syncFailed as Record<string, unknown>).errorCode === null
+      || typeof (syncFailed as Record<string, unknown>).errorCode === 'string')
   return typeof event.providerAccountId === 'string' && event.providerAccountId.length > 0
-    && (event.outcome === 'succeeded' || event.outcome === 'syncFailed' || event.outcome === 'targetListingFailed')
+    && (outcome === 'succeeded' || outcome === 'targetListingFailed' || hasSyncErrorCode)
 }
 
 export function usePullRequestFactRefresh(): Promise<void> {

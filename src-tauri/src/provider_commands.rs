@@ -459,7 +459,13 @@ impl ProviderService {
             None => {
                 if let Err(error) = emit(PrFactRefreshEvent {
                     provider_account_id,
-                    outcome: PrFactRefreshOutcome::SyncFailed,
+                    outcome: PrFactRefreshOutcome::SyncFailed {
+                        error_code: Some(
+                            Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }
+                                .code()
+                                .to_owned(),
+                        ),
+                    },
                 }) {
                     eprintln!("PR fact refresh event failed: {error}");
                 }

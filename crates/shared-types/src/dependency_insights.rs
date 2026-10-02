@@ -725,7 +725,7 @@ impl AdvisoryProvenance {
         let Some(fetched_at_millis) = self.fetched_at_millis else {
             return AdvisoryFreshness::Absent;
         };
-        if fetched_at_millis > now_millis {
+        if fetched_at_millis.is_negative() || fetched_at_millis > now_millis {
             return AdvisoryFreshness::Invalid;
         }
         let elapsed_millis = now_millis.saturating_sub(fetched_at_millis);

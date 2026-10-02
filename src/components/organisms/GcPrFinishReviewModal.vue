@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
-import { REVIEW_DRAFT_COPY as copy, REVIEW_DRAFT_VERDICT_OPTIONS } from '@/constants/reviewDrafts'
+import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY as copy, REVIEW_DRAFT_VERDICT_OPTIONS } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
 
 const props = withDefaults(defineProps<{
@@ -27,9 +27,10 @@ watch(() => props.open, (open) => {
 const pendingSummaryLabel = computed(() => (
   props.comments.length > 0 ? copy.pendingComments(props.comments.length) : copy.noPendingComments
 ))
+const summaryTooLong = computed(() => new TextEncoder().encode(summary.value).byteLength > MAX_REVIEW_SUMMARY_BYTES)
 
 function submit(): void {
-  if (props.submitting) return
+  if (props.submitting || summaryTooLong.value) return
   emit('submit', verdict.value, summary.value)
 }
 </script>
@@ -48,6 +49,7 @@ function submit(): void {
         <span>{{ copy.summaryLabel }}</span>
         <textarea v-model="summary" rows="4" :placeholder="copy.summaryPlaceholder" :disabled="submitting" />
       </label>
+      <p v-if="summaryTooLong" class="rv-finish-error" role="alert" data-ui="pr-finish-review-modal.summary-error">{{ copy.summaryTooLong }}</p>
       <div class="rv-finish-pending">
         <h3>{{ copy.pendingCommentsHeading }}</h3>
         <p class="rv-finish-pending-summary">{{ pendingSummaryLabel }}</p>
@@ -61,7 +63,7 @@ function submit(): void {
       <p v-if="submitError" class="rv-finish-error" role="alert">{{ submitError }}</p>
       <div class="rv-finish-actions">
         <GcButton :disabled="submitting" @click="emit('close')">{{ copy.cancel }}</GcButton>
-        <GcButton variant="primary" :disabled="submitting" @click="submit">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
+        <GcButton variant="primary" :disabled="submitting || summaryTooLong" @click="submit">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
       </div>
     </div>
   </GcModal>

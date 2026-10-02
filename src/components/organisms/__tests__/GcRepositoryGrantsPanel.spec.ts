@@ -111,6 +111,30 @@ describe('GcRepositoryGrantsPanel', () => {
     await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="repo.grants.stale-notice"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').exists()).toBe(true)
+  })
+
+  it('blocks selecting another grant while a revocation is pending', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
+    let resolveRevoke!: (value: { status: 'ok', data: boolean }) => void
+    revokeRepositoryGrant.mockImplementation(() => new Promise(resolve => { resolveRevoke = resolve }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(EXPECTED_GRANT_COUNT)
+    await rows[0]!.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
+    expect(revokeRepositoryGrant).toHaveBeenCalledWith(GRANT_A.identity)
+    expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').attributes('disabled')).toBeDefined()
+    await rows[1]!.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain(GRANT_A.canonicalPath)
+    resolveRevoke({ status: 'ok', data: true })
+    await flushPromises()
+    expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
   })
 
   it('surfaces a revokeRepositoryGrant IpcError instead of swallowing it', async () => {

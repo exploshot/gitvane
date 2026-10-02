@@ -52,7 +52,8 @@ fn graph_closing_rows_keep_every_open_lane_to_the_left() {
         GraphLayoutRow { sha: "base".into(), row: 4, lane: 0, edges: vec![] },
     ];
 
-    let output = gitvane_cli::views::graph(&commits, &layout, &[], &[]);
+    let refs_by_sha = gitvane_cli::views::graph_ref_index(&[]);
+    let output = gitvane_cli::views::graph(&commits, &layout, &refs_by_sha, &[]);
     let connectors: Vec<_> = output.lines().skip(1).step_by(2).collect();
     assert_eq!(connectors.len(), 4);
     assert_eq!(&connectors[1..], &["| | |/", "| |/", "|/"]);
@@ -109,6 +110,26 @@ fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {
     assert!(output.contains('\\'), "{output}");
     assert!(output.contains('|'), "{output}");
     assert!(output.contains("topic"), "{output}");
+}
+
+#[test]
+fn graph_ref_index_groups_refs_by_target_sha() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("index-one", &commit, false).unwrap();
+    fixture.repo.branch("index-two", &commit, false).unwrap();
+    let branches = git_engine::list_branches(fixture.path.to_str().unwrap()).unwrap();
+    let expected: std::collections::BTreeSet<_> = branches
+        .iter()
+        .filter(|branch| branch.target_sha == fixture.head.to_string())
+        .map(|branch| branch.name.as_str())
+        .collect();
+    assert!(expected.len() >= 3);
+    let index = gitvane_cli::views::graph_ref_index(&branches);
+    let actual: std::collections::BTreeSet<_> =
+        index.get(fixture.head.to_string().as_str()).unwrap().iter().copied().collect();
+    assert!(actual.len() >= expected.len());
+    assert_eq!(actual, expected);
 }
 
 #[test]

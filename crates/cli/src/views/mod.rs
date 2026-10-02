@@ -33,7 +33,7 @@ pub use conflicts::{list as conflicts_list, resolve as conflicts_resolve};
 pub use diff::{
     hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
 };
-pub use graph::render as graph;
+pub use graph::{GraphRefIndex, ref_index as graph_ref_index, render as graph};
 pub use history::{
     finalized as history_finalized, purges as history_purges, report as history_report,
     undone as history_undone,

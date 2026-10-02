@@ -107,6 +107,31 @@ fn stat_without_a_path_reports_the_working_tree_change() {
 }
 
 #[test]
+fn repository_root_path_keeps_all_diff_stats_and_names() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    let changed = git_engine::list_diff_files(
+        fixture.path.to_str().unwrap(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+    )
+    .unwrap();
+    let expected_count = changed.len();
+    assert!(expected_count >= 1);
+
+    for option in ["--stat", "--name-only"] {
+        let expected = json_in(&fixture.path, ["diff", option]).1;
+        let (exit, actual) = json_in(&fixture.path, ["diff", option, "."]);
+        assert_eq!(exit, 0, "{option}: {actual}");
+        assert_success(&actual, "diff", if option == "--stat" { "diffStats" } else { "diffFiles" });
+        let expected_files = expected["result"]["data"].as_array().unwrap();
+        let actual_files = actual["result"]["data"].as_array().unwrap();
+        assert!(expected_files.len() >= expected_count);
+        assert!(actual_files.len() >= expected_count);
+        assert_eq!(actual_files, expected_files, "{option}");
+    }
+}
+
+#[test]
 fn stat_without_a_path_on_a_clean_worktree_is_empty() {
     let fixture = common::repository();
     let tracked_count = fixture.repo.index().unwrap().len();

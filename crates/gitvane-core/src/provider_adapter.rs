@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential},
@@ -842,10 +842,12 @@ pub struct AdapterPageSource<'a> {
     clock: &'a dyn Clock,
     repository_id: store::RecordId,
     refresh_pending_conflicts: bool,
+    page_error: Mutex<Option<Error>>,
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
 const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
+const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
 const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
 
 impl<'a> AdapterPageSource<'a> {
@@ -857,7 +859,15 @@ impl<'a> AdapterPageSource<'a> {
         repository_id: store::RecordId,
         refresh_pending_conflicts: bool,
     ) -> Self {
-        Self { adapter, identity, store, clock, repository_id, refresh_pending_conflicts }
+        Self {
+            adapter,
+            identity,
+            store,
+            clock,
+            repository_id,
+            refresh_pending_conflicts,
+            page_error: Mutex::new(None),
+        }
     }
 }
 
@@ -882,6 +892,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                 self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()?;
             if let Adapter::GitLab(adapter) = self.adapter {
                 let now = self.clock.unix_seconds()?;
+                let mut deferred_error = None;
                 for item in &mut page.items {
                     if item.state != providers::contract::sync::PullRequestSyncState::Open {
                         continue;
@@ -932,7 +943,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 .and_then(|record| record.facts.conflict_retry_after)
                                 .is_none_or(|retry_after| retry_after <= now))
                     {
-                        let conflict = adapter
+                        let conflict = match adapter
                             .pull_request_conflict(
                                 &self.identity,
                                 item.number,
@@ -941,7 +952,16 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 item.facts.conflict_target_oid.as_deref(),
                                 item.facts.base_ref_name.as_deref(),
                             )
-                            .await?;
+                            .await
+                        {
+                            Ok(conflict) => conflict,
+                            Err(error) => {
+                                if deferred_error.is_none() {
+                                    deferred_error = Some(error);
+                                }
+                                None
+                            }
+                        };
                         item.facts.has_conflict = conflict;
                         item.facts.presence.has_conflict = true;
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
@@ -1005,6 +1025,12 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                         GitlabChangeSize::Unchanged => {}
                     }
                 }
+                if let Some(error) = deferred_error {
+                    let mut page_error = self.page_error.lock().map_err(|_| Error::Validation {
+                        reason: PAGE_ERROR_LOCK_FAILED.to_owned(),
+                    })?;
+                    *page_error = Some(error);
+                }
             }
             if matches!(self.adapter, Adapter::GitHub(_)) {
                 let now = self.clock.unix_seconds()?;
@@ -1048,6 +1074,14 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
             Ok(page)
         })
     }
+
+    fn take_page_error(&self) -> Result<Option<Error>, Error> {
+        let mut page_error = self
+            .page_error
+            .lock()
+            .map_err(|_| Error::Validation { reason: PAGE_ERROR_LOCK_FAILED.to_owned() })?;
+        Ok(page_error.take())
+    }
 }
 
 impl TeamMembershipSource for AdapterPageSource<'_> {
@@ -1074,6 +1108,10 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         self.pages_walked.fetch_add(1, Ordering::SeqCst);
         self.inner.fetch_page(cursor)
+    }
+
+    fn take_page_error(&self) -> Result<Option<Error>, Error> {
+        self.inner.take_page_error()
     }
 }
 

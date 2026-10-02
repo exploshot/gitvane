@@ -1,5 +1,5 @@
 import { graphData } from '@/tests/support/graphData'
-import { flushPromises } from '@vue/test-utils'
+import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -97,6 +97,7 @@ const LIST_STEP_SELECTOR = '[data-ui="remote-connect.list-step"]'
 const HOST_OPTION_SELECTOR = '[data-ui="remote-connect.host-option"]'
 const PATH_INPUT_SELECTOR = '[data-ui="remote-connect.path"]'
 const LABEL_INPUT_SELECTOR = '[data-ui="remote-connect.label"]'
+const FORM_SELECTOR = '[data-ui="remote-connect.form"]'
 const SUBMIT_SELECTOR = '[data-ui="remote-connect.submit"]'
 const HEALTH_PILL_SELECTOR = '[data-ui="workspace-tab-health"]'
 
@@ -149,14 +150,14 @@ describe('remote connect flow, driven through the real App shell', () => {
     const pathInput = document.querySelector<HTMLInputElement>(PATH_INPUT_SELECTOR)
     const labelInput = document.querySelector<HTMLInputElement>(LABEL_INPUT_SELECTOR)
     if (pathInput === null || labelInput === null) throw new Error('NGG-62: details step inputs did not render')
-    pathInput.value = fixtureData.REMOTE_PATH
-    pathInput.dispatchEvent(new Event('input'))
-    labelInput.value = 'gitvane'
-    labelInput.dispatchEvent(new Event('input'))
-    await nextTick()
+    await new DOMWrapper(pathInput).setValue(fixtureData.REMOTE_PATH)
+    await new DOMWrapper(labelInput).setValue('gitvane')
 
     const submit = document.querySelector<HTMLButtonElement>(SUBMIT_SELECTOR)
     if (submit === null) throw new Error('NGG-62: submit button did not render')
+    const form = document.querySelector<HTMLFormElement>(FORM_SELECTOR)
+    if (form === null) throw new Error('NGG-62: connect form did not render')
+    expect(form.checkValidity()).toBe(true)
     submit.click()
     await flushPromises()
     await nextTick()

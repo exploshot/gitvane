@@ -541,6 +541,17 @@ impl RepositoryScope {
             return Err(refuse_repository(path));
         }
         for (_, entry) in self.list()? {
+            match entry.canonical.metadata() {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(shared_errors::Error::Repo {
+                        operation: REPOSITORY_IDENTITY_OPERATION,
+                        path: Some(entry.canonical),
+                        detail: error.to_string(),
+                    });
+                }
+            }
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
             let recoveries = git_engine::list_rebase_recoveries(source)?;
             let recorded = recoveries.entries.iter().any(|recovery| {

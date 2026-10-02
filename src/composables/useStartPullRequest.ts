@@ -38,6 +38,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   const error = ref<string | null>(null)
   let token = 0
   let prepared: ResolveRemoteBranchReviewRequest | null = null
+  let opening = false
 
   function unsupportedHostReason(candidate: ResolveRemoteBranchReviewRequest): string {
     const remote = repository.remoteEntries.find(entry =>
@@ -106,6 +107,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
       return
     }
     const owned = token
+    opening = true
     try {
       const result = await commands.startPullRequestInBrowser(candidate)
       if (owned !== token || !sameRequest(request(), candidate)) return
@@ -116,10 +118,15 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
     } catch (cause: unknown) {
       if (owned !== token || !sameRequest(request(), candidate)) return
       error.value = message(cause)
+    } finally {
+      opening = false
     }
   }
 
-  function close(): void { token += 1; prepared = null }
+  function close(): void {
+    if (!opening) token += 1
+    prepared = null
+  }
 
   watch([
     () => request()?.repoPath,

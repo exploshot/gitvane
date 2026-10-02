@@ -829,15 +829,7 @@ fn verify_capture(
     capture: &ReviewComparisonCapture,
 ) -> Result<DbComparison> {
     let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
-        capture_values(capture)?;
-    if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
-        return Err(invalid(STALE_COMPARISON));
-    }
-    let target_repository = ProviderRepositoryRepository::find(connection, &target_repository_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
-    if target_repository.provider_account_id != owned.account_id {
-        return Err(invalid(UNKNOWN_OWNERSHIP));
-    }
+        validate_capture_ownership(connection, owned, capture)?;
     let current = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -862,6 +854,24 @@ fn verify_capture(
         return Err(invalid(STALE_COMPARISON));
     }
     Ok(current)
+}
+
+fn validate_capture_ownership(
+    connection: &mut SqliteConnection,
+    owned: &OwnedScope,
+    capture: &ReviewComparisonCapture,
+) -> Result<(RecordId, CommitOid, CommitOid, CommitOid)> {
+    let values = capture_values(capture)?;
+    let (target_repository_id, _, head_oid, effective_base_oid) = &values;
+    if head_oid != &owned.head_oid || effective_base_oid != &owned.base_oid {
+        return Err(invalid(STALE_COMPARISON));
+    }
+    let target_repository = ProviderRepositoryRepository::find(connection, target_repository_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    if target_repository.provider_account_id != owned.account_id {
+        return Err(invalid(UNKNOWN_OWNERSHIP));
+    }
+    Ok(values)
 }
 
 fn comparison_matches(
@@ -1064,7 +1074,11 @@ fn save_review_analysis_contents(
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
-    verify_capture(connection, &owned, capture)?;
+    if staged {
+        validate_capture_ownership(connection, &owned, capture)?;
+    } else {
+        verify_capture(connection, &owned, capture)?;
+    }
     let generation = RecordId::generate()?;
     let manifest = if publish_pages {
         analysis.manifest(inventory, generation.as_str())?

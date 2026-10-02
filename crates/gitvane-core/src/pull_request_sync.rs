@@ -226,6 +226,10 @@ pub trait PullRequestPageSource: Send + Sync {
         &self,
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>>;
+
+    fn take_page_error(&self) -> Result<Option<Error>> {
+        Ok(None)
+    }
 }
 
 pub async fn sync_pull_requests<S: PullRequestPageSource>(
@@ -264,6 +268,7 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
     let mut current_checkpoint = initial_state.next_cursor;
     let mut page_count: usize = 0;
     let mut last_valid_timestamp = started_at;
+    let mut pending_page_error = None;
 
     loop {
         if page_count >= MAX_SYNC_PAGE_COUNT {
@@ -375,6 +380,7 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
             }
         }
 
+        pending_page_error = pending_page_error.or(source.take_page_error()?);
         let next_checkpoint = match page.next.as_ref() {
             Some(cursor) => match cursor.checkpoint() {
                 Some(checkpoint) => Some(checkpoint.to_owned()),
@@ -456,6 +462,21 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
         page_count += 1;
 
         if current_checkpoint.is_none() {
+            if let Some(err) = pending_page_error {
+                let failure = classify_error_to_sync_failure(&err);
+                let failed = store.begin_pull_request_refresh(scope.clone(), observed_at).await?;
+                let error = fail_refresh_or_compose(
+                    store,
+                    scope.clone(),
+                    failed.generation,
+                    failed.revision,
+                    failure,
+                    observed_at,
+                    err,
+                )
+                .await;
+                return Err(error);
+            }
             return Ok(outcome.state);
         }
     }

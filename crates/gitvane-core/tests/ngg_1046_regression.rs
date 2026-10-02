@@ -23,7 +23,7 @@ const CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CREDENTIAL_READ_FAILURE: &str = "OS credential store could not read the API credential";
 const TEAM_SOURCE_FAILURE: &str = "team source failed";
-const NOW: i64 = 0;
+const NOW: i64 = gitvane_core::pull_request_teams::VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS;
 const FUTURE_REFRESH_TIMESTAMP: i64 = NOW + 1;
 const OVERFLOW_NOW: i64 = i64::MIN;
 

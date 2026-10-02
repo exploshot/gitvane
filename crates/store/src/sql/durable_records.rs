@@ -1,6 +1,6 @@
 use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
+use diesel::sql_types::{BigInt, Binary, Text};
 use shared_errors::Result;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
@@ -47,6 +47,12 @@ pub(crate) struct DurableRecordRow {
 struct DurablePayloadRow {
     #[diesel(sql_type = Binary)]
     payload: Vec<u8>,
+}
+
+#[derive(QueryableByName)]
+struct DurableCountRow {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
 }
 
 pub(crate) fn get(
@@ -225,6 +231,18 @@ pub(crate) fn security_list(
         validate_payload(table, &row.payload, payload_budget_bytes)?;
     }
     Ok(rows)
+}
+
+pub(crate) fn security_count(
+    connection: &mut SqliteConnection,
+    table: &'static str,
+    grantee: &'static str,
+) -> Result<i64> {
+    diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table} WHERE grantee = ?1"))
+        .bind::<Text, _>(grantee)
+        .get_result::<DurableCountRow>(connection)
+        .map(|row| row.count)
+        .map_err(sql_err("durable_security_count", table))
 }
 
 pub(crate) fn security_put(

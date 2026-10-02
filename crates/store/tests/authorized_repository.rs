@@ -198,3 +198,51 @@ fn security_listing_bounds_rows_and_payloads_before_decoding() {
                 && detail == format!("security key exceeds budget {AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES} bytes")
     ));
 }
+
+#[test]
+fn grant_limit_rejects_new_identity_and_allows_update_at_capacity() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    let mut connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for index in 0..AUTHORIZED_REPOSITORY_LIST_LIMIT {
+        insert_grant(&transaction, &format!("directory:{index:04}"));
+    }
+    transaction.commit().unwrap();
+
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM durable_authorized_repositories WHERE grantee = 'gui'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, AUTHORIZED_REPOSITORY_LIST_LIMIT);
+
+    record_authorized_repository(&store, DurableGrantee::Gui, "directory:0000", "/repo/updated")
+        .unwrap();
+    assert!(matches!(
+        record_authorized_repository(
+            &store,
+            DurableGrantee::Gui,
+            "directory:new",
+            "/repo/new",
+        ),
+        Err(Error::Store { operation: "authorized_repository_validation", table, detail })
+            if table == "durable_authorized_repositories"
+                && detail == "authorized repository grant limit reached"
+    ));
+
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM durable_authorized_repositories WHERE grantee = 'gui'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, AUTHORIZED_REPOSITORY_LIST_LIMIT);
+    let load = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap();
+    assert_eq!(load.grants.len(), AUTHORIZED_REPOSITORY_LIST_LIMIT as usize);
+    let updated = load.grants.iter().find(|grant| grant.identity == "directory:0000").unwrap();
+    assert_eq!(updated.canonical_path, "/repo/updated");
+}

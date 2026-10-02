@@ -302,6 +302,15 @@ fn keyword_definition(family: LanguageFamily, tokens: &[String]) -> Option<Strin
     None
 }
 
+fn rust_keyword_definition(code: &str, tokens: &[String]) -> Option<String> {
+    let trimmed = code.trim_start();
+    if let Some(visibility) = trimmed.strip_prefix("pub(") {
+        let end = visibility.find(')')?;
+        return keyword_definition(LanguageFamily::Rust, &identifiers(&visibility[end + 1..]));
+    }
+    keyword_definition(LanguageFamily::Rust, tokens)
+}
+
 fn public_surface_line(line: &str) -> bool {
     let trimmed = line.trim_start();
     PUBLIC_SURFACE_PREFIXES.iter().any(|prefix| trimmed.starts_with(prefix))
@@ -716,6 +725,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
     let mut state = RustLexState::Code;
     let mut awaiting_name = false;
     let mut pending_module = None;
+    let mut pending_import: Option<(usize, String, Vec<String>)> = None;
     let mut macro_delimiters = Vec::new();
     let mut awaiting_macro_group = false;
     for line in source.lines() {
@@ -728,6 +738,25 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
         let code = rust_code_line(line, &mut state);
         let code_tokens = rust_code_tokens(&code);
         let mut index = 0;
+        if let Some((start_line, mut import, scope)) = pending_import.take() {
+            if let Some((semicolon_index, semicolon)) = code_tokens
+                .iter()
+                .enumerate()
+                .find(|(_, token)| token.kind == RustCodeToken::Semicolon)
+            {
+                import.push_str(&code[..semicolon.start]);
+                for specifier in rust_import_specifiers(&import)? {
+                    scopes[start_line].imports.push((specifier, scope.clone()));
+                }
+                index = semicolon_index + 1;
+            } else {
+                import.push_str(&code);
+                pending_import = Some((start_line, import, scope));
+            }
+        }
+        if pending_import.is_some() {
+            continue;
+        }
         while let Some(located) = code_tokens.get(index).copied() {
             let token = located.kind;
             if !macro_delimiters.is_empty() {
@@ -808,6 +837,12 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                         for specifier in rust_import_specifiers(source)? {
                             scopes[line_index].imports.push((specifier, scope.clone()));
                         }
+                    } else {
+                        let scope =
+                            modules.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+                        pending_import =
+                            Some((line_index, code[located.start..].to_string(), scope));
+                        break;
                     }
                     pending_module = None;
                     awaiting_name = false;
@@ -912,8 +947,12 @@ pub(crate) fn tokenize_hunk(
         }
         tokens.public_surface = tokens.public_surface || public_surface_line(&code);
         let line_tokens = identifiers(&code);
-        let defined =
-            keyword_definition(family, &line_tokens).or_else(|| arrow_definition(family, &code));
+        let defined = if family == LanguageFamily::Rust {
+            rust_keyword_definition(&code, &line_tokens)
+        } else {
+            keyword_definition(family, &line_tokens)
+        }
+        .or_else(|| arrow_definition(family, &code));
         for token in &line_tokens {
             if !usable_symbol(token) || Some(token) == defined.as_ref() {
                 continue;

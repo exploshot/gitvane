@@ -22,6 +22,8 @@ const RUST_DIRECTORY_MODULE: &str = "mod.rs";
 const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const SCRIPT_INDEX_SUFFIX: &str = "/index";
+const JAVASCRIPT_EXTENSION: &str = "js";
+const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 const RELATIVE_SELF: &str = ".";
 const RELATIVE_PARENT: &str = "..";
 const MAX_IMPORT_SEGMENTS: usize = 16;
@@ -580,9 +582,15 @@ fn symbol_relations(
 fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
     let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
     let mut by_script_key: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_typescript_key: BTreeMap<String, usize> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         by_path.insert(file.path.as_str(), index);
         by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
+        if path_extension(&file.path)
+            .is_some_and(|extension| TYPESCRIPT_EXTENSIONS.contains(&extension))
+        {
+            by_typescript_key.entry(script_resolution_key(&file.path)).or_insert(index);
+        }
     }
     for (importer_index, file) in files.iter().enumerate() {
         for section in &file.sections {
@@ -609,13 +617,17 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                 {
                     target = by_path.get(resolved.as_str()).copied();
                     if target.is_none() && script_resolution_key(&resolved) == resolved {
-                        let resolved = script_resolution_key(&resolved);
+                        let resolved_key = script_resolution_key(&resolved);
                         target = by_script_key
-                            .get(&resolved)
+                            .get(&resolved_key)
                             .or_else(|| {
-                                by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}"))
+                                by_script_key.get(&format!("{resolved_key}{SCRIPT_INDEX_SUFFIX}"))
                             })
                             .copied();
+                    }
+                    if target.is_none() && path_extension(&resolved) == Some(JAVASCRIPT_EXTENSION) {
+                        let typescript_key = resolved.trim_end_matches(".js");
+                        target = by_typescript_key.get(typescript_key).copied();
                     }
                 }
                 let Some(target) = target.filter(|index| *index != importer_index) else {

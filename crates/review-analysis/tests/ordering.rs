@@ -86,6 +86,9 @@ const CONFIG_CONSUMER_FIXTURE_FILE_COUNT: usize = 2;
 const MAX_SCRIPT_IMPORT_SEGMENTS: usize = 16;
 const OVER_LIMIT_SCRIPT_IMPORT_SEGMENTS: usize = MAX_SCRIPT_IMPORT_SEGMENTS + 1;
 const CONFIG_CONSUMER_SECTION_COUNT: usize = 1;
+const RESTRICTED_VISIBILITY_RELATION_COUNT: usize = 1;
+const MULTILINE_RUST_IMPORT_RELATION_COUNT: usize = 1;
+const JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT: usize = 1;
 
 struct Fixture {
     directory: TempDir,
@@ -794,6 +797,83 @@ fn script_imports_prefer_an_explicit_extension_match() {
             .count(),
         0,
     );
+}
+
+#[test]
+fn restricted_visibility_definitions_link_changed_callers() {
+    const CALLER: &str = "src/caller.rs";
+    const DEFINITION: &str = "src/helper.rs";
+    const SYMBOL: &str = "helper";
+    let fixture = dynamic_fixture(
+        &[
+            (CALLER.to_string(), "pub fn call() -> u8 { 0 }\n".to_string()),
+            (DEFINITION.to_string(), "pub(crate) fn old_helper() -> u8 { 1 }\n".to_string()),
+        ],
+        &[
+            (CALLER.to_string(), "pub fn call() -> u8 { helper() }\n".to_string()),
+            (DEFINITION.to_string(), "pub(crate) fn helper() -> u8 { 2 }\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            relation.kind == ReviewRelationKind::SymbolDefUse
+                && relation.from_node_id == file_node(&analysis, DEFINITION)
+                && relation.to_node_id == file_node(&analysis, CALLER)
+                && matches!(
+                    &relation.evidence,
+                    ReviewRelationEvidence::SharedSymbol { symbol } if symbol == SYMBOL
+                )
+        })
+        .count();
+
+    assert!(relations >= RESTRICTED_VISIBILITY_RELATION_COUNT);
+    assert_eq!(relations, RESTRICTED_VISIBILITY_RELATION_COUNT);
+}
+
+#[test]
+fn multiline_rust_imports_link_changed_modules() {
+    const IMPORTER: &str = "src/lib.rs";
+    const TARGET: &str = "src/foo.rs";
+    let fixture = rust_import_fixture(&[
+        (
+            IMPORTER,
+            "pub fn run() {}\n",
+            "use crate::foo::{\n    new_item,\n};\npub fn run() { new_item(); }\n",
+        ),
+        (TARGET, "pub fn old_item() {}\n", "pub fn new_item() {}\n"),
+    ]);
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, IMPORTER);
+
+    assert!(sources.len() >= MULTILINE_RUST_IMPORT_RELATION_COUNT);
+    assert!(sources.contains(TARGET));
+}
+
+#[test]
+fn javascript_import_specifier_resolves_to_changed_typescript_source() {
+    const IMPORTER: &str = "src/importer.ts";
+    const TARGET: &str = "src/foo.ts";
+    let fixture = dynamic_fixture(
+        &[
+            (IMPORTER.to_string(), "export const old = 0;\n".to_string()),
+            (TARGET.to_string(), "export const oldValue = 0;\n".to_string()),
+        ],
+        &[
+            (
+                IMPORTER.to_string(),
+                "import { value } from './foo.js';\nexport const current = value;\n".to_string(),
+            ),
+            (TARGET.to_string(), "export const value = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, IMPORTER);
+
+    assert!(sources.len() >= JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT);
+    assert!(sources.contains(TARGET));
 }
 
 #[test]

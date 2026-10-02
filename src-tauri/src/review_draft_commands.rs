@@ -132,17 +132,15 @@ pub async fn reconcile_review_draft_anchors(
     let requests = plan.stale_requests();
     let base_oid = plan.base_oid().to_string();
     let head_oid = plan.head_oid().to_string();
-    let resolutions =
+    let (resolutions, validation_repo_path) =
         run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-            resolve_review_draft_anchors(
-                path.to_string_lossy().into_owned(),
-                base_oid,
-                head_oid,
-                requests,
-            )
+            let validated_path = path.to_string_lossy().into_owned();
+            let resolutions =
+                resolve_review_draft_anchors(validated_path.clone(), base_oid, head_oid, requests)?;
+            Ok((resolutions, validated_path))
         })
         .await?;
-    apply_review_draft_anchors(&store, plan, resolutions, &SystemClock)
+    apply_review_draft_anchors(&store, plan, resolutions, &validation_repo_path, &SystemClock)
         .await
         .map_err(IpcError::from)
 }

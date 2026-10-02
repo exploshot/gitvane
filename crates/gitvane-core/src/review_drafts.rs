@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::provider_adapter::ReviewSubmission;
 use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::Clock;
-use shared_errors::Error;
+use shared_errors::{Error, ReviewAnchorRejection};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -545,8 +545,69 @@ pub async fn apply_review_draft_anchors(
     store: &store::SqlStore,
     plan: AnchorReconciliationPlan,
     resolutions: Vec<shared_types::AnchorResolution>,
+    workdir: &str,
     clock: &dyn Clock,
 ) -> Result<ReconcileReviewDraftAnchorsResponse, Error> {
+    let relocated_at = clock.unix_seconds()?;
+    let current_draft = store.find_review_draft(plan.draft.id.clone()).await?.ok_or_else(|| {
+        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {} not found", plan.draft.id))
+    })?;
+    if current_draft != plan.draft {
+        return Err(Error::Validation { reason: STALE_ANCHOR_PLAN.to_string() });
+    }
+    let current_comments = store.list_draft_comments(plan.draft.id.clone()).await?;
+    for planned in &plan.anchors {
+        if let PlannedAnchor::Stale { comment, .. } = planned {
+            let current = current_comments
+                .iter()
+                .find(|current| current.comment.id == comment.comment.id)
+                .ok_or_else(|| {
+                    missing_record(
+                        DRAFT_COMMENT_TABLE,
+                        format!("{DELETED_DURING_RELOCATION}: {}", comment.comment.id),
+                    )
+                })?;
+            if current != comment.as_ref() {
+                return Err(Error::Validation {
+                    reason: format!("{STALE_ANCHOR_PLAN}: {}", comment.comment.id),
+                });
+            }
+        }
+    }
+    let expected_resolutions = resolve_review_draft_anchors(
+        workdir.to_string(),
+        plan.base_oid().to_string(),
+        plan.head_oid().to_string(),
+        plan.stale_requests(),
+    )?;
+    if resolutions != expected_resolutions {
+        return Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::ResolutionMismatch });
+    }
+    for resolution in &resolutions {
+        if let shared_types::AnchorResolution::Relocated { anchor, .. } = resolution {
+            let target_diff = git_engine::checked_review_file_diff(
+                workdir,
+                plan.base_oid(),
+                plan.head_oid(),
+                &anchor.file_path,
+                None,
+                &|| Ok(()),
+            )?;
+            let line_count = target_diff
+                .and_then(|diff| diff.context.map(|context| context.new_line_count))
+                .ok_or_else(|| Error::ReviewAnchor {
+                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+                })?;
+            if anchor.line_start == 0
+                || anchor.line_start > anchor.line_end
+                || anchor.line_end > line_count
+            {
+                return Err(Error::ReviewAnchor {
+                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+                });
+            }
+        }
+    }
     let expected_draft = plan.draft;
     let mut resolved = resolutions.into_iter();
     let mut outcomes = Vec::with_capacity(plan.anchors.len());
@@ -583,7 +644,7 @@ pub async fn apply_review_draft_anchors(
                         relocated_start,
                         relocated_end,
                         anchor_head_oid,
-                        clock.unix_seconds()?,
+                        relocated_at,
                     )
                     .await?;
                 if !updated {

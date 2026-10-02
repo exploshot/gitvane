@@ -22,4 +22,8 @@ pub enum ReviewAnchorRejection {
     RevisionTooLarge,
     #[error("revision text does not reproduce the hashes the anchor was taken with")]
     PreviousRevisionMismatch,
+    #[error("anchor resolution does not match the planned repository reconciliation")]
+    ResolutionMismatch,
+    #[error("relocated anchor lines are outside the target review diff")]
+    RelocatedLineOutsideTargetDiff,
 }

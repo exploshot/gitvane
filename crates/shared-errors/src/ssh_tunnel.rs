@@ -12,6 +12,8 @@ pub enum SshTunnelError {
     StartTimeout,
     #[error("SSH child cleanup did not finish within its deadline")]
     CleanupTimeout,
+    #[error("SSH child kill failed ({kill}); cleanup also failed ({cleanup})")]
+    KillAndCleanupFailed { kill: std::io::Error, cleanup: Box<SshTunnelError> },
     #[error("SSH child supervisor stopped unexpectedly")]
     SupervisorStopped,
 }

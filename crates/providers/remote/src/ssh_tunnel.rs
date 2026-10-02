@@ -17,6 +17,7 @@ use crate::ssh_invocation::{add_pinned_host, add_port};
 
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
+const REAP_LIMIT: Duration = Duration::from_secs(4);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STDERR_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
@@ -199,13 +200,23 @@ impl SshTunnel {
         let supervisor = tokio::spawn(async move {
             let mut reader = tokio::spawn(read_stderr(stderr, diagnostic_sender));
             let status = tokio::select! {
-                result = child.wait() => result,
+                result = child.wait() => result.map_err(|source| io("wait_ssh", source)),
                 _ = &mut requested => {
                     let kill_error = child.start_kill().err();
-                    let exited = child.wait().await;
+                    let exited = tokio::time::timeout(REAP_LIMIT, child.wait()).await;
                     match (exited, kill_error) {
-                        (Ok(_), Some(source)) => Err(source),
-                        (result, _) => result,
+                        (Ok(Ok(_)), Some(source)) => Err(io("kill_ssh", source)),
+                        (Ok(Ok(status)), None) => Ok(status),
+                        (Ok(Err(cleanup)), Some(kill)) => Err(SshTunnelError::KillAndCleanupFailed {
+                            kill,
+                            cleanup: Box::new(io("wait_ssh", cleanup)),
+                        }),
+                        (Ok(Err(source)), None) => Err(io("wait_ssh", source)),
+                        (Err(_), Some(kill)) => Err(SshTunnelError::KillAndCleanupFailed {
+                            kill,
+                            cleanup: Box::new(SshTunnelError::CleanupTimeout),
+                        }),
+                        (Err(_), None) => Err(SshTunnelError::CleanupTimeout),
                     }
                 }
             };
@@ -224,10 +235,10 @@ impl SshTunnel {
                         }
                     }
                 }
-                Err(source) => {
+                Err(error) => {
                     state_sender.send_replace(ProcessState::Failed);
                     reader.abort();
-                    Err(io("wait_ssh", source))
+                    Err(error)
                 }
             };
             if matches!(*state_sender.borrow(), ProcessState::Failed) {

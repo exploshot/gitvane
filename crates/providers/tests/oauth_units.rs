@@ -322,6 +322,19 @@ fn scope_parsing_is_deduplicated_and_bounded() {
 }
 
 #[test]
+fn scope_parsing_rejects_large_unique_scope_payloads() {
+    const UNIQUE_SCOPE_COUNT: usize = 10_000;
+    const MAX_PROVIDER_RESPONSE_BYTES: usize = 64 * 1024;
+
+    let raw =
+        (0..UNIQUE_SCOPE_COUNT).map(|index| format!("s{index}")).collect::<Vec<_>>().join(" ");
+    assert_eq!(raw.split(' ').count(), UNIQUE_SCOPE_COUNT);
+    assert!(raw.len() <= MAX_PROVIDER_RESPONSE_BYTES);
+    assert!(UNIQUE_SCOPE_COUNT > MAX_SCOPE_COUNT);
+    assert!(parse_scopes(&raw).is_err());
+}
+
+#[test]
 fn secrets_never_render_their_value() {
     let secret = OAuthSecret::new(ACCESS).expect("secret");
     assert_eq!(format!("{secret:?}"), REDACTED);

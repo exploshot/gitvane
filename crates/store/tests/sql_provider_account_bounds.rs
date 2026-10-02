@@ -1,5 +1,8 @@
 use diesel::prelude::*;
-use store::{PROVIDER_ACCOUNT_LIST_LIMIT, RecordId, open_migrated, sql_database_path};
+use store::{
+    PROVIDER_ACCOUNT_LIST_LIMIT, ProviderAccountRegistration, RecordId, open_migrated,
+    sql_database_path,
+};
 
 use crate::sql_support::{open_in, provider_account, scratch};
 
@@ -39,6 +42,57 @@ fn provider_account_upsert_enforces_limit_and_allows_updates_at_capacity() {
         store::list_provider_accounts(&mut connection).expect("accounts remain bounded").len(),
         limit
     );
+}
+
+#[test]
+fn provider_account_registration_enforces_limit() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let limit = usize::try_from(PROVIDER_ACCOUNT_LIST_LIMIT).expect("account limit");
+
+    for index in 0..limit {
+        let account = account_at(index);
+        store::register_provider_account(
+            &mut connection,
+            &ProviderAccountRegistration {
+                provider_kind: account.provider_kind,
+                deployment: account.deployment,
+                host: account.host,
+                origin: account.origin,
+                remote_account_id: account.remote_account_id,
+                credential_reference: account.credential_reference,
+                login: account.login,
+            },
+        )
+        .expect("account registration below limit");
+    }
+
+    let overflow = account_at(limit);
+    let error = store::register_provider_account(
+        &mut connection,
+        &ProviderAccountRegistration {
+            provider_kind: overflow.provider_kind,
+            deployment: overflow.deployment,
+            host: overflow.host,
+            origin: overflow.origin,
+            remote_account_id: overflow.remote_account_id,
+            credential_reference: overflow.credential_reference,
+            login: overflow.login,
+        },
+    )
+    .expect_err("account registration beyond limit must fail");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Store {
+            operation: "provider_account_register",
+            table,
+            detail,
+        } if table == store::PROVIDER_ACCOUNT_TABLE
+            && detail == format!("list exceeds {PROVIDER_ACCOUNT_LIST_LIMIT} records")
+    ));
+
+    let accounts = store::list_provider_accounts(&mut connection).expect("accounts remain bounded");
+    assert_eq!(accounts.len(), limit, "the account set remains populated at capacity");
 }
 
 #[test]

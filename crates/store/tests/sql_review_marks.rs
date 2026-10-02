@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use diesel::sql_query;
+use diesel::sql_types::{BigInt, Text};
 use shared_types::provider::ProviderKind;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId};
 use store::{
@@ -26,6 +28,10 @@ const FIXTURE_MARK_FLOOR: usize = 1;
 const FIRST_ANCHOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECOND_ANCHOR: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECTION_ID: &str = "section-stable";
+const REVIEW_TARGET_REF: &str = "main";
+const REVIEW_COMPARISON_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REVIEW_CANDIDATE_METADATA: &str = "{}";
 
 fn scope(head: &str) -> ReviewAnalysisScope {
     ReviewAnalysisScope {
@@ -140,6 +146,33 @@ fn head_change_separates_current_and_older_marks() {
     let listed = list_review_marks(&mut connection, &second).expect("marks");
     assert_eq!(listed.current.len(), 1);
     assert_eq!(listed.older_head.len(), 1);
+}
+
+#[test]
+fn stale_scope_cannot_advance_review_mark_head() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("11"));
+    let stale = scope(seeded_oid("11").as_str());
+    sql_query("INSERT INTO pull_request_review_comparison (pull_request_id, provider_account_id, provider_repository_id, target_provider_repository_id, target_ref, target_tip_oid, head_oid, effective_base_oid, reconciliation_digest, candidate_metadata, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind::<Text, _>(&stale.pull_request_id)
+        .bind::<Text, _>(&stale.provider_account_id)
+        .bind::<Text, _>(&stale.provider_repository_id)
+        .bind::<Text, _>(&stale.provider_repository_id)
+        .bind::<Text, _>(REVIEW_TARGET_REF)
+        .bind::<Text, _>(&stale.base_oid)
+        .bind::<Text, _>(&stale.head_oid)
+        .bind::<Text, _>(&stale.base_oid)
+        .bind::<Text, _>(REVIEW_COMPARISON_DIGEST)
+        .bind::<Text, _>(REVIEW_CANDIDATE_METADATA)
+        .bind::<BigInt, _>(1_i64)
+        .execute(&mut connection)
+        .expect("comparison scope recorded");
+    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
+        .expect("head advanced");
+    let result =
+        store::set_review_mark_for_current_scope(&mut connection, &stale, &file(FILE_ID), None);
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
 }
 
 #[test]

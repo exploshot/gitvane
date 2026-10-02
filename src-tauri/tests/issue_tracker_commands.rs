@@ -5,12 +5,23 @@ use ngg::issue_tracker_commands::{
 use shared_errors::Error;
 use shared_types::TrackerConnection;
 
+const ISSUE_TRACKER_COMMANDS_SOURCE: &str = include_str!("../src/issue_tracker_commands.rs");
+
 fn connection() -> TrackerConnection {
     TrackerConnection {
         connection_id: "work".into(),
         base_url: "https://tracker.example/".into(),
         label: "Work".into(),
     }
+}
+
+#[test]
+fn admitted_issue_tracker_reads_use_the_canonical_worktree_path() {
+    assert!(
+        ISSUE_TRACKER_COMMANDS_SOURCE
+            .contains("run_repository_workdir_operation(repo_path, GitOperationKind::Read")
+    );
+    assert!(ISSUE_TRACKER_COMMANDS_SOURCE.contains("get_bindings_impl(&store, &canonical)"));
 }
 
 fn storage_failure() -> Error {

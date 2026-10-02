@@ -23,6 +23,7 @@ const INVALID_ANCHOR: &str = "review mark content anchor is invalid";
 const CONTENT_ANCHOR_HEX_BYTES: usize = 64;
 const MARK_LIMIT: &str = "review mark limit reached for pull request";
 const INVALID_SCOPE: &str = "review mark scope does not name an owned pull request";
+const STALE_SCOPE: &str = "review mark scope is no longer current";
 const FILE_KIND: &str = "file";
 const SECTION_KIND: &str = "section";
 const EMPTY_SECTION: &str = "";
@@ -30,6 +31,7 @@ const EXPECTED_SCOPE_OWNER_ROWS: i64 = 1;
 const MARK_LIMIT_PROBE_ROWS: i64 = 1;
 
 const SCOPE_OWNER_QUERY: &str = "SELECT COUNT(*) AS value FROM pull_request pr JOIN provider_repository repo ON pr.provider_repository_id = repo.id JOIN provider_account account ON repo.provider_account_id = account.id WHERE pr.id = ? AND repo.id = ? AND account.id = ?";
+const CURRENT_SCOPE_QUERY: &str = "SELECT comparison.head_oid, comparison.effective_base_oid FROM pull_request pr JOIN pull_request_review_comparison comparison ON comparison.pull_request_id = pr.id JOIN provider_repository repo ON repo.id = pr.provider_repository_id JOIN provider_account account ON account.id = repo.provider_account_id WHERE pr.id = ? AND repo.id = ? AND account.id = ? AND pr.head_oid = comparison.head_oid";
 const RECORD_HEAD: &str = "INSERT INTO review_mark_head (provider_account_id, provider_repository_id, pull_request_id, current_head_oid) VALUES (?, ?, ?, ?) ON CONFLICT(provider_account_id, provider_repository_id, pull_request_id) DO UPDATE SET previous_head_oid = review_mark_head.current_head_oid, current_head_oid = excluded.current_head_oid WHERE review_mark_head.current_head_oid <> excluded.current_head_oid";
 const PRUNE_HEADS: &str = "DELETE FROM review_mark WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? AND head_oid NOT IN (SELECT current_head_oid FROM review_mark_head WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? UNION SELECT previous_head_oid FROM review_mark_head WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? AND previous_head_oid IS NOT NULL)";
 const INSERT_MARK: &str = "INSERT INTO review_mark (provider_account_id, provider_repository_id, pull_request_id, head_oid, node_kind, file_id, section_id, content_anchor) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider_account_id, provider_repository_id, pull_request_id, head_oid, node_kind, file_id, section_id) DO UPDATE SET content_anchor = excluded.content_anchor";
@@ -46,6 +48,14 @@ const _: () = assert!(MAX_REVIEW_MARKS_PER_PR < i64::MAX - MARK_LIMIT_PROBE_ROWS
 struct CountRow {
     #[diesel(sql_type = BigInt)]
     value: i64,
+}
+
+#[derive(QueryableByName)]
+struct HeadRow {
+    #[diesel(sql_type = Text)]
+    head_oid: String,
+    #[diesel(sql_type = Text)]
+    effective_base_oid: String,
 }
 
 #[derive(QueryableByName)]
@@ -167,6 +177,54 @@ pub fn set_review_mark(
     })
 }
 
+pub fn set_review_mark_for_current_scope(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    node_id: &ReviewNodeId,
+    content_anchor: Option<&str>,
+) -> Result<()> {
+    let (kind, file_id, section_id) = node_parts(node_id)?;
+    if content_anchor.is_some_and(|anchor| {
+        anchor.len() != CONTENT_ANCHOR_HEX_BYTES
+            || !anchor.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }) || (kind == SECTION_KIND && content_anchor.is_none())
+        || (kind == FILE_KIND && content_anchor.is_some())
+    {
+        return Err(Error::Validation { reason: INVALID_ANCHOR.to_owned() });
+    }
+    write_transaction(connection, SET_OPERATION, MARK_TABLE, |connection| {
+        let current: Option<HeadRow> = sql_query(CURRENT_SCOPE_QUERY)
+            .bind::<Text, _>(&scope.pull_request_id)
+            .bind::<Text, _>(&scope.provider_repository_id)
+            .bind::<Text, _>(&scope.provider_account_id)
+            .get_result(connection)
+            .optional()
+            .map_err(sql_err(SET_OPERATION, MARK_TABLE))?;
+        let Some(current) = current else {
+            return Err(Error::Validation { reason: STALE_SCOPE.to_owned() });
+        };
+        if current.head_oid != scope.head_oid || current.effective_base_oid != scope.base_oid {
+            return Err(Error::Validation { reason: STALE_SCOPE.to_owned() });
+        }
+        record_and_prune(connection, scope)?;
+        sql_query(INSERT_MARK)
+            .bind::<Text, _>(&scope.provider_account_id)
+            .bind::<Text, _>(&scope.provider_repository_id)
+            .bind::<Text, _>(&scope.pull_request_id)
+            .bind::<Text, _>(&scope.head_oid)
+            .bind::<Text, _>(kind)
+            .bind::<Text, _>(file_id)
+            .bind::<Text, _>(section_id)
+            .bind::<diesel::sql_types::Nullable<Text>, _>(content_anchor)
+            .execute(connection)
+            .map_err(sql_err(SET_OPERATION, MARK_TABLE))?;
+        if count(connection, scope)? > MAX_REVIEW_MARKS_PER_PR {
+            return Err(Error::Validation { reason: MARK_LIMIT.to_owned() });
+        }
+        Ok(())
+    })
+}
+
 pub fn clear_review_mark(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
@@ -245,6 +303,23 @@ impl SqlStore {
     ) -> Result<()> {
         self.call(move |connection| {
             set_review_mark(connection, &scope, &node_id, content_anchor.as_deref())
+        })
+        .await
+    }
+
+    pub async fn set_review_mark_for_current_scope(
+        &self,
+        scope: ReviewAnalysisScope,
+        node_id: ReviewNodeId,
+        content_anchor: Option<String>,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            set_review_mark_for_current_scope(
+                connection,
+                &scope,
+                &node_id,
+                content_anchor.as_deref(),
+            )
         })
         .await
     }

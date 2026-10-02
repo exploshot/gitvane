@@ -7,6 +7,7 @@ use shared_errors::DaemonBootstrapError as Error;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
+use tokio::task::JoinSet;
 
 const ROOT_UID: u32 = 0;
 const MODE_BITS: u32 = 0o7777;
@@ -233,4 +234,20 @@ pub fn combine(primary: Result<()>, cleanup: Result<()>) -> Result<()> {
             Err(Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) })
         }
     }
+}
+pub async fn abort_and_join_connections(
+    connections: &mut JoinSet<shared_errors::Result<()>>,
+) -> Result<()> {
+    connections.abort_all();
+    let mut outcome = Ok(());
+    while let Some(joined) = connections.join_next().await {
+        let joined = match joined {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),
+            Err(error) if error.is_cancelled() => Ok(()),
+            Err(error) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),
+        };
+        outcome = combine(outcome, joined);
+    }
+    outcome
 }

@@ -64,9 +64,9 @@ pub use limits::{
     STACK_OPERATION_RETENTION_LIMIT, WORKTREE_LIST_LIMIT,
 };
 pub use local_checks::{
-    latest_local_check_run, latest_local_check_verdict, list_local_check_definitions,
-    put_local_check_definition, record_local_check_run, remove_local_check_definition,
-    validate_local_check_definition,
+    MAX_LOCAL_CHECK_RUNS_PER_HEAD, latest_local_check_run, latest_local_check_verdict,
+    list_local_check_definitions, put_local_check_definition, record_local_check_run,
+    remove_local_check_definition, validate_local_check_definition,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use open::{

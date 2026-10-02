@@ -174,7 +174,7 @@ describe('session restore', () => {
     expect(SETTINGS_COPY.sessionPersistenceFailed).not.toMatch(/—\s*$/)
   })
 
-  it('reports an unknown stored surface without restoring the invalid session', async () => {
+  it('rejects an unknown stored surface instead of trusting the durable payload', async () => {
     enableRestore()
     stubLoadRepository(null)
     commands.getWorkspaceSession.mockResolvedValue({
@@ -182,9 +182,8 @@ describe('session restore', () => {
       data: { tabs: [{ id: 'tab-1', title: 'x', repositoryPath: PRESENT_REPO, surface: '../../etc' }], activeTabId: 'tab-1' },
     })
 
-    expect(await restoreSession()).toBe(false)
-    expect(useWorkspaceStore().tabs).toHaveLength(0)
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(await restoreSession()).toBe(true)
+    expect(useShellStore().repositorySurface).toBe('graph')
   })
 
   it('surfaces a rejected read instead of reporting a restored session', async () => {

@@ -79,6 +79,22 @@ const CORRUPT_INDEX_CONTENT: &[u8] = b"not a git index";
 const EXPECTED_TWO_BRANCHES: usize = 2;
 const EXPECTED_TOTAL_WORKTREE_RECORDS: usize = 2;
 const EXPECTED_WORKTREE_RECORDS_FOR_BRANCH: usize = 2;
+const SINGLE_BRANCH_CLASSIFIER_DECLARATION: &str = "pub fn classify_local_branch(";
+const SINGLE_BRANCH_CLASSIFIER_TICKET_POINTER: &str = "// see NGG-444";
+
+#[test]
+fn single_branch_classifier_has_no_explanatory_comment() {
+    let source = include_str!("../src/branch_hygiene.rs");
+    let declaration = source.find(SINGLE_BRANCH_CLASSIFIER_DECLARATION).unwrap();
+    let comment_lines: Vec<&str> = source[..declaration]
+        .lines()
+        .rev()
+        .skip_while(|line| line.trim().is_empty())
+        .take_while(|line| line.trim_start().starts_with("//"))
+        .collect();
+    assert!(!comment_lines.is_empty());
+    assert_eq!(comment_lines, [SINGLE_BRANCH_CLASSIFIER_TICKET_POINTER]);
+}
 
 struct ScratchRepo {
     repo: Repository,

@@ -104,10 +104,6 @@ fn github_response(value: Value) -> TransportResult {
     response(json!({"data": value}))
 }
 
-fn github_pull_request(mergeable: Value) -> Value {
-    github_pull_request_with_base(mergeable, TEST_BASE)
-}
-
 fn github_pull_request_with_base(mergeable: Value, base_oid: &str) -> Value {
     json!({
         "fullDatabaseId": 900,

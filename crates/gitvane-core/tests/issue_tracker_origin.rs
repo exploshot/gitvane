@@ -192,6 +192,7 @@ fn issue_prefix_discovery_stops_at_the_bounded_branch_ref_window() {
     repo.reference("refs/heads/zzzz-NGG-1", commit_id, false, "fixture").unwrap();
     let reference_population = repo.references().unwrap().count();
     assert!(reference_population >= gitvane_core::issue_trackers::MAX_ISSUE_PREFIX_REFS + 2);
+    drop(tree);
     drop(repo);
 
     let store = store::open_app_sql_store(root.path()).unwrap();

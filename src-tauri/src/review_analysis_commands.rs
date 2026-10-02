@@ -955,7 +955,6 @@ async fn publish_captured_review(
                 &mut begin,
                 &mut publish,
             )?;
-            drop(begin);
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;
             }

@@ -179,7 +179,7 @@ async fn dropped_cancelled_attempt_does_not_reject_the_next_connect() {
             .await;
     let cancelled_entered = Arc::new(Notify::new());
     let cancelled_release = Arc::new(Notify::new());
-    let connector_calls = Arc::new(AtomicUsize::new(0));
+    let connector_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls = Arc::clone(&connector_calls);
     let first_entered = Arc::clone(&cancelled_entered);
     let first_release = Arc::clone(&cancelled_release);

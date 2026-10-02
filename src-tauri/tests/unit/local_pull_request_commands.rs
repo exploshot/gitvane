@@ -197,7 +197,7 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
     );
     assert!(matches!(created, Err(Error::Store { .. })));
     let authoritative = git_engine::open_local_pull_request(
-        path.clone(),
+        path.to_str().unwrap(),
         &git_engine::LocalPullRequestId::parse(ID).unwrap(),
     )
     .unwrap();

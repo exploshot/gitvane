@@ -92,6 +92,31 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
 }
 
+#[test]
+fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
+    let (queue, _receiver) = ReconnectQueue::<()>::new();
+    let mut reserved = 0;
+    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
+        let key = (format!("session-{index}"), format!("incarnation-{index}"));
+        if queue.reserve(&key) {
+            reserved += 1;
+        }
+    }
+    assert!(reserved >= 1);
+    assert_eq!(reserved, MAX_PENDING_RECONNECT_EVENTS);
+    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
+    let mut emitted = Vec::new();
+
+    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| {
+        emitted.push(event);
+        Ok(())
+    });
+
+    assert!(matches!(reservation, Ok(None)));
+    assert!(!emitted.is_empty());
+    assert_eq!(emitted, ["disconnect"]);
+}
+
 async fn launcher_pid(root: &std::path::Path) -> String {
     tokio::time::timeout(WAIT, async {
         loop {

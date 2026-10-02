@@ -2,7 +2,7 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use git_engine::{StatusIdentity, StatusSnapshot};
+use git_engine::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
@@ -325,6 +325,20 @@ async fn applied_output(
 }
 
 async fn status_snapshot(
+    target: &Target,
+    paths: &[String],
+    command: &'static str,
+) -> Result<StatusSnapshot, Failure> {
+    let first_end = paths.len().min(MAX_STATUS_SNAPSHOT_PATHS);
+    let mut snapshot = status_snapshot_chunk(target, &paths[..first_end], command).await?;
+    for chunk in paths[first_end..].chunks(MAX_STATUS_SNAPSHOT_PATHS) {
+        let next = status_snapshot_chunk(target, chunk, command).await?;
+        snapshot.identities.extend(next.identities);
+    }
+    Ok(snapshot)
+}
+
+async fn status_snapshot_chunk(
     target: &Target,
     paths: &[String],
     command: &'static str,

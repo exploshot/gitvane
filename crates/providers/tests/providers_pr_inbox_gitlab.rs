@@ -462,7 +462,11 @@ async fn malformed_merge_request_payloads_are_rejected() {
     }
     transport.assert_exhausted(expected_cases);
 
-    let repository_id = RemoteRepositoryId::from_number(42);
+    let repository = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").expect("repository locator"),
+    );
     let change_request = |changes_count: Option<&str>| {
         let mut value = merge_request(900, 7, 42, "group/project", false);
         value["source_branch"] = json!("topic");
@@ -474,29 +478,29 @@ async fn malformed_merge_request_payloads_are_rejected() {
         value
     };
     assert_eq!(
-        parse_change_request(&change_request(Some("37")), scope.instance(), &repository_id)
+        parse_change_request(&change_request(Some("37")), scope.instance(), &repository)
             .unwrap()
             .changed_files,
         Some(37),
     );
     assert_eq!(
-        parse_change_request(&change_request(Some("1000+")), scope.instance(), &repository_id)
+        parse_change_request(&change_request(Some("1000+")), scope.instance(), &repository)
             .unwrap()
             .changed_files,
         None,
     );
     assert_eq!(
-        parse_change_request(&change_request(None), scope.instance(), &repository_id)
+        parse_change_request(&change_request(None), scope.instance(), &repository)
             .unwrap()
             .changed_files,
         None,
     );
     assert!(matches!(
-        parse_change_request(&change_request(Some("abc")), scope.instance(), &repository_id),
+        parse_change_request(&change_request(Some("abc")), scope.instance(), &repository),
         Err(Error::Validation { .. }),
     ));
     assert!(matches!(
-        parse_change_request(&change_request(Some("abc+")), scope.instance(), &repository_id),
+        parse_change_request(&change_request(Some("abc+")), scope.instance(), &repository),
         Err(Error::Validation { .. }),
     ));
 }

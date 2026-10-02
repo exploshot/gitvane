@@ -129,6 +129,7 @@ define_error_codes! {
     Error::RepositoryNotFound { .. } => "repository_not_found", NotFound,
     Error::Git { .. } => "git", Internal,
     Error::OutputLimitExceeded { .. } => "output_limit_exceeded", Refused,
+    Error::TagCountLimitExceeded { .. } => "tag_count_limit_exceeded", Refused,
     Error::BranchRemovalBackupRefMalformed { .. } => "branch_removal_backup_ref_malformed", InvalidInput,
     Error::GitExit { .. } => "git_exit", Internal,
     Error::StructuralHelperUnavailable { .. } => "structural_helper_unavailable", Internal,

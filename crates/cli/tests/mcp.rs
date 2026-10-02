@@ -5,7 +5,8 @@ use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take
 use gitvane_cli::{
     Cli,
     mcp::{
-        MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES, bound_output,
+        MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES,
+        bound_failure_reply, bound_output,
     },
     reply::{Output, Reply},
 };
@@ -874,6 +875,28 @@ fn mcp_warning_shares_the_result_reply_budget() {
         serde_json::to_string(&Reply::from_output(&output)).unwrap().len()
             <= MCP_OUTPUT_BUDGET_BYTES
     );
+
+    let numbers = vec![json!(u64::MAX); MCP_OUTPUT_BUDGET_BYTES / u64::MAX.to_string().len()];
+    let mut reply = Reply::PartialFailure {
+        schema_version: gitvane_cli::reply::SCHEMA_VERSION,
+        code: "validation",
+        class: "invalid_input",
+        message: "\0".repeat(MCP_OUTPUT_BUDGET_BYTES),
+        command: "status",
+        result: Value::Array(numbers),
+        warning: None,
+    };
+
+    bound_failure_reply(&mut reply).unwrap();
+    let serialized = reply.to_json().unwrap();
+    assert!(serialized.len() <= MCP_OUTPUT_BUDGET_BYTES, "reply length: {}", serialized.len());
+    let Reply::PartialFailure { result, warning, .. } = reply else {
+        panic!("expected a partial failure");
+    };
+    let kept = result.as_array().unwrap();
+    assert!(!kept.is_empty());
+    assert!(kept.len() < MCP_OUTPUT_BUDGET_BYTES / u64::MAX.to_string().len());
+    assert_eq!(warning.as_deref(), Some("MCP tool output was truncated to the reply limit"));
 }
 
 #[cfg(unix)]

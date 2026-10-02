@@ -47,6 +47,7 @@ const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
 const MCP_VALUE_OVERHEAD_BYTES: usize = 16;
+const MCP_JSON_SEPARATOR_BYTES: usize = 1;
 const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
 const MCP_PARTIAL_FAILURE_BUDGET_DIVISOR: usize = 2;
 const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
@@ -433,7 +434,7 @@ async fn call(
     }))
 }
 
-fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
+pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
     let (skeleton, message, warning, mut result) = match reply {
         Reply::Failure { schema_version, code, class, message, warning } => (
             Reply::Failure {
@@ -566,7 +567,20 @@ fn bound_value(value: &mut Value, budget: &mut usize) -> Result<bool, Error> {
             }
             Ok(truncated)
         }
-        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(false),
+        Value::Number(number) => {
+            let additional_bytes = number
+                .to_string()
+                .len()
+                .saturating_add(MCP_JSON_SEPARATOR_BYTES)
+                .saturating_sub(MCP_VALUE_OVERHEAD_BYTES);
+            if additional_bytes > *budget {
+                *value = Value::Null;
+                return Ok(true);
+            }
+            *budget -= additional_bytes;
+            Ok(false)
+        }
+        Value::Null | Value::Bool(_) => Ok(false),
     }
 }
 

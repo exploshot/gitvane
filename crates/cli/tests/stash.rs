@@ -259,6 +259,9 @@ fn stash_apply_reports_tracked_and_untracked_paths_in_human_and_json_output() {
     let fixture = configured();
     dirty(&fixture, DIRTY_CONTENT);
     std::fs::write(fixture.path.join("extra.txt"), "new\n").unwrap();
+    for index in 0..git_engine::MAX_STATUS_SNAPSHOT_PATHS {
+        std::fs::write(fixture.path.join(format!("extra-{index}.txt")), "new\n").unwrap();
+    }
     let (save_exit, save_reply) =
         json_in(&fixture.path, ["stash", "save", "-m", "both", "--include-untracked"]);
     assert_eq!(save_exit, 0);
@@ -269,6 +272,10 @@ fn stash_apply_reports_tracked_and_untracked_paths_in_human_and_json_output() {
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.contains(TRACKED), "{text}");
     assert!(text.contains("extra.txt"), "{text}");
+    let restored = (0..git_engine::MAX_STATUS_SNAPSHOT_PATHS)
+        .filter(|index| text.contains(&format!("extra-{index}.txt")))
+        .count();
+    assert!(restored >= git_engine::MAX_STATUS_SNAPSHOT_PATHS);
     assert!(!text.contains("Stashes\n"), "{text}");
     assert_eq!(stash_count(&fixture), 1);
 }

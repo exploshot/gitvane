@@ -10,6 +10,7 @@ use crate::sql::worker::SqlStore;
 
 pub const RECENT_REPOSITORY_LIMIT: usize = 9;
 pub const RECENT_REPOSITORY_PATH_MAX_BYTES: usize = 4096;
+const RECENT_REPOSITORY_QUERY_LIMIT: i64 = (RECENT_REPOSITORY_LIMIT + 1) as i64;
 const MAX_OPENED_AT_MILLIS: i64 = 8_640_000_000_000_000;
 const LOAD_OPERATION: &str = "load_recent_repositories";
 const REPLACE_OPERATION: &str = "replace_recent_repositories";
@@ -48,8 +49,12 @@ fn list(
         .select((recent::path, recent::opened_at))
         .order(recent::opened_at.desc())
         .then_order_by(recent::path.asc())
+        .limit(RECENT_REPOSITORY_QUERY_LIMIT)
         .load(connection)
         .map_err(|error| map_backend_error(LOAD_OPERATION, RECENT_REPOSITORY_TABLE, error))?;
+    if rows.len() > RECENT_REPOSITORY_LIMIT {
+        return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
+    }
     let entries = rows
         .into_iter()
         .map(|(path, opened_at)| RecentRepositoryEntry { path, opened_at })

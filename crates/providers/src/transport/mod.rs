@@ -257,6 +257,7 @@ impl GitHubGraphQlRequest {
 }
 
 const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+  viewer { databaseId login }
   search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
     nodes {
       __typename
@@ -294,7 +295,13 @@ const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $curso
               ... on User { login }
               ... on Bot { login }
               ... on Mannequin { login }
-              ... on Team { slug }
+              ... on Team {
+                slug
+                members(first: $reviewerSize) {
+                  nodes { login }
+                  pageInfo { hasNextPage }
+                }
+              }
             }
           }
           pageInfo { hasNextPage }

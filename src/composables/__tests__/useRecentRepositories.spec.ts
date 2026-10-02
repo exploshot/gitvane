@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readRecentRepositories, useRecentRepositories } from '@/composables/useRecentRepositories'
-import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, recentRepositoriesKey } from '@/constants/shell'
+import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, recentRepositoriesKey } from '@/constants/shell'
 
 const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
@@ -124,6 +124,25 @@ describe('useRecentRepositories', () => {
     expect(recent.storageUnavailable).toBe(false)
     expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development',
       [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }])
+  })
+
+  it('coalesces and caps pending mutations while persistence stays unavailable', async () => {
+    const recent = useRecentRepositories()
+    await recent.load()
+    replaceRecentRepositories.mockResolvedValue({
+      status: 'error', error: { code: 'store', message: 'Storage unavailable' },
+    })
+    Array.from({ length: RECENT_REPOSITORY_PENDING_LIMIT }, (_, index) => index)
+      .forEach((openedAt) => recent.recordRepository('/repeated', openedAt))
+    expect(recent.pendingMutationCount).toBe(1)
+    const paths = Array.from({ length: RECENT_REPOSITORY_PENDING_LIMIT * 3 }, (_, index) => `/repo-${index}`)
+    expect(paths.length).toBeGreaterThan(RECENT_REPOSITORY_PENDING_LIMIT)
+    paths.forEach((path, index) => recent.recordRepository(path, index))
+    recent.recordRepository(paths[0]!, paths.length)
+    await recent.flush()
+    expect(recent.pendingMutationCount).toBeGreaterThan(0)
+    expect(recent.pendingMutationCount).toBeLessThanOrEqual(RECENT_REPOSITORY_PENDING_LIMIT)
+    expect(recent.repositories.length).toBeGreaterThan(0)
   })
 
   it('rejects malformed legacy input without writing it', async () => {

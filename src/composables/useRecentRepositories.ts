@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 
 import { readStoredJson } from '@/utils/storedJson'
 import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
-import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
+import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { commands } from '@/types/generated/bindings'
 
 export interface RecentRepository {
@@ -76,6 +76,21 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   let flushing: Promise<void> | null = null
   const pending: Mutation[] = []
 
+  function queueMutation(mutation: Mutation): void {
+    const path = mutation.kind === 'remove' ? mutation.path : mutation.entry.path
+    const existing = pending.findIndex((candidate) =>
+      (candidate.kind === 'remove' ? candidate.path : candidate.entry.path) === path)
+    if (existing !== -1) pending.splice(existing, 1)
+    pending.push(mutation)
+    if (pending.length <= RECENT_REPOSITORY_PENDING_LIMIT) return
+    pending.length = 0
+    const currentPaths = new Set(repositories.value.map((entry) => entry.path))
+    for (const entry of persisted) {
+      if (!currentPaths.has(entry.path)) pending.push({ kind: 'remove', path: entry.path })
+    }
+    for (const entry of repositories.value) pending.push({ kind: 'record', entry })
+  }
+
   function load(): Promise<void> {
     if (loaded) return Promise.resolve()
     if (loading !== null) return loading
@@ -115,7 +130,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
           storageUnavailable.value = true
           return
         }
-        const count = pending.length
+        const flushingMutations = [...pending]
         const entries = [...repositories.value]
         try {
           const result = await commands.replaceRecentRepositories(profile, entries)
@@ -128,7 +143,9 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
           return
         }
         persisted = entries
-        pending.splice(0, count)
+        const flushed = new Set(flushingMutations)
+        const remaining = pending.filter((mutation) => !flushed.has(mutation))
+        pending.splice(0, pending.length, ...remaining)
         repositories.value = pending.reduce(applyMutation, persisted)
         storageUnavailable.value = false
       }
@@ -141,7 +158,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     if (!isRecentRepository(entry)) return
     const mutation: Mutation = { kind: 'record', entry }
     repositories.value = applyMutation(repositories.value, mutation)
-    pending.push(mutation)
+    queueMutation(mutation)
     void flush()
   }
 
@@ -150,7 +167,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     if (removed === null) return null
     const mutation: Mutation = { kind: 'remove', path }
     repositories.value = applyMutation(repositories.value, mutation)
-    pending.push(mutation)
+    queueMutation(mutation)
     return removed
   }
 
@@ -160,7 +177,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     if (!isRecentRepository(restored)) return false
     const mutation: Mutation = { kind: 'record', entry: restored }
     repositories.value = applyMutation(repositories.value, mutation)
-    pending.push(mutation)
+    queueMutation(mutation)
     return true
   }
 
@@ -172,5 +189,5 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     repositories.value = pending.reduce(applyMutation, persisted)
   }
 
-  return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
+  return { repositories, storageUnavailable, displayRepositories, pendingMutationCount: computed(() => pending.length), load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
 })

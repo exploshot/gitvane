@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -118,5 +118,23 @@ describe('remote invalidation settles the connection pill', () => {
     resolveRefresh(true)
     await flushPromises()
     expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+  })
+
+  it('releases disconnect state when the endpoint connection is forgotten', async () => {
+    const { store, remoteConnections } = setup()
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    await flushPromises()
+
+    callback({ payload: disconnectedEvent() })
+    const connection = remoteConnections.recordFor(ENDPOINT)
+    if (connection === null) throw new Error('Missing seeded remote connection')
+    remoteConnections.forget(ENDPOINT)
+    await nextTick()
+    remoteConnections.connections[ENDPOINT] = { ...connection, health: { status: 'connected' } }
+    await nextTick()
+    callback({ payload: invalidatedEvent('1') })
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })

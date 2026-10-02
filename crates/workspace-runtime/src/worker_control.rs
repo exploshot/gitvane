@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 
 const ADVISORY: &str = "gitvane-lease.json";
+const ADVISORY_LOCK: &str = "gitvane-lease.lock";
 const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_REQUEST_TEMP_PREFIX: &str = "gitvane-lease-stop-tmp";
@@ -18,9 +19,29 @@ const STOP_REQUEST_RANDOM_BYTES: usize = 16;
 const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
 const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
+const OWNER_LEASE_ID_BYTES: usize = STOP_REQUEST_BYTES;
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
     let directory = worker_metadata_directory(admission)?;
+    let publication_descriptor = match openat(
+        &directory,
+        ADVISORY_LOCK,
+        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => descriptor,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(unavailable()),
+    };
+    let publication_lock = File::from(publication_descriptor);
+    if !publication_lock.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    match flock(&publication_lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(Errno::WOULDBLOCK) => return Ok(None),
+        Err(_) => return Err(unavailable()),
+    }
     let owner = match openat(
         &directory,
         OWNER_LOCK,
@@ -39,6 +60,12 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
         Err(Errno::WOULDBLOCK) => {}
         Err(_) => return Err(unavailable()),
     }
+    let mut owner_bytes = Vec::new();
+    (&owner)
+        .take((OWNER_LEASE_ID_BYTES + 1) as u64)
+        .read_to_end(&mut owner_bytes)
+        .map_err(|_| unavailable())?;
+    validate_stop_request(&owner_bytes).map_err(|_| unavailable())?;
     let descriptor = match openat(
         &directory,
         ADVISORY,
@@ -58,6 +85,9 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
         .read_to_end(&mut bytes)
         .map_err(|_| unavailable())?;
     let advisory = decode_agent_lease_advisory(&bytes).map_err(|_| unavailable())?;
+    if owner_bytes != advisory.lease_id().as_bytes() {
+        return Ok(None);
+    }
     if advisory.worktree_path() != admission.canonical().to_str().ok_or_else(unavailable)? {
         return Err(unavailable());
     }

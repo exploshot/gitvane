@@ -1,13 +1,62 @@
 use shared_errors::Error;
+use shared_types::agent_lease::{
+    AgentLeaseAdvisory, AgentLeaseAdvisoryStatus, encode_agent_lease_advisory,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
-use workspace_runtime::worker_control::{request_worker_stop, worker_stop_requested};
+use workspace_runtime::worker_control::{
+    listed_worker, request_worker_stop, worker_stop_requested,
+};
 
 const VALID_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const STALE_LEASE_ID: &str = "ffffffffffffffffffffffffffffffff";
 const INVALID_STOP_REQUEST_REASON: &str = "remote worker stop request is malformed";
 const EXPECTED_MALFORMED_RECORDS: usize = 2;
 const STOP_REQUEST_FILE: &str = "gitvane-lease-stop";
+const ADVISORY_FILE: &str = "gitvane-lease.json";
+const ADVISORY_LOCK_FILE: &str = "gitvane-lease.lock";
+const OWNER_LOCK_FILE: &str = "gitvane-lease.owner.lock";
+const WORKER_OWNER: &str = "AgentQ: worker";
+const WORKER_TASK: &str = "task";
+
+#[test]
+fn listed_worker_rejects_stale_advisory_after_new_owner_takes_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let metadata_path =
+        git_engine::worktree_metadata_directory(repository_path.to_str().unwrap()).unwrap();
+    std::fs::write(metadata_path.join(ADVISORY_LOCK_FILE), b"").unwrap();
+    let owner_path = metadata_path.join(OWNER_LOCK_FILE);
+    std::fs::write(&owner_path, VALID_LEASE_ID.as_bytes()).unwrap();
+    let owner = std::fs::File::options().read(true).write(true).open(&owner_path).unwrap();
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let advisory_path = metadata_path.join(ADVISORY_FILE);
+    let advisory = |lease_id: &str| {
+        AgentLeaseAdvisory::new(
+            admission.canonical().to_str().unwrap().to_owned(),
+            WORKER_OWNER.to_owned(),
+            WORKER_TASK.to_owned(),
+            lease_id.to_owned(),
+            u64::MAX,
+            AgentLeaseAdvisoryStatus::Active,
+        )
+        .unwrap()
+    };
+    std::fs::write(&advisory_path, encode_agent_lease_advisory(&advisory(STALE_LEASE_ID)).unwrap())
+        .unwrap();
+
+    assert!(listed_worker(&admission).unwrap().is_none());
+
+    std::fs::write(&advisory_path, encode_agent_lease_advisory(&advisory(VALID_LEASE_ID)).unwrap())
+        .unwrap();
+    assert_eq!(listed_worker(&admission).unwrap().unwrap().lease_id, VALID_LEASE_ID);
+}
 
 #[test]
 fn malformed_worker_stop_records_return_validation_errors() {

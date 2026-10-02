@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -5,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use workspace_runtime::repository_watch::{
-    RepositoryWatchEvent, RepositoryWatchService, WatchProfile,
+    RepositoryWatchEvent, RepositoryWatchService, WatchProfile, topology_invalidated,
 };
 
 const WATCH_DEADLINE: Duration = Duration::from_secs(10);
@@ -84,6 +85,23 @@ fn remote_removed_watched_directory_requires_resync_without_statting_deleted_pat
     std::fs::remove_dir_all(directory.path().join("existing")).unwrap();
     assert_terminal(&service, &receiver, directory.path());
     service.shutdown().unwrap();
+}
+
+#[test]
+fn remote_rename_metadata_permission_error_propagates_for_resync() {
+    let path = std::path::PathBuf::from("inaccessible-renamed-path");
+    let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
+        notify::event::RenameMode::Both,
+    )))
+    .add_path(path.clone());
+    let error = topology_invalidated(&event, &HashSet::new(), &[], &[], &[], |_| {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    })
+    .expect_err("metadata permission errors must be surfaced");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Repo { operation: "inspect repository watcher event path", .. }
+    ));
 }
 
 #[test]

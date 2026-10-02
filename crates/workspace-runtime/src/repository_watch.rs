@@ -22,6 +22,7 @@ const ERR_RECOVERY_PARENT_SCAN_BUDGET: &str =
     "repository recovery-ref parent exceeds the watch scan budget";
 const ERR_ANCESTOR_SYMLINK: &str = "repository watch ancestor path must not be a symlink";
 const ERR_ANCESTOR_NOT_DIR: &str = "repository watch ancestor path must be a directory";
+const ERR_EVENT_PATH_METADATA: &str = "inspect repository watcher event path";
 #[cfg(not(unix))]
 const ERR_IDENTITY_UNSUPPORTED_PLATFORM: &str =
     "repository recovery-ref watch identity is unsupported on this platform";
@@ -580,51 +581,65 @@ impl RepositoryWatchService {
                     return;
                 }
                 match result {
-                    Ok(event)
-                        if remote
-                            && topology_invalidated(
+                    Ok(event) => {
+                        if remote {
+                            match topology_invalidated(
                                 &event,
                                 &watched_paths,
                                 &content_roots,
                                 &expected_creation,
                                 &recovery_ancestor_paths,
-                            ) =>
-                    {
-                        callback_topology.store(true, Ordering::Release);
-                    }
-                    Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
-                    Ok(event) => {
-                        if let Some(relevance) = &relevance {
-                            match relevance.affects_repository(&event.paths) {
-                                Ok(true) => {}
-                                Ok(false) => return,
+                                |path| {
+                                    std::fs::symlink_metadata(path)
+                                        .map(|metadata| metadata.is_dir())
+                                },
+                            ) {
+                                Ok(true) => callback_topology.store(true, Ordering::Release),
+                                Ok(false) => {}
                                 Err(error) => {
-                                    if !record_callback_error(&callback_error, &error.to_string()) {
-                                        callback_stop.store(true, Ordering::Release);
-                                        return;
-                                    }
+                                    record_callback_error(&callback_error, &error.to_string());
+                                    callback_topology.store(true, Ordering::Release);
                                 }
                             }
                         }
-                        if let (Some(ref_changes), Some(common)) =
-                            (&callback_ref_changes, &callback_common)
+                        if !callback_topology.load(Ordering::Acquire)
+                            && !matches!(event.kind, EventKind::Access(_))
                         {
-                            match ref_changes.lock() {
-                                Ok(mut pending) => {
-                                    let changes = event_ref_changes(&event, common);
-                                    match (pending.as_mut(), changes) {
-                                        (Some(all), Some(changes)) => {
-                                            all.extend(changes);
-                                            if all.len() > MAX_REF_CHANGES {
-                                                *pending = None;
-                                            }
+                            if let Some(relevance) = &relevance {
+                                match relevance.affects_repository(&event.paths) {
+                                    Ok(true) => {}
+                                    Ok(false) => return,
+                                    Err(error) => {
+                                        if !record_callback_error(
+                                            &callback_error,
+                                            &error.to_string(),
+                                        ) {
+                                            callback_stop.store(true, Ordering::Release);
+                                            return;
                                         }
-                                        _ => *pending = None,
                                     }
                                 }
-                                Err(_) => {
-                                    callback_stop.store(true, Ordering::Release);
-                                    return;
+                            }
+                            if let (Some(ref_changes), Some(common)) =
+                                (&callback_ref_changes, &callback_common)
+                            {
+                                match ref_changes.lock() {
+                                    Ok(mut pending) => {
+                                        let changes = event_ref_changes(&event, common);
+                                        match (pending.as_mut(), changes) {
+                                            (Some(all), Some(changes)) => {
+                                                all.extend(changes);
+                                                if all.len() > MAX_REF_CHANGES {
+                                                    *pending = None;
+                                                }
+                                            }
+                                            _ => *pending = None,
+                                        }
+                                    }
+                                    Err(_) => {
+                                        callback_stop.store(true, Ordering::Release);
+                                        return;
+                                    }
                                 }
                             }
                         }
@@ -809,18 +824,19 @@ fn validate_request(
     Ok(())
 }
 
-fn topology_invalidated(
+pub fn topology_invalidated(
     event: &notify::Event,
     watched: &HashSet<PathBuf>,
     content_roots: &[PathBuf],
     expected_creation: &[PathBuf],
     recovery_ancestors: &[PathBuf],
-) -> bool {
+    metadata_is_dir: impl Fn(&std::path::Path) -> std::io::Result<bool>,
+) -> Result<bool, Error> {
     if event.need_rescan() {
-        return true;
+        return Ok(true);
     }
     if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+        return Ok(false);
     }
     // NGG-302: the recovery-ref parent/root are also content-root paths for
     // filtering purposes, so their own topology must be checked first.
@@ -829,7 +845,7 @@ fn topology_invalidated(
         EventKind::Any | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     ) && event.paths.iter().any(|path| recovery_ancestors.contains(path))
     {
-        return true;
+        return Ok(true);
     }
     let relevant: Vec<_> = event
         .paths
@@ -837,7 +853,7 @@ fn topology_invalidated(
         .filter(|path| !content_roots.iter().any(|root| path.starts_with(root)))
         .collect();
     if !event.paths.is_empty() && relevant.is_empty() {
-        return false;
+        return Ok(false);
     }
     // NGG-302: the recovery-ref ancestor's own arrival is expected, not new
     // topology; other creations under it (siblings) fall through as usual.
@@ -845,7 +861,7 @@ fn topology_invalidated(
         && !relevant.is_empty()
         && relevant.iter().all(|path| expected_creation.contains(path))
     {
-        return false;
+        return Ok(false);
     }
     if matches!(
         event.kind,
@@ -853,26 +869,26 @@ fn topology_invalidated(
             | EventKind::Create(CreateKind::Folder)
             | EventKind::Remove(RemoveKind::Folder)
     ) {
-        return true;
+        return Ok(true);
     }
     if !matches!(
         event.kind,
         EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     ) {
-        return false;
+        return Ok(false);
     }
-    relevant.into_iter().any(|path| {
-        watched.contains(path)
-            || match std::fs::symlink_metadata(path) {
-                Ok(metadata) => metadata.is_dir(),
-                Err(_) => !matches!(
-                    event.kind,
-                    EventKind::Create(CreateKind::File)
-                        | EventKind::Remove(RemoveKind::File)
-                        | EventKind::Modify(ModifyKind::Name(_))
-                ),
-            }
-    })
+    for path in relevant {
+        if watched.contains(path)
+            || metadata_is_dir(path).map_err(|source| Error::Repo {
+                operation: ERR_EVENT_PATH_METADATA,
+                path: Some((*path).to_path_buf()),
+                detail: source.to_string(),
+            })?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn event_ref_changes(event: &notify::Event, common: &std::path::Path) -> Option<Vec<String>> {
@@ -1056,7 +1072,11 @@ fn run_events(
                     .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
                 let terminal = topology_changed.load(Ordering::Acquire);
                 event.error = if terminal {
-                    Some(TOPOLOGY_RESYNC.to_string())
+                    let detail = lock(&last_error)?.take();
+                    Some(match detail {
+                        Some(detail) => format!("{detail}; {TOPOLOGY_RESYNC}"),
+                        None => TOPOLOGY_RESYNC.to_string(),
+                    })
                 } else {
                     lock(&last_error)?.take()
                 };

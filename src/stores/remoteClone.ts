@@ -8,6 +8,8 @@ import { commands } from '@/types/generated/bindings'
 import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/types/generated/bindings'
 
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'
+export const MAX_PENDING_REMOTE_FRAMES_PER_JOB = 16
+export const MAX_PENDING_REMOTE_JOB_IDS = 8
 
 // see NGG-335: the shape GcCloneProgress.vue renders, shared by the remote
 // (session/incarnation-scoped) and local (single-host) clone job records.
@@ -37,6 +39,7 @@ export interface CloneDraft {
 
 interface RemoteCloneState {
   jobs: Record<string, CloneJobRecord>
+  pendingFrames: Record<string, CloneProgressFrame[]>
   starting: boolean
   cancelling: Record<string, boolean>
   startError: IpcError | null
@@ -45,7 +48,7 @@ interface RemoteCloneState {
 }
 
 export const useRemoteCloneStore = defineStore('remoteClone', {
-  state: (): RemoteCloneState => ({ jobs: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, remoteConnectReturnIntent: null }),
+  state: (): RemoteCloneState => ({ jobs: {}, pendingFrames: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, remoteConnectReturnIntent: null }),
   getters: {
     jobFor(state) {
       return (jobId: string): CloneJobRecord | null => state.jobs[jobId] ?? null
@@ -79,11 +82,22 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
           status: 'starting', stage: null, completedUnits: 0, totalUnits: null,
           headOid: null, failure: null, failureDetail: null, lastSequence: 0,
         }
+        const insertedJob = this.jobs[jobId]
+        if (insertedJob === undefined) throw new Error(REMOTE_CLONE_COPY.jobInsertMissing)
+        const buffered = this.pendingFrames[jobId]
+        if (buffered !== undefined) {
+          for (const bufferedFrame of buffered) {
+            if (bufferedFrame.sessionId === sessionId && bufferedFrame.incarnation === incarnation) {
+              this.applyProgressFrame(bufferedFrame)
+            }
+          }
+        }
         return jobId
       } catch (reason: unknown) {
         this.startError = toIpcError(reason, String(reason))
         return null
       } finally {
+        this.pendingFrames = {}
         this.starting = false
       }
     },
@@ -110,7 +124,17 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     },
     applyProgressFrame(frame: CloneProgressFrame): void {
       const job = this.jobs[frame.jobId]
-      if (job === undefined || job.sessionId !== frame.sessionId || job.incarnation !== frame.incarnation) return
+      if (job === undefined) {
+        if (!this.starting) return
+        const buffered = this.pendingFrames[frame.jobId]
+        if (buffered === undefined && Object.keys(this.pendingFrames).length >= MAX_PENDING_REMOTE_JOB_IDS) return
+        if (buffered !== undefined && buffered.length >= MAX_PENDING_REMOTE_FRAMES_PER_JOB) return
+        const frames = buffered ?? []
+        frames.push(frame)
+        this.pendingFrames[frame.jobId] = frames
+        return
+      }
+      if (job.sessionId !== frame.sessionId || job.incarnation !== frame.incarnation) return
       if (TERMINAL_STATUSES.includes(job.status)) return
       const sequence = Number(frame.sequence)
       if (!Number.isSafeInteger(sequence) || sequence <= job.lastSequence) return

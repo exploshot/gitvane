@@ -10,7 +10,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+const { MAX_PENDING_REMOTE_FRAMES_PER_JOB, MAX_PENDING_REMOTE_JOB_IDS, useRemoteCloneStore } = await import('@/stores/remoteClone')
 
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
@@ -79,6 +79,45 @@ describe('useRemoteCloneStore startClone', () => {
     expect(jobId).toBeNull()
     expect(store.startError).toEqual(error)
     expect(store.jobFor(JOB)).toBeNull()
+  })
+
+  it('replays a matching completion frame received before start returns', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useRemoteCloneStore()
+    const startPromise = store.startClone(SESSION, INCARNATION, DRAFT)
+    store.applyProgressFrame(frame({ sequence: '1', update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    expect(await startPromise).toBe(JOB)
+    expect(store.jobFor(JOB)?.status).toBe('succeeded')
+  })
+
+  it('bounds remote frames buffered while start is pending', () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useRemoteCloneStore()
+    const startPromise = store.startClone(SESSION, INCARNATION, DRAFT)
+    for (let index = 0; index < MAX_PENDING_REMOTE_FRAMES_PER_JOB + 1; index += 1) {
+      store.applyProgressFrame(frame({ sequence: String(index + 1) }))
+    }
+    const bufferedFrames = store.pendingFrames[JOB]
+    expect(bufferedFrames?.length ?? 0).toBeGreaterThan(0)
+    expect(bufferedFrames).toHaveLength(MAX_PENDING_REMOTE_FRAMES_PER_JOB)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    return startPromise
+  })
+
+  it('bounds remote job ids buffered while start is pending', () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useRemoteCloneStore()
+    const startPromise = store.startClone(SESSION, INCARNATION, DRAFT)
+    const jobIds = Array.from({ length: MAX_PENDING_REMOTE_JOB_IDS + 1 }, (_, index) => `pending-remote-${index}`)
+    expect(jobIds.length).toBeGreaterThan(0)
+    for (const jobId of jobIds) store.applyProgressFrame(frame({ jobId }))
+    expect(Object.keys(store.pendingFrames)).toHaveLength(MAX_PENDING_REMOTE_JOB_IDS)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    return startPromise
   })
 })
 

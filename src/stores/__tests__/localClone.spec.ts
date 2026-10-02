@@ -9,7 +9,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const { MAX_PENDING_EVENTS_PER_JOB, MAX_PENDING_JOB_IDS, useLocalCloneStore } = await import('@/stores/localClone')
+const { MAX_PENDING_EVENTS_PER_JOB, MAX_PENDING_JOB_IDS, MAX_RETAINED_TERMINAL_JOBS, useLocalCloneStore } = await import('@/stores/localClone')
 
 const JOB = 'local-clone-fixture-one'
 const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo' }
@@ -135,6 +135,19 @@ describe('useLocalCloneStore cancelClone', () => {
     expect(accepted).toBe(true)
     expect(store.jobFor(JOB)?.status).toBe('cancelling')
     expect(commands.cancelLocalClone).toHaveBeenCalledWith(JOB)
+  })
+
+  it('preserves a terminal completion received while cancellation is pending', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let resolveCancel: (value: { status: 'ok'; data: { jobId: string; accepted: boolean } }) => void = () => {}
+    commands.cancelLocalClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const cancelPromise = store.cancelClone(JOB)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
+    resolveCancel({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    expect(await cancelPromise).toBe(true)
+    expect(store.jobFor(JOB)?.status).toBe('succeeded')
   })
 
   it('leaves the job unchanged when the backend rejects the cancel request', async () => {
@@ -275,5 +288,27 @@ describe('useLocalCloneStore applyProgressEvent', () => {
     expect(job?.status).toBe('failed')
     expect(job?.failure).toBe('destinationConflict')
     expect(job?.failureDetail).toBe('already exists')
+  })
+
+  it('caps retained terminal jobs while keeping the newest completion', () => {
+    const store = useLocalCloneStore()
+    const jobCount = MAX_RETAINED_TERMINAL_JOBS + 2
+    for (let index = 0; index < jobCount; index += 1) {
+      const jobId = `terminal-job-${index}`
+      store.jobs[jobId] = {
+        jobId, url: DRAFT.url, destination: DRAFT.destination,
+        status: 'starting', stage: null, completedUnits: 0, totalUnits: null,
+        headOid: null, failure: null, failureDetail: null,
+      }
+      store.applyProgressEvent(event({
+        jobId,
+        update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } },
+      }))
+    }
+    const retainedJobs = Object.values(store.jobs)
+    expect(retainedJobs.length).toBeGreaterThan(0)
+    expect(retainedJobs).toHaveLength(MAX_RETAINED_TERMINAL_JOBS)
+    expect(store.jobFor(`terminal-job-${jobCount - 1}`)?.status).toBe('succeeded')
+    expect(store.jobFor('terminal-job-0')).toBeNull()
   })
 })

@@ -391,7 +391,9 @@ async function startWork(id: string, title: string): Promise<void> {
     void loadMentionedIssues(path, owner)
     await useRepositoryStore().refreshRepository()
   } catch {
-    toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed })
+    if (owner === generation && path === props.repoPath) {
+      toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed })
+    }
   } finally { starting.value = false }
 }
 

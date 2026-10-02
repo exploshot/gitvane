@@ -360,6 +360,22 @@ it('starts an issue branch from HEAD and toasts a creation refusal', async () =>
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.branchFailed })])
 })
 
+it('does not show an issue branch failure after switching repositories', async () => {
+  const createBranchRequest: { reject?: (reason?: unknown) => void } = {}
+  ipc.createBranch.mockImplementationOnce(() => new Promise((_, reject) => { createBranchRequest.reject = reject }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('li button:last-child').trigger('click')
+  expect(ipc.createBranch).toHaveBeenCalledTimes(1)
+  await wrapper.setProps({ repoPath: '/repos/other' })
+  await flushPromises()
+  if (createBranchRequest.reject === undefined) throw new Error('Expected issue branch creation to start')
+  createBranchRequest.reject(new Error('Branch creation failed'))
+  await flushPromises()
+
+  expect(useToastStore().items.filter(item => item.key === 'issue-branch:/repos/next-git-gui')).toHaveLength(0)
+})
+
 it('keeps a newly started issue visible under Mentioned in branches', async () => {
   ipc.createBranch.mockImplementation(async (_path: string, options: { branchName: string }) => {
     ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: options.branchName, kind: 'localBranch', remoteName: null }] })

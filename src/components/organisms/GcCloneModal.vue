@@ -36,6 +36,7 @@ const jobId = ref<string | null>(null)
 const localJobId = ref<string | null>(null)
 const openingLocal = ref(false)
 const localOpenError = ref<string | null>(null)
+let dialogGeneration = 0
 
 const urlInputId = `clone-url-${useId()}`
 const destinationInputId = `clone-destination-${useId()}`
@@ -67,17 +68,20 @@ function resetForm(): void {
 }
 
 function show(): void {
+  dialogGeneration += 1
   resetForm()
   tab.value = 'local'
   open.value = true
 }
 
 function reopenOnRemoteTab(): void {
+  dialogGeneration += 1
   tab.value = 'remote'
   open.value = true
 }
 
 function close(): void {
+  dialogGeneration += 1
   open.value = false
 }
 
@@ -88,8 +92,9 @@ function selectTab(next: CloneTab): void {
 async function startRemote(): Promise<void> {
   const connection = activeConnection.value
   if (connection === null || !canStartRemoteClone.value) return
+  const requestGeneration = dialogGeneration
   const startedJobId = await clones.startClone(connection.sessionId, connection.incarnation, { url: url.value, destination: destination.value })
-  if (startedJobId !== null) jobId.value = startedJobId
+  if (startedJobId !== null && requestGeneration === dialogGeneration) jobId.value = startedJobId
 }
 
 async function cancelRemote(): Promise<void> {
@@ -99,8 +104,9 @@ async function cancelRemote(): Promise<void> {
 
 async function startLocal(): Promise<void> {
   if (!canStartLocalClone.value) return
+  const requestGeneration = dialogGeneration
   const startedJobId = await localClones.startClone({ url: url.value, destination: destination.value })
-  if (startedJobId !== null) localJobId.value = startedJobId
+  if (startedJobId !== null && requestGeneration === dialogGeneration) localJobId.value = startedJobId
 }
 
 async function cancelLocal(): Promise<void> {

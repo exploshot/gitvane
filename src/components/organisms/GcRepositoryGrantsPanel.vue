@@ -14,6 +14,7 @@ const pendingRevoke = ref<RepositoryGrantView | null>(null)
 onMounted(load)
 
 function requestRevoke(grant: RepositoryGrantView): void {
+  if (revokingIdentity.value !== null) return
   pendingRevoke.value = grant
 }
 
@@ -23,9 +24,9 @@ function cancelRevoke(): void {
 
 async function confirmRevoke(): Promise<void> {
   const grant = pendingRevoke.value
-  if (grant === null) return
-  await revoke(grant.identity)
-  pendingRevoke.value = null
+  if (grant === null || revokingIdentity.value !== null) return
+  const revoked = await revoke(grant.identity)
+  if (revoked) pendingRevoke.value = null
 }
 </script>
 
@@ -60,7 +61,7 @@ async function confirmRevoke(): Promise<void> {
         <GcButton
           data-ui="repo.grants.row.revoke"
           variant="secondary"
-          :disabled="revokingIdentity === grant.identity"
+          :disabled="revokingIdentity !== null"
           @click="requestRevoke(grant)"
         >{{ revokingIdentity === grant.identity ? copy.revoking : copy.revoke }}</GcButton>
       </li>
@@ -71,7 +72,7 @@ async function confirmRevoke(): Promise<void> {
         <p data-ui="repo.grants.confirm.body" class="text-gc-13 text-tx">{{ copy.confirmBody }}</p>
         <div class="flex gap-gc-8">
           <GcButton data-ui="repo.grants.confirm.cancel" variant="secondary" autofocus @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
-          <GcButton data-ui="repo.grants.confirm.confirm" variant="primary" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
+          <GcButton data-ui="repo.grants.confirm.confirm" variant="primary" :disabled="revokingIdentity !== null" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
         </div>
       </div>
     </GcModal>

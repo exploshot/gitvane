@@ -2,6 +2,7 @@ import type { ReviewDraftVerdictDto } from '@/types/generated/bindings'
 
 export const REVIEW_DRAFT_SAVE_DELAY_MS = 800
 export const MAX_REVIEW_COMPOSER_BODIES_PER_PR = 128
+export const MAX_REVIEW_SUMMARY_BYTES = 65_536
 
 export const REVIEW_DRAFT_COPY = {
   pending: 'Pending',
@@ -49,6 +50,7 @@ export const REVIEW_DRAFT_COPY = {
   verdictCommented: 'Comment only',
   summaryLabel: 'Summary',
   summaryPlaceholder: 'Summarize your review (optional)…',
+  summaryTooLong: `The review summary must be ${MAX_REVIEW_SUMMARY_BYTES.toLocaleString('en-US')} bytes or fewer.`,
   pendingCommentsHeading: 'Pending comments',
   pendingComments: (count: number) => `${count} pending ${count === 1 ? 'comment' : 'comments'} will be submitted with this review.`,
   noPendingComments: 'No pending comments. This will submit as a standalone review.',

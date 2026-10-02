@@ -418,4 +418,39 @@ describe('GcCloneModal', () => {
     expect(clones.jobFor(NEXT_JOB)).not.toBeNull()
     expect(wrapper.find('[data-ui="clone-modal.remote-cancel-error"]').exists()).toBe(false)
   })
+
+  it('does not attach a late local clone result to a reopened dialog session', async () => {
+    let resolveStart!: (value: { status: 'ok', data: { jobId: string, destination: string } }) => void
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void, close: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    instance.close()
+    instance.show()
+    await wrapper.vm.$nextTick()
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="clone-modal.local-url"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="clone-progress"]').exists()).toBe(false)
+  })
+
+  it('does not attach a late remote clone result to a reopened dialog session', async () => {
+    let resolveStart!: (value: { status: 'ok', data: { jobId: string, destination: string } }) => void
+    commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const { wrapper, connections } = mountModal()
+    connectSession(connections)
+    const instance = wrapper.vm as unknown as { close: () => void }
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    instance.close()
+    await openAndFillRemote(wrapper)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="clone-modal.remote-url"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="clone-progress"]').exists()).toBe(false)
+  })
 })

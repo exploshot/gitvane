@@ -13,8 +13,8 @@ git-engine = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 sha2 = { workspace = true }
+syn = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true, features = ["vendored-libgit2"] }
-syn = { workspace = true }
 tempfile = { workspace = true }

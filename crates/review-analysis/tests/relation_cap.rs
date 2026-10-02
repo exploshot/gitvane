@@ -38,7 +38,8 @@ fn rust_line_index_conversion_error_is_preserved() {
             raw_content: Vec::new(),
         }],
     };
-    let scopes = tokens::rust_module_scopes("use crate::module::Item;\n");
+    let scopes =
+        tokens::rust_module_scopes("use crate::module::Item;\n").expect("scope scan succeeds");
     let result = tokens::tokenize_hunk(RUST_PATH, &hunk, &scopes);
 
     assert!(matches!(

@@ -773,6 +773,30 @@ fn rust_crate_import_stays_in_the_importing_crate() {
 }
 
 #[test]
+fn nested_grouped_rust_imports_resolve_each_module() {
+    const EXPECTED_IMPORT_COUNT: usize = 2;
+    let files = [
+        ("src/foo/bar.rs", "pub fn old_bar() {}\n", "pub fn new_item() {}\n"),
+        ("src/foo/baz.rs", "pub fn old_baz() {}\n", "pub fn other_item() {}\n"),
+        (
+            "src/lib.rs",
+            "pub fn old_lib() {}\n",
+            "use crate::foo::{bar::new_item, baz::{other_item}};\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, "src/lib.rs");
+
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(sources.len() >= EXPECTED_IMPORT_COUNT);
+    assert_eq!(
+        sources,
+        BTreeSet::from(["src/foo/bar.rs".to_string(), "src/foo/baz.rs".to_string()])
+    );
+}
+
+#[test]
 fn script_import_with_explicit_extension_resolves_to_extensionless_key() {
     let files = [
         ("src/foo.ts", "export const oldValue = 1;\n", "export const value = 2;\n"),

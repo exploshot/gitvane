@@ -641,7 +641,7 @@ fn build_file(
         }
         let module_scopes = if language_family(&inventory_file.path) == LanguageFamily::Rust {
             match head_reader.read_blob_text(&inventory_file.path)? {
-                Some(source) => rust_module_scopes(&source),
+                Some(source) => rust_module_scopes(&source)?,
                 None => Vec::new(),
             }
         } else {

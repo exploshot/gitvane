@@ -301,7 +301,7 @@ fn settle(
             }
         }
     }
-    failure = merge(failure, child.cleanup(CLEANUP_DEADLINE));
+    failure = merge(failure, leader.child.cleanup(CLEANUP_DEADLINE));
     let observed = if fenced { Ok(WorkerOutcome::Fenced {}) } else { leader.outcome() };
     drop(permit);
     failure = merge(failure, observed.and_then(|observed| record(outcome, observed)));

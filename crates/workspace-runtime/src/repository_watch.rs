@@ -28,6 +28,7 @@ const ERR_IDENTITY_UNSUPPORTED_PLATFORM: &str =
     "repository recovery-ref watch identity is unsupported on this platform";
 const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
+const ERR_REF_CHANGES_LOCK_POISONED: &str = "repository watcher ref-change lock poisoned";
 // see NGG-242/NGG-268
 const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
@@ -104,12 +105,14 @@ pub struct RepositoryWatchEvent {
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
 type WatchWorker = JoinHandle<Result<(), Error>>;
-type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker);
+type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
+type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>);
 
 struct Subscription {
     stop: Arc<AtomicBool>,
     worker: Option<WatchWorker>,
     directories: usize,
+    _ref_changes: Option<RefChanges>,
 }
 
 // see NGG-302
@@ -505,7 +508,7 @@ impl RepositoryWatchService {
             recovery_ancestors,
             recovery_watch_roots,
         )?;
-        let (stop, worker) = self.spawn_watch_worker(
+        let (stop, worker, ref_changes) = self.spawn_watch_worker(
             repo_path,
             generation,
             subscription,
@@ -519,6 +522,7 @@ impl RepositoryWatchService {
                 stop,
                 worker: Some(worker),
                 directories: paths.len() + reserved_recovery_paths,
+                _ref_changes: ref_changes,
             },
         );
         let owner = state
@@ -551,7 +555,8 @@ impl RepositoryWatchService {
         let callback_stop = Arc::clone(&stop);
         let topology_changed = Arc::new(AtomicBool::new(false));
         let callback_topology = Arc::clone(&topology_changed);
-        let ref_changes = remote.then(|| Arc::new(Mutex::new(Some(BTreeSet::new()))));
+        let ref_changes: Option<RefChanges> =
+            remote.then(|| Arc::new(Mutex::new(Some(BTreeSet::new()))));
         let callback_ref_changes = ref_changes.clone();
         let callback_common =
             if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
@@ -624,8 +629,11 @@ impl RepositoryWatchService {
                                         }
                                     }
                                     Err(_) => {
-                                        callback_stop.store(true, Ordering::Release);
-                                        return;
+                                        record_callback_error(
+                                            &callback_error,
+                                            ERR_REF_CHANGES_LOCK_POISONED,
+                                        );
+                                        callback_topology.store(true, Ordering::Release);
                                     }
                                 }
                             }
@@ -663,7 +671,8 @@ impl RepositoryWatchService {
             ref_changes: None,
         };
         let policy = self.profile.policy();
-        let worker_context = RecoveryWorker { policy, watcher, recovery, ref_changes };
+        let worker_context =
+            RecoveryWorker { policy, watcher, recovery, ref_changes: ref_changes.clone() };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -702,7 +711,7 @@ impl RepositoryWatchService {
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))
             })?;
-        Ok((stop, worker))
+        Ok((stop, worker, ref_changes))
     }
 
     pub fn unsubscribe(&self, window: &str, owner: &str, subscription: u32) -> Result<(), Error> {
@@ -753,6 +762,20 @@ impl RepositoryWatchService {
     pub fn active_subscription_count(&self) -> Result<usize, Error> {
         let state = lock(&self.state)?;
         Ok(state.subscriptions.len())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn ref_changes_for_test(
+        &self,
+        subscription: u32,
+    ) -> Result<Arc<Mutex<Option<BTreeSet<String>>>>, Error> {
+        let state = lock(&self.state)?;
+        state
+            .subscriptions
+            .get(&subscription)
+            .and_then(|subscription| subscription._ref_changes.as_ref())
+            .cloned()
+            .ok_or_else(|| invalid("repository watcher ref-change lock is unavailable"))
     }
 
     pub fn owner_count(&self) -> Result<usize, Error> {
@@ -956,7 +979,7 @@ struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
     recovery: Option<RecoveryCoverage>,
-    ref_changes: Option<Arc<Mutex<Option<BTreeSet<String>>>>>,
+    ref_changes: Option<RefChanges>,
 }
 
 fn reconcile_recovery(
@@ -984,7 +1007,7 @@ fn reconcile_or_terminal(
         if stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        return match emit_terminal(emit, event, stop) {
+        return match emit_terminal(emit, event, stop, None) {
             Ok(()) => Err(error),
             Err(emit_error) => {
                 Err(invalid(&format!("{error}{ERR_TERMINAL_EMIT_COMBINED_SUFFIX}{emit_error}")))
@@ -998,6 +1021,7 @@ fn emit_terminal(
     emit: &EmitInvalidation,
     event: &mut RepositoryWatchEvent,
     stop: &Arc<AtomicBool>,
+    detail: Option<String>,
 ) -> Result<(), Error> {
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -1006,7 +1030,11 @@ fn emit_terminal(
         .sequence
         .checked_add(1)
         .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
-    event.error = Some(TOPOLOGY_RESYNC.to_string());
+    event.error = Some(match detail {
+        Some(detail) => format!("{detail}; {TOPOLOGY_RESYNC}"),
+        None => TOPOLOGY_RESYNC.to_string(),
+    });
+    event.ref_changes = None;
     emit(event.clone())?;
     stop.store(true, Ordering::Release);
     Ok(())
@@ -1029,7 +1057,12 @@ fn run_events(
         return Ok(());
     }
     if topology_changed.load(Ordering::Acquire) {
-        return emit_terminal(&emit, &mut event, &stop);
+        let detail = lock(&last_error)?.take();
+        emit_terminal(&emit, &mut event, &stop, detail)?;
+        if let Some(ref_changes) = &worker.ref_changes {
+            drop(lock_ref_changes(ref_changes)?);
+        }
+        return Ok(());
     }
     while !stop.load(Ordering::Acquire) {
         match receiver.recv_timeout(worker.policy.max_window) {
@@ -1073,9 +1106,17 @@ fn run_events(
                     lock(&last_error)?.take()
                 };
                 event.ref_changes = match &worker.ref_changes {
-                    Some(ref_changes) => lock(ref_changes)?
-                        .replace(BTreeSet::new())
-                        .map(|changes| changes.into_iter().collect()),
+                    Some(ref_changes) => match lock_ref_changes(ref_changes) {
+                        Ok(mut changes) => changes
+                            .replace(BTreeSet::new())
+                            .map(|changes| changes.into_iter().collect()),
+                        Err(error) if terminal => {
+                            event.ref_changes = None;
+                            emit(event.clone())?;
+                            return Err(error);
+                        }
+                        Err(error) => return Err(error),
+                    },
                     None => None,
                 };
                 emit(event.clone())?;
@@ -1106,6 +1147,9 @@ fn record_callback_error(slot: &Mutex<Option<String>>, detail: &str) -> bool {
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {
     mutex.lock().map_err(|_| invalid("repository watcher state lock poisoned"))
+}
+fn lock_ref_changes(mutex: &RefChanges) -> Result<MutexGuard<'_, Option<BTreeSet<String>>>, Error> {
+    mutex.lock().map_err(|_| invalid(ERR_REF_CHANGES_LOCK_POISONED))
 }
 fn invalid(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }

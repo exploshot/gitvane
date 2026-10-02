@@ -103,6 +103,59 @@ fn failed_delivery_retires_subscription_and_owner_can_subscribe_again() {
 }
 
 #[test]
+fn poisoned_ref_change_lock_emits_terminal_error_and_retires_subscription() {
+    const RETIREMENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(
+        workspace_runtime::repository_watch::WatchProfile::Remote,
+        move |event| sender.send(event).map_err(|error| Error::Ipc { detail: error.to_string() }),
+    );
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main", "main").unwrap().unwrap();
+    let failed = service.subscribe("main", request, directory.path().to_str().unwrap(), 1).unwrap();
+    let ref_changes = service.ref_changes_for_test(failed.subscription).unwrap();
+    let poisoning = std::thread::spawn(move || {
+        let _guard = ref_changes.lock().unwrap();
+        panic!("poison ref-change lock");
+    });
+    assert!(poisoning.join().is_err());
+
+    let head_path = directory.path().join(".git/HEAD");
+    let head = std::fs::read(&head_path).unwrap();
+    std::fs::write(&head_path, &head).unwrap();
+    let terminal_deadline = Instant::now() + WATCH_EVENT_DEADLINE;
+    let terminal = loop {
+        let remaining = terminal_deadline.checked_duration_since(Instant::now()).unwrap();
+        let event = receiver.recv_timeout(remaining).unwrap();
+        if event.error.is_some() {
+            break event;
+        }
+    };
+    assert_eq!(terminal.subscription, failed.subscription);
+    assert!(terminal.error.as_deref().unwrap().contains("ref-change lock poisoned"));
+
+    let deadline = Instant::now() + WATCH_EVENT_DEADLINE;
+    while service.active_subscription_count().unwrap() != 0 {
+        assert!(Instant::now() < deadline, "poisoned subscription remained registered");
+        std::thread::sleep(RETIREMENT_POLL_INTERVAL);
+    }
+    assert_eq!(service.owner_count().unwrap(), 1);
+
+    let request = service.begin_subscription("main", "main").unwrap().unwrap();
+    let recovered =
+        service.subscribe("main", request, directory.path().to_str().unwrap(), 2).unwrap();
+    assert_ne!(recovered.subscription, failed.subscription);
+    std::fs::write(&head_path, &head).unwrap();
+    let event = receiver.recv_timeout(WATCH_EVENT_DEADLINE).unwrap();
+    assert_eq!(event.subscription, recovered.subscription);
+    assert!(event.error.is_none());
+    service.shutdown().unwrap();
+}
+
+#[test]
 fn failed_delivery_reports_the_worker_error() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([

@@ -1215,6 +1215,32 @@ fn rust_crate_import_stays_in_the_importing_crate() {
 }
 
 #[test]
+fn rust_import_over_segment_budget_returns_validation_error() {
+    const MODULE_SEGMENT_COUNT: usize = 16;
+    const EXPECTED_REASON: &str = "review Rust import exceeds the segment resolution limit";
+    let segments =
+        (0..MODULE_SEGMENT_COUNT).map(|index| format!("module_{index}")).collect::<Vec<_>>();
+    let module_path = segments.join("/");
+    let import_path = segments.join("::");
+    let target = format!("src/{module_path}.rs");
+    let importer_source = "pub fn old_importer() {}\n".to_string();
+    let importer_head = format!("use crate::{import_path};\n");
+    let base = vec![
+        (target.clone(), "pub fn old_item() {}\n".to_string()),
+        ("src/lib.rs".to_string(), importer_source),
+    ];
+    let head =
+        vec![(target, "pub fn item() {}\n".to_string()), ("src/lib.rs".to_string(), importer_head)];
+    let fixture = dynamic_fixture(&base, &head);
+    let result = analyze_pull_request(&repository_path(&fixture), &fixture.inventory);
+
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == EXPECTED_REASON
+    ));
+}
+
+#[test]
 fn nested_grouped_rust_imports_resolve_each_module() {
     const EXPECTED_IMPORT_COUNT: usize = 2;
     let files = [

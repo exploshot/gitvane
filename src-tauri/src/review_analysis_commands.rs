@@ -830,7 +830,8 @@ async fn publish_captured_review(
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
     let worker_cancellation = cancellation.cloned();
-    let (scope, generation) = access
+    let mut completed_comparison = comparison.clone();
+    let (scope, generation, reconciliation_digest) = access
         .run(move |_| -> shared_errors::Result<_> {
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;
@@ -961,9 +962,10 @@ async fn publish_captured_review(
             log_review_analysis_phase_durations(&durations);
             let generation = generation
                 .ok_or_else(|| invalid("review analysis publication generation is missing"))?;
-            Ok((analysis.scope, generation, comparison))
+            Ok((analysis.scope, generation, comparison.reconciliation_digest))
         })
         .await?;
+    completed_comparison.reconciliation_digest = reconciliation_digest;
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }
@@ -974,7 +976,7 @@ async fn publish_captured_review(
     }
     publication
         .store
-        .complete_review_analysis_publication(scope.clone(), generation, comparison)
+        .complete_review_analysis_publication(scope.clone(), generation, completed_comparison)
         .await
         .map_err(IpcError::from)?;
     if let Some(cancellation) = cancellation {

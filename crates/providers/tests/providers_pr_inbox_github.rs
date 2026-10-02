@@ -36,6 +36,7 @@ const REVIEW_REQUESTED_SEARCH: &str =
 const BUCKET_MISMATCH_REASON: &str = "pull request inbox item does not match the requested bucket";
 const VIEWER_MISMATCH_REASON: &str =
     "pull request inbox viewer does not match the authenticated account";
+const MAX_GITHUB_GRAPHQL_NODES: u64 = 500_000;
 const SECONDARY_LIMIT_BODY: &str =
     "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
 
@@ -377,6 +378,15 @@ async fn inbox_query_requests_view_and_row_facts() {
     assert!(!page.items().is_empty());
     let bodies = transport.bodies();
     assert!(!bodies.is_empty());
+    let variables = &bodies[0]["variables"];
+    let page_size = variables["pageSize"].as_u64().expect("page size");
+    let label_size = variables["labelSize"].as_u64().expect("label size");
+    let reviewer_size = variables["reviewerSize"].as_u64().expect("reviewer size");
+    assert!(page_size >= 1);
+    assert!(
+        1 + page_size * (1 + label_size + reviewer_size * 3 + reviewer_size * reviewer_size)
+            <= MAX_GITHUB_GRAPHQL_NODES
+    );
     let query = bodies[0]["query"].as_str().expect("query");
     assert!(query.contains("viewer { databaseId login }"));
     assert!(query.contains("assignees("));

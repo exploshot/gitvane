@@ -51,4 +51,20 @@ describe('GcPrFinishReviewModal', () => {
       encode.mockRestore()
     }
   })
+
+  it('does not split a pasted Unicode character at the input limit', async () => {
+    const wrapper = mount(GcPrFinishReviewModal, {
+      props: { open: true, comments: [] },
+      global: { stubs: { teleport: true } },
+    })
+    const summary = wrapper.get('textarea')
+    const prefix = 'a'.repeat(MAX_REVIEW_SUMMARY_BYTES - 1)
+    await summary.setValue(`${prefix}😀`)
+
+    expect((summary.element as HTMLTextAreaElement).value).toBe(prefix)
+    const submit = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.submit)
+    expect(submit).toBeDefined()
+    await submit?.trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[1]).toBe(prefix)
+  })
 })

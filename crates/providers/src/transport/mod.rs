@@ -247,7 +247,7 @@ impl GitHubGraphQlRequest {
                 "variables": {
                     "search": request.search(),
                     "cursor": request.cursor(),
-                    "pageSize": page_size,
+                    "pageSize": INBOX_GRAPHQL_PAGE_SIZE,
                     "labelSize": label_size,
                     "reviewerSize": reviewer_size,
                 }
@@ -255,6 +255,8 @@ impl GitHubGraphQlRequest {
         }
     }
 }
+
+const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
 
 const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
   viewer { databaseId login }

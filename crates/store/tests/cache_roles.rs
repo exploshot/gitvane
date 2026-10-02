@@ -7,6 +7,8 @@ use shared_types::{CommitNode, Signature};
 const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";
 const CHILD_ROLE: &str = "NGG473_CACHE_CHILD_ROLE";
 const CHILD_OPERATION: &str = "NGG473_CACHE_CHILD_OPERATION";
+const UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT: usize = 4_096;
+const MIN_UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT: usize = 1_024;
 
 const _: () = assert!(
     store::COMMIT_INDEX_MAX_BYTES * store::COMMIT_INDEX_MAX_NAMESPACES
@@ -233,6 +235,26 @@ fn cache_roles_are_process_scoped_and_cleanup_retains_live_owner() {
     assert_eq!(cli_files, 2, "same-role live instances require independent files");
     finish_child(&mut second);
     drop(first_database);
+}
+
+#[test]
+fn cache_startup_handles_a_wide_directory_incrementally() {
+    let root = tempfile::tempdir().unwrap();
+    for index in 0..UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT {
+        std::fs::write(root.path().join(format!("unrelated-{index}")), b"").unwrap();
+    }
+    let unrelated_entries = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("unrelated-"))
+        .count();
+    assert!(unrelated_entries >= MIN_UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT);
+
+    let (_, cleanup) = store::open_cache_store(root.path(), &store::CacheInstance::gui()).unwrap();
+
+    assert_eq!(cleanup.removed_inactive, 0);
+    assert_eq!(cleanup.retained_active, 0);
+    assert_eq!(cleanup.retained_invalid, 0);
 }
 
 #[test]

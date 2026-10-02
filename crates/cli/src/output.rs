@@ -9,7 +9,16 @@ pub fn terminal_safe(output: &str) -> String {
     for character in output.chars() {
         if character == '\n' {
             safe.push(character);
-        } else if character.is_control() {
+        } else if character.is_control()
+            || matches!(
+                character,
+                '\u{061c}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}'
+            )
+        {
             safe.extend(character.escape_default());
         } else {
             safe.push(character);

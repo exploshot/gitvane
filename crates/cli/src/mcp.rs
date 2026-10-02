@@ -616,7 +616,11 @@ async fn run_tool(
     let cli = parse_tool(name, arguments, global)?;
     match cli.command {
         Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
-            let nested = parse_nested(command, global, tools)?;
+            let mut nested = parse_nested(command, global, tools)?;
+            if let Command::Log { limit, .. } = &mut nested.command {
+                *limit =
+                    Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)));
+            }
             let target = Target::open(&cli.global).await?;
             let output = lease::take_in_process(&target, &owner, &task, |handoff| async move {
                 run_contained(nested.command, &nested.global, Some(handoff)).await

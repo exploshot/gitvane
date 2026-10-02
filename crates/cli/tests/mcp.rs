@@ -590,6 +590,54 @@ fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
 }
 
 #[test]
+fn mcp_lease_take_caps_nested_log_to_one_page() {
+    let fixture = common::repository();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let mut parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let commits_to_add = MCP_LOG_PAGE_LIMIT as usize + 4;
+    for index in 0..commits_to_add {
+        std::fs::write(fixture.path.join(common::TRACKED), format!("nested log {index}\n"))
+            .unwrap();
+        let mut repository_index = fixture.repo.index().unwrap();
+        repository_index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+        repository_index.write().unwrap();
+        let tree_id = repository_index.write_tree().unwrap();
+        let tree = fixture.repo.find_tree(tree_id).unwrap();
+        let commit_id = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("nested log {index}"),
+                &tree,
+                &[&parent],
+            )
+            .unwrap();
+        drop(tree);
+        parent = fixture.repo.find_commit(commit_id).unwrap();
+    }
+    let mut revwalk = fixture.repo.revwalk().unwrap();
+    revwalk.push_head().unwrap();
+    let available_history = revwalk.count();
+    assert!(available_history > MCP_LOG_PAGE_LIMIT as usize);
+
+    let mut server = Server::start(&fixture.path);
+    let reply = take(&mut server, 109, &["log"]);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let nodes = reply["result"]["structuredContent"]["result"]["data"]["commandReply"]
+        ["result"]["data"]["nodes"]
+        .as_array()
+        .unwrap();
+    assert!(!nodes.is_empty(), "nested log returned no commits");
+    assert_eq!(nodes.len(), MCP_LOG_PAGE_LIMIT as usize);
+    assert_eq!(
+        reply["result"]["structuredContent"]["result"]["data"]["commandReply"]["result"]["data"]["hasMore"],
+        true
+    );
+}
+
+#[test]
 fn initialize_and_list_match_the_clap_tree() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

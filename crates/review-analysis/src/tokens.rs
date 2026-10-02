@@ -9,6 +9,7 @@ const MAX_LINE_TOKENS: usize = 96;
 const RUST_MACRO_INVOCATION_GROUP_OFFSET: usize = 2;
 const RUST_MACRO_DEFINITION_GROUP_OFFSET: usize = 3;
 const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
+const MAX_RUST_IMPORT_NESTING_DEPTH: usize = 64;
 const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
 const STRING_DELIMITER: char = '"';
@@ -342,38 +343,55 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
     }
 }
 
-fn collect_rust_imports(tree: &syn::UseTree, prefix: &mut Vec<String>, imports: &mut Vec<String>) {
-    match tree {
-        syn::UseTree::Path(path) => {
-            prefix.push(path.ident.to_string());
-            collect_rust_imports(&path.tree, prefix, imports);
-            prefix.pop();
-        }
-        syn::UseTree::Name(name) => {
-            prefix.push(name.ident.to_string());
-            imports.push(prefix.join("::"));
-            prefix.pop();
-        }
-        syn::UseTree::Rename(rename) => {
-            prefix.push(rename.ident.to_string());
-            imports.push(prefix.join("::"));
-            prefix.pop();
-        }
-        syn::UseTree::Glob(_) => imports.push(prefix.join("::")),
-        syn::UseTree::Group(group) => {
-            for tree in &group.items {
-                collect_rust_imports(tree, prefix, imports);
+fn collect_rust_imports(tree: &syn::UseTree, imports: &mut Vec<String>) {
+    let mut pending = vec![(tree, Vec::<String>::new())];
+    while let Some((tree, mut prefix)) = pending.pop() {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                pending.push((&path.tree, prefix));
+            }
+            syn::UseTree::Name(name) => {
+                prefix.push(name.ident.to_string());
+                imports.push(prefix.join("::"));
+            }
+            syn::UseTree::Rename(rename) => {
+                prefix.push(rename.ident.to_string());
+                imports.push(prefix.join("::"));
+            }
+            syn::UseTree::Glob(_) => imports.push(prefix.join("::")),
+            syn::UseTree::Group(group) => {
+                for tree in group.items.iter().rev() {
+                    pending.push((tree, prefix.clone()));
+                }
             }
         }
     }
 }
 
 fn rust_import_specifiers(source: &str) -> Result<Vec<String>> {
+    let mut nesting_depth = 0;
+    for character in source.bytes() {
+        match character {
+            b'{' => {
+                nesting_depth += 1;
+                if nesting_depth > MAX_RUST_IMPORT_NESTING_DEPTH {
+                    return Err(Error::Validation {
+                        reason: format!(
+                            "review Rust import exceeds maximum nesting depth of {MAX_RUST_IMPORT_NESTING_DEPTH}"
+                        ),
+                    });
+                }
+            }
+            b'}' if nesting_depth > 0 => nesting_depth -= 1,
+            _ => {}
+        }
+    }
     let item = syn::parse_str::<syn::ItemUse>(&format!("{source};")).map_err(|error| {
         Error::Validation { reason: format!("review Rust import cannot be parsed: {error}") }
     })?;
     let mut imports = Vec::new();
-    collect_rust_imports(&item.tree, &mut Vec::new(), &mut imports);
+    collect_rust_imports(&item.tree, &mut imports);
     Ok(imports)
 }
 

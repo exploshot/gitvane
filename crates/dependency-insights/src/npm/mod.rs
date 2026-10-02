@@ -33,6 +33,7 @@ const INVALID_RANGE: &str = "invalid npm dependency range";
 const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
 const SCOPE_BUDGET: &str = "registry scope count exceeds budget";
 const INVALID_SCOPE: &str = "invalid registry scope";
+const SCOPE_VALIDATION_SUFFIX: &str = "/scope-validation";
 const WORKSPACE_PREFIX: &str = "workspace:";
 const NPM_ALIAS_PREFIX: &str = "npm:";
 const GIT_PREFIXES: [&str; 7] =
@@ -84,7 +85,8 @@ impl RegistryContext {
             if !scope.starts_with('@') || scope.contains('/') || !valid_name_part(&scope[1..]) {
                 return Err(document.error(INVALID_SCOPE));
             }
-            validate_name(document, &format!("{scope}/scope-validation"))?;
+            crate::input::check_name_length_with_suffix(scope, SCOPE_VALIDATION_SUFFIX)?;
+            validate_name(document, &format!("{scope}{SCOPE_VALIDATION_SUFFIX}"))?;
         }
         Ok(())
     }

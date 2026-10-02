@@ -46,12 +46,14 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     setStatus({ kind: 'polling', message: `${REPOSITORY_WATCH_COPY.polling} ${detail}` })
   }
 
-  async function remove(value: Subscription | null): Promise<void> {
+  async function remove(value: Subscription | null, requestEpoch: number): Promise<void> {
     if (value === null) return
     try {
       const result = await commands.unwatchRepository(value.subscription, tabId)
-      if (result.status === 'error') unavailable(result.error)
-    } catch (reason: unknown) { unavailable(reason) }
+      if (result.status === 'error' && active && requestEpoch === epoch) unavailable(result.error)
+    } catch (reason: unknown) {
+      if (active && requestEpoch === epoch) unavailable(reason)
+    }
   }
 
   async function restart(): Promise<void> {
@@ -59,7 +61,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     const previous = current
     current = null
     lastSequence = 0
-    await remove(previous)
+    await remove(previous, requestEpoch)
     if (!active || requestEpoch !== epoch || repoPath.value === null || stopListening === undefined) return
     const path = repoPath.value
     const generation = revision.value
@@ -72,11 +74,11 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       }
       if (!subscription(result.data)) throw new Error(REPOSITORY_WATCH_COPY.invalidSubscription)
       if (!active || requestEpoch !== epoch || path !== repoPath.value || generation !== revision.value) {
-        await remove(result.data)
+        await remove(result.data, requestEpoch)
         return
       }
       if (result.data.repoPath !== path || result.data.generation !== generation) {
-        await remove(result.data)
+        await remove(result.data, requestEpoch)
         throw new Error(REPOSITORY_WATCH_COPY.mismatchedSubscription)
       }
       current = result.data
@@ -114,7 +116,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     stopListening = undefined
     const previous = current
     current = null
-    void remove(previous)
+    void remove(previous, epoch)
     setStatus({ kind: 'idle', message: '' })
   }
 

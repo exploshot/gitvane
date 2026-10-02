@@ -603,7 +603,7 @@ async fn advisory_release_failure_keeps_process_exit_and_output() {
         WorkerTiming { ttl: TTL, heartbeat_interval: ADVISORY_HEARTBEAT },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&format!(
-                "while [ ! -e {RELEASE_FILE} ]; do sleep 0.01; done; printf {STDERR_TEXT}; exit {NONZERO_EXIT}"
+                "cat >/dev/null; while [ ! -e {RELEASE_FILE} ]; do sleep 0.01; done; printf {STDERR_TEXT}; exit {NONZERO_EXIT}"
             ))),
             input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
             limits: limits(),

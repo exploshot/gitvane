@@ -130,7 +130,7 @@ function assignLanes(
     row.push(branchName)
     rowsByDepth.set(depth, row)
   })
-  for (const [depth, row] of [...rowsByDepth].sort(([left], [right]) => left - right)) {
+  for (const [, row] of [...rowsByDepth].sort(([left], [right]) => left - right)) {
     row
       .map((branchName) => ({ branchName, anchor: parentLaneAnchor(branchName) }))
       .sort((left, right) => left.anchor - right.anchor || compareBranchNames(left.branchName, right.branchName))

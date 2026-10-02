@@ -155,10 +155,12 @@ const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
 const STACK_SUBMISSION_OPERATION_ID = '00000000-0000-4000-8000-000000000002'
 const STACK_TIMESTAMP_MS = 1788512400000
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER = 'd'
-const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_HEX_LENGTH = 64
+const PURGE_PLAN_FINGERPRINT_CHARACTER = 'e'
+const SHA256_HEX_LENGTH = 64
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
-  REVIEW_ANALYSIS_ORDER_RULE_DIGEST_HEX_LENGTH,
+  SHA256_HEX_LENGTH,
 )
+const PURGE_PLAN_FINGERPRINT = PURGE_PLAN_FINGERPRINT_CHARACTER.repeat(SHA256_HEX_LENGTH)
 const REVIEW_SCOPE: ReviewAnalysisScope = {
   providerKind: 'gitHub',
   providerAccountId: 'qa-review-account',
@@ -413,9 +415,12 @@ function pushOutcome(): PushOutcome {
 }
 function purgeReport(): PurgeReport {
   return {
-    purgeId: '', commitsScanned: 0, commitsRewritten: 0, commitsDropped: 0, blobsRemoved: 0,
+    purgeId: '', planFingerprint: PURGE_PLAN_FINGERPRINT, commitsScanned: 0, commitsRewritten: 0, commitsDropped: 0, blobsRemoved: 0,
     blobsRedacted: 0, refsUpdated: [], signaturesDropped: 0, remotesContaining: [],
   }
+}
+function undonePurgeReport(): PurgeReport {
+  return { ...purgeReport(), planFingerprint: null }
 }
 function providerSignInStatus(): ProviderSignInStatus {
   return {
@@ -856,7 +861,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   revert_commit: commitOutcome,
   apply_history_edit: rebaseExecution,
   purge_history: purgeReport,
-  undo_history_purge: purgeReport,
+  undo_history_purge: undonePurgeReport,
   finalize_history_purge: (): null => null,
   list_history_purges: (): PurgeManifest[] => [],
   preview_destructive_operation: (): OperationConsequence => ({

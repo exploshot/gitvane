@@ -720,14 +720,8 @@ fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rel
     }
 }
 
-fn derive_role(
-    facts: &NodeFacts,
-    incident: bool,
-    has_out: bool,
-    has_in: bool,
-    test_target: bool,
-) -> ReviewRole {
-    if !incident {
+fn derive_role(facts: &NodeFacts, has_out: bool, has_in: bool, test_target: bool) -> ReviewRole {
+    if !has_out && !has_in {
         return ReviewRole::Isolated;
     }
     if test_kind(facts.change_kind) || test_target {
@@ -765,7 +759,6 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     let mut shared_symbols = vec![BTreeMap::new(); nodes.len()];
     let mut evidence_by_edge = BTreeMap::new();
     let mut test_targets = BTreeSet::new();
-    let mut incident = BTreeSet::new();
     let relations_truncated = builder.truncated;
     for ((from_node_id, to_node_id, kind), (_, evidence)) in builder.entries {
         let weight = relation_weight(table, kind)?;
@@ -777,8 +770,6 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
             .ok_or_else(|| invalid("review relation target node is unavailable"))?;
         out_edges[from].insert(Edge { target: to, kind, weight });
         in_edges[to].insert(Edge { target: from, kind, weight });
-        incident.insert(from);
-        incident.insert(to);
         if kind == ReviewRelationKind::TestSubject {
             test_targets.insert(to);
         }
@@ -797,13 +788,7 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
                 out_edges[index].iter().any(|edge| edge.kind != ReviewRelationKind::SiblingPath);
             let has_in =
                 in_edges[index].iter().any(|edge| edge.kind != ReviewRelationKind::SiblingPath);
-            derive_role(
-                node,
-                incident.contains(&index),
-                has_out,
-                has_in,
-                test_targets.contains(&index),
-            )
+            derive_role(node, has_out, has_in, test_targets.contains(&index))
         })
         .collect::<Vec<_>>();
     Ok(RelationGraph {

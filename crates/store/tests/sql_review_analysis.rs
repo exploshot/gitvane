@@ -7,7 +7,7 @@ use shared_types::{
     REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
     ReviewAnchor, ReviewBranch, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId,
-    ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
+    ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection, ReviewSectionTree,
     ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest,
@@ -1209,13 +1209,6 @@ fn section_analysis() -> ReviewAnalysis {
     }
 }
 
-fn related_ranking(order_rank: u32) -> ReviewNodeRanking {
-    let mut value = ranking(order_rank);
-    value.role = ReviewRole::Core;
-    value.order_reason = ReviewOrderReason::RoleRank { role: ReviewRole::Core };
-    value
-}
-
 fn related_analysis() -> ReviewAnalysis {
     let mut value = section_analysis();
     value.relations = vec![ReviewRelation {
@@ -1228,9 +1221,6 @@ fn related_analysis() -> ReviewAnalysis {
         weight: 3,
         evidence: ReviewRelationEvidence::PathAffinity { shared_prefix: "src".to_string() },
     }];
-    value.files[0].ranking = related_ranking(0);
-    let section_tree = value.files[0].section_tree.as_mut().expect("section tree present");
-    section_tree.sections[0].ranking = related_ranking(0);
     value
 }
 
@@ -3345,6 +3335,13 @@ fn v2_analysis_round_trips_relations_cohesion_ranking_and_order_rule_digest() {
         .expect("comparison projection saved");
     let saved = related_analysis();
     assert!(!saved.relations.is_empty(), "fixture must exercise a non-empty relation list");
+    assert_eq!(saved.files[0].ranking.role, ReviewRole::Isolated);
+    assert_eq!(
+        saved.files[0].section_tree.as_ref().expect("section tree present").sections[0]
+            .ranking
+            .role,
+        ReviewRole::Isolated
+    );
     save_review_analysis(
         &mut connection,
         &saved,
@@ -3366,7 +3363,7 @@ fn v2_analysis_round_trips_relations_cohesion_ranking_and_order_rule_digest() {
     assert_eq!(loaded.files[0].ranking, saved.files[0].ranking);
     assert_eq!(
         loaded.files[0].section_tree.as_ref().expect("section tree present").sections[0].ranking,
-        related_ranking(0)
+        ranking(0)
     );
 }
 

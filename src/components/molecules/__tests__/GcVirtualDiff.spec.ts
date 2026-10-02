@@ -322,13 +322,14 @@ describe('GcVirtualDiff', () => {
     const extent = wrapper.get('.diff-content').attributes('style')
     await wrapper.setProps({ hunks: [{ ...hunk, lines: hunk.lines.slice() }] })
     expect(wrapper.find('[role="status"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-split-row]').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-split-row]')).toHaveLength(0)
     expect(wrapper.get('.diff-content').attributes('style')).toBe(extent)
     expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
     await vi.runAllTimersAsync()
     await nextTick()
     expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-split-row]').length).toBeGreaterThan(0)
   })
 
   it('bounds mounted lines while allowing scrolling through the final source line', async () => {

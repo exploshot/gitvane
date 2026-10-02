@@ -20,7 +20,7 @@ const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
-    let directory = directory(admission)?;
+    let directory = worker_metadata_directory(admission)?;
     let owner = match openat(
         &directory,
         OWNER_LOCK,
@@ -80,7 +80,7 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
 
 pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {
     validate_stop_request(lease_id.as_bytes())?;
-    let directory = directory(admission)?;
+    let directory = worker_metadata_directory(admission)?;
     let existing = match openat(
         &directory,
         STOP_REQUEST,
@@ -126,7 +126,7 @@ pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> R
 }
 
 pub fn worker_stop_requested(admission: &RepositoryAdmission, lease_id: &str) -> Result<bool> {
-    let directory = directory(admission)?;
+    let directory = worker_metadata_directory(admission)?;
     let descriptor = match openat(
         &directory,
         STOP_REQUEST,
@@ -163,7 +163,7 @@ fn validate_stop_request(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn directory(admission: &RepositoryAdmission) -> Result<File> {
+fn worker_metadata_directory(admission: &RepositoryAdmission) -> Result<File> {
     let path = admission.canonical().to_str().ok_or_else(unavailable)?;
     let directory = git_engine::worktree_metadata_directory(path)?;
     let descriptor = open(

@@ -1297,7 +1297,7 @@ describe('GcStackPanel', () => {
       MOVED_UNDO_BRANCHES,
       UNMOVED_UNDO_BRANCHES,
     )))
-    await wrapper.get('[data-stack-undo]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
 
@@ -1477,7 +1477,8 @@ describe('GcStackPanel', () => {
       expect(failure).toContain(STACK_RESTORE_REFUSAL_COPY[reason])
       expect(failure).not.toContain(RAW_IPC_MESSAGE)
       expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
-      expect(wrapper.find('[data-stack-undo]').exists()).toBe(true)
+      expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+      expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
     }
 
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(reasons.length)
@@ -1966,7 +1967,7 @@ describe('stack QA regressions', () => {
     expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
 
     mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, MOVED_UNDO_BRANCHES)))
-    await wrapper.get('[data-stack-undo]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestored(MOVED_UNDO_BRANCHES.length))

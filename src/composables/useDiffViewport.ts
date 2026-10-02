@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
@@ -198,10 +198,12 @@ export function findDiffAnchorIndex(spans: readonly DiffSpan[], anchor: Pick<Rev
 export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>, contextKey: Readonly<Ref<string>>, gaps: Readonly<Ref<readonly DiffContextGap[]>> = shallowRef([])) {
   const spans = shallowRef<DiffSpan[]>([])
   const preparing = shallowRef(false)
+  const rowCount = shallowRef(0)
   let generation = 0
-  watch([hunks, mode, contextKey, gaps], () => {
+  watch([hunks, mode, contextKey, gaps], ([, nextMode, nextKey], previous) => {
     const current = ++generation
     spans.value = []
+    if (previous !== undefined && (previous[1] !== nextMode || previous[2] !== nextKey)) rowCount.value = 0
     preparing.value = true
     const iterator = diffSpans(hunks.value, mode.value, gaps.value)
     const nextSpans: DiffSpan[] = []
@@ -210,6 +212,8 @@ export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode:
         for (let step = 0; step < DIFF_VIEWPORT.indexBatchSize; step += 1) {
           const next = iterator.next()
           if (next.done) {
+            const last = nextSpans.at(-1)
+            rowCount.value = last === undefined ? 0 : last.start + last.count
             spans.value = nextSpans
             preparing.value = false
             return
@@ -222,9 +226,5 @@ export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode:
     void build()
   }, { immediate: true })
   onBeforeUnmount(() => { generation += 1 })
-  const rowCount = computed(() => {
-    const last = spans.value.at(-1)
-    return last === undefined ? 0 : last.start + last.count
-  })
   return { spans, preparing, rowCount }
 }

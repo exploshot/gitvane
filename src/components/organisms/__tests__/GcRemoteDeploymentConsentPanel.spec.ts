@@ -115,7 +115,7 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     finishRevoke({ status: 'ok', data: false })
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-consent-grants.confirm.confirm"]').exists()).toBe(true)
-    expect(wrapper.get('[data-ui="remote-consent-grants.confirm.body"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-consent-grants.confirm.body"]').exists()).toBe(true)
     expect(wrapper.find('[role="alertdialog"]').text()).toContain(REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.confirmTitle(GRANT_A.host))
   })
 

@@ -78,3 +78,30 @@ fn uncertain_drain_retains_runtime_lock_until_executor_workers_exit() {
     reclaimed.finish(Ok(())).unwrap();
     assert!(!path.exists());
 }
+
+#[tokio::test]
+async fn shutdown_propagates_connection_failures_and_tolerates_abort_cancellation() {
+    let mut failed = tokio::task::JoinSet::new();
+    failed.spawn(async {
+        Err(shared_errors::Error::Validation { reason: "connection failed".to_owned() })
+    });
+    tokio::task::yield_now().await;
+    let failure = owned_runtime::abort_and_join_connections(&mut failed).await;
+    assert!(matches!(
+        failure,
+        Err(shared_errors::DaemonBootstrapError::ConnectionTaskFailed { .. })
+    ));
+
+    let mut panicked = tokio::task::JoinSet::new();
+    panicked.spawn(async { panic!("connection task panicked") });
+    tokio::task::yield_now().await;
+    let failure = owned_runtime::abort_and_join_connections(&mut panicked).await;
+    assert!(matches!(
+        failure,
+        Err(shared_errors::DaemonBootstrapError::ConnectionTaskFailed { .. })
+    ));
+
+    let mut cancelled = tokio::task::JoinSet::new();
+    cancelled.spawn(std::future::pending::<shared_errors::Result<()>>());
+    assert!(owned_runtime::abort_and_join_connections(&mut cancelled).await.is_ok());
+}

@@ -24,6 +24,8 @@ pub enum DaemonBootstrapError {
     UnsafeResource,
     #[error("bootstrap destination already exists with conflicting state")]
     Conflict,
+    #[error("daemon connection task failed: {reason}")]
+    ConnectionTaskFailed { reason: String },
     #[error("bootstrap operation {operation} failed: {source}")]
     Io { operation: &'static str, source: std::io::Error },
     #[error("bootstrap failed ({primary}); cleanup also failed ({cleanup})")]

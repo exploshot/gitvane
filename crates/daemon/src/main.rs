@@ -225,14 +225,23 @@ async fn serve_claimed(
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
     let index_joined = join_history_index(&history_index).await;
     let cache_drained = graph_cache.shutdown().map_err(owned_runtime::lifecycle);
-    connections.abort_all();
-    while connections.join_next().await.is_some() {}
-    if index_joined.is_ok() && drained.is_ok() && cache_drained.is_ok() {
+    let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
+    if index_joined.is_ok()
+        && drained.is_ok()
+        && cache_drained.is_ok()
+        && connections_drained.is_ok()
+    {
         runtime.work_drained();
     }
     owned_runtime::combine(
         outcome,
-        owned_runtime::combine(index_joined, owned_runtime::combine(drained, cache_drained)),
+        owned_runtime::combine(
+            index_joined,
+            owned_runtime::combine(
+                drained,
+                owned_runtime::combine(cache_drained, connections_drained),
+            ),
+        ),
     )
 }
 

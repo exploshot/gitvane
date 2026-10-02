@@ -10,11 +10,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/git-engine': ('git-engine', 138),
-    'crates/store': ('store', 87),
+    'crates/store': ('store', 88),
     'src-tauri': ('ngg', 67),
     'crates/providers': ('providers', 45),
     'crates/shared-types': ('shared-types', 45),
-    'crates/workspace-runtime': ('workspace-runtime', 38),
+    'crates/workspace-runtime': ('workspace-runtime', 39),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)

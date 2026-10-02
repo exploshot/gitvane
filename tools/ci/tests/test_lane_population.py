@@ -20,14 +20,14 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1878))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1877)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 18))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 632))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'a937c41d98b3fdea4e53bda775c575a25d4edb16e79d7a77c6e5f16ec2a6c6dd')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 631))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 634))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '7bc3c289ea953a343f0d044db47d8029e720388a420c85a5029958c69453f277')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 633))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 18)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 400))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 660))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'ea0ef5fc583db2db59a11dd057d65f0c5c48a2cc58b8e6825a45ac237ccc4812')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 401))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 662))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'e1d88e2e6192864f82dbf6daed8e8ce6c28ff1daff7c5340fe576ad327d2135b')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:

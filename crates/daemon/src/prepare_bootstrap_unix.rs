@@ -27,6 +27,8 @@ const PRIVATE_DIRECTORY: u32 = 0o700;
 const PRIVATE_FILE: u32 = 0o600;
 const EXECUTABLE_MODE: u32 = 0o700;
 const MODE_MASK: u32 = 0o7777;
+const FILE_TYPE_MASK: u32 = 0o170000;
+const DIRECTORY_TYPE: u32 = 0o040000;
 const UNTRUSTED_WRITE: u32 = 0o022;
 const STICKY_BIT: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
@@ -449,14 +451,23 @@ struct Journal {
 }
 impl Journal {
     fn directory(&mut self, parent: &File, name: &str) -> Result<File> {
+        self.directory_with(parent, name, open_private_directory)
+    }
+    fn directory_with(
+        &mut self,
+        parent: &File,
+        name: &str,
+        open: impl FnOnce(&File, &str) -> Result<File>,
+    ) -> Result<File> {
         let retained_parent = parent.try_clone().map_err(|error| io("retain_parent", error))?;
         match mkdirat(parent, name, Mode::from_raw_mode(PRIVATE_DIRECTORY)) {
             Ok(()) => {}
             Err(error) if error == rustix::io::Errno::EXIST => return Err(Error::Conflict),
             Err(error) => return Err(io("create_attempt_directory", error.into())),
         }
-        let file = open_private_directory(parent, name).map_err(untracked)?;
-        let inode = identity(&file).map_err(untracked)?;
+        let entry = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|error| untracked(io("identify_attempt_directory", error.into())))?;
+        let inode = (entry.st_dev as u64, entry.st_ino as u64);
         self.entries.push(OwnedEntry {
             parent: retained_parent,
             name: name.to_owned(),
@@ -464,6 +475,10 @@ impl Journal {
             directory: true,
             mode: PRIVATE_DIRECTORY,
         });
+        let file = open(parent, name)?;
+        if identity(&file)? != inode {
+            return Err(Error::UnsafeResource);
+        }
         Ok(file)
     }
     fn file(&mut self, parent: &File, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
@@ -491,13 +506,21 @@ impl Journal {
     }
     fn rollback(&mut self) -> Result<()> {
         while let Some(entry) = self.entries.last() {
-            let file = if entry.directory {
-                open_private_directory(&entry.parent, &entry.name)?
+            if entry.directory {
+                let current = statat(&entry.parent, &entry.name, AtFlags::SYMLINK_NOFOLLOW)
+                    .map_err(|error| io("rollback_stat", error.into()))?;
+                if (current.st_dev as u64, current.st_ino as u64) != entry.identity
+                    || current.st_uid != uid()
+                    || current.st_mode as u32 & FILE_TYPE_MASK != DIRECTORY_TYPE
+                    || current.st_mode as u32 & MODE_MASK != entry.mode
+                {
+                    return Err(Error::UnsafeResource);
+                }
             } else {
-                open_private_file(&entry.parent, &entry.name, entry.mode)?
-            };
-            if identity(&file)? != entry.identity {
-                return Err(Error::UnsafeResource);
+                let file = open_private_file(&entry.parent, &entry.name, entry.mode)?;
+                if identity(&file)? != entry.identity {
+                    return Err(Error::UnsafeResource);
+                }
             }
             unlinkat(
                 &entry.parent,

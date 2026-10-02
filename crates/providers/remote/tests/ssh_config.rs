@@ -263,7 +263,8 @@ fn an_oversized_config_is_rejected_while_the_writer_remains_open() {
     let ssh_dir = root.path().join(".ssh");
     fs::create_dir_all(&ssh_dir).unwrap();
     let config = ssh_dir.join("config");
-    let mut writer = fs::OpenOptions::new().write(true).create(true).open(&config).unwrap();
+    let mut writer =
+        fs::OpenOptions::new().write(true).create(true).truncate(true).open(&config).unwrap();
     writer.write_all(&vec![b'#'; MAX_SSH_CONFIG_FILE_BYTES]).unwrap();
     writer.write_all(b"#").unwrap();
 

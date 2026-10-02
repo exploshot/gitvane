@@ -15,6 +15,16 @@ const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
 const TOPIC_TRACKING: &str = "refs/remotes/origin/topic";
 const OTHER_FILE: &str = "unrelated.txt";
+#[cfg(unix)]
+const SECONDARY_BRANCH: &str = "secondary";
+#[cfg(unix)]
+const CHECKOUT_PARTICIPANTS: usize = 3;
+#[cfg(unix)]
+const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
+#[cfg(unix)]
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+#[cfg(unix)]
+const CHECKOUT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn repo_path(fixture: &BareRemoteFixture) -> &str {
     fixture.local.workdir().unwrap().to_str().unwrap()
@@ -392,6 +402,75 @@ fn linked_checkout_refuses_the_main_worktrees_branch_but_allows_its_own_branch()
     .expect("a worktree may retain its own branch");
     assert_eq!(same.branch_name.as_deref(), Some(TOPIC));
     assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
+}
+
+#[cfg(unix)]
+#[test]
+fn concurrent_worktree_checkouts_cannot_reserve_the_same_branch() {
+    use rustix::fs::{FlockOperation, flock};
+    use std::sync::{Arc, Barrier, mpsc};
+
+    let fixture = BareRemoteFixture::new("checkout-concurrent-reservation");
+    remote_topic(&fixture);
+    create(&fixture, SECONDARY_BRANCH, MAIN_BRANCH).unwrap();
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        SECONDARY_BRANCH,
+        SECONDARY_BRANCH,
+        SECONDARY_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(fixture.local.path().join(RESERVATION_LOCK_FILE))
+        .unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+    let start = Arc::new(Barrier::new(CHECKOUT_PARTICIPANTS));
+    let (sender, receiver) = mpsc::channel::<Result<shared_types::CheckoutOutcome, Error>>();
+    let first_path = repo_path(&fixture).to_owned();
+    let second_path = linked.worktree.path.clone();
+    let first_start = Arc::clone(&start);
+    let second_start = Arc::clone(&start);
+    let first_sender = sender.clone();
+    let first = std::thread::spawn(move || -> () {
+        first_start.wait();
+        let result = checkout_branch(
+            &first_path,
+            &CheckoutRequest { target: TOPIC.into() },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
+        first_sender.send(result).unwrap();
+    });
+    let second = std::thread::spawn(move || -> () {
+        second_start.wait();
+        let result = checkout_branch(
+            &second_path,
+            &CheckoutRequest { target: TOPIC.into() },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
+        sender.send(result).unwrap();
+    });
+    start.wait();
+    let blocked = matches!(receiver.recv_timeout(LOCK_WAIT), Err(mpsc::RecvTimeoutError::Timeout));
+    drop(lock);
+
+    let first_result = receiver.recv_timeout(CHECKOUT_WAIT).unwrap();
+    let second_result = receiver.recv_timeout(CHECKOUT_WAIT).unwrap();
+    first.join().unwrap();
+    second.join().unwrap();
+    assert!(blocked);
+    assert_ne!(first_result.is_ok(), second_result.is_ok());
+    let refused = first_result.err().or(second_result.err()).unwrap();
+    assert!(matches!(refused, Error::Git { operation: "checkout_refused", .. }));
+    let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
+    assert_ne!(
+        fixture.local.head().unwrap().name().unwrap() == TOPIC_REF,
+        linked_repo.head().unwrap().name().unwrap() == TOPIC_REF,
+    );
 }
 
 #[test]

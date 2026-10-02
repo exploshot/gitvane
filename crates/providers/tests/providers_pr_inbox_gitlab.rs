@@ -467,6 +467,10 @@ async fn malformed_merge_request_payloads_are_rejected() {
         parse_change_request(&change_request(Some("abc")), scope.instance(), &repository_id),
         Err(Error::Validation { .. }),
     ));
+    assert!(matches!(
+        parse_change_request(&change_request(Some("abc+")), scope.instance(), &repository_id),
+        Err(Error::Validation { .. }),
+    ));
 }
 
 #[tokio::test]

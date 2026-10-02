@@ -23,6 +23,7 @@ use store::{
 };
 
 const HOST: &str = "git.example.test";
+const DEFAULT_HTTPS_PORT: u16 = 443;
 const ACCOUNT_NUMBER: &str = "42";
 const STACK_ID: &str = "stack-1028";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -97,6 +98,7 @@ async fn assert_profile_selected(target_origin: &str) {
         canonical_git_dir: root.path().join("repo/.git").to_str().expect("git path").to_owned(),
         identities: vec![RemoteRepositoryIdentitySnapshot {
             host: HOST.to_owned(),
+            port: DEFAULT_HTTPS_PORT,
             full_path: "group/repository".to_owned(),
         }],
         failures: Vec::new(),

@@ -39,6 +39,7 @@ pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
+const GITLAB_CAPPED_CHANGES_COUNT: &str = "1000+";
 
 // see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
@@ -663,7 +664,7 @@ pub(crate) fn parse_changes_count(value: &Value) -> Result<Option<u64>> {
     };
     match raw.parse::<u64>() {
         Ok(count) => Ok(Some(count)),
-        Err(_) if raw.ends_with('+') => Ok(None),
+        Err(_) if raw == GITLAB_CAPPED_CHANGES_COUNT => Ok(None),
         Err(_) => Err(wire::rejected("changes_count")),
     }
 }

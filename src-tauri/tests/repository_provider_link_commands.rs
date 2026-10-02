@@ -39,6 +39,8 @@ const RENAMED_FULL_PATH: &str = "exploshot/renamed-gitvane";
 const OTHER_FULL_PATH: &str = "exploshot/other-repo";
 const FOLDED_FULL_PATH: &str = "gitlab/exploshot/gitvane";
 const CLONE_NAME: &str = "gitvane";
+const DEFAULT_HTTPS_PORT: u16 = 443;
+const CUSTOM_HTTPS_PORT: u16 = 8443;
 const CLONE_B_NAME: &str = "gitvane-clone-b";
 const LINKED_WORKTREE_NAME: &str = "review";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
@@ -247,6 +249,7 @@ fn discovery_at(canonical_git_dir: &str, identities: Vec<(&str, &str)>) -> Repos
             .into_iter()
             .map(|(host, full_path)| RemoteRepositoryIdentitySnapshot {
                 host: host.to_string(),
+                port: DEFAULT_HTTPS_PORT,
                 full_path: full_path.to_string(),
             })
             .collect(),
@@ -310,10 +313,14 @@ async fn resolve_links_fold_repository_path_case_in_both_directions() {
         other => panic!("expected mixed-case path to resolve, got {other:?}"),
     }
 
-    let reverse =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let reverse = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
     match reverse {
         ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
             let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
@@ -357,10 +364,14 @@ async fn resolve_forward_link_narrows_many_accounts_to_the_cached_owner() {
         other => panic!("expected cached owner after many candidates, got {other:?}"),
     }
 
-    let reverse =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let reverse = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
     match reverse {
         ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
             let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
@@ -397,10 +408,14 @@ async fn link_resolution_round_trips_do_not_grow_with_candidate_accounts() {
     assert_eq!(forward_round_trips, LINK_LOOKUP_ROUND_TRIPS);
 
     let before_reverse = store.dispatched_round_trips();
-    let reverse =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let reverse = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
     let reverse_round_trips = store.dispatched_round_trips() - before_reverse;
     assert_eq!(reverse, ReverseRepositoryLinkResolution::NotLocal);
     assert_eq!(reverse_round_trips, LINK_LOOKUP_ROUND_TRIPS);
@@ -825,10 +840,14 @@ async fn resolve_reverse_link_finds_known_clone() {
     let clone = local_clone(CLONE_NAME);
     seed_known_clone(&store, &clone).await;
 
-    let outcome =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let outcome = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
 
     match outcome {
         ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
@@ -854,10 +873,14 @@ async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
     let (_temp_dir, store) = setup_store().await;
     let clone = local_clone(CLONE_NAME);
     seed_known_clone(&store, &clone).await;
-    let resolution =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let resolution = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
     let ReverseRepositoryLinkResolution::Resolved { local_repository_id } = resolution else {
         panic!("known clone must resolve to its opaque id");
     };
@@ -890,22 +913,40 @@ async fn resolve_reverse_link_reports_not_local_when_repository_is_uncached() {
     let (_temp_dir, store) = setup_store().await;
     seed_provider_account(&store, GITHUB_HOST, "1001").await;
 
-    let outcome =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let outcome = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
 
     assert_eq!(outcome, ReverseRepositoryLinkResolution::NotLocal);
+
+    let mismatched_port = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        CUSTOM_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("port-mismatched resolution");
+    assert!(matches!(mismatched_port, ReverseRepositoryLinkResolution::UnconnectedHost { .. }));
 }
 
 #[tokio::test]
 async fn resolve_reverse_link_reports_unconnected_host_when_no_account_matches() {
     let (_temp_dir, store) = setup_store().await;
 
-    let outcome =
-        resolve_reverse_link(&store, provider_host(GITLAB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let outcome = resolve_reverse_link(
+        &store,
+        provider_host(GITLAB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
 
     match outcome {
         ReverseRepositoryLinkResolution::UnconnectedHost { host } => {
@@ -1059,10 +1100,14 @@ async fn resolve_links_a_provider_repository_registered_through_the_pull_request
         other => panic!("expected Resolved from the cache-registered row, got {other:?}"),
     }
 
-    let reverse =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
-            .await
-            .expect("reverse resolution");
+    let reverse = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_HTTPS_PORT,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("reverse resolution");
     match reverse {
         ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
             let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");

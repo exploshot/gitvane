@@ -31,8 +31,35 @@ fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
         lines,
     };
     let scopes_source = source_lines.join("\n");
-    let scopes = tokens::rust_module_scopes(&scopes_source);
+    let scopes = tokens::rust_module_scopes(&scopes_source).expect("scope scan succeeds");
     tokens::tokenize_hunk(path, &hunk, &scopes).expect("hunk tokenization succeeds")
+}
+
+fn tokenize_late_hunk(source: &str, first_line: usize) -> tokens::HunkTokens {
+    let source_lines = source.lines().collect::<Vec<_>>();
+    let lines = source_lines
+        .iter()
+        .enumerate()
+        .skip(first_line - 1)
+        .map(|(index, content)| DiffLine {
+            origin: DiffLineOrigin::Addition,
+            old_lineno: None,
+            new_lineno: Some(u32::try_from(index + 1).expect("line number fits")),
+            content: (*content).to_string(),
+            raw_content: Vec::new(),
+        })
+        .collect();
+    let hunk = DiffHunk {
+        selection: None,
+        header: String::new(),
+        old_start: 0,
+        old_lines: 0,
+        new_start: u32::try_from(first_line).expect("first line fits"),
+        new_lines: u32::try_from(source_lines.len() - first_line + 1).expect("hunk size fits"),
+        lines,
+    };
+    let scopes = tokens::rust_module_scopes(source).expect("scope scan succeeds");
+    tokens::tokenize_hunk("src/file.rs", &hunk, &scopes).expect("hunk tokenization succeeds")
 }
 
 #[test]
@@ -70,6 +97,30 @@ fn escaped_quotes_do_not_expose_string_contents_as_references() {
     let tokens = tokenize(
         "src/file.ts",
         &[r#"const message = "escaped \" phantom_dependency"; const live_value = source_value;"#],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);
+    assert!(!tokens.references.contains("phantom_dependency"));
+    assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
+fn rust_hunk_inside_outer_block_comment_uses_revision_lexical_state() {
+    let tokens = tokenize_late_hunk(
+        "/*\nexisting comment\nphantom_dependency\n*/\nlet live_value = source_value;\n",
+        3,
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);
+    assert!(!tokens.references.contains("phantom_dependency"));
+    assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
+fn rust_hunk_inside_outer_raw_string_uses_revision_lexical_state() {
+    let tokens = tokenize_late_hunk(
+        "let text = r###\"\nexisting content\nphantom_dependency\n\"###;\nlet live_value = source_value;\n",
+        3,
     );
 
     assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);

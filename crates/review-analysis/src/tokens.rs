@@ -122,7 +122,6 @@ const RESERVED_TOKENS: [&str; 74] = [
 const PUBLIC_SURFACE_PREFIXES: [&str; 4] = ["pub ", "pub(", "export ", "export{"];
 const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 
-const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "pub use "];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 const PYTHON_COMMENT_MARKER: char = '#';
@@ -152,6 +151,7 @@ pub(crate) struct HunkTokens {
 pub(crate) struct RustLineScope {
     external_modules: Vec<(String, Vec<String>)>,
     imports: Vec<(String, Vec<String>)>,
+    lex_state: RustLexState,
 }
 
 pub(crate) fn path_extension(path: &str) -> Option<&str> {
@@ -327,16 +327,7 @@ fn quoted_specifier(line: &str) -> Option<String> {
 fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)> {
     let trimmed = line.trim();
     match family {
-        LanguageFamily::Rust => {
-            let prefix =
-                RUST_IMPORT_PREFIXES.iter().find(|prefix| trimmed.starts_with(**prefix))?;
-            let remainder = trimmed.get(prefix.len()..)?;
-            let path = remainder.split([';', '{', ' ']).next()?.trim_end_matches(':');
-            if path.is_empty() {
-                return None;
-            }
-            Some((path.to_string(), false))
-        }
+        LanguageFamily::Rust => None,
         LanguageFamily::Script => {
             if !trimmed.starts_with(SCRIPT_SIDE_EFFECT_IMPORT_PREFIX)
                 && !trimmed.contains(SCRIPT_IMPORT_MARKER)
@@ -350,8 +341,44 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
     }
 }
 
-#[derive(Clone, Copy)]
+fn collect_rust_imports(tree: &syn::UseTree, prefix: &mut Vec<String>, imports: &mut Vec<String>) {
+    match tree {
+        syn::UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            collect_rust_imports(&path.tree, prefix, imports);
+            prefix.pop();
+        }
+        syn::UseTree::Name(name) => {
+            prefix.push(name.ident.to_string());
+            imports.push(prefix.join("::"));
+            prefix.pop();
+        }
+        syn::UseTree::Rename(rename) => {
+            prefix.push(rename.ident.to_string());
+            imports.push(prefix.join("::"));
+            prefix.pop();
+        }
+        syn::UseTree::Glob(_) => imports.push(prefix.join("::")),
+        syn::UseTree::Group(group) => {
+            for tree in &group.items {
+                collect_rust_imports(tree, prefix, imports);
+            }
+        }
+    }
+}
+
+fn rust_import_specifiers(source: &str) -> Result<Vec<String>> {
+    let item = syn::parse_str::<syn::ItemUse>(&format!("{source};")).map_err(|error| {
+        Error::Validation { reason: format!("review Rust import cannot be parsed: {error}") }
+    })?;
+    let mut imports = Vec::new();
+    collect_rust_imports(&item.tree, &mut Vec::new(), &mut imports);
+    Ok(imports)
+}
+
+#[derive(Clone, Copy, Default)]
 enum RustLexState {
+    #[default]
     Code,
     BlockComment(usize),
     String(bool),
@@ -643,7 +670,7 @@ pub(crate) fn function_context(header: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
-pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
+pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
     let mut scopes = Vec::new();
     let mut modules = Vec::<(usize, String)>::new();
     let mut depth = 0usize;
@@ -653,7 +680,11 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
     let mut macro_delimiters = Vec::new();
     let mut awaiting_macro_group = false;
     for line in source.lines() {
-        scopes.push(RustLineScope { external_modules: Vec::new(), imports: Vec::new() });
+        scopes.push(RustLineScope {
+            external_modules: Vec::new(),
+            imports: Vec::new(),
+            lex_state: state,
+        });
         let line_index = scopes.len() - 1;
         let code = rust_code_line(line, &mut state);
         let code_tokens = rust_code_tokens(&code);
@@ -732,10 +763,11 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
                         .find(|next| next.kind == RustCodeToken::Semicolon)
                         .map(|next| next.start)
                         && let Some(source) = code.get(located.start..end)
-                        && let Some((specifier, _)) = import_specifier(LanguageFamily::Rust, source)
                     {
                         let scope = modules.iter().map(|(_, name)| name.clone()).collect();
-                        scopes[line_index].imports.push((specifier, scope));
+                        for specifier in rust_import_specifiers(source)? {
+                            scopes[line_index].imports.push((specifier, scope.clone()));
+                        }
                     }
                     pending_module = None;
                     awaiting_name = false;
@@ -769,7 +801,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
             index += 1;
         }
     }
-    scopes
+    Ok(scopes)
 }
 
 pub(crate) fn tokenize_hunk(
@@ -780,7 +812,6 @@ pub(crate) fn tokenize_hunk(
     let family = language_family(path);
     let mut tokens =
         HunkTokens { function_context: function_context(&hunk.header), ..HunkTokens::default() };
-    let mut rust_lex_state = RustLexState::Code;
     let mut comment_lex_state = CommentLexState::default();
     for line in &hunk.lines {
         let content = line.content.as_str();
@@ -792,10 +823,6 @@ pub(crate) fn tokenize_hunk(
             }
             DiffLineOrigin::Context => {}
         }
-        let code = comment_free_line(family, content, &mut rust_lex_state, &mut comment_lex_state);
-        if line.origin == DiffLineOrigin::Context {
-            continue;
-        }
         let line_scope_index = line
             .new_lineno
             .and_then(|number| number.checked_sub(1))
@@ -805,6 +832,19 @@ pub(crate) fn tokenize_hunk(
                 reason: "review Rust line index does not fit in usize".to_string(),
             })?;
         let line_scope = line_scope_index.and_then(|index| module_scopes.get(index));
+        let mut rust_lex_state = if family == LanguageFamily::Rust {
+            line_scope
+                .ok_or_else(|| Error::Validation {
+                    reason: "review Rust import module scope is unavailable".to_string(),
+                })?
+                .lex_state
+        } else {
+            RustLexState::Code
+        };
+        let code = comment_free_line(family, content, &mut rust_lex_state, &mut comment_lex_state);
+        if line.origin == DiffLineOrigin::Context {
+            continue;
+        }
         if family == LanguageFamily::Rust {
             let line_scope = line_scope.ok_or_else(|| Error::Validation {
                 reason: "review Rust import module scope is unavailable".to_string(),

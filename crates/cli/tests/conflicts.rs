@@ -87,7 +87,7 @@ fn build_with_conflicts(files: &[(&str, &[u8], &[u8])]) -> ConflictFixture {
     repo.checkout_head(Some(&mut checkout)).unwrap();
     let mut theirs_tip = base;
     for (file, _, theirs_content) in files {
-        theirs_tip = commit_file(&repo, &path, *file, theirs_content, THEIRS_MESSAGE, theirs_tip);
+        theirs_tip = commit_file(&repo, &path, file, theirs_content, THEIRS_MESSAGE, theirs_tip);
     }
 
     repo.set_head(&format!("refs/heads/{OURS_BRANCH}")).unwrap();
@@ -96,7 +96,7 @@ fn build_with_conflicts(files: &[(&str, &[u8], &[u8])]) -> ConflictFixture {
     repo.checkout_head(Some(&mut checkout)).unwrap();
     let mut ours_tip = base;
     for (file, ours_content, _) in files {
-        ours_tip = commit_file(&repo, &path, *file, ours_content, OURS_MESSAGE, ours_tip);
+        ours_tip = commit_file(&repo, &path, file, ours_content, OURS_MESSAGE, ours_tip);
     }
 
     let annotated = repo.find_annotated_commit(theirs_tip).unwrap();

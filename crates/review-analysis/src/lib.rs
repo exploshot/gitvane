@@ -5,6 +5,7 @@ use std::time::Duration;
 
 mod graph;
 mod ordering;
+mod patch_header;
 mod phase;
 mod reconciliation;
 mod stacks;

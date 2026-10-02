@@ -96,6 +96,21 @@ fn template_literal_slashes_do_not_hide_following_code() {
 }
 
 #[test]
+fn single_quoted_comment_markers_do_not_hide_following_code() {
+    let tokens = tokenize(
+        "src/file.ts",
+        &[
+            "const marker = '/*';",
+            r#"const escaped = 'escaped \' /*';"#,
+            "const live_value = source_value;",
+        ],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);
+    assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
 fn escaped_quotes_do_not_expose_string_contents_as_references() {
     let tokens = tokenize(
         "src/file.ts",

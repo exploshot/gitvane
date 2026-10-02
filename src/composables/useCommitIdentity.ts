@@ -1,4 +1,4 @@
-import { onScopeDispose, ref } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
@@ -68,6 +68,15 @@ export function useCommitIdentity() {
       if (current()) { error.value = errorMessage(reason, copy.identityFailed); editing.value = true }
     } finally { if (current()) loading.value = false }
   }
+  async function settle(): Promise<void> {
+    while (loading.value) {
+      await new Promise<void>(resolve => {
+        const stop = watch(loading, value => {
+          if (!value) { stop(); resolve() }
+        }, { flush: 'post' })
+      })
+    }
+  }
   onScopeDispose(reset)
-  return { name, email, editing, loading, missing, error, overridden, load, reset, applyOverride, markOverride, clearOverride }
+  return { name, email, editing, loading, missing, error, overridden, load, settle, reset, applyOverride, markOverride, clearOverride }
 }

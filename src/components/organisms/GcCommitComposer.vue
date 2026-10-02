@@ -147,9 +147,15 @@ function retargetAmend(): void {
   persistDraft()
 }
 async function commit(): Promise<void> {
-  if (!props.active || identityLoading.value || !summary.value.trim() || amendBlocked.value) return
+  if (!props.active || !summary.value.trim() || amendBlocked.value) return
   const owner = draftOwner.value
   const revision = persistDraft()
+  if (identityLoading.value) {
+    await identity.settle()
+    if (!sameOwner(draftOwner.value, owner) || (owner !== null
+      && workspace.commitDrafts[owner.key]?.revision !== revision)) return
+  }
+  if (!props.active || identityLoading.value || !summary.value.trim() || amendBlocked.value) return
   const receipt = owner === null || revision === null
     ? undefined : () => { workspace.clearCommitDraft(owner.key, owner.path, revision) }
   if (!await actions.commit(message.value, name.value, email.value, amend.value, receipt)) return

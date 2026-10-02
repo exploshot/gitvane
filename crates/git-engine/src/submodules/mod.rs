@@ -806,6 +806,7 @@ fn collect_head_gitlinks(
     let mut visited = 0usize;
     let mut bytes = 0usize;
     let mut overflowed = false;
+    let mut aborted_for_budget = false;
     let mut failure = None;
     let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         visited += 1;
@@ -817,6 +818,7 @@ fn collect_head_gitlinks(
         }
         if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
             overflowed = true;
+            aborted_for_budget = true;
             return TreeWalkResult::Abort;
         }
         if root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH {
@@ -855,7 +857,11 @@ fn collect_head_gitlinks(
     if let Some(error) = failure {
         return Err(error);
     }
-    Ok(walked.is_ok() && !overflowed)
+    if aborted_for_budget {
+        return Ok(false);
+    }
+    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
+    Ok(!overflowed)
 }
 
 fn collect_index_gitlinks(
@@ -953,10 +959,9 @@ fn head_pin(
         if tree_size(repository, oid)?.is_none() {
             return Ok(SubmodulePin::Unavailable);
         }
-        current = match repository.find_tree(oid) {
-            Ok(tree) => tree,
-            Err(_) => return Ok(SubmodulePin::Unavailable),
-        };
+        current = repository
+            .find_tree(oid)
+            .map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
     }
     Ok(SubmodulePin::Unavailable)
 }

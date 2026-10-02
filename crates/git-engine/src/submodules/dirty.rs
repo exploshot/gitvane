@@ -8,6 +8,7 @@ use shared_errors::Error;
 use shared_types::{SubmoduleDirty, SubmoduleDirtyUnknown};
 
 use crate::repository::git_err;
+use crate::submodules::SUBMODULE_HEAD_TREE_OPERATION;
 use crate::submodules::limits::{
     CANCEL_CHECK_INTERVAL, DIRTY_TIME_BUDGET, EXECUTABLE_FILE_MODE, GITLINK_MODE,
     MAX_CHILD_HEAD_TREE_ENTRIES, MAX_CHILD_INDEX_ENTRIES, MAX_CHILD_WALK_DEPTH,
@@ -231,6 +232,7 @@ fn collect_tree(
     let mut overflowed = false;
     let mut visited = 0usize;
     let mut bytes = 0usize;
+    let mut aborted_for_budget = false;
     let mut failure = None;
     let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         visited += 1;
@@ -244,6 +246,7 @@ fn collect_tree(
             || root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH
         {
             overflowed = true;
+            aborted_for_budget = true;
             return TreeWalkResult::Abort;
         }
         if entry.kind() == Some(ObjectType::Tree) {
@@ -272,7 +275,11 @@ fn collect_tree(
     if let Some(error) = failure {
         return Err(error);
     }
-    Ok(walked.is_ok() && !overflowed)
+    if aborted_for_budget {
+        return Ok(false);
+    }
+    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
+    Ok(!overflowed)
 }
 
 fn compare_worktree(

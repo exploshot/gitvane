@@ -130,6 +130,7 @@ const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 const PYTHON_COMMENT_MARKER: char = '#';
+const MAX_TEMPLATE_STATE_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LanguageFamily {
@@ -169,7 +170,10 @@ impl CommentLineStates {
             .and_then(|line| line.checked_sub(1))
             .and_then(|line| self.0.get(line))
             .is_some_and(|state| {
-                state.python_triple_quote.is_some() || state.template_literal || state.go_raw_string
+                state.python_triple_quote.is_some()
+                    || !state.template_states.is_empty()
+                    || state.template_overflow
+                    || state.go_raw_string
             })
     }
 }
@@ -445,13 +449,19 @@ enum RustLexState {
     RawString(usize),
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
+enum TemplateState {
+    Text,
+    Expression(usize),
+}
+
+#[derive(Clone, Default)]
 struct CommentLexState {
     block_comment: bool,
     quote: Option<char>,
     python_triple_quote: Option<char>,
-    template_literal: bool,
-    template_expression_depth: Option<usize>,
+    template_states: Vec<TemplateState>,
+    template_overflow: bool,
     go_raw_string: bool,
     escaped: bool,
 }
@@ -461,7 +471,7 @@ pub(crate) fn comment_line_states(family: LanguageFamily, source: &str) -> Comme
     let mut rust_state = RustLexState::Code;
     let mut comment_state = CommentLexState::default();
     for line in source.lines() {
-        states.push(comment_state);
+        states.push(comment_state.clone());
         let _ = comment_free_line(family, line, &mut rust_state, &mut comment_state);
     }
     states.push(comment_state);
@@ -681,17 +691,23 @@ fn comment_free_line(
     let mut code = vec![b' '; bytes.len()];
     let mut index = 0;
     while index < bytes.len() {
+        if family == LanguageFamily::Script && comment_state.template_overflow {
+            break;
+        }
         if family == LanguageFamily::Script
-            && comment_state.template_literal
-            && comment_state.template_expression_depth.is_none()
+            && matches!(comment_state.template_states.last(), Some(TemplateState::Text))
         {
             if bytes[index] == b'`' {
-                comment_state.template_literal = false;
+                comment_state.template_states.pop();
                 index += 1;
             } else if bytes[index] == b'\\' {
                 index = index.saturating_add(2).min(bytes.len());
             } else if bytes.get(index..index + 2) == Some(b"${") {
-                comment_state.template_expression_depth = Some(0);
+                if comment_state.template_states.len() >= MAX_TEMPLATE_STATE_DEPTH {
+                    comment_state.template_overflow = true;
+                    break;
+                }
+                comment_state.template_states.push(TemplateState::Expression(0));
                 index += 2;
             } else {
                 index += 1;
@@ -762,25 +778,38 @@ fn comment_free_line(
             continue;
         }
         if family == LanguageFamily::Script && character == '`' {
-            comment_state.template_literal = true;
+            if comment_state.template_states.len() >= MAX_TEMPLATE_STATE_DEPTH {
+                comment_state.template_overflow = true;
+                break;
+            }
+            comment_state.template_states.push(TemplateState::Text);
             index += 1;
             continue;
         }
         if family == LanguageFamily::Script
-            && let Some(depth) = comment_state.template_expression_depth
+            && let Some(TemplateState::Expression(depth)) =
+                comment_state.template_states.last().copied()
         {
             if character == '}' {
                 if depth == 0 {
-                    comment_state.template_expression_depth = None;
+                    comment_state.template_states.pop();
                 } else {
-                    comment_state.template_expression_depth = Some(depth - 1);
+                    if let Some(TemplateState::Expression(current_depth)) =
+                        comment_state.template_states.last_mut()
+                    {
+                        *current_depth = depth - 1;
+                    }
                     code[index] = bytes[index];
                 }
                 index += 1;
                 continue;
             }
             if character == '{' {
-                comment_state.template_expression_depth = Some(depth.saturating_add(1));
+                if let Some(TemplateState::Expression(current_depth)) =
+                    comment_state.template_states.last_mut()
+                {
+                    *current_depth = depth.saturating_add(1);
+                }
             }
         }
         if family == LanguageFamily::Python && character == PYTHON_COMMENT_MARKER {
@@ -1062,8 +1091,8 @@ pub(crate) fn tokenize_hunk(
             Error::Validation { reason: "review hunk line index does not fit in usize".to_string() }
         })?;
         let state_index = preceding_lines.min(states.0.len().saturating_sub(1));
-        comment_lex_state = *states.0.get(state_index).ok_or_else(|| Error::Validation {
-            reason: "review comment lexer state is unavailable".to_string(),
+        comment_lex_state = states.0.get(state_index).cloned().ok_or_else(|| {
+            Error::Validation { reason: "review comment lexer state is unavailable".to_string() }
         })?;
     }
     for line in &hunk.lines {
@@ -1094,7 +1123,7 @@ pub(crate) fn tokenize_hunk(
         } else {
             RustLexState::Code
         };
-        let initial_state = comment_lex_state;
+        let initial_state = comment_lex_state.clone();
         let code = comment_free_line(family, content, &mut rust_lex_state, &mut comment_lex_state);
         if line.origin == DiffLineOrigin::Context {
             continue;
@@ -1113,7 +1142,7 @@ pub(crate) fn tokenize_hunk(
             }
         }
         tokens.public_surface = tokens.public_surface || public_surface_line(&code);
-        let line_tokens = identifiers(&code, family, initial_state);
+        let line_tokens = identifiers(&code, family, initial_state.clone());
         let defined = if family == LanguageFamily::Rust {
             rust_keyword_definition(&code, &line_tokens)
         } else {

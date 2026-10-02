@@ -79,6 +79,11 @@ const TEMPLATE_DEFINITION_PATH: &str = "src/template_dependency.rs";
 const TEMPLATE_TEXT_DEFINITION_PATH: &str = "src/template_text.rs";
 const TEMPLATE_SYMBOL: &str = "template_dependency";
 const TEMPLATE_TEXT_SYMBOL: &str = "template_decoy";
+const NESTED_TEMPLATE_CALLER_PATH: &str = "src/nested_template.ts";
+const NESTED_TEMPLATE_TEXT_PATH: &str = "src/bar.rs";
+const NESTED_TEMPLATE_EXPRESSION_PATH: &str = "src/qux.rs";
+const NESTED_TEMPLATE_TEXT_SYMBOL: &str = "bar";
+const NESTED_TEMPLATE_EXPRESSION_SYMBOL: &str = "qux";
 const OVERSIZED_RELATED_COMPONENT_FILES: usize = 41;
 const OVERSIZED_RELATED_COMPONENT_MAXIMUM: u32 = 40;
 const EXPECTED_RELATED_STACK_FLOOR: usize = 1;
@@ -535,7 +540,7 @@ fn cycle_breaking_keeps_acyclic_dependents_after_the_cycle() {
     );
     let analysis = analyze(&fixture);
 
-    assert!(analysis.files.len() >= 3);
+    assert!(!symbol_relations.is_empty());
     assert!(
         file_of(&analysis, ALPHA).ranking.order_rank
             < file_of(&analysis, DEPENDENT).ranking.order_rank
@@ -2217,6 +2222,65 @@ fn template_interpolations_create_symbol_relations_without_template_text() {
     assert!(!symbol_relations.is_empty());
     assert_eq!(interpolation_relation_count, 1);
     assert_eq!(template_text_relation_count, 0);
+}
+
+#[test]
+fn nested_template_text_is_excluded_while_parent_expression_continues() {
+    let fixture = dynamic_fixture(
+        &[
+            (
+                NESTED_TEMPLATE_CALLER_PATH.to_string(),
+                "const message = `plain text`;\n".to_string(),
+            ),
+            (
+                NESTED_TEMPLATE_TEXT_PATH.to_string(),
+                format!("pub fn {NESTED_TEMPLATE_TEXT_SYMBOL}() {{ let value = 0; }}\n"),
+            ),
+            (
+                NESTED_TEMPLATE_EXPRESSION_PATH.to_string(),
+                format!("pub fn {NESTED_TEMPLATE_EXPRESSION_SYMBOL}() {{ let value = 0; }}\n"),
+            ),
+        ],
+        &[
+            (
+                NESTED_TEMPLATE_CALLER_PATH.to_string(),
+                "const message = `${foo ? `bar` : qux}`;\n".to_string(),
+            ),
+            (
+                NESTED_TEMPLATE_TEXT_PATH.to_string(),
+                format!("pub fn {NESTED_TEMPLATE_TEXT_SYMBOL}() {{ let value = 1; }}\n"),
+            ),
+            (
+                NESTED_TEMPLATE_EXPRESSION_PATH.to_string(),
+                format!("pub fn {NESTED_TEMPLATE_EXPRESSION_SYMBOL}() {{ let value = 1; }}\n"),
+            ),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let caller = file_node(&analysis, NESTED_TEMPLATE_CALLER_PATH);
+    let text_definition = file_node(&analysis, NESTED_TEMPLATE_TEXT_PATH);
+    let expression_definition = file_node(&analysis, NESTED_TEMPLATE_EXPRESSION_PATH);
+    let symbol_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::SymbolDefUse)
+        .collect::<Vec<_>>();
+    let text_relation_count = symbol_relations
+        .iter()
+        .filter(|relation| {
+            relation.from_node_id == text_definition && relation.to_node_id == caller
+        })
+        .count();
+    let expression_relation_count = symbol_relations
+        .iter()
+        .filter(|relation| {
+            relation.from_node_id == expression_definition && relation.to_node_id == caller
+        })
+        .count();
+
+    assert!(analysis.files.len() >= 3);
+    assert_eq!(text_relation_count, 0);
+    assert_eq!(expression_relation_count, 1);
 }
 
 #[test]

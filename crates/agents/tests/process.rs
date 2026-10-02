@@ -354,7 +354,7 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
     )
     .unwrap();
     let snapshot = service.snapshot().unwrap();
-    assert!(snapshot.len() >= 1);
+    assert!(!snapshot.is_empty());
     let (ids, _) = first_line(&mut output).await;
     assert_eq!(ids.len(), 1);
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();

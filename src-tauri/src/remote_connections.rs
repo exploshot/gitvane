@@ -634,10 +634,18 @@ impl RemoteConnections {
             Ok(()) => Ok(false),
             Err(error) => {
                 let replace = replaceable(&error);
-                retain_unreported(&mut lock(&self.unreported)?, key, error)?;
+                self.retain_cleanup_error(key, error)?;
                 Ok(replace)
             }
         }
+    }
+    fn retain_cleanup_error(
+        &self,
+        key: (String, String),
+        error: ConnectError,
+    ) -> ConnectResult<()> {
+        let mut unreported = lock(&self.unreported)?;
+        retain_unreported(&mut unreported, key, error)
     }
     pub fn discharge_retired(&self, session_id: &str, incarnation: &str) -> ConnectResult<()> {
         lock(&self.unreported)?

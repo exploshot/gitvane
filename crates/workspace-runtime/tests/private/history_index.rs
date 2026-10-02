@@ -43,11 +43,9 @@ async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
         Arc::new(|_| Ok(())),
     );
     let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = Arc::clone(&cancel);
     let (release_worker, wait_for_release) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         wait_for_release.recv_timeout(RETIREMENT_WAIT).expect("worker release");
-        worker_cancel.load(Ordering::Acquire)
     });
     let entry = Entry {
         canonical_repo: path,
@@ -82,7 +80,7 @@ async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
     );
 
     let error = result.expect_err("checkpoint failure propagates");
-    assert_eq!(error, expected);
+    assert_eq!(format!("{error:?}"), format!("{expected:?}"));
     assert!(!cancel.load(Ordering::Acquire));
     cancel.store(true, Ordering::Release);
     release_worker.send(()).expect("release worker");

@@ -19,12 +19,12 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1895),
+    'git-engine': ('git_engine_integration', 1896),
     'gitvane-core': ('issue_tracker_origin', 20),
     'store': ('store_integration', 653),
     'ngg': ('ngg_integration', 412),
     'providers': ('providers_integration', 693),
-    'shared-types': ('shared_types_integration', 293),
+    'shared-types': ('shared_types_integration', 294),
     'workspace-runtime': ('workspace_runtime_integration', 346),
     'gitvane-cli': ('gitvane_cli_integration', 577),
 }
@@ -47,18 +47,18 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 364)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '97903bd40536e65015d2489db01e986b4b8b41dc902c7de36f7c2b9632461624',
+    'git-engine': '64e680ce72e497c81bccdaefa0610f7bfabb39aab5152d1645d2770463331267',
     'gitvane-core': '9f93b9dde6aa6ed215b1d0cfc62162183c477e10d91b46f2ae4a28205f9f858c',
     'store': '2f9e5b2f7d3bd073beda9011b4aab935328b1c8690b6b941d410e3fb7af19c80',
     'ngg': 'a392c0da6bd254d8edf29894ece43639723c150cff1c328affcb56bbc9f0bc47',
     'providers': 'e272f3d2b265c2ef8408541314db7dd4f1f3f2998dfe4c05b079daba42c33dce',
-    'shared-types': '6604d6c1d609c194976b8d315601a136c0864461a34475a6771c61ac09c2bc7e',
+    'shared-types': '9cbb467ed1d3512fd6ec07a1ae8fc4a6c5205f6e493bb521ddefdaed1b3378ee',
     'workspace-runtime': '465b9fa03924abec23d1ab05e76b3313035da2a6da5bbca81db58142189fc9d8',
     'workspace-runtime+lease-test-support': '8583074fa6fa7920d2e3b3128d966b373d41307f1ef2e2d5f36d1d72afe6d1d2',
     'gitvane-cli': '5815fb5048f3b1472c73e12debaf255ec480e6a87a825a31f4e0daca107bfec1',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1894),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1895),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 652),
 }
 REQUIRED_TEST_NAMES = {

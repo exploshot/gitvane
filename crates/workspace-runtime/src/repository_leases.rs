@@ -345,13 +345,13 @@ impl RepositoryLocalLeasePermit {
 }
 impl Drop for RepositoryLocalLeasePermit {
     fn drop(&mut self) {
-        if !self.inherited {
-            if let Err(error) = self.close_record(false) {
-                eprintln!("repository lease drop release failed: {error}");
-                #[cfg(feature = "lease-test-support")]
-                if let Some(hook) = &self.backend.hook {
-                    hook.drop_release_failure(&error);
-                }
+        if !self.inherited
+            && let Err(error) = self.close_record(false)
+        {
+            eprintln!("repository lease drop release failed: {error}");
+            #[cfg(feature = "lease-test-support")]
+            if let Some(hook) = &self.backend.hook {
+                hook.drop_release_failure(&error);
             }
         }
         let _ = flock(&self.control, FlockOperation::Unlock);

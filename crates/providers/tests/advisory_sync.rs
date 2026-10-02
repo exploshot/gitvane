@@ -219,10 +219,14 @@ async fn conditional_resync_skips_unchanged_bundle_on_not_modified() {
     };
     assert_eq!(transferred_bytes, 0);
     assert_eq!(provenance, staged.provenance);
-    let requests = transport.requests.lock().expect("requests");
-    assert!(!requests.is_empty());
-    assert_eq!(requests[0].1.get(IF_NONE_MATCH).expect("conditional header"), "\"revision-one\"");
-    drop(requests);
+    {
+        let requests = transport.requests.lock().expect("requests");
+        assert!(!requests.is_empty());
+        assert_eq!(
+            requests[0].1.get(IF_NONE_MATCH).expect("conditional header"),
+            "\"revision-one\""
+        );
+    }
     let expected = staged
         .provenance
         .bundle_revision_sha256

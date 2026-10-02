@@ -364,7 +364,6 @@ where
     Fut: Future<Output = Result<WatchOutcome>>,
 {
     let mut attempts = 0;
-    let mut last_error = None;
     loop {
         if repository.checkpoint().is_err() {
             return Ok(());
@@ -376,11 +375,11 @@ where
         {
             attempts = 0;
         }
-        match outcome {
+        let last_error = match outcome {
             Ok(WatchOutcome::Revoked) => return Ok(()),
-            Ok(WatchOutcome::Restart) => last_error = None,
-            Err(error) => last_error = Some(error),
-        }
+            Ok(WatchOutcome::Restart) => None,
+            Err(error) => Some(error),
+        };
         if repository.checkpoint().is_err() {
             return Ok(());
         }

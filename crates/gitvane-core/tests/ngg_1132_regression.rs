@@ -202,7 +202,10 @@ impl ProviderCommandSource for FakeSource {
         &'a self,
         _id: &'a str,
     ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>> {
-        Box::pin(async move { Ok(self.connection.clone()) })
+        Box::pin(async move {
+            let connection: Arc<dyn ProviderCommandConnection> = self.connection.clone();
+            Ok(connection)
+        })
     }
 
     fn registered_account_id<'a>(

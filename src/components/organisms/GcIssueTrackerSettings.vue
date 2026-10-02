@@ -10,21 +10,29 @@ const baseUrl = ref('')
 const token = ref('')
 const validation = ref<string | null>(null)
 const prefixDrafts = ref<Record<string, string>>({})
+const savedPrefixDrafts = ref<Record<string, string>>({})
 const existing = computed(() => tracker.connections.find(connection => connection.connectionId === selectedId.value))
 function edit(connection: TrackerConnection | undefined): void {
   selectedId.value = connection?.connectionId ?? ''; label.value = connection?.label ?? ''
   baseUrl.value = connection?.baseUrl ?? ''; token.value = ''; validation.value = null
 }
 watch(() => tracker.repoPath, () => { token.value = ''; validation.value = null })
-watch(() => [tracker.bindings, tracker.connections], () => {
-  if (tracker.loading) return
-  prefixDrafts.value = Object.fromEntries(tracker.connections.map(connection => [connection.connectionId,
+function synchronizePrefixDrafts(): void {
+  const saved = Object.fromEntries(tracker.connections.map(connection => [connection.connectionId,
     tracker.bindings.find(binding => binding.connectionId === connection.connectionId)?.prefixes.join(', ') ?? '']))
+  prefixDrafts.value = Object.fromEntries(tracker.connections.map(connection => {
+    const connectionId = connection.connectionId
+    const draft = prefixDrafts.value[connectionId]
+    const previous = savedPrefixDrafts.value[connectionId]
+    return [connectionId, draft !== undefined && previous !== undefined && draft !== previous
+      ? draft
+      : saved[connectionId] ?? '']
+  }))
+  savedPrefixDrafts.value = saved
+}
+watch(() => [tracker.bindings, tracker.connections, tracker.loading], () => {
+  if (!tracker.loading) synchronizePrefixDrafts()
 }, { immediate: true })
-watch(() => tracker.loading, loading => {
-  if (!loading) prefixDrafts.value = Object.fromEntries(tracker.connections.map(connection => [connection.connectionId,
-    tracker.bindings.find(binding => binding.connectionId === connection.connectionId)?.prefixes.join(', ') ?? '']))
-})
 async function connect(): Promise<void> {
   validation.value = null
   const secret = token.value

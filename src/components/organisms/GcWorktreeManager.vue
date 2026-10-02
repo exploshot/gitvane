@@ -22,6 +22,7 @@ import { useClock } from '@/composables/useClock'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
+import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
 import type { TabId } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
@@ -86,6 +87,12 @@ function worktreeActions(row: WorktreeRow, blockedReason: string | null): Contex
 }
 const worktreeOpenError = ref<IpcError | null>(null)
 const loadedGeneration = new Map<TabId, number>()
+watch(() => [store.activeTabId, Object.keys(store.tabStates)] as const, ([activeTabId, parkedTabIds]) => {
+  const openTabIds = activeTabId === null
+    ? [...parkedTabIds, UNATTACHED_TAB_KEY]
+    : [...parkedTabIds, activeTabId]
+  retainOpenWorktreeTabs(loadedGeneration, openTabIds)
+}, { immediate: true })
 watch(() => props.initialBranch, branch => { if (branch.trim()) store.setWorktreeDraftBranch(branch) }, { immediate: true })
 
 function refreshWorktrees(): void {

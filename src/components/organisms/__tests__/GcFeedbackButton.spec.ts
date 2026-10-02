@@ -91,6 +91,22 @@ describe('native feedback form', () => {
     wrapper.unmount()
   })
 
+  it('starts a new feedback entry after a successful submission', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.summary"]').setValue('First report')
+    submitFeedback.mockResolvedValue({ status: 'ok', data: { issueId: 'QA-3' } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('[data-modal-close]').trigger('click')
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows unavailable service errors and disables submission', async () => {
     getFeedbackKinds.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Form requires browser verification' } })
     const wrapper = mount(GcFeedbackButton, { global: { stubs: { teleport: true } } })

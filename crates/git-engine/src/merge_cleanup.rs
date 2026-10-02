@@ -18,6 +18,10 @@ const RECORD: &str = "gitvane-merge-cleanup.json";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
 const MERGE_HEAD: &str = "MERGE_HEAD";
+const MERGE_HEAD_OID_HEX_BYTES: u64 = 40;
+const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
+const MAX_MERGE_HEAD_BYTES: u64 = MERGE_HEAD_OID_HEX_BYTES + MERGE_HEAD_LINE_FEED_BYTES;
+const MERGE_HEAD_TOO_LARGE: &str = "MERGE_HEAD exceeds its bound";
 const CURRENT_BRANCH: &str = "the current branch cannot be cleaned up";
 const NOT_LOCAL_BRANCH: &str = "cleanup requires a local branch";
 const TIP_MOVED: &str = "the merged branch moved after the merge started";
@@ -642,10 +646,20 @@ pub fn validate_merge_cleanup_branch(
 
 pub fn merge_cleanup_candidate(repo_path: &str) -> Result<MergeCleanupCandidate, Error> {
     let repo = open_repository(repo_path)?;
-    let merge_head_text = std::fs::read_to_string(repo.path().join(MERGE_HEAD))
+    let mut merge_head_text = String::new();
+    std::fs::File::open(repo.path().join(MERGE_HEAD))
+        .map_err(|error| Error::Validation { reason: error.to_string() })?
+        .take(MAX_MERGE_HEAD_BYTES + 1)
+        .read_to_string(&mut merge_head_text)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
-    let merge_head =
-        Oid::from_str(merge_head_text.trim()).map_err(|error| git_err(OPERATION, error))?;
+    if merge_head_text.len() as u64 > MAX_MERGE_HEAD_BYTES {
+        return Err(Error::Validation { reason: MERGE_HEAD_TOO_LARGE.to_owned() });
+    }
+    let merge_head_text = match merge_head_text.strip_suffix('\n') {
+        Some(text) => text,
+        None => &merge_head_text,
+    };
+    let merge_head = Oid::from_str(merge_head_text).map_err(|error| git_err(OPERATION, error))?;
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|error| git_err(OPERATION, error))?;
     let mut candidate = None;

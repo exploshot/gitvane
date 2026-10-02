@@ -133,7 +133,12 @@ pub async fn resolve_local_repository_id_impl(
         .ok_or_else(|| IpcError::not_found(LOCAL_REPOSITORY_NOT_FOUND))?;
     let root =
         admitted_worktree_for_common_directory(Path::new(repository.canonical_git_dir.as_str()))
-            .map_err(|_| IpcError::not_found(LOCAL_REPOSITORY_NOT_ADMITTED))?;
+            .map_err(|error| match error {
+                Error::RepositoryNotInSession { .. } => {
+                    IpcError::not_found(LOCAL_REPOSITORY_NOT_ADMITTED)
+                }
+                other => IpcError::from(other),
+            })?;
     repository_path_str(&root).map(str::to_string).map_err(IpcError::from)
 }
 

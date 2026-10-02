@@ -558,6 +558,19 @@ impl RemoteConnections {
         };
         let grant = session.client.host_grant().clone();
         let response = session.client.request(grant, operation.clone()).await?;
+        {
+            let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+            if state.closed
+                || owner.closed.load(Ordering::Acquire)
+                || !session.active.load(Ordering::Acquire)
+                || !state
+                    .sessions
+                    .get(&(session_id.to_owned(), incarnation.to_owned()))
+                    .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                return Err(transport(OUTCOME_UNKNOWN));
+            }
+        }
         matched(response, &operation)
     }
 

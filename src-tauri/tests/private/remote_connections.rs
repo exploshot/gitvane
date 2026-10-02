@@ -60,6 +60,8 @@ pub(super) struct Handler {
     receiver: Mutex<Option<InvalidationReceiver>>,
     sink: InvalidationSink,
     welcome: Mutex<Option<ServerWelcome>>,
+    clone_started: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    clone_release: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 impl Default for Handler {
     fn default() -> Self {
@@ -70,6 +72,8 @@ impl Default for Handler {
             receiver: Mutex::new(Some(receiver)),
             sink,
             welcome: Mutex::new(None),
+            clone_started: Mutex::new(None),
+            clone_release: Mutex::new(None),
         }
     }
 }
@@ -200,6 +204,15 @@ impl ReadHandler for ReadFixture {
         }
         if let RepositoryOperation::HostClone(operation) = &request.params {
             self.0.effects.fetch_add(1, Ordering::SeqCst);
+            if matches!(operation, CloneOperation::Start(_)) {
+                if let Some(started) = self.0.clone_started.lock().unwrap().clone() {
+                    started.notify_one();
+                }
+                let release = self.0.clone_release.lock().unwrap().clone();
+                if let Some(release) = release {
+                    release.notified().await;
+                }
+            }
             return Ok(RepositoryResult::HostClone(match operation {
                 CloneOperation::Start(clone_request) => CloneResult::Start(CloneStartOutcome {
                     job_id: RemoteCloneJobId::try_from(FIXTURE_CLONE_JOB_ID.to_owned()).unwrap(),
@@ -1443,6 +1456,54 @@ async fn request_host_dispatches_a_host_clone_start_through_the_sessions_host_gr
     assert_eq!(outcome.destination.as_str(), FIXTURE_CLONE_DESTINATION);
     registry.shutdown().await.unwrap();
     await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn request_host_fences_a_clone_reply_after_session_retirement() {
+    let registry = Arc::new(RemoteConnections::default());
+    let (owner, _events) = window();
+    let mut fixture = Fixture::new().await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *fixture.handler.0.clone_started.lock().unwrap() = Some(Arc::clone(&started));
+    *fixture.handler.0.clone_release.lock().unwrap() = Some(Arc::clone(&release));
+    let welcome = fixture.owned.client.welcome().clone();
+    let session_id = welcome.session_id.as_str().to_owned();
+    let incarnation = welcome.incarnation.as_str().to_owned();
+    registry
+        .prepare_fixture(&Handle::current(), &owner, fixture.owned)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    let request_registry = Arc::clone(&registry);
+    let request_owner = owner.clone();
+    let request_session_id = session_id.clone();
+    let request_incarnation = incarnation.clone();
+    let request = tokio::spawn(async move {
+        request_registry
+            .request_host(
+                &request_owner,
+                &request_session_id,
+                &request_incarnation,
+                RepositoryOperation::HostClone(CloneOperation::Start(fixture_clone_request())),
+            )
+            .await
+    });
+    started.notified().await;
+    let session =
+        registry.state.lock().unwrap().sessions.get(&(session_id, incarnation)).cloned().unwrap();
+    retire_session(&Arc::downgrade(&registry.state), &session, LockPoison::Propagate).unwrap();
+    release.notify_one();
+
+    let response = request.await.unwrap();
+
+    assert!(matches!(
+        response,
+        Err(shared_errors::Error::RemoteTransport { reason: OUTCOME_UNKNOWN })
+    ));
+    registry.shutdown().await.unwrap();
+    await_closed(fixture.root.path(), fixture.server).await;
 }
 
 #[tokio::test]

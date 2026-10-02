@@ -379,7 +379,7 @@ fn handle_run_event(
                 )
                 .await
                 {
-                    Some(Ok(())) => {
+                    Ok(()) => {
                         let cache = Arc::clone(
                             app.state::<Arc<ngg::graph_cache::GraphCacheService>>().inner(),
                         );
@@ -394,7 +394,7 @@ fn handle_run_event(
                             None => app.exit(NORMAL_EXIT_CODE),
                         }
                     }
-                    Some(Err(error)) => {
+                    Err(ngg::shutdown::DrainError::Operation(error)) => {
                         eprintln!("Git job shutdown failed: {}", error.message);
                         exiting.store(false, Ordering::Release);
                         for window in app.webview_windows().values() {
@@ -403,7 +403,7 @@ fn handle_run_event(
                             }
                         }
                     }
-                    None => {
+                    Err(ngg::shutdown::DrainError::Timeout) => {
                         eprintln!("Git job shutdown timed out");
                         let dialog_app = app.clone();
                         let dialog_exiting = Arc::clone(&exiting);

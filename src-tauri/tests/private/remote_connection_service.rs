@@ -14,7 +14,7 @@ const FIRST_QUEUE_VALUE: usize = 1;
 const OVERFLOW_QUEUE_VALUE: usize = 99;
 
 #[test]
-fn reconnect_queue_is_bounded_and_coalesces_pending_sessions() {
+fn reconnect_queue_is_bounded_and_retains_overflow_reconnects() {
     let (queue, mut receiver) = ReconnectQueue::new();
     let first_key = ("session-0".to_owned(), "incarnation-0".to_owned());
     assert!(queue.reserve(&first_key));
@@ -34,15 +34,23 @@ fn reconnect_queue_is_bounded_and_coalesces_pending_sessions() {
     let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
     assert!(queue.reserve(&overflow_key));
     match queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE) {
-        QueuePush::Full(value) => assert_eq!(value, OVERFLOW_QUEUE_VALUE),
-        _ => panic!("full reconnect queue must return the rejected event"),
+        QueuePush::Enqueued => {}
+        _ => panic!("full reconnect queue must retain the deferred event"),
     }
-    assert!(queue.reserve(&overflow_key));
-    let mut received = 0;
-    while receiver.try_recv().is_ok() {
+    assert!(!queue.reserve(&overflow_key));
+    let (received_key, first_value) = receiver.try_recv().unwrap();
+    assert_eq!(received_key, first_key);
+    assert_eq!(first_value, FIRST_QUEUE_VALUE);
+    queue.promote_deferred();
+    let mut received = 1;
+    let mut overflow_received = false;
+    while let Ok((_, value)) = receiver.try_recv() {
         received += 1;
+        overflow_received |= value == OVERFLOW_QUEUE_VALUE;
     }
+    assert!(received > 0);
     assert_eq!(received, RECONNECT_EVENT_CAPACITY);
+    assert!(overflow_received);
 }
 
 async fn launcher_pid(root: &std::path::Path) -> String {

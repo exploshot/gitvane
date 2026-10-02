@@ -29,7 +29,7 @@ const REQUESTER_OWNER: &str = "runtime";
 const INVALID_UTF8_BYTE: u8 = 0xff;
 const HANDOFF_PARSE_TEST_CHILD: &str = "GITVANE_HANDOFF_PARSE_TEST_CHILD";
 const HANDOFF_PARSE_TEST_NAME: &str =
-    "handoff_numeric_values_propagate_parse_failures_as_typed_refusals";
+    "lease_gate::handoff_numeric_values_propagate_parse_failures_as_typed_refusals";
 const HANDOFF_PARSE_TEST_MARKER: &str = "handoff parse refusal checked";
 
 fn assert_handoff_parse_child_refuses(executable: &Path, descriptor: &str, fence: &str) {

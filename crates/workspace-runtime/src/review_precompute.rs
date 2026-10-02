@@ -374,7 +374,7 @@ impl ReviewPrecomputeQueue {
             let sequence = job.sequence;
             let work = tokio::spawn(async move {
                 let mut cancelled = job.cancelled;
-                let result = if job.cooperative {
+                if job.cooperative {
                     Some(job.work.await)
                 } else {
                     tokio::select! {
@@ -385,8 +385,7 @@ impl ReviewPrecomputeQueue {
                         },
                         result = job.work => Some(result),
                     }
-                };
-                result
+                }
             });
             runtime.spawn(async move {
                 let result = match work.await {

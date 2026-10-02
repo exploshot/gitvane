@@ -792,13 +792,23 @@ fn build_file(
         } else {
             Vec::new()
         };
+        let mut remaining_comment_state_bytes = tokens::MAX_COMMENT_LINE_STATE_BYTES;
         let comment_states = if family == LanguageFamily::Rust {
             None
         } else {
-            source.as_deref().map(|source| tokens::comment_line_states(family, source))
+            source
+                .as_deref()
+                .map(|source| {
+                    tokens::comment_line_states(family, source, &mut remaining_comment_state_bytes)
+                })
+                .transpose()?
         };
-        let old_comment_states =
-            old_source.as_deref().map(|source| tokens::comment_line_states(family, source));
+        let old_comment_states = old_source
+            .as_deref()
+            .map(|source| {
+                tokens::comment_line_states(family, source, &mut remaining_comment_state_bytes)
+            })
+            .transpose()?;
         let mut section_id_occurrences = BTreeMap::new();
         for hunk in &diff_file.hunks {
             let (fingerprint, content_anchor) = section_fingerprints(&inventory_file.path, hunk);

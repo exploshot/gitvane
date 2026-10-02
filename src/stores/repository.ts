@@ -1580,6 +1580,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       this.resetDiff(scope)
+      tab.handles.diffReadOwner = markRaw({ ...tab.handles.diffReadOwner, working: Symbol() })
       tab.state.diffTarget = { ...target }
     },
     async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null, admitted = false): Promise<void> {

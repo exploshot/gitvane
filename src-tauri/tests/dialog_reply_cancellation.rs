@@ -1,4 +1,4 @@
-use syn::{ExprMacro, ExprMethodCall, Item, parse_file, visit::Visit};
+use syn::{ExprMacro, ExprMethodCall, Item, StmtMacro, parse_file, visit::Visit};
 
 #[derive(Default)]
 struct ReplyHandling {
@@ -23,6 +23,13 @@ impl<'ast> Visit<'ast> for ReplyHandling {
             self.logs += 1;
         }
         syn::visit::visit_expr_macro(self, expression);
+    }
+
+    fn visit_stmt_macro(&mut self, statement: &'ast StmtMacro) {
+        if statement.mac.path.is_ident("eprintln") {
+            self.logs += 1;
+        }
+        syn::visit::visit_stmt_macro(self, statement);
     }
 }
 

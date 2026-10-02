@@ -161,19 +161,20 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         markers.display()
     ))?;
     let release = shell(&format!(
-        "echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; echo fast; exit {RELEASE_EXIT_CODE}",
+        "cat >/dev/null; echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; echo fast; exit {RELEASE_EXIT_CODE}",
         markers.display(),
         RELEASE_MARKER
     ))?;
-    let stream = shell("echo ready; while :; do echo frame; sleep 0.01; done")?;
+    let stream = shell("cat >/dev/null; echo ready; while :; do echo frame; sleep 0.01; done")?;
     let gated_stream = shell(&format!(
-        "echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; \
+        "cat >/dev/null; echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; \
          while :; do echo frame; sleep 0.01; done",
         markers.display(),
         STREAM_MARKER
     ))?;
-    let slow_stop =
-        shell("trap 'sleep 0.3; exit 0' TERM; echo ready; while :; do sleep 0.01; done")?;
+    let slow_stop = shell(
+        "trap 'sleep 0.3; exit 0' TERM; cat >/dev/null; echo ready; while :; do sleep 0.01; done",
+    )?;
     let limits = WorkerProcessLimits {
         max_runtime: Duration::from_secs(60),
         termination_grace: Duration::from_millis(400),

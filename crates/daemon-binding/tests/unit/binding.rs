@@ -177,17 +177,24 @@ fn repository_lease_insert_prunes_dead_entries() {
     let roots = [root.path(), second_root.path()];
     let population = roots.len();
     assert!(population >= 2);
+    let mut retained = None;
     for (index, path) in roots.iter().enumerate() {
         let task_id = WorkerTaskId::try_from(format!("lease-task-{index}")).unwrap();
         let lease = binding
             .worker_repository_lease(Arc::new(scope.admit(path).unwrap()), "worker", &task_id)
             .unwrap();
-        drop(lease);
+        if index + 1 == population {
+            retained = Some(lease);
+        } else {
+            drop(lease);
+        }
     }
     let entries = lock(&binding.worker_repository_leases).unwrap();
     let live = entries.values().filter(|lease| lease.strong_count() > 0).count();
-    assert!(live >= 1);
+    assert_eq!(live, 1);
     assert_eq!(entries.len(), 1);
+    drop(entries);
+    drop(retained);
 }
 use shared_types::JobPhase;
 use shared_types::remote_clone::{

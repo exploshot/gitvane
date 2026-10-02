@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 const SHARED_FILE: &str = "shared.txt";
+const SECOND_CONFLICT_FILE: &str = "second.txt";
 const BASE_MESSAGE: &str = "base";
 const OURS_MESSAGE: &str = "ours";
 const THEIRS_MESSAGE: &str = "theirs";
@@ -17,7 +18,7 @@ const THEIRS_BRANCH: &str = "theirs-branch";
 const UNRELATED_FILE: &str = "unrelated.txt";
 const LARGE_LINE_COUNT: usize = 600;
 const MAX_JSON_EXPANSION_FACTOR: usize = 3;
-const OVERSIZED_CONFLICT_SIDE_BYTES: usize = 3 * 1024 * 1024;
+const OVERSIZED_CONFLICT_SIDE_BYTES: usize = 5 * 1024 * 1024 / 2;
 const DIFF3_CONFLICT: &str =
     "<<<<<<< ours\nour-change\n||||||| base\nbase\n=======\ntheir-change\n>>>>>>> theirs\n";
 const TWO_HUNK_CONFLICT: &str = "<<<<<<< ours\nfirst ours\n=======\nfirst theirs\n>>>>>>> theirs\nshared\n<<<<<<< ours\nsecond ours\n=======\nsecond theirs\n>>>>>>> theirs\n";
@@ -56,13 +57,20 @@ fn build() -> ConflictFixture {
 }
 
 fn build_with_contents(ours_content: &[u8], theirs_content: &[u8]) -> ConflictFixture {
+    build_with_conflicts(&[(SHARED_FILE, ours_content, theirs_content)])
+}
+
+fn build_with_conflicts(files: &[(&str, &[u8], &[u8])]) -> ConflictFixture {
+    assert!(!files.is_empty());
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
-    fs::write(path.join(SHARED_FILE), "base\n").unwrap();
     fs::write(path.join(UNRELATED_FILE), "unrelated\n").unwrap();
     let mut index = repo.index().unwrap();
-    index.add_path(Path::new(SHARED_FILE)).unwrap();
+    for (file, _, _) in files {
+        fs::write(path.join(*file), "base\n").unwrap();
+        index.add_path(Path::new(*file)).unwrap();
+    }
     index.add_path(Path::new(UNRELATED_FILE)).unwrap();
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
@@ -77,13 +85,19 @@ fn build_with_contents(ours_content: &[u8], theirs_content: &[u8]) -> ConflictFi
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force();
     repo.checkout_head(Some(&mut checkout)).unwrap();
-    let theirs_tip = commit_file(&repo, &path, SHARED_FILE, theirs_content, THEIRS_MESSAGE, base);
+    let mut theirs_tip = base;
+    for (file, _, theirs_content) in files {
+        theirs_tip = commit_file(&repo, &path, *file, theirs_content, THEIRS_MESSAGE, theirs_tip);
+    }
 
     repo.set_head(&format!("refs/heads/{OURS_BRANCH}")).unwrap();
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force();
     repo.checkout_head(Some(&mut checkout)).unwrap();
-    commit_file(&repo, &path, SHARED_FILE, ours_content, OURS_MESSAGE, base);
+    let mut ours_tip = base;
+    for (file, ours_content, _) in files {
+        ours_tip = commit_file(&repo, &path, *file, ours_content, OURS_MESSAGE, ours_tip);
+    }
 
     let annotated = repo.find_annotated_commit(theirs_tip).unwrap();
     repo.merge(&[&annotated], None, None).unwrap();
@@ -181,9 +195,12 @@ fn conflicts_list_json_size_tracks_source_text() {
 fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
     let ours = vec![u8::MAX; OVERSIZED_CONFLICT_SIDE_BYTES];
     let theirs = vec![u8::MAX - 1; OVERSIZED_CONFLICT_SIDE_BYTES];
-    let fixture = build_with_contents(&ours, &theirs);
+    let fixture = build_with_conflicts(&[
+        (SHARED_FILE, &ours, &theirs),
+        (SECOND_CONFLICT_FILE, &ours, &theirs),
+    ]);
     let expected_conflicts = conflict_count(&fixture.repo);
-    assert!(expected_conflicts >= 1);
+    assert!(expected_conflicts >= 2);
 
     let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
     assert_eq!(exit, 4);

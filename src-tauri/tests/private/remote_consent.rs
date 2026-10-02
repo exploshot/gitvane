@@ -89,6 +89,6 @@ async fn preview_rejects_at_capacity_before_discovery() {
     let error = service.preview(target).await.unwrap_err();
 
     assert_eq!(error.code, crate::error::IpcErrorCode::Validation);
-    assert_eq!(error.message, PREVIEW_UNAVAILABLE);
+    assert_eq!(error.message, format!("validation rejected input: {PREVIEW_UNAVAILABLE}"));
     assert_eq!(service.preview_capacity.available_permits(), 0);
 }

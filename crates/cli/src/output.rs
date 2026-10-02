@@ -10,7 +10,7 @@ pub fn terminal_safe(output: &str) -> String {
         if character == '\n' {
             safe.push(character);
         } else if character.is_control() {
-            safe.extend(character.escape_unicode());
+            safe.extend(character.escape_default());
         } else {
             safe.push(character);
         }

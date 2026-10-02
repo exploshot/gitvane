@@ -349,8 +349,10 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 29] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 20] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "save_workspace_session",
+    "load_recent_repositories",
+    "replace_recent_repositories",
     "get_provider_review",
     "get_provider_job_log",
     "load_provider_review_page",

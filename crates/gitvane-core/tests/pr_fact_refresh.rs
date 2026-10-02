@@ -1041,7 +1041,6 @@ async fn queued_fact_refresh_emits_the_provider_error_code() {
                 response(json!([])),
                 github_repository_response(),
                 github_page(json!("UNKNOWN")),
-                response(json!([])),
                 github_repository_response(),
                 failed_response(),
             ]

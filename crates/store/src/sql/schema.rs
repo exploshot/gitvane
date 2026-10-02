@@ -709,6 +709,8 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    recent_repository,
+    recent_repository_import,
     dropped_entity_change,
     stack_recorded_resolution,
     local_check_definitions,

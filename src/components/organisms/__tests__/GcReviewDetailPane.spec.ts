@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
@@ -48,6 +48,10 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('GcReviewDetailPane', () => {
   it('shows an older-head mark without counting it as current', () => {
     const nodeId: ReviewNodeId = { kind: 'file', fileId: 'file-a' }
@@ -72,6 +76,19 @@ describe('GcReviewDetailPane', () => {
     expect(wrapper.find(`[aria-label="${REVIEW_DETAIL_PANE_COPY.collapse}"]`).exists()).toBe(true)
     expect(wrapper.find(`[aria-label="${REVIEW_DETAIL_PANE_COPY.maximize}"]`).exists()).toBe(true)
     expect(wrapper.find(`[aria-label="${REVIEW_DETAIL_PANE_COPY.close}"]`).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows an alert when pane settings cannot be saved', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(() => { throw new Error('blocked') }),
+    })
+    const wrapper = mountPane()
+
+    await wrapper.get(`[aria-label="${REVIEW_DETAIL_PANE_COPY.collapse}"]`).trigger('click')
+
+    expect(wrapper.get('[role="alert"]').text()).toBe(REVIEW_DETAIL_PANE_COPY.persistenceFailed)
     wrapper.unmount()
   })
 

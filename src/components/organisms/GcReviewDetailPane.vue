@@ -210,6 +210,13 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
     @animationend="onAnimationEnd"
     @keydown="onKeydown"
   >
+    <p
+      v-if="layout.persistenceError.value"
+      class="review-detail-pane-error review-detail-pane-persistence-error"
+      role="alert"
+    >
+      {{ layout.persistenceError.value }}
+    </p>
     <GcPaneSplitter
       v-if="!layout.collapsed.value"
       :width="layout.width.value"
@@ -408,6 +415,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
 
 <style scoped>
 .review-detail-pane {
+  position: relative;
   display: flex;
   flex-direction: row;
   min-height: 0;
@@ -476,6 +484,14 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
   padding: var(--gc-size-10) var(--gc-size-12);
   font-size: var(--gc-size-11);
   line-height: var(--gc-line-body);
+}
+.review-detail-pane-persistence-error {
+  position: absolute;
+  inset-block-start: var(--gc-size-8);
+  inset-inline-end: var(--gc-size-8);
+  z-index: 12;
+  width: max-content;
+  max-width: min(90vw, 360px);
 }
 .review-detail-pane-error-title { color: var(--gc-red); font-weight: 600; }
 .review-detail-pane-error-actions { display: flex; gap: var(--gc-size-8); }

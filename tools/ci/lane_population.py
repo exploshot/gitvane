@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1883),
+    'git-engine': ('git_engine_integration', 1884),
     'gitvane-core': ('issue_tracker_origin', 19),
     'store': ('store_integration', 640),
     'ngg': ('ngg_integration', 412),
@@ -41,6 +41,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'failed_worktree_checkout_removes_directory_registration_and_branch',
     'failed_worktree_rollback_preserves_original_and_cleanup_errors',
     'generated_commit_patch_contains_a_real_diff',
+    'oversized_worktree_gitlink_is_refused_during_failed_add_rollback',
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
@@ -57,7 +58,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': 'e1d91b214f58578953e4361d18f699f6f880aa5a1c59aa334431bfcd99bf0304',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1882),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1883),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 639),
 }
 REQUIRED_TEST_NAMES = {

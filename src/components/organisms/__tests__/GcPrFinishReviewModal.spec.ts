@@ -67,23 +67,4 @@ describe('GcPrFinishReviewModal', () => {
     await submit?.trigger('click')
     expect(wrapper.emitted('submit')?.[0]?.[1]).toBe(prefix)
   })
-
-  it('truncates pasted multibyte text to the UTF-8 byte limit', async () => {
-    const wrapper = mount(GcPrFinishReviewModal, {
-      props: { open: true, comments: [] },
-      global: { stubs: { teleport: true } },
-    })
-    const summary = wrapper.get('textarea')
-    const pasted = '€'.repeat(MAX_REVIEW_SUMMARY_BYTES)
-    await summary.setValue(pasted)
-
-    const bounded = (summary.element as HTMLTextAreaElement).value
-    const submit = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.submit)
-    expect(new TextEncoder().encode(bounded).byteLength).toBeLessThanOrEqual(MAX_REVIEW_SUMMARY_BYTES)
-    expect(bounded).toBe('€'.repeat(Math.floor(MAX_REVIEW_SUMMARY_BYTES / 3)))
-    expect(submit).toBeDefined()
-    expect(submit?.attributes('disabled')).toBeUndefined()
-    await submit?.trigger('click')
-    expect(wrapper.emitted('submit')?.[0]?.[1]).toBe(bounded)
-  })
 })

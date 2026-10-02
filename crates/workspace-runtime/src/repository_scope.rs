@@ -541,6 +541,13 @@ impl RepositoryScope {
             return Err(refuse_repository(path));
         }
         for (_, entry) in self.list()? {
+            if !entry
+                .granted_common
+                .as_deref()
+                .is_some_and(|common| git_engine::is_retained_rebase_sequencer_path(common, path))
+            {
+                continue;
+            }
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
             match git_engine::repository_metadata(source) {
                 Ok(_) => {}

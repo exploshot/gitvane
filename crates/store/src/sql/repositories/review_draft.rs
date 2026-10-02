@@ -2,8 +2,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbReviewDraft;
-use crate::sql::error::map_backend_error;
-use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
+use crate::sql::error::{list_limit_exceeded, map_backend_error};
+use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, REVIEW_DRAFT_LIST_LIMIT};
 use crate::sql::records::ReviewDraftRecord;
 use crate::sql::tables::REVIEW_DRAFT_TABLE;
 use crate::sql::types::{CommitOid, RecordId, ReviewDraftState};
@@ -226,9 +226,16 @@ impl ReviewDraftRepository {
             .filter(review_draft_dsl::pull_request_id.eq(pull_request_id))
             .select(DbReviewDraft::as_select())
             .order(review_draft_dsl::updated_at.desc())
-            .limit(REVIEW_DRAFT_LIST_LIMIT)
+            .limit(REVIEW_DRAFT_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, REVIEW_DRAFT_TABLE, error))?;
+        if rows.len() > REVIEW_DRAFT_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_OPERATION,
+                REVIEW_DRAFT_TABLE,
+                REVIEW_DRAFT_LIST_LIMIT,
+            ));
+        }
         Ok(rows.into_iter().map(DbReviewDraft::into_record).collect())
     }
 
@@ -242,9 +249,16 @@ impl ReviewDraftRepository {
             .filter(review_draft_dsl::state.eq(state))
             .select(DbReviewDraft::as_select())
             .order(review_draft_dsl::updated_at.desc())
-            .limit(REVIEW_DRAFT_LIST_LIMIT)
+            .limit(REVIEW_DRAFT_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, REVIEW_DRAFT_TABLE, error))?;
+        if rows.len() > REVIEW_DRAFT_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_OPERATION,
+                REVIEW_DRAFT_TABLE,
+                REVIEW_DRAFT_LIST_LIMIT,
+            ));
+        }
         Ok(rows.into_iter().map(DbReviewDraft::into_record).collect())
     }
 }

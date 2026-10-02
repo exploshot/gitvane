@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use shared_errors::Result;
 
 use crate::secure_fs::{
-    create_private_file, create_private_new_file, create_private_staging_file,
+    PrivateStagingFile, create_private_file, create_private_new_file, create_private_staging_file,
     restrict_existing_file,
 };
 use crate::sql::connection::establish;
@@ -26,7 +26,7 @@ const TRUNCATED_SOURCE: &str = "restore source is shorter than a sqlite database
 const UNRECOGNISED_SOURCE: &str = "restore source does not carry the sqlite file header";
 const BACKUP_STAGE_SUFFIX: &str = ".backup-";
 const BACKUP_STAGE_RANDOM_BYTES: usize = 16;
-const MISSING_BACKUP_NAME: &str = "backup source path has no file name";
+const MISSING_STAGE_NAME: &str = "staging source path has no file name";
 
 type BackupProgress = fn(rusqlite::backup::Progress);
 
@@ -56,19 +56,23 @@ fn backup_and_copy(
 }
 
 fn backup_stage_path(source_path: &Path) -> Result<PathBuf> {
+    random_stage_path(source_path, BACKUP_STAGE_SUFFIX, BACKUP_OPERATION)
+}
+
+fn random_stage_path(path: &Path, suffix: &str, operation: &'static str) -> Result<PathBuf> {
     let mut bytes = [0_u8; BACKUP_STAGE_RANDOM_BYTES];
     getrandom::fill(&mut bytes)
-        .map_err(|error| sql_failure(BACKUP_OPERATION, SQL_DATABASE_SUBJECT, error.to_string()))?;
-    let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let mut name = source_path
+        .map_err(|error| sql_failure(operation, SQL_DATABASE_SUBJECT, error.to_string()))?;
+    let random_suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut name = path
         .file_name()
         .ok_or_else(|| {
-            sql_failure(BACKUP_OPERATION, SQL_DATABASE_SUBJECT, MISSING_BACKUP_NAME.to_string())
+            sql_failure(operation, SQL_DATABASE_SUBJECT, MISSING_STAGE_NAME.to_string())
         })?
         .to_os_string();
-    name.push(BACKUP_STAGE_SUFFIX);
     name.push(suffix);
-    Ok(source_path.with_file_name(name))
+    name.push(random_suffix);
+    Ok(path.with_file_name(name))
 }
 
 pub(crate) struct RestoreCandidate {
@@ -78,9 +82,13 @@ pub(crate) struct RestoreCandidate {
 impl RestoreCandidate {
     pub(crate) fn stage(database_path: &Path, source_path: &Path) -> Result<Self> {
         require_sqlite_file(source_path)?;
-        let candidate = Self { staged_path: sidecar_path(database_path, RESTORE_STAGING_SUFFIX) };
-        candidate.remove_staged_files()?;
-        match candidate.copy_and_validate(source_path) {
+        let candidate = Self {
+            staged_path: random_stage_path(database_path, RESTORE_STAGING_SUFFIX, STAGE_OPERATION)?,
+        };
+        let stage = create_private_staging_file(&candidate.staged_path)?;
+        let result = candidate.copy_and_validate(source_path, &stage);
+        drop(stage);
+        match result {
             Ok(()) => Ok(candidate),
             Err(error) => {
                 candidate.discard()?;
@@ -103,8 +111,7 @@ impl RestoreCandidate {
         self.remove_staged_files()
     }
 
-    fn copy_and_validate(&self, source_path: &Path) -> Result<()> {
-        create_private_file(&self.staged_path)?;
+    fn copy_and_validate(&self, source_path: &Path, stage: &PrivateStagingFile) -> Result<()> {
         let source = rusqlite::Connection::open_with_flags(
             source_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -113,6 +120,7 @@ impl RestoreCandidate {
         source
             .backup(rusqlite::MAIN_DB, &self.staged_path, None::<BackupProgress>)
             .map_err(sql_err(STAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        stage.validate()?;
         restrict_existing_file(&self.staged_path)?;
         let mut staged = establish(&self.staged_path)?;
         ensure_restorable(&mut staged)

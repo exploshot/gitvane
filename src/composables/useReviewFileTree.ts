@@ -53,11 +53,9 @@ function insertPath(root: DirectoryDraft, path: string, fileIndex: number): void
   if (name === undefined) return
   root.fileCount += 1
   let node = root
-  let prefix = ''
-  for (const segment of segments) {
-    prefix = prefix === '' ? segment : `${prefix}${SEPARATOR}${segment}`
+  for (const [index, segment] of segments.entries()) {
     const existing = node.directories.get(segment)
-    const next = existing ?? createDirectory(prefix, segment)
+    const next = existing ?? createDirectory(segments.slice(0, index + 1).join(SEPARATOR), segment)
     if (existing === undefined) node.directories.set(segment, next)
     next.fileCount += 1
     node = next

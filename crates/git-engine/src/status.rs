@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::Path;
+
+use sha1::{Digest, Sha1};
 
 use crate::repository::{git_err, open_repository};
 
@@ -18,6 +22,12 @@ const SHOW_UNTRACKED_FILES_KEY: &str = "status.showUntrackedFiles";
 const SHOW_UNTRACKED_FILES_NO: &str = "no";
 const SHOW_UNTRACKED_FILES_NORMAL: &str = "normal";
 const SHOW_UNTRACKED_FILES_ALL: &str = "all";
+pub const MAX_STATUS_SNAPSHOT_PATHS: usize = 32;
+pub const MAX_STATUS_SNAPSHOT_HASH_BYTES: u64 = 16 * 1024 * 1024;
+const STATUS_HASH_CHUNK_BYTES: usize = 64 * 1024;
+const STATUS_SNAPSHOT_PATH_LIMIT: &str = "status snapshot requests exceed the path limit";
+const STATUS_SNAPSHOT_HASH_LIMIT: &str = "status snapshot requests exceed the hash byte limit";
+const STATUS_SNAPSHOT_FILE_CHANGED: &str = "working file changed while hashing its status";
 
 enum UntrackedFilesMode {
     No,
@@ -64,27 +74,67 @@ pub struct StatusIdentity {
 }
 
 pub fn get_status_snapshot(repo_path: &str, paths: &[String]) -> Result<StatusSnapshot, Error> {
-    let status = get_repository_status(repo_path)?;
+    get_status_snapshot_with_checkpoint(repo_path, paths, &|| Ok(()))
+}
+
+pub fn get_status_snapshot_with_checkpoint(
+    repo_path: &str,
+    paths: &[String],
+    checkpoint: &impl Fn() -> Result<(), Error>,
+) -> Result<StatusSnapshot, Error> {
+    checkpoint()?;
+    if paths.len() > MAX_STATUS_SNAPSHOT_PATHS {
+        return Err(Error::Validation { reason: STATUS_SNAPSHOT_PATH_LIMIT.to_owned() });
+    }
     let repo = open_repository(repo_path)?;
-    let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let selected: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut planned_bytes = 0_u64;
+    for path in &selected {
+        checkpoint()?;
+        let workdir_path = crate::validation::validated_index_entry_path(&repo, path)?;
+        match std::fs::symlink_metadata(&workdir_path) {
+            Ok(metadata) if metadata.is_file() => {
+                reserve_hash_bytes(&mut planned_bytes, metadata.len())?;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: STATUS_FILE_OPERATION,
+                    path: Some(workdir_path),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    let status = get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, checkpoint)?;
+    checkpoint()?;
+    let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
+    let mut hashed_bytes = 0_u64;
     for path in selected {
+        checkpoint()?;
         let relative = crate::validation::validated_path(path)?;
         let indexed = index.get_path(&relative, INDEX_STAGE_NORMAL);
         let workdir_path = crate::validation::validated_index_entry_path(&repo, path)?;
         let workdir_oid = match std::fs::symlink_metadata(&workdir_path) {
-            Ok(metadata) if metadata.is_file() => Some(
-                Oid::hash_file(ObjectType::Blob, &workdir_path)
-                    .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?
-                    .to_string(),
-            ),
+            Ok(metadata) if metadata.is_file() => Some(hash_workdir_file(
+                &workdir_path,
+                metadata.len(),
+                &mut hashed_bytes,
+                checkpoint,
+            )?),
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 let target = std::fs::read_link(&workdir_path).map_err(|error| Error::Repo {
                     operation: STATUS_FILE_OPERATION,
                     path: Some(workdir_path.clone()),
                     detail: error.to_string(),
                 })?;
+                reserve_hash_bytes(
+                    &mut hashed_bytes,
+                    target.as_os_str().as_encoded_bytes().len() as u64,
+                )?;
+                checkpoint()?;
                 Some(
                     Oid::hash_object(ObjectType::Blob, target.as_os_str().as_encoded_bytes())
                         .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?
@@ -108,7 +158,59 @@ pub fn get_status_snapshot(repo_path: &str, paths: &[String]) -> Result<StatusSn
             workdir_oid,
         });
     }
+    checkpoint()?;
     Ok(StatusSnapshot { status, identities })
+}
+
+fn reserve_hash_bytes(used: &mut u64, additional: u64) -> Result<(), Error> {
+    *used = used
+        .checked_add(additional)
+        .filter(|total| *total <= MAX_STATUS_SNAPSHOT_HASH_BYTES)
+        .ok_or_else(|| Error::Validation { reason: STATUS_SNAPSHOT_HASH_LIMIT.to_owned() })?;
+    Ok(())
+}
+
+fn hash_workdir_file(
+    path: &Path,
+    expected_bytes: u64,
+    hashed_bytes: &mut u64,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
+    reserve_hash_bytes(hashed_bytes, expected_bytes)?;
+    let mut file = std::fs::File::open(path).map_err(|error| Error::Repo {
+        operation: STATUS_FILE_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    let mut hasher = Sha1::new();
+    hasher.update(format!("blob {expected_bytes}\0").as_bytes());
+    let mut seen_bytes = 0_u64;
+    let mut buffer = [0_u8; STATUS_HASH_CHUNK_BYTES];
+    loop {
+        checkpoint()?;
+        let read = file.read(&mut buffer).map_err(|error| Error::Repo {
+            operation: STATUS_FILE_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        if read == 0 {
+            break;
+        }
+        seen_bytes = seen_bytes
+            .checked_add(read as u64)
+            .ok_or_else(|| Error::Validation { reason: STATUS_SNAPSHOT_HASH_LIMIT.to_owned() })?;
+        if seen_bytes > expected_bytes {
+            return Err(Error::Validation { reason: STATUS_SNAPSHOT_FILE_CHANGED.to_owned() });
+        }
+        hasher.update(&buffer[..read]);
+    }
+    if seen_bytes != expected_bytes {
+        return Err(Error::Validation { reason: STATUS_SNAPSHOT_FILE_CHANGED.to_owned() });
+    }
+    checkpoint()?;
+    Oid::from_bytes(&hasher.finalize())
+        .map(|oid| oid.to_string())
+        .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {

@@ -735,9 +735,9 @@ fn dispatch_read(
         ReadOperation::Status {} => {
             Ok(ReadResult::Status(git_engine::get_repository_status(path)?))
         }
-        ReadOperation::StatusSnapshot { paths } => {
-            Ok(ReadResult::StatusSnapshot(git_engine::get_status_snapshot(path, &paths)?))
-        }
+        ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
+            git_engine::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
+        )),
         ReadOperation::ChangeToken {} => {
             Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))
         }

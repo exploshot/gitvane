@@ -21,7 +21,7 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 12] = [
+const CHOKEPOINTS: [&str; 13] = [
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_workdir_operation",
@@ -33,6 +33,7 @@ const CHOKEPOINTS: [&str; 12] = [
     "run_repository_stack_mutation",
     "run_resumable_repository_stack_mutation",
     "run_repository_transport",
+    "run_repository_review_commit_fetch",
     "run_history_query",
 ];
 const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
@@ -435,8 +436,9 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 76] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
+    (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),

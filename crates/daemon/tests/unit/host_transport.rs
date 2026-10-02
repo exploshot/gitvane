@@ -1,4 +1,4 @@
-use super::parse;
+use super::{parse, prepare_with_home};
 use serde_json::json;
 
 #[test]
@@ -22,4 +22,13 @@ fn configured_agent_is_absolute_versioned_bounded_and_strict() {
     }
     assert!(checked > 0);
     assert_eq!(checked, 6);
+}
+
+#[test]
+fn missing_home_disables_host_transport_and_relative_home_is_rejected() {
+    assert!(prepare_with_home(None).is_ok());
+    assert!(matches!(
+        prepare_with_home(Some(std::ffi::OsString::from("relative"))),
+        Err(shared_errors::DaemonBootstrapError::InvalidPath)
+    ));
 }

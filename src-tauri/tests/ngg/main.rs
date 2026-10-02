@@ -117,6 +117,8 @@ mod repository_watch;
 mod review_repository;
 #[path = "../saved_pr_view_commands.rs"]
 mod saved_pr_view_commands;
+#[path = "../shutdown_decline.rs"]
+mod shutdown_decline;
 #[path = "../shutdown_drain.rs"]
 mod shutdown_drain;
 #[path = "../stack_bindings.rs"]

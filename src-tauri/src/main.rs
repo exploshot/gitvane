@@ -407,6 +407,7 @@ fn handle_run_event(
                         eprintln!("Git job shutdown timed out");
                         let dialog_app = app.clone();
                         let dialog_exiting = Arc::clone(&exiting);
+                        let dialog_drained = Arc::clone(&drained);
                         let dialog_force_exit_requested = Arc::clone(&force_exit_requested);
                         let force_exit_code = match code {
                             Some(code) => code,
@@ -422,8 +423,48 @@ fn handle_run_event(
                                     dialog_force_exit_requested.store(true, Ordering::Release);
                                     dialog_app.exit(force_exit_code);
                                 } else {
-                                    dialog_exiting.store(false, Ordering::Release);
-                                    dialog_app.exit(force_exit_code);
+                                    let drain_app = dialog_app.clone();
+                                    let drain_exiting = Arc::clone(&dialog_exiting);
+                                    let drain_drained = Arc::clone(&dialog_drained);
+                                    tauri::async_runtime::spawn(async move {
+                                        match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
+                                            Ok(()) => {
+                                                let cache = Arc::clone(
+                                                    drain_app
+                                                        .state::<Arc<ngg::graph_cache::GraphCacheService>>()
+                                                        .inner(),
+                                                );
+                                                match tauri::async_runtime::spawn_blocking(move || {
+                                                    cache.shutdown()
+                                                })
+                                                .await
+                                                {
+                                                    Ok(Ok(())) => {}
+                                                    Ok(Err(error)) => eprintln!(
+                                                        "graph cache shutdown failed: {error}"
+                                                    ),
+                                                    Err(error) => eprintln!(
+                                                        "graph cache shutdown worker failed: {error}"
+                                                    ),
+                                                }
+                                                drain_drained.store(true, Ordering::Release);
+                                                drain_app.exit(force_exit_code);
+                                            }
+                                            Err(error) => {
+                                                eprintln!("Git job shutdown failed: {}", error.message);
+                                                drain_exiting.store(false, Ordering::Release);
+                                                for window in drain_app.webview_windows().values() {
+                                                    if let Err(title_error) = window
+                                                        .set_title(GIT_SHUTDOWN_RETRY_TITLE)
+                                                    {
+                                                        eprintln!(
+                                                            "cannot display Git shutdown failure: {title_error}"
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
                                 }
                             });
                     }

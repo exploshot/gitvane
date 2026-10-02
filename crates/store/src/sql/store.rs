@@ -462,13 +462,11 @@ pub fn upsert_provider_account(
     connection: &mut SqliteConnection,
     record: &ProviderAccountRecord,
 ) -> Result<()> {
-    unwrap_transaction(
+    write_transaction(
+        connection,
         UPSERT_PROVIDER_ACCOUNT_OPERATION,
         PROVIDER_ACCOUNT_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            ProviderAccountRepository::upsert(connection, record)?;
-            Ok(())
-        }),
+        |connection| ProviderAccountRepository::upsert(connection, record),
     )
 }
 

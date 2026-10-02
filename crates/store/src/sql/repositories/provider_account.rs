@@ -2,7 +2,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbProviderAccount;
-use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error, write_transaction};
+use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
 use crate::sql::limits::{
     LIST_OVERFLOW_PROBE_ROWS, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
 };
@@ -61,15 +61,10 @@ impl ProviderAccountRepository {
             login: record.login.as_deref().map(fold_login),
             ..record.clone()
         };
-        write_transaction(conn, UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, |conn| {
-            Self::upsert_in_transaction(conn, &record)
-        })
+        Self::upsert_record(conn, &record)
     }
 
-    fn upsert_in_transaction(
-        conn: &mut SqliteConnection,
-        record: &ProviderAccountRecord,
-    ) -> Result<()> {
+    fn upsert_record(conn: &mut SqliteConnection, record: &ProviderAccountRecord) -> Result<()> {
         use crate::sql::schema::provider_account::dsl as provider_account_dsl;
 
         let owner: Option<RecordId> = provider_account_dsl::provider_account

@@ -1,8 +1,148 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::{future::Future, pin::Pin};
 
-use workspace_runtime::pull_request_inbox_sweep::PullRequestInboxGate;
+use shared_errors::Error;
+use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrTeamMembershipStatus};
+use store::{
+    CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestInboxStatus,
+    PullRequestSyncFailure, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+    open_app_sql_store,
+};
+use workspace_runtime::pull_request_inbox_sweep::{
+    InboxFetch, InboxFetchFuture, InboxPage, InboxPageSource, PR_INBOX_BUCKETS,
+    PullRequestInboxGate, sweep_account,
+};
 
 const RETIRED_ACCOUNTS: usize = 64;
+const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const ACCOUNT_HOST: &str = "github.com";
+const ACCOUNT_ORIGIN: &str = "https://github.com:443";
+const ACCOUNT_REMOTE_ID: &str = "inbox-status-account";
+const ACCOUNT_CREDENTIAL: &str = "keychain:github.com/inbox-status-account";
+const STORE_DIRECTORY: &str = "app";
+const FETCH_FAILURE_REASON: &str = "inbox page failed";
+const COMPLETE_MODE: u8 = 0;
+const OFFLINE_MODE: u8 = 1;
+const RATE_LIMITED_MODE: u8 = 2;
+
+struct StatusSource(AtomicU8);
+
+impl InboxPageSource for StatusSource {
+    type Cursor = ();
+
+    fn first_cursor(&self, _bucket: PrInboxBucket) -> Self::Cursor {}
+
+    fn fetch_page(
+        &self,
+        _bucket: PrInboxBucket,
+        _cursor: Self::Cursor,
+    ) -> InboxFetchFuture<'_, Self::Cursor> {
+        let mode = self.0.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if mode == COMPLETE_MODE {
+                Ok(InboxFetch::Page(InboxPage { observations: Vec::new(), next: None }))
+            } else {
+                Err(Error::Validation { reason: FETCH_FAILURE_REASON.to_owned() })
+            }
+        })
+    }
+
+    fn verify_next(&self, _next: &Self::Cursor, _bucket: PrInboxBucket) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn classify_failure(&self, _error: &Error) -> PullRequestSyncFailure {
+        match self.0.load(Ordering::SeqCst) {
+            RATE_LIMITED_MODE => PullRequestSyncFailure::RateLimited,
+            _ => PullRequestSyncFailure::Offline,
+        }
+    }
+
+    fn refresh_membership<'a>(
+        &'a self,
+        _store: &'a SqlStore,
+        _account: &'a RecordId,
+        _now: &'a (dyn Fn() -> Result<i64, Error> + Send + Sync),
+    ) -> Pin<Box<dyn Future<Output = Result<PrTeamMembershipStatus, Error>> + Send + 'a>> {
+        Box::pin(async { Ok(PrTeamMembershipStatus::Refreshed { teams: 0 }) })
+    }
+}
+
+#[tokio::test]
+async fn inbox_status_and_failure_transitions_emit_change_without_items() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store");
+    let account = RecordId::generate().expect("account id");
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: ProviderHost::parse(ACCOUNT_HOST).expect("account host"),
+            origin: ACCOUNT_ORIGIN.to_owned(),
+            remote_account_id: ACCOUNT_REMOTE_ID.to_owned(),
+            credential_reference: CredentialReference::parse(ACCOUNT_CREDENTIAL)
+                .expect("account credential"),
+            login: None,
+        })
+        .await
+        .expect("account persisted");
+    let source = StatusSource(AtomicU8::new(COMPLETE_MODE));
+    let now = || Ok(BASE_TIMESTAMP);
+
+    let complete = sweep_account(&store, &account, &source, &now).await.expect("complete sweep");
+    assert_eq!(complete.len(), PR_INBOX_BUCKETS.len());
+    assert!(complete.len() >= 1, "bucket population");
+    assert!(complete.iter().all(|bucket| bucket.changed));
+    assert!(complete.iter().all(|bucket| bucket.state.status == PullRequestInboxStatus::Complete));
+
+    source.0.store(OFFLINE_MODE, Ordering::SeqCst);
+    let failed = sweep_account(&store, &account, &source, &now).await.expect("failed sweep");
+    assert_eq!(failed.len(), PR_INBOX_BUCKETS.len());
+    assert!(failed.len() >= 1, "bucket population");
+    assert!(failed.iter().all(|bucket| bucket.changed));
+    assert!(failed.iter().all(|bucket| bucket.state.status == PullRequestInboxStatus::Failed));
+    assert!(
+        failed.iter().all(|bucket| bucket.state.failure == Some(PullRequestSyncFailure::Offline))
+    );
+
+    source.0.store(RATE_LIMITED_MODE, Ordering::SeqCst);
+    let reclassified =
+        sweep_account(&store, &account, &source, &now).await.expect("reclassified sweep");
+    assert_eq!(reclassified.len(), PR_INBOX_BUCKETS.len());
+    assert!(reclassified.len() >= 1, "bucket population");
+    assert!(reclassified.iter().all(|bucket| bucket.changed));
+    assert!(
+        reclassified
+            .iter()
+            .all(|bucket| { bucket.state.failure == Some(PullRequestSyncFailure::RateLimited) })
+    );
+
+    let repeated = sweep_account(&store, &account, &source, &now).await.expect("repeated sweep");
+    assert_eq!(repeated.len(), PR_INBOX_BUCKETS.len());
+    assert!(repeated.len() >= 1, "bucket population");
+    assert!(repeated.iter().all(|bucket| !bucket.changed));
+
+    let listing = store
+        .list_pull_request_inbox(
+            vec![account],
+            PrInboxBucket::Authored.into(),
+            PrInboxFilter { query: None, include_drafts: false },
+            MIN_PR_INBOX_LIST_LIMIT,
+        )
+        .await
+        .expect("persisted inbox states");
+    assert_eq!(listing.states.len(), PR_INBOX_BUCKETS.len());
+    assert!(listing.states.len() >= 1, "persisted bucket population");
+    assert!(listing.states.iter().all(|state| state.status == PullRequestInboxStatus::Failed));
+    assert!(
+        listing
+            .states
+            .iter()
+            .all(|state| { state.failure == Some(PullRequestSyncFailure::RateLimited) })
+    );
+}
 
 #[tokio::test]
 async fn retired_account_locks_do_not_accumulate() {

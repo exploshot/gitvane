@@ -78,7 +78,26 @@ impl SshTunnel {
         match tunnel.forwarding_stream(config.startup_timeout).await {
             Ok(stream) => Ok((tunnel, stream)),
             Err(primary) => match tunnel.shutdown().await {
-                Ok(_) => Err(primary.into()),
+                Ok(exit) => {
+                    let error = match primary {
+                        SshTunnelError::Exited {
+                            code: Some(crate::ssh_capture::SSH_FAILURE_EXIT),
+                        } => {
+                            match crate::ssh_capture::session_connect_error(
+                                &exit.stderr,
+                                shared_errors::RemoteConnectPhase::Launch,
+                            ) {
+                                Some(error) => error,
+                                None => SshTunnelError::Exited {
+                                    code: Some(crate::ssh_capture::SSH_FAILURE_EXIT),
+                                }
+                                .into(),
+                            }
+                        }
+                        other => other.into(),
+                    };
+                    Err(error)
+                }
                 Err(cleanup) => Err(shared_errors::RemoteConnectError::CleanupFailed {
                     primary: Box::new(primary.into()),
                     cleanup: Box::new(cleanup.into()),

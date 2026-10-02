@@ -11,7 +11,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
-  REMOTE_CONNECT_PORT, remoteConnectFailureMessage, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
+  REMOTE_CONNECT_PORT, remoteConnectFailureDetails, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
@@ -91,7 +91,7 @@ const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
 
 const errorMessage = computed(() => {
   if (connections.validationFailure !== null) return connections.validationFailure.message
-  if (connections.connectFailure !== null) return remoteConnectFailureMessage(connections.connectFailure.code)
+  if (connections.connectFailure !== null) return remoteConnectFailureDetails(connections.connectFailure)
   return connections.connectError
 })
 

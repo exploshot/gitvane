@@ -1031,6 +1031,14 @@ async fn tunnel_timeout_and_launcher_exit_both_survive_observed_cleanup() {
     assert_eq!(branches[0].target_sha, "a".repeat(40));
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 1);
     let result = tokio::time::timeout(WAIT, registry.shutdown()).await.unwrap();
+    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(
+        result.as_ref().err().expect("shutdown must retain both errors"),
+    );
+    assert_eq!(public.code(), shared_types::remote_connect::RemoteConnectFailureCode::TunnelFailed);
+    assert_eq!(
+        public.cleanup_code(),
+        Some(shared_types::remote_connect::RemoteConnectFailureCode::ProcessExited)
+    );
     let Err(ConnectError::CleanupFailed { primary, cleanup }) = result else {
         panic!("both concrete cleanup failures required")
     };
@@ -1302,10 +1310,15 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::Timeout { .. } => "Timeout",
         ConnectError::OutputTooLarge { .. } => "OutputTooLarge",
         ConnectError::Exited { .. } => "Exited",
+        ConnectError::HostKeyChanged { .. } => "HostKeyChanged",
+        ConnectError::HostKeyUnverified { .. } => "HostKeyUnverified",
+        ConnectError::AuthenticationRefused { .. } => "AuthenticationRefused",
+        ConnectError::HostUnreachable { .. } => "HostUnreachable",
         ConnectError::Cancelled => "Cancelled",
         ConnectError::SupervisorStopped => "SupervisorStopped",
         ConnectError::CleanupRetentionLimitReached => "CleanupRetentionLimitReached",
         ConnectError::CleanupFailed { .. } => "CleanupFailed",
+        ConnectError::StagingCleanup { .. } => "StagingCleanup",
     }
 }
 
@@ -1389,6 +1402,26 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             IpcErrorCode::RemoteConnect,
             FailureCode::ProcessExited,
         ),
+        (
+            ConnectError::HostKeyChanged { phase: RemoteConnectPhase::Upload },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::HostKeyChanged,
+        ),
+        (
+            ConnectError::HostKeyUnverified { phase: RemoteConnectPhase::Capability },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::HostKeyUnverified,
+        ),
+        (
+            ConnectError::AuthenticationRefused { phase: RemoteConnectPhase::Launch },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::AuthenticationRefused,
+        ),
+        (
+            ConnectError::HostUnreachable { phase: RemoteConnectPhase::Upload },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::HostUnreachable,
+        ),
         (ConnectError::Cancelled, IpcErrorCode::RemoteConnect, FailureCode::Cancelled),
         (
             ConnectError::SupervisorStopped,
@@ -1406,12 +1439,20 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
                 cleanup: Box::new(ConnectError::SupervisorStopped),
             },
             IpcErrorCode::RemoteConnect,
-            FailureCode::CleanupFailed,
+            FailureCode::Cancelled,
+        ),
+        (
+            ConnectError::StagingCleanup {
+                path: "/home/fixture/.gitvane-stage-abc".to_owned(),
+                source: Box::new(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+            },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::TimedOut,
         ),
     ];
     let covered: std::collections::BTreeSet<&str> =
         cases.iter().map(|(error, _, _)| connect_error_variant(error)).collect();
-    assert_eq!(covered.len(), 21, "{covered:?}");
+    assert_eq!(covered.len(), 26, "{covered:?}");
     assert!(cases.len() > covered.len());
     for (error, expected_code, expected_failure) in cases {
         let variant = connect_error_variant(&error);

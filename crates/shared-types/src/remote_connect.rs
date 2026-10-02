@@ -12,6 +12,7 @@ use shared_errors::SshDirectoryError;
 use specta::Type;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
+pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 2;
 pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
@@ -352,6 +353,10 @@ pub enum RemoteConnectFailureCode {
     TimedOut,
     OutputTooLarge,
     ProcessExited,
+    HostKeyChanged,
+    HostKeyUnverified,
+    AuthenticationRefused,
+    HostUnreachable,
     Cancelled,
     SupervisorStopped,
     CleanupRetentionLimitReached,
@@ -382,13 +387,15 @@ impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
         }
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConnectFailure {
     schema_version: u16,
     code: RemoteConnectFailureCode,
     phase: Option<RemoteConnectFailurePhase>,
     exit_code: Option<i32>,
+    cleanup_code: Option<RemoteConnectFailureCode>,
+    staging_path: Option<String>,
 }
 impl RemoteConnectFailure {
     pub fn from_error(error: &Error) -> Self {
@@ -417,16 +424,40 @@ impl RemoteConnectFailure {
             Error::Timeout { phase } => (Code::TimedOut, Some((*phase).into())),
             Error::OutputTooLarge { phase } => (Code::OutputTooLarge, Some((*phase).into())),
             Error::Exited { phase, .. } => (Code::ProcessExited, Some((*phase).into())),
+            Error::HostKeyChanged { phase } => (Code::HostKeyChanged, Some((*phase).into())),
+            Error::HostKeyUnverified { phase } => (Code::HostKeyUnverified, Some((*phase).into())),
+            Error::AuthenticationRefused { phase } => {
+                (Code::AuthenticationRefused, Some((*phase).into()))
+            }
+            Error::HostUnreachable { phase } => (Code::HostUnreachable, Some((*phase).into())),
             Error::Cancelled => (Code::Cancelled, None),
             Error::SupervisorStopped => (Code::SupervisorStopped, None),
             Error::CleanupRetentionLimitReached => (Code::CleanupRetentionLimitReached, None),
-            Error::CleanupFailed { .. } => (Code::CleanupFailed, Some(Phase::Shutdown)),
+            Error::CleanupFailed { primary, cleanup } => {
+                let mut failure = Self::from_error(primary);
+                let secondary = Self::from_error(cleanup);
+                failure.cleanup_code = Some(secondary.code);
+                failure.staging_path = secondary.staging_path.or(failure.staging_path);
+                return failure;
+            }
+            Error::StagingCleanup { path, source } => {
+                let mut failure = Self::from_error(source);
+                failure.staging_path = Some(path.clone());
+                return failure;
+            }
         };
         let exit_code = match error {
             Error::Exited { code, .. } => *code,
             _ => None,
         };
-        Self { schema_version: REMOTE_CONNECT_SCHEMA_VERSION, code, phase, exit_code }
+        Self {
+            schema_version: REMOTE_CONNECT_FAILURE_SCHEMA_VERSION,
+            code,
+            phase,
+            exit_code,
+            cleanup_code: None,
+            staging_path: None,
+        }
     }
     pub fn code(&self) -> RemoteConnectFailureCode {
         self.code
@@ -436,6 +467,12 @@ impl RemoteConnectFailure {
     }
     pub fn exit_code(&self) -> Option<i32> {
         self.exit_code
+    }
+    pub fn cleanup_code(&self) -> Option<RemoteConnectFailureCode> {
+        self.cleanup_code
+    }
+    pub fn staging_path(&self) -> Option<&str> {
+        self.staging_path.as_deref()
     }
 }
 

@@ -107,12 +107,12 @@ describe('useRemoteConnectionsStore connect', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'error',
-      error: { code: 'remote_connect', message: 'host unreachable', remoteConnect: { schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' } },
+      error: { code: 'remote_connect', message: 'host unreachable', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
     })
     const store = useRemoteConnectionsStore()
     const result = await store.connect(DRAFT)
     expect(result).toBeNull()
-    expect(store.connectFailure).toEqual({ schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' })
+    expect(store.connectFailure).toEqual({ schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null })
     expect(store.connectError).toBe('host unreachable')
     expect(store.recordFor(ENDPOINT)).toBeNull()
   })

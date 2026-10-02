@@ -53,6 +53,11 @@ printf '%s\0' "$@" >"$root/argv"
 printf '%s\n' "$remote" >>"$root/commands"
 printf 'call\n' >>"$root/calls"
 
+if [ -f "$root/shim-host-key-changed" ]; then
+	printf 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n' >&2
+	exit 255
+fi
+
 if [ -n "$forward" ] && [ -f "$root/shim-forward-helper" ]; then
 	FIXTURE_ACTION=tunnel FIXTURE_FORWARD="$forward" FIXTURE_ROOT="$root" exec \
 		"$(cat "$root/shim-executable")" --exact "$(cat "$root/shim-forward-helper")" \

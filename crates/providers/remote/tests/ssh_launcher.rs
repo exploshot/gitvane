@@ -210,6 +210,9 @@ async fn ignoring_owner_eof_forces_reap_and_reports_remote_cleanup_uncertainty()
         Ok(_) => panic!("forced stop was reported clean"),
         Err(error) => error,
     };
+    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+    assert_eq!(public.code(), shared_types::remote_connect::RemoteConnectFailureCode::TimedOut);
+    assert!(public.cleanup_code().is_some());
     assert!(shutdown_timeout(&error));
     assert!(fixture.root.path().join("eof").exists());
     reaped(pid).await;

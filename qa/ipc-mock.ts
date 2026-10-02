@@ -6,6 +6,7 @@ import {
   defaultDependencyInsightSettings,
 } from '@/constants/dependencyInsights'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
+import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import type {
   AdvisoryCorpusStatus,
   AdvisoryProvenance,
@@ -41,6 +42,7 @@ import type {
   GraphLayoutRow,
   HistoryIndexStatus,
   IpcError,
+  RemoteConnectFailure,
   InboxRanking,
   PrInboxAccountStatus,
   JobProgress,
@@ -360,6 +362,14 @@ const LINKED_PROVIDER_REPOSITORY: LinkedProviderRepository = {
 const TRACKER_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='
 const NO_FIXTURE = 'NGG-62: no fixture for command'
 const FORCED_FAILURE = 'NGG-62: forced failure for command'
+export const remoteConnectFailureFixture: RemoteConnectFailure = {
+  schemaVersion: REMOTE_CONNECT_FAILURE_SCHEMA_VERSION,
+  code: 'hostKeyChanged',
+  phase: 'capability',
+  exitCode: null,
+  cleanupCode: 'timedOut',
+  stagingPath: '/home/fixture/.gitvane-stage-abc',
+}
 const CREDENTIAL_COMMANDS = new Set(['connect_provider', 'connect_issue_tracker'])
 const signature = {
   name: 'QA Author',
@@ -589,6 +599,13 @@ export const control = {
   dialogPath: DEFAULT_PATH as string | null,
   fail(command: string) {
     failures.set(command, { code: 'ipc', message: `${FORCED_FAILURE}: ${command}` })
+  },
+  failRemoteConnect(failure: RemoteConnectFailure = remoteConnectFailureFixture) {
+    failures.set('connect', {
+      code: 'remote_connect',
+      message: 'Remote connection failed',
+      remoteConnect: failure,
+    })
   },
   reset() {
     log.length = 0

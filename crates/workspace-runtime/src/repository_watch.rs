@@ -28,11 +28,10 @@ const ERR_IDENTITY_UNSUPPORTED_PLATFORM: &str =
     "repository recovery-ref watch identity is unsupported on this platform";
 const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
-// NGG-242/NGG-268: max span a burst may extend the flush by.
+// see NGG-242/NGG-268
 const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
-// NGG-242/NGG-268: quiet gap that ends a burst early instead of always
-// paying the full coalesce window for a single isolated event.
+// see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
 const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -51,8 +50,7 @@ impl WatchProfile {
     }
 }
 
-// NGG-242: bundles the settle/max-window pair so run_events stays under
-// clippy::too_many_arguments instead of taking them as two Durations.
+// see NGG-242
 #[derive(Clone, Copy)]
 struct CoalescePolicy {
     settle: Duration,
@@ -66,8 +64,7 @@ impl CoalescePolicy {
         Self { settle: REMOTE_SETTLE_INTERVAL, max_window: REMOTE_MAX_COALESCE_WINDOW };
 }
 
-/// `settle` after the last event, capped at `max_window` since the first.
-/// `None` means flush now. see NGG-242
+// see NGG-242
 pub fn next_wait_or_flush(
     elapsed_since_first: Duration,
     settle: Duration,
@@ -115,8 +112,7 @@ struct Subscription {
     directories: usize,
 }
 
-// NGG-302: recovery-ref ancestor/root, materialized after subscribe; the
-// worker alone attaches watches for these, never the notify callback.
+// see NGG-302
 struct RecoveryCoverage {
     parent: PathBuf,
     root: PathBuf,
@@ -129,8 +125,6 @@ struct RecoveryCoverage {
 }
 
 impl RecoveryCoverage {
-    // Reconciles both ancestors every call: an already-attached path whose
-    // identity drifted (removed/replaced) is terminal, not skipped.
     fn attempt_attach(&mut self, watcher: &mut RecommendedWatcher) -> Result<bool, Error> {
         if self.parent_attached {
             match dir_state(&self.parent)? {
@@ -185,8 +179,6 @@ impl RecoveryCoverage {
         Ok(false)
     }
 
-    // Bounded scan: an unknown directory or symlink child is new topology;
-    // a regular file is not. Reaching the bound is a typed refusal.
     fn parent_has_unknown_child(&self) -> Result<bool, Error> {
         let entries = std::fs::read_dir(&self.parent).map_err(io_error)?;
         let mut scanned = 0usize;
@@ -218,9 +210,6 @@ struct DirectoryIdentity {
     ino: u64,
 }
 
-// `Ok(None)` is reserved for "not found"; a non-directory or symlink is a
-// typed error rather than a silent false, so callers cannot mistake it for
-// "not yet created".
 #[cfg(unix)]
 fn dir_state(path: &std::path::Path) -> Result<Option<DirectoryIdentity>, Error> {
     use std::os::unix::fs::MetadataExt;
@@ -331,16 +320,12 @@ fn build_recovery_coverage(
         }
     }
     let recovery_baseline = watched_paths.clone();
-    // NGG-302: recovery-ref ancestor topology is derived directly here,
-    // remote-only; local profiles get no extra IO or coverage struct.
+    // see NGG-302
     let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
         Some((recovery_parent, recovery_root)) => {
-            // NGG-302: first fast-forward publication creates these
-            // under the watched gitdir; treat as content, not topology.
+            // see NGG-302
             content_roots.extend(recovery_watch_roots);
             content_roots.push(recovery_root.clone());
-            // Baseline identity captured synchronously so a pre-existing
-            // symlink/error surfaces before the subscription completes.
             let parent_already_watched = watched_paths.contains(&recovery_parent);
             let root_already_watched = watched_paths.contains(&recovery_root);
             let parent_identity = dir_state(&recovery_parent)?;
@@ -481,8 +466,7 @@ impl RepositoryWatchService {
         let mut state = lock(&self.state)?;
         validate_request(&state, window, &request)?;
         let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
-        // NGG-302: recovery-ref ancestor coverage is remote-only; local
-        // profiles skip the extra IO and reservation entirely.
+        // see NGG-302
         let remote = matches!(self.profile, WatchProfile::Remote);
         let recovery_ancestors = if remote {
             let recovery_root = git_engine::repository_recovery_ref_watch_root(repo_path)?;
@@ -841,8 +825,7 @@ pub fn topology_invalidated(
     if matches!(event.kind, EventKind::Access(_)) {
         return Ok(false);
     }
-    // NGG-302: the recovery-ref parent/root are also content-root paths for
-    // filtering purposes, so their own topology must be checked first.
+    // see NGG-302
     if matches!(
         event.kind,
         EventKind::Any | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
@@ -863,8 +846,7 @@ pub fn topology_invalidated(
     if !event.paths.is_empty() && relevant.is_empty() {
         return Ok(false);
     }
-    // NGG-302: the recovery-ref ancestor's own arrival is expected, not new
-    // topology; other creations under it (siblings) fall through as usual.
+    // see NGG-302
     if matches!(event.kind, EventKind::Create(CreateKind::Folder))
         && !relevant.is_empty()
         && relevant.iter().all(|path| expected_creation.contains(path))
@@ -969,8 +951,7 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
         || metadata.starts_with("logs")
 }
 
-// NGG-302: bundles the sole watcher owner plus its coalesce policy and
-// optional recovery coverage so run_events stays under clippy's arg cap.
+// see NGG-302
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
@@ -978,8 +959,6 @@ struct RecoveryWorker {
     ref_changes: Option<Arc<Mutex<Option<BTreeSet<String>>>>>,
 }
 
-// Reconciles recovery coverage. An attach failure is the caller's to
-// propagate; it is never swallowed into an untyped diagnostic here.
 fn reconcile_recovery(
     worker: &mut RecoveryWorker,
     topology_changed: &Arc<AtomicBool>,
@@ -991,9 +970,6 @@ fn reconcile_recovery(
     Ok(())
 }
 
-// A reconcile failure must reach the subscriber before the worker exits: the
-// terminal event is emitted here so SubscriptionDrop sees the actual cause,
-// not a generic "worker did not complete".
 fn reconcile_or_terminal(
     worker: &mut RecoveryWorker,
     topology_changed: &Arc<AtomicBool>,
@@ -1018,8 +994,6 @@ fn reconcile_or_terminal(
     Ok(())
 }
 
-// A worker whose startup or mid-burst reconcile already went terminal must
-// never wait indefinitely for a filesystem event that may not arrive.
 fn emit_terminal(
     emit: &EmitInvalidation,
     event: &mut RepositoryWatchEvent,
@@ -1047,8 +1021,6 @@ fn run_events(
     mut event: RepositoryWatchEvent,
     mut worker: RecoveryWorker,
 ) -> Result<(), Error> {
-    // Validate a pre-existing symlink/error ancestor before the first
-    // subscribed event ever arrives.
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -1081,8 +1053,7 @@ fn run_events(
                 if stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
-                // NGG-302: reconcile again after the coalesce burst so an
-                // ancestor that appeared mid-burst is reflected before emit.
+                // see NGG-302
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 if stop.load(Ordering::Acquire) {
                     return Ok(());

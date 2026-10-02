@@ -291,6 +291,23 @@ fn worktree_classifier_has_no_result_fallback() {
 }
 
 #[test]
+fn production_watcher_comment_lines_are_ticket_pointers() {
+    let source = include_str!("../src/repository_watch.rs");
+    assert!(!source.contains("/*"));
+    assert!(!source.contains("*/"));
+    let comment_lines: Vec<_> =
+        source.lines().map(str::trim).filter(|line| line.starts_with("//")).collect();
+    assert!(comment_lines.len() >= 1);
+    assert!(comment_lines.iter().all(|line| {
+        line.strip_prefix("// see NGG-").is_some_and(|tickets| {
+            tickets.split("/NGG-").all(|ticket| {
+                !ticket.is_empty() && ticket.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+    }));
+}
+
+#[test]
 fn local_watch_does_not_collect_ref_changes() {
     let directory = fixture();
     let (service, receiver) = subscribe(directory.path(), WatchProfile::Local);

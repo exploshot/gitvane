@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,6 +37,32 @@ const _: () = assert!(OUTPUT_UPDATES >= MIN_WORKER_OUTPUT_UPDATES);
 struct CheckAuthority {
     path: PathBuf,
     common: PathBuf,
+    identity: WorktreeDirectoryIdentity,
+}
+
+#[derive(Clone, Copy)]
+pub struct WorktreeDirectoryIdentity {
+    device: u64,
+    inode: u64,
+}
+
+impl WorktreeDirectoryIdentity {
+    pub fn capture(path: &Path) -> std::io::Result<Self> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
+        }
+        Ok(Self { device: metadata.dev(), inode: metadata.ino() })
+    }
+
+    pub fn matches(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+            metadata.is_dir()
+                && !metadata.file_type().is_symlink()
+                && metadata.dev() == self.device
+                && metadata.ino() == self.inode
+        })
+    }
 }
 
 impl WorktreeAuthority for CheckAuthority {
@@ -50,7 +76,7 @@ impl WorktreeAuthority for CheckAuthority {
 
     fn validate(&self) -> LeaseResult<()> {
         let actual = self.path.canonicalize().map_err(|_| LeaseError::AuthorityRefused)?;
-        if actual != self.path {
+        if actual != self.path || !self.identity.matches(&self.path) {
             return Err(LeaseError::AuthorityRefused);
         }
         Ok(())
@@ -153,7 +179,21 @@ async fn run_one(
         }
     };
     let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
-    let result = execute_in_worktree(search_path, executable, &definition, &worktree).await;
+    let identity = match WorktreeDirectoryIdentity::capture(worktree.path()) {
+        Ok(identity) => identity,
+        Err(error) => {
+            return finish_check(
+                Err(Error::Repo {
+                    operation: TASK,
+                    path: Some(worktree.path().to_path_buf()),
+                    detail: error.to_string(),
+                }),
+                worktree.remove(),
+            );
+        }
+    };
+    let result =
+        execute_in_worktree(search_path, executable, &definition, &worktree, identity).await;
     let cleanup = worktree.remove();
     finish_check(result, cleanup)
 }
@@ -178,6 +218,7 @@ async fn execute_in_worktree(
     executable: PathBuf,
     definition: &LocalCheckDefinition,
     worktree: &git_engine::LocalCheckWorktree,
+    identity: WorktreeDirectoryIdentity,
 ) -> Result<LocalCheckResult, Error> {
     let service = Arc::new(
         LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
@@ -190,6 +231,7 @@ async fn execute_in_worktree(
             detail: error.to_string(),
         })?,
         common: worktree.common_repository_path().to_path_buf(),
+        identity,
     });
     let handle = service.register_worktree(authority).map_err(worker_error)?;
     let timeout = Duration::from_secs(definition.timeout_secs);

@@ -88,6 +88,49 @@ fn remote_removed_watched_directory_requires_resync_without_statting_deleted_pat
 }
 
 #[test]
+fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not() {
+    use notify::event::{ModifyKind, RemoveKind, RenameMode};
+
+    let root = std::path::PathBuf::from("repository/.git/objects");
+    let removed_root =
+        notify::Event::new(notify::EventKind::Remove(RemoveKind::Folder)).add_path(root.clone());
+    let root_invalidated = topology_invalidated(
+        &removed_root,
+        &HashSet::new(),
+        std::slice::from_ref(&root),
+        &[],
+        &[],
+        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )
+    .expect("removed content root does not require metadata");
+    assert!(root_invalidated);
+
+    let descendant = root.join("pack");
+    let removed_content =
+        notify::Event::new(notify::EventKind::Remove(RemoveKind::File)).add_path(descendant);
+    let content_invalidated = topology_invalidated(
+        &removed_content,
+        &HashSet::new(),
+        std::slice::from_ref(&root),
+        &[],
+        &[],
+        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )
+    .expect("content removal does not require metadata");
+    assert!(!content_invalidated);
+
+    let renamed_root =
+        notify::Event::new(notify::EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(root.clone());
+    let rename_invalidated =
+        topology_invalidated(&renamed_root, &HashSet::new(), &[root], &[], &[], |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .expect("renamed content root does not require metadata");
+    assert!(rename_invalidated);
+}
+
+#[test]
 fn remote_rename_metadata_permission_error_propagates_for_resync() {
     let removed = notify::Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
         .add_path(std::path::PathBuf::from("removed-file"));

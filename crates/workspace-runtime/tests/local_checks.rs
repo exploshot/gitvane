@@ -8,7 +8,9 @@ use shared_errors::WorkerProcessWaitError;
 use shared_errors::{Error, WorkerError};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
-use workspace_runtime::local_checks::{classify_wait, finish_check, run_local_check_suite};
+use workspace_runtime::local_checks::{
+    WorktreeDirectoryIdentity, classify_wait, finish_check, run_local_check_suite,
+};
 
 const PR_ID: &str = "fixture-pr";
 const AUTHOR: &str = "GitVane";
@@ -19,6 +21,19 @@ const FILE_CONTENT: &str = "unchanged\n";
 const WORKING_CONTENT: &str = "active checkout change\n";
 const ADVISORY_OPERATION: &str = "agent_lease_advisory";
 const NONZERO_EXIT: u8 = 7;
+
+#[test]
+fn pinned_worktree_identity_rejects_same_path_directory_replacement() {
+    let parent = tempfile::tempdir().expect("worktree parent");
+    let worktree = parent.path().join("check");
+    let replacement = parent.path().join("original");
+    fs::create_dir(&worktree).expect("original worktree");
+    let identity = WorktreeDirectoryIdentity::capture(&worktree).expect("pin worktree");
+    assert!(identity.matches(&worktree));
+    fs::rename(&worktree, &replacement).expect("move original worktree");
+    fs::create_dir(&worktree).expect("replacement worktree");
+    assert!(!identity.matches(&worktree));
+}
 
 struct Fixture {
     directory: tempfile::TempDir,

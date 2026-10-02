@@ -29,6 +29,9 @@ const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
+const ISSUE_LIST_GENERATION_EXHAUSTED: &str = "issue tracker list generation is exhausted";
+const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
+    "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
@@ -36,7 +39,7 @@ const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
 const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 
-type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
+pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 
 pub fn matched_projects(
     prefixes: impl IntoIterator<Item = String>,
@@ -50,11 +53,108 @@ pub fn matched_projects(
 }
 
 #[derive(Clone)]
-struct CachedIssueList {
-    issues: Vec<TrackerIssuePreview>,
-    next_offset: Option<u32>,
-    fetched_at_millis: u64,
-    fetched_at: Instant,
+pub struct CachedIssueList {
+    pub issues: Vec<TrackerIssuePreview>,
+    pub next_offset: Option<u32>,
+    pub fetched_at_millis: u64,
+    pub fetched_at: Instant,
+    pub request_version: u64,
+}
+
+#[derive(Default)]
+struct IssueListCacheState {
+    entries: HashMap<IssueListKey, CachedIssueList>,
+    generations: HashMap<String, u64>,
+}
+
+pub enum IssueListInsert {
+    Inserted,
+    NewerEntry,
+    Invalidated,
+}
+
+#[derive(Default)]
+pub struct IssueListCache {
+    state: Mutex<IssueListCacheState>,
+    request_version: AtomicU64,
+}
+
+impl IssueListCache {
+    pub async fn generation(&self, connection_id: &str) -> u64 {
+        let mut state = self.state.lock().await;
+        *state.generations.entry(connection_id.to_owned()).or_insert(0)
+    }
+
+    pub fn next_request_version(&self) -> Result<u64, Error> {
+        self.request_version
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |version| version.checked_add(1))
+            .map(|version| version + 1)
+            .map_err(|_| invalid(ISSUE_LIST_REQUEST_VERSION_EXHAUSTED))
+    }
+
+    pub async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
+        let mut state = self.state.lock().await;
+        let generation = state.generations.entry(connection_id.to_owned()).or_insert(0);
+        *generation =
+            generation.checked_add(1).ok_or_else(|| invalid(ISSUE_LIST_GENERATION_EXHAUSTED))?;
+        state.entries.retain(|key, _| key.1 != connection_id);
+        Ok(())
+    }
+
+    pub async fn insert_if_current(
+        &self,
+        key: IssueListKey,
+        connection_id: &str,
+        generation: u64,
+        cached: CachedIssueList,
+    ) -> IssueListInsert {
+        let mut state = self.state.lock().await;
+        let current_generation = state.generations.get(connection_id).copied();
+        if current_generation.is_some_and(|current| current != generation)
+            || current_generation.is_none() && generation != 0
+        {
+            return IssueListInsert::Invalidated;
+        }
+        if state
+            .entries
+            .get(&key)
+            .is_some_and(|existing| existing.request_version > cached.request_version)
+        {
+            return IssueListInsert::NewerEntry;
+        }
+        if state.entries.len() >= ISSUE_LIST_CACHE_CAPACITY && !state.entries.contains_key(&key) {
+            let oldest = state
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.fetched_at)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                state.entries.remove(&oldest);
+            }
+        }
+        state.entries.insert(key, cached);
+        IssueListInsert::Inserted
+    }
+
+    pub async fn remove_if_current(
+        &self,
+        key: &IssueListKey,
+        connection_id: &str,
+        generation: u64,
+    ) {
+        let mut state = self.state.lock().await;
+        let current_generation = state.generations.get(connection_id).copied();
+        if current_generation.is_some_and(|current| current != generation)
+            || current_generation.is_none() && generation != 0
+        {
+            return;
+        }
+        state.entries.remove(key);
+    }
+
+    pub async fn get(&self, key: &IssueListKey) -> Option<CachedIssueList> {
+        self.state.lock().await.entries.get(key).cloned()
+    }
 }
 
 pub enum TrackerPersistence {
@@ -217,9 +317,8 @@ pub struct TrackerService {
     store: Arc<store::SqlStore>,
     edits: Mutex<()>,
     cache: PreviewCache,
-    issue_lists: Mutex<HashMap<IssueListKey, CachedIssueList>>,
+    issue_lists: IssueListCache,
     project_lists: ProjectListCache,
-    issue_list_generation: AtomicU64,
     assets: Arc<TrackerAssets>,
 }
 
@@ -229,9 +328,8 @@ impl TrackerService {
             store,
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
-            issue_lists: Mutex::new(HashMap::new()),
+            issue_lists: IssueListCache::default(),
             project_lists: ProjectListCache::new(),
-            issue_list_generation: AtomicU64::new(0),
             assets: Arc::new(TrackerAssets::default()),
         }
     }
@@ -243,8 +341,7 @@ impl TrackerService {
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
         self.assets.invalidate_connection(connection_id)?;
-        self.issue_list_generation.fetch_add(1, Ordering::SeqCst);
-        self.issue_lists.lock().await.clear();
+        self.issue_lists.invalidate_connection(connection_id).await?;
         self.project_lists.invalidate(connection_id).await;
         Ok(())
     }
@@ -748,7 +845,7 @@ where
     {
         return Err(invalid("invalid issue tracker page offset").into());
     }
-    let (key, client, generation, connection, lookup_failures) = {
+    let (key, client, generation, request_version, connection, lookup_failures) = {
         let _edit = service.edits.lock().await;
         let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
         let relevant = candidates
@@ -786,19 +883,12 @@ where
             offset,
         );
         let client = service.client(&connection)?;
-        (
-            key,
-            client,
-            service.issue_list_generation.load(Ordering::SeqCst),
-            connection,
-            verified.lookup_failures,
-        )
+        let generation = service.issue_lists.generation(&connection_id).await;
+        let request_version = service.issue_lists.next_request_version()?;
+        (key, client, generation, request_version, connection, verified.lookup_failures)
     };
     let Some(client) = client else {
-        let mut lists = service.issue_lists.lock().await;
-        if service.issue_list_generation.load(Ordering::SeqCst) == generation {
-            lists.remove(&key);
-        }
+        service.issue_lists.remove_if_current(&key, &connection.connection_id, generation).await;
         return Ok(TrackerIssueListOutcome::Unavailable {
             reason: TrackerIssueListFailure::SignInRequired,
             lookup_failures,
@@ -832,24 +922,21 @@ where
                 next_offset,
                 fetched_at_millis,
                 fetched_at: Instant::now(),
+                request_version,
             };
-            let mut lists = service.issue_lists.lock().await;
-            if service.issue_list_generation.load(Ordering::SeqCst) != generation {
-                return Ok(TrackerIssueListOutcome::Unavailable {
-                    reason: TrackerIssueListFailure::ConnectionUnavailable,
-                    lookup_failures,
-                });
-            }
-            if lists.len() >= ISSUE_LIST_CACHE_CAPACITY && !lists.contains_key(&key) {
-                let oldest = lists
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.fetched_at)
-                    .map(|(key, _)| key.clone());
-                if let Some(oldest) = oldest {
-                    lists.remove(&oldest);
+            match service
+                .issue_lists
+                .insert_if_current(key, &connection.connection_id, generation, cached)
+                .await
+            {
+                IssueListInsert::Invalidated => {
+                    return Ok(TrackerIssueListOutcome::Unavailable {
+                        reason: TrackerIssueListFailure::ConnectionUnavailable,
+                        lookup_failures,
+                    });
                 }
+                IssueListInsert::Inserted | IssueListInsert::NewerEntry => {}
             }
-            lists.insert(key, cached);
             Ok(TrackerIssueListOutcome::Fresh {
                 issues,
                 records,
@@ -859,8 +946,7 @@ where
             })
         }
         TrackerIssueFetch::Failed(reason) => {
-            let mut lists = service.issue_lists.lock().await;
-            if service.issue_list_generation.load(Ordering::SeqCst) != generation {
+            if service.issue_lists.generation(&connection.connection_id).await != generation {
                 return Ok(TrackerIssueListOutcome::Unavailable {
                     reason: TrackerIssueListFailure::ConnectionUnavailable,
                     lookup_failures,
@@ -870,10 +956,13 @@ where
                 reason,
                 TrackerIssueListFailure::PermissionDenied | TrackerIssueListFailure::SignInRequired
             ) {
-                lists.remove(&key);
+                service
+                    .issue_lists
+                    .remove_if_current(&key, &connection.connection_id, generation)
+                    .await;
                 return Ok(TrackerIssueListOutcome::Unavailable { reason, lookup_failures });
             }
-            match lists.get(&key).filter(|entry| {
+            match service.issue_lists.get(&key).await.filter(|entry| {
                 entry.fetched_at.elapsed().as_secs() <= ISSUE_LIST_CACHE_AGE_SECONDS
             }) {
                 Some(entry) => {

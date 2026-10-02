@@ -106,6 +106,7 @@ const LOCAL_KEY: &str = "ngg-243:routing:local";
 const SATURATION_KEY: &str = "ngg-243:routing:saturation";
 const OVERFLOW_KEY: &str = "ngg-243:routing:overflow";
 const REUSE_KEY: &str = "ngg-243:routing:reuse";
+const EVICTED_SEQUENCE_KEY: &str = "ngg-1202:routing:evicted-sequence";
 const ADMISSION_KEY: &str = "ngg-243:routing:admission";
 const PROGRESS_COMMAND: &str = "get_commit_index_progress";
 
@@ -980,6 +981,36 @@ fn read_job_table_saturates_at_capacity_and_evicts_only_terminal_jobs() {
         jobs.poll(job, Some(&owner)).unwrap().is_some_and(|p| p.phase == JobPhase::Running)
     });
     assert_eq!(running.count(), READ_JOB_CAPACITY - 1);
+}
+
+#[test]
+fn evicted_remote_job_keeps_its_sequence_watermark() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let completed = job_id(EVICTED_SEQUENCE_KEY, 2);
+    let (_, completed_registration) =
+        jobs.register(&completed, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    jobs.complete(&completed, completed_registration, true, None).unwrap();
+
+    let fillers: Vec<JobId> = (0..READ_JOB_CAPACITY - 1)
+        .map(|index| job_id(&format!("{EVICTED_SEQUENCE_KEY}:{index}"), 1))
+        .collect();
+    assert!(fillers.len() >= 1);
+    let registrations: Vec<_> = fillers
+        .iter()
+        .map(|job| jobs.register(job, &owner, Weak::new(), false, JobKind::Read).unwrap().1)
+        .collect();
+    jobs.complete(&fillers[0], registrations[0], true, None).unwrap();
+    assert!(jobs.jobs.len() >= 1);
+    assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
+
+    let evictor = job_id(&format!("{EVICTED_SEQUENCE_KEY}:evictor"), 1);
+    jobs.register(&evictor, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    assert!(jobs.poll(&completed, Some(&owner)).unwrap().is_none());
+
+    let stale = job_id(EVICTED_SEQUENCE_KEY, 1);
+    let result = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == STALE_SEQUENCE));
 }
 
 #[test]

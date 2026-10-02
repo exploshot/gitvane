@@ -1,7 +1,22 @@
+mod index_paths;
+
+pub(crate) use index_paths::{
+    ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
+};
+
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
+use git2::{ErrorCode, IndexConflict, IndexEntry, ObjectType, Repository};
+use rustix::fs::{
+    AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
+    unlinkat,
+};
+use rustix::io::dup;
 use shared_errors::Error;
 use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
@@ -9,7 +24,7 @@ use shared_types::{
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::{canonical_existing_repo_path, validated_path},
+    validation::{validated_index_entry_path, validated_path},
 };
 
 const CONFLICT_START: &[u8] = b"<<<<<<<";
@@ -17,17 +32,34 @@ const CONFLICT_ANCESTOR: &[u8] = b"|||||||";
 const CONFLICT_DIVIDER: &[u8] = b"=======";
 const CONFLICT_END: &[u8] = b">>>>>>>";
 const INDEX_ENTRY_STAGE_MASK: u16 = 0x3000;
+const CONFLICT_DIRECTORY_MODE: RawMode = 0o777;
+const CONFLICT_CHECKOUT_PREFIX: &str = ".gitvane-conflict-";
+const SYMLINK_MODE: u32 = 0o120000;
+const REGULAR_MODE: u32 = 0o100644;
+const EXECUTABLE_MODE: u32 = 0o100755;
+const REGULAR_PERMISSIONS: RawMode = 0o644;
+const EXECUTABLE_PERMISSIONS: RawMode = 0o755;
+const CORE_SYMLINKS_KEY: &str = "core.symlinks";
+const MAX_CONFLICT_WORKDIR_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_CONFLICT_CONTENT_BYTES: usize = 64 * 1024 * 1024;
+const LIST_CONFLICTS: &str = "get_merge_conflicts";
+pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
+pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
+const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
     let index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
     let mut result = Vec::new();
+    let mut content_bytes = 0usize;
 
     for conflict in conflicts {
         result.push(conflict_file(
             &repo,
             conflict.map_err(|err| git_err("index_conflict_next", err))?,
+            &mut content_bytes,
         )?);
     }
 
@@ -38,6 +70,7 @@ pub fn resolve_merge_conflicts(
     repo_path: &str,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
+    validate_conflict_resolutions(resolutions)?;
     let repo = open_repository(repo_path)?;
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
@@ -57,6 +90,7 @@ pub fn resolve_merge_conflicts(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
+        conflict_workdir_file(&repo, &resolution.path)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -71,16 +105,76 @@ pub fn resolve_merge_conflicts(
         }
     }
 
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    for resolution in &prepared {
-        checkout.path(literal_checkout_pathspec(&resolution.path));
+    if prepared.iter().any(|resolution| resolution.content.is_some()) {
+        let root = repo.workdir().ok_or_else(|| Error::Validation {
+            reason: "repository has no working directory".to_string(),
+        })?;
+        let checkout_directory = tempfile::Builder::new()
+            .prefix(CONFLICT_CHECKOUT_PREFIX)
+            .tempdir_in(root)
+            .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
+        let checkout_root = open(
+            checkout_directory.path(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
+        for resolution in &prepared {
+            if let Some((_, content)) = &resolution.content {
+                let staged = index.get_path(Path::new(&resolution.path), 0).ok_or_else(|| {
+                    conflict_error(&resolution.path, "resolved index entry is missing")
+                })?;
+                stage_conflict_path(&repo, &checkout_root, &resolution.path, &staged, content)?;
+            }
+        }
+        for resolution in &prepared {
+            if resolution.content.is_some() {
+                publish_conflict_path(&repo, &checkout_root, &resolution.path)?;
+            }
+        }
     }
 
-    repo.checkout_index(Some(&mut index), Some(&mut checkout))
-        .map_err(|err| git_err("checkout_index", err))?;
+    for resolution in &prepared {
+        if resolution.content.is_none() {
+            remove_conflict_path(&repo, &resolution.path)?;
+        }
+    }
 
     index.write().map_err(|err| git_err("index_write", err))
+}
+
+pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Result<(), Error> {
+    if resolutions.len() > MAX_CONFLICT_RESOLUTIONS {
+        return Err(Error::Validation {
+            reason: format!(
+                "conflict resolution batches accept at most {MAX_CONFLICT_RESOLUTIONS} entries"
+            ),
+        });
+    }
+    let mut merged_bytes = 0usize;
+    for resolution in resolutions {
+        if let ConflictResolutionChoice::Merged { content } = &resolution.choice {
+            if content.len() > MAX_MERGED_CONFLICT_CONTENT_BYTES {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "merged conflict content exceeds {MAX_MERGED_CONFLICT_CONTENT_BYTES} bytes"
+                    ),
+                });
+            }
+            merged_bytes =
+                merged_bytes.checked_add(content.len()).ok_or_else(|| Error::Validation {
+                    reason: "merged conflict content batch size overflowed".to_owned(),
+                })?;
+            if merged_bytes > MAX_MERGED_CONFLICT_BATCH_BYTES {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "merged conflict content batches accept at most {MAX_MERGED_CONFLICT_BATCH_BYTES} bytes"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 struct PreparedResolution {
@@ -105,13 +199,24 @@ fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
     }
 }
 
-fn conflict_file(repo: &Repository, conflict: IndexConflict) -> Result<MergeConflict, Error> {
+fn conflict_file(
+    repo: &Repository,
+    conflict: IndexConflict,
+    content_bytes: &mut usize,
+) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
     let hunks = workdir_conflict_hunks(repo, &path)?;
-    let ancestor = conflict_blob(repo, conflict.ancestor)?;
-    let ours = conflict_blob(repo, conflict.our)?;
-    let theirs = conflict_blob(repo, conflict.their)?;
+    let hunk_bytes = hunks
+        .iter()
+        .map(|hunk| {
+            hunk.ours.len() + hunk.theirs.len() + hunk.ancestor.as_ref().map_or(0, Vec::len)
+        })
+        .sum();
+    reserve_conflict_content(content_bytes, hunk_bytes)?;
+    let ancestor = conflict_blob(repo, conflict.ancestor, content_bytes)?;
+    let ours = conflict_blob(repo, conflict.our, content_bytes)?;
+    let theirs = conflict_blob(repo, conflict.their, content_bytes)?;
 
     Ok(MergeConflict { path, ancestor, ours, theirs, hunks })
 }
@@ -201,15 +306,39 @@ fn index_entry_path(entry: &IndexEntry) -> Result<String, Error> {
 fn conflict_blob(
     repo: &Repository,
     entry: Option<IndexEntry>,
+    content_bytes: &mut usize,
 ) -> Result<Option<ConflictBlob>, Error> {
     match entry {
         Some(entry) => {
             let path = index_entry_path(&entry)?;
+            let database = repo.odb().map_err(|err| git_err("conflict_blob_odb", err))?;
+            let (size, kind) = database
+                .read_header(entry.id)
+                .map_err(|err| conflict_err(&path, "conflict_blob_header", err.message()))?;
+            if kind != ObjectType::Blob {
+                return Err(conflict_error(&path, "conflict index entry is not a blob"));
+            }
+            reserve_conflict_content(content_bytes, size)?;
             let content = blob_content(repo, &entry, &path)?;
             Ok(Some(ConflictBlob { oid: entry.id.to_string(), mode: entry.mode, content }))
         }
         None => Ok(None),
     }
+}
+
+fn reserve_conflict_content(content_bytes: &mut usize, size: usize) -> Result<(), Error> {
+    let next_bytes = content_bytes.checked_add(size).ok_or(Error::OutputLimitExceeded {
+        operation: LIST_CONFLICTS,
+        limit: MAX_CONFLICT_CONTENT_BYTES,
+    })?;
+    if next_bytes > MAX_CONFLICT_CONTENT_BYTES {
+        return Err(Error::OutputLimitExceeded {
+            operation: LIST_CONFLICTS,
+            limit: MAX_CONFLICT_CONTENT_BYTES,
+        });
+    }
+    *content_bytes = next_bytes;
+    Ok(())
 }
 
 fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec<u8>, Error> {
@@ -219,11 +348,191 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
 }
 
 fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let target = canonical_existing_repo_path(repo, path)?;
-
-    let content =
-        std::fs::read(&target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+    let Some(file) = conflict_workdir_file(repo, path)? else {
+        return Ok(Vec::new());
+    };
+    if file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.len()
+        > MAX_CONFLICT_WORKDIR_BYTES
+    {
+        return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
+    }
+    let mut content = Vec::new();
+    file.take(MAX_CONFLICT_WORKDIR_BYTES + 1)
+        .read_to_end(&mut content)
+        .map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+    if content.len() as u64 > MAX_CONFLICT_WORKDIR_BYTES {
+        return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
+    }
     parse_conflict_hunks(&content, path)
+}
+
+fn conflict_workdir_file(repo: &Repository, path: &str) -> Result<Option<std::fs::File>, Error> {
+    let Some((parent, name)) = conflict_parent(repo, path)? else {
+        return Ok(None);
+    };
+    let info = match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(info) => info,
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(err) => return Err(conflict_io_err(path, "inspect_conflict", err.into())),
+    };
+    let kind = FileType::from_raw_mode(info.st_mode);
+    if kind == FileType::Symlink {
+        return Ok(None);
+    }
+    if kind != FileType::RegularFile {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file or index symlink"),
+        });
+    }
+    let descriptor = openat(
+        &parent,
+        &name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| conflict_io_err(path, "open_conflict", err.into()))?;
+    let file = std::fs::File::from(descriptor);
+    if !file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.is_file() {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' is not a regular conflict file"),
+        });
+    }
+    Ok(Some(file))
+}
+
+fn stage_conflict_path(
+    repo: &Repository,
+    checkout_root: &OwnedFd,
+    path: &str,
+    entry: &IndexEntry,
+    content: &[u8],
+) -> Result<(), Error> {
+    let relative = validated_path(path)?;
+    let (parent, name) = anchored_conflict_parent_fd(checkout_root, &relative, path, true)?
+        .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
+    let (bytes, permissions) = match entry.mode {
+        SYMLINK_MODE if core_symlinks_enabled(repo)? => {
+            return symlinkat(OsStr::from_bytes(content), &parent, &name)
+                .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into()));
+        }
+        SYMLINK_MODE => (content.to_vec(), REGULAR_PERMISSIONS),
+        REGULAR_MODE | EXECUTABLE_MODE => {
+            let blob = repo
+                .find_blob(entry.id)
+                .map_err(|err| conflict_err(path, "find_resolved_blob", err.message()))?;
+            let filtered = repo
+                .filter_to_worktree(&relative, &blob)
+                .map_err(|err| conflict_err(path, "filter_conflict", err.message()))?;
+            let permissions = if entry.mode == EXECUTABLE_MODE {
+                EXECUTABLE_PERMISSIONS
+            } else {
+                REGULAR_PERMISSIONS
+            };
+            (filtered, permissions)
+        }
+        _ => return Err(conflict_error(path, "unsupported conflict file mode")),
+    };
+    let descriptor = openat(
+        &parent,
+        &name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(permissions),
+    )
+    .map_err(|err| conflict_io_err(path, "create_conflict_file", err.into()))?;
+    let mut file = std::fs::File::from(descriptor);
+    file.write_all(&bytes).map_err(|err| conflict_io_err(path, "write_conflict_file", err))
+}
+
+fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|err| git_err("repo_config", err))?;
+    match config.get_bool(CORE_SYMLINKS_KEY) {
+        Ok(enabled) => Ok(enabled),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(true),
+        Err(err) => Err(git_err("core_symlinks", err)),
+    }
+}
+
+fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    validated_index_entry_path(repo, path)?;
+    let relative = validated_path(path)?;
+    let root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let root = root.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository root cannot be canonicalized: {err}"),
+    })?;
+    anchored_conflict_parent(&root, &relative, path, false)
+}
+
+fn anchored_conflict_parent(
+    root: &Path,
+    relative: &Path,
+    path: &str,
+    create: bool,
+) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let root = open(root, root_flags, Mode::empty())
+        .map_err(|err| conflict_io_err(path, "open_conflict_root", err.into()))?;
+    anchored_conflict_parent_fd(&root, relative, path, create)
+}
+
+fn anchored_conflict_parent_fd(
+    root: &OwnedFd,
+    relative: &Path,
+    path: &str,
+    create: bool,
+) -> Result<Option<(OwnedFd, OsString)>, Error> {
+    let mut components = relative.components().peekable();
+    let root_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parent =
+        dup(root).map_err(|err| conflict_io_err(path, "duplicate_conflict_root", err.into()))?;
+    while let Some(component) = components.next() {
+        if components.peek().is_none() {
+            return Ok(Some((parent, component.as_os_str().to_os_string())));
+        }
+        let name = component.as_os_str();
+        parent = match openat(&parent, name, root_flags, Mode::empty()) {
+            Ok(directory) => directory,
+            Err(rustix::io::Errno::NOENT) if create => {
+                mkdirat(&parent, name, Mode::from_raw_mode(CONFLICT_DIRECTORY_MODE))
+                    .map_err(|err| conflict_io_err(path, "create_conflict_parent", err.into()))?;
+                openat(&parent, name, root_flags, Mode::empty())
+                    .map_err(|err| conflict_io_err(path, "open_conflict_parent", err.into()))?
+            }
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(err) => return Err(conflict_io_err(path, "open_conflict_parent", err.into())),
+        };
+    }
+    Err(conflict_error(path, "conflict path has no file name"))
+}
+
+fn publish_conflict_path(
+    repo: &Repository,
+    checkout_root: &OwnedFd,
+    path: &str,
+) -> Result<(), Error> {
+    let relative = validated_path(path)?;
+    let (source_parent, source_name) =
+        anchored_conflict_parent_fd(checkout_root, &relative, path, false)?
+            .ok_or_else(|| conflict_error(path, "checkout did not create a parent directory"))?;
+    let destination_root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let (destination_parent, destination_name) =
+        anchored_conflict_parent(destination_root, &relative, path, true)?
+            .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
+    renameat(&source_parent, &source_name, &destination_parent, &destination_name)
+        .map_err(|err| conflict_io_err(path, "publish_conflict", err.into()))
+}
+
+fn remove_conflict_path(repo: &Repository, path: &str) -> Result<(), Error> {
+    let Some((parent, name)) = conflict_parent(repo, path)? else {
+        return Ok(());
+    };
+    match unlinkat(&parent, &name, AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(err) => Err(conflict_io_err(path, "remove_conflict", err.into())),
+    }
 }
 
 fn parse_conflict_hunks(content: &[u8], path: &str) -> Result<Vec<ConflictHunk>, Error> {
@@ -334,25 +643,12 @@ fn validate_resolution_paths(
 ) -> Result<(), Error> {
     let mut paths = HashSet::with_capacity(resolutions.len());
     for resolution in resolutions {
-        canonical_existing_repo_path(repo, &resolution.path)?;
+        validated_index_entry_path(repo, &resolution.path)?;
         if !paths.insert(&resolution.path) {
             return Err(conflict_error(&resolution.path, "duplicate conflict resolution path"));
         }
     }
     Ok(())
-}
-
-fn literal_checkout_pathspec(path: &str) -> String {
-    let mut escaped = String::with_capacity(path.len());
-
-    for (offset, character) in path.char_indices() {
-        if matches!(character, '\\' | '*' | '?' | '[' | ']') || (offset == 0 && character == ':') {
-            escaped.push('\\');
-        }
-        escaped.push(character);
-    }
-
-    escaped
 }
 
 fn conflict_error(path: &str, detail: &str) -> Error {

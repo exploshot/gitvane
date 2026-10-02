@@ -1,0 +1,466 @@
+use shared_errors::{Error, Result};
+
+use crate::{
+    contract::{identity::RemoteRepositoryId, time::Timestamp},
+    transport::origin::InstanceOrigin,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeRequestState {
+    Open,
+    Merged,
+    Closed,
+    Locked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchAnchor {
+    pub repository_id: Option<RemoteRepositoryId>,
+    pub full_path: Option<String>,
+    pub ref_name: String,
+    pub commit_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeRequest {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: ChangeRequestState,
+    pub draft: bool,
+    pub author: String,
+    pub source: BranchAnchor,
+    pub target: BranchAnchor,
+    pub from_fork: bool,
+    pub head_oid: String,
+    pub base_oid: Option<String>,
+    pub changed_files: Option<u64>,
+    pub web_url: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub native_stack: Option<NativeStackMembership>,
+}
+
+impl ChangeRequest {
+    pub fn anchors_to(&self, head_oid: &str) -> bool {
+        self.head_oid == head_oid
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeStackMembership {
+    pub id: u64,
+    pub number: u64,
+    pub base_ref: Option<String>,
+    pub base_oid: Option<String>,
+    pub size: Option<u64>,
+    pub position: Option<u64>,
+}
+
+// see NGG-377: GitHub native Stacks preview; a Stack's embedded PR summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackPullRequestState {
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackPullRequestRef {
+    pub number: u64,
+    pub state: StackPullRequestState,
+    pub draft: bool,
+    pub head_ref: String,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStack {
+    pub number: u64,
+    pub base_ref: String,
+    pub open: bool,
+    pub pull_requests: Vec<StackPullRequestRef>,
+}
+
+pub const MAX_NATIVE_STACK_PULL_REQUESTS: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChangeKind {
+    Added,
+    Modified,
+    Removed,
+    Renamed,
+    Copied,
+    TypeChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub kind: FileChangeKind,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub binary: Option<bool>,
+    pub patch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffVersion {
+    pub head_oid: String,
+    pub base_oid: Option<String>,
+    pub start_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffSide {
+    Original,
+    Modified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentAnchor {
+    pub path: String,
+    pub side: DiffSide,
+    pub line: Option<u64>,
+    pub commit_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewComment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: Timestamp,
+    pub anchor: Option<CommentAnchor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThread {
+    pub id: String,
+    pub resolved: bool,
+    pub anchor: Option<CommentAnchor>,
+    pub comments: Vec<ReviewComment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewVerdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Pending,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSummary {
+    pub id: String,
+    pub author: String,
+    pub verdict: ReviewVerdict,
+    pub body: String,
+    pub commit_oid: Option<String>,
+    pub submitted_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalState {
+    pub required: Option<u64>,
+    pub granted: u64,
+    pub approvers: Vec<String>,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStatus {
+    Queued,
+    Running,
+    Completed,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckConclusion {
+    Success,
+    Failure,
+    Cancelled,
+    Skipped,
+    TimedOut,
+    ActionRequired,
+    Neutral,
+    Stale,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRun {
+    pub id: String,
+    pub name: String,
+    pub status: CheckStatus,
+    pub conclusion: Option<CheckConclusion>,
+    pub head_oid: String,
+    pub web_url: Option<String>,
+    pub started_at: Option<Timestamp>,
+    pub completed_at: Option<Timestamp>,
+}
+
+impl CheckRun {
+    pub fn is_fresh_for(&self, head_oid: &str) -> bool {
+        self.head_oid == head_oid
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepositoryPermissions {
+    pub read: bool,
+    pub write: bool,
+    pub review: bool,
+    pub administer: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositorySummary {
+    pub remote_id: RemoteRepositoryId,
+    pub full_path: String,
+    pub default_branch: Option<String>,
+    pub is_fork: bool,
+    pub upstream: Option<RemoteRepositoryId>,
+    pub upstream_full_path: Option<String>,
+    pub permissions: RepositoryPermissions,
+    pub web_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteOutcome<T> {
+    Confirmed(T),
+    ConfirmedWithFault { value: T, fault: String },
+    Uncertain { detail: String },
+}
+
+pub const UNCERTAIN_WRITE: &str =
+    "the provider did not confirm the submission; check the change request before retrying";
+
+impl<T> WriteOutcome<T> {
+    pub fn uncertain() -> Self {
+        Self::Uncertain { detail: UNCERTAIN_WRITE.to_owned() }
+    }
+
+    pub fn into_parts<U>(self) -> std::result::Result<(T, Option<String>), WriteOutcome<U>> {
+        match self {
+            Self::Confirmed(value) => Ok((value, None)),
+            Self::ConfirmedWithFault { value, fault } => Ok((value, Some(fault))),
+            Self::Uncertain { detail } => Err(WriteOutcome::Uncertain { detail }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewDraft {
+    pub body: String,
+    pub verdict: ReviewVerdict,
+    pub commit_oid: Option<String>,
+    pub comments: Vec<DraftComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftComment {
+    pub path: String,
+    pub side: DiffSide,
+    pub line: u64,
+    pub body: String,
+}
+
+pub const MAX_DRAFT_COMMENTS: usize = 250;
+pub const MAX_DRAFT_BODY_BYTES: usize = 65_536;
+
+const EMPTY_DRAFT: &str = "a review submission needs a body or at least one comment";
+const OVERSIZED_DRAFT: &str = "the review draft exceeds the provider submission limits";
+
+impl ReviewDraft {
+    pub fn validated(self) -> Result<Self> {
+        if self.body.is_empty()
+            && self.comments.is_empty()
+            && self.verdict != ReviewVerdict::Approved
+        {
+            return Err(Error::Validation { reason: EMPTY_DRAFT.to_owned() });
+        }
+        let oversized = self.body.len() > MAX_DRAFT_BODY_BYTES
+            || self.comments.len() > MAX_DRAFT_COMMENTS
+            || self.comments.iter().any(|comment| comment.body.len() > MAX_DRAFT_BODY_BYTES);
+        if oversized {
+            return Err(Error::Validation { reason: OVERSIZED_DRAFT.to_owned() });
+        }
+        Ok(self)
+    }
+}
+
+pub const MAX_JOB_LOG_BODY_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_JOB_LOG_SEARCH_QUERY_BYTES: usize = 256;
+pub const MAX_JOB_LOG_SEARCH_HITS: usize = 200;
+
+const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size limit";
+const ANSI_ESCAPE: char = '\u{1b}';
+const CSI_FINAL_LOW: u8 = 0x40;
+const CSI_FINAL_HIGH: u8 = 0x7e;
+const OSC_BEL_TERMINATOR: char = '\u{7}';
+const OSC_ST_TERMINATOR: char = '\\';
+const MAX_UTF8_CONTINUATION_BYTES: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobLogLine {
+    pub number: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobLogSearchHit {
+    pub line: u64,
+    pub column: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobLog {
+    pub check_id: String,
+    pub lines: Vec<JobLogLine>,
+    pub truncated: bool,
+    pub byte_length: u64,
+    pub ansi_stripped: bool,
+    pub search_hits: Vec<JobLogSearchHit>,
+    pub search_hits_truncated: bool,
+}
+
+fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
+    if bytes.len() <= cap {
+        return (bytes, false);
+    }
+    let mut truncated = bytes;
+    truncated.truncate(cap);
+    let tail_start = truncated.len().saturating_sub(MAX_UTF8_CONTINUATION_BYTES);
+    for start in tail_start..truncated.len() {
+        if let Err(error) = std::str::from_utf8(&truncated[start..])
+            && error.valid_up_to() == 0
+            && error.error_len().is_none()
+        {
+            truncated.truncate(start);
+            break;
+        }
+    }
+    (truncated, true)
+}
+
+fn strip_ansi_escapes(raw: &str) -> (String, bool) {
+    let mut stripped = String::with_capacity(raw.len());
+    let mut present = false;
+    let mut characters = raw.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character != ANSI_ESCAPE {
+            stripped.push(character);
+            continue;
+        }
+        present = true;
+        match characters.peek() {
+            Some('[') => {
+                characters.next();
+                for next in characters.by_ref() {
+                    let byte = next as u32;
+                    if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&byte) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                characters.next();
+                while let Some(next) = characters.next() {
+                    if next == OSC_BEL_TERMINATOR
+                        || (next == ANSI_ESCAPE && characters.peek() == Some(&OSC_ST_TERMINATOR))
+                    {
+                        if next == ANSI_ESCAPE {
+                            characters.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            Some(_) => {
+                characters.next();
+            }
+            None => {}
+        }
+    }
+    (stripped, present)
+}
+
+fn split_lines(text: &str) -> Vec<JobLogLine> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| JobLogLine { number: index as u64 + 1, text: line.to_owned() })
+        .collect()
+}
+
+fn search_bounded(
+    lines: &[JobLogLine],
+    query: &str,
+    max_hits: usize,
+) -> (Vec<JobLogSearchHit>, bool) {
+    let needle = query.to_ascii_lowercase();
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    'lines: for line in lines {
+        let haystack = line.text.to_ascii_lowercase();
+        let mut start = 0usize;
+        while let Some(offset) = haystack[start..].find(&needle) {
+            let column = start + offset;
+            if hits.len() >= max_hits {
+                truncated = true;
+                break 'lines;
+            }
+            hits.push(JobLogSearchHit { line: line.number, column: column as u64 + 1 });
+            start = column + needle.len().max(1);
+            if start >= haystack.len() {
+                break;
+            }
+        }
+    }
+    (hits, truncated)
+}
+
+impl JobLog {
+    pub fn build(check_id: String, raw_bytes: Vec<u8>, query: Option<&str>) -> Result<Self> {
+        if let Some(query) = query
+            && (query.is_empty() || query.len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES)
+        {
+            return Err(Error::Validation { reason: OVERSIZED_SEARCH_QUERY.to_owned() });
+        }
+        let byte_length = raw_bytes.len() as u64;
+        let (bounded, truncated) = truncate_to_cap(raw_bytes, MAX_JOB_LOG_BODY_BYTES);
+        let text = String::from_utf8_lossy(&bounded).into_owned();
+        let (stripped, ansi_stripped) = strip_ansi_escapes(&text);
+        let lines = split_lines(&stripped);
+        let (search_hits, search_hits_truncated) = match query {
+            Some(query) => search_bounded(&lines, query, MAX_JOB_LOG_SEARCH_HITS),
+            None => (Vec::new(), false),
+        };
+        Ok(Self {
+            check_id,
+            lines,
+            truncated,
+            byte_length,
+            ansi_stripped,
+            search_hits,
+            search_hits_truncated,
+        })
+    }
+}
+
+pub fn web_url_within(
+    raw: &str,
+    origin: &InstanceOrigin,
+    field: &str,
+    resource_path: &[&str],
+) -> Result<String> {
+    let url = reqwest::Url::parse(raw).map_err(|_| crate::wire::rejected(field))?;
+    let expected = origin.resolve(resource_path, &[]).map_err(|_| crate::wire::rejected(field))?;
+    if !origin.contains(&url) || url.path() != expected.path() {
+        return Err(crate::wire::rejected(field));
+    }
+    Ok(url.to_string())
+}

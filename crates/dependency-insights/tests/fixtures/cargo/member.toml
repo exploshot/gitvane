@@ -1,0 +1,7 @@
+[package]
+name = "member"
+version = "0.1.0"
+
+[dependencies]
+renamed = { workspace = true, features = ["alloc"], optional = true }
+private = { workspace = true }

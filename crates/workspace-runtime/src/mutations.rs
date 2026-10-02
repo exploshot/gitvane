@@ -1,0 +1,1137 @@
+use crate::jobs::{GitOperationKind, GitScheduler, MutationInterruption};
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use git_engine::GitEnvironmentPolicy;
+pub use git_engine::WorktreePlacement;
+use serde::{Deserialize, Serialize};
+use shared_errors::Error;
+use shared_types::history_purge::{PurgeReport, PurgeRequest};
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
+    CheckoutOutcome, CheckoutRequest, CommitOutcome, CommitRequest, HunkSelection, JobId,
+};
+use shared_types::{
+    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, RebasePause, RebasePlan,
+    RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
+};
+use shared_types::{
+    HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
+};
+use shared_types::{
+    LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
+    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+};
+use shared_types::{
+    StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest,
+};
+use shared_types::{
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState,
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
+const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
+    "unresolved local review thread count exceeds this platform";
+const LOCAL_PULL_REQUEST_REVISION_EXHAUSTED: &str = "local pull request revision exhausted";
+const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
+const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "operation",
+    content = "parameters",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum MutationOperation {
+    SaveWorkingFile {
+        request: WorkingFileSaveRequest,
+    },
+    IgnoreFile {
+        file: String,
+    },
+    DiscardHunk {
+        selection: HunkSelection,
+    },
+    ApplyPatch {
+        request: PatchApplyRequest,
+    },
+    ExecuteRebase {
+        plan: RebasePlan,
+    },
+    RunNativeRebase {
+        upstream_oid: String,
+        expected_head_oid: String,
+    },
+    ContinueNativeRebase {},
+    SkipNativeRebase {},
+    AbortNativeRebase {},
+    ContinueRebase {
+        pause: RebasePause,
+    },
+    ResolveConflicts {
+        resolutions: Vec<ConflictResolution>,
+    },
+    AbortRebase {
+        pause: RebasePause,
+    },
+    StartMerge {
+        revision: String,
+        no_ff: bool,
+        message: Option<String>,
+        #[serde(default)]
+        cleanup: bool,
+    },
+    ContinueMerge {
+        #[serde(default)]
+        cleanup: bool,
+    },
+    AbortMerge {},
+    CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate,
+        condition: git_engine::BranchCleanupCondition,
+    },
+
+    AddWorktree {
+        name: String,
+        worktree_path: String,
+        branch_name: String,
+        placement: WorktreePlacement,
+    },
+    AddWorktreeFromStart {
+        name: String,
+        worktree_path: String,
+        branch_name: String,
+        start_point: String,
+        placement: WorktreePlacement,
+    },
+    AddWorktreeAtRevision {
+        name: String,
+        worktree_path: String,
+        start_point: String,
+        placement: WorktreePlacement,
+    },
+    AddDetachedWorktree {
+        name: String,
+        worktree_path: String,
+        commit_oid: String,
+    },
+    RemoveWorktree {
+        worktree_path: String,
+        #[serde(default)]
+        force: u8,
+    },
+    WorktreeLock {
+        request: WorktreeLockRequest,
+    },
+    RemoveWorktreeWithBranch {
+        request: WorktreeRemoveWithBranchRequest,
+        #[serde(default)]
+        force: u8,
+    },
+    PruneWorktrees {},
+
+    CreateTag {
+        request: TagCreateRequest,
+    },
+    DeleteTag {
+        name: String,
+    },
+    ResetBranch {
+        request: ResetRequest,
+    },
+    RevertCommit {
+        request: RevertRequest,
+    },
+    RevertCommitRecoverable {
+        request: RevertRequest,
+    },
+    RevertNoCommit {
+        request: RevertRequest,
+    },
+    ContinueRevert {},
+    AbortRevert {},
+    HistoryEdit {
+        edit: HistoryEdit,
+    },
+    PurgeHistory {
+        request: PurgeRequest,
+    },
+    UndoHistoryPurge {
+        purge_id: String,
+    },
+    FinalizeHistoryPurge {
+        purge_id: String,
+    },
+
+    StageFile {
+        path: String,
+    },
+    UnstageFile {
+        path: String,
+    },
+    UnstagePaths {
+        paths: Vec<String>,
+    },
+    StagePathspec {
+        paths: Vec<String>,
+        #[serde(default)]
+        force: bool,
+    },
+    StageHunk {
+        selection: HunkSelection,
+    },
+    UnstageHunk {
+        selection: HunkSelection,
+    },
+    CreateCommit {
+        request: CommitRequest,
+    },
+    AmendCommit {
+        request: CommitRequest,
+    },
+    Checkout {
+        request: CheckoutRequest,
+    },
+    CheckoutCommit {
+        commit_oid: String,
+    },
+    CreateBranch {
+        request: BranchCreateRequest,
+    },
+    DeleteBranch {
+        request: BranchDeleteRequest,
+    },
+    RenameBranch {
+        request: BranchRenameRequest,
+    },
+    SetBranchUpstream {
+        request: BranchUpstreamRequest,
+    },
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    RemoveRemote {
+        name: String,
+    },
+    RenameRemote {
+        old_name: String,
+        new_name: String,
+    },
+
+    InitSubmodule {
+        submodule_path: String,
+    },
+    SyncSubmoduleUrl {
+        submodule_path: String,
+    },
+    UpdateSubmoduleToRecordedCommit {
+        submodule_path: String,
+    },
+    RemoveSubmodule {
+        submodule_path: String,
+    },
+
+    AddSubtree {
+        request: SubtreeAddRequest,
+    },
+    PullSubtree {
+        request: SubtreePullRequest,
+    },
+
+    SaveStash {
+        request: StashSaveRequest,
+    },
+    ApplyStash {
+        request: StashApplyRequest,
+    },
+    PopStash {
+        request: StashPopRequest,
+    },
+    DropStash {
+        request: StashDropRequest,
+    },
+    MergeLocalPullRequest {
+        request: MergeLocalPullRequestRequest,
+        checks: LocalCheckVerdict,
+        unresolved_threads: u64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
+pub enum MutationResult {
+    SaveWorkingFile(WorkingFileSave),
+    IgnoreFile(()),
+    DiscardHunk(()),
+    ApplyPatch(PatchApplyOutcome),
+    ExecuteRebase(RebaseExecution),
+    RunNativeRebase(RebaseExecution),
+    ContinueNativeRebase(CommitOutcome),
+    SkipNativeRebase(CommitOutcome),
+    AbortNativeRebase(CommitOutcome),
+    ContinueRebase(RebaseExecution),
+    ResolveConflicts(()),
+    AbortRebase(RebaseRecovery),
+    StartMerge(shared_types::MergeOutcome),
+    ContinueMerge(shared_types::MergeOutcome),
+    AbortMerge(shared_types::MergeOutcome),
+    CleanupBranch(shared_types::MergeCleanup),
+
+    AddWorktree(WorktreeState),
+    AddWorktreeFromStart(WorktreeState),
+    AddWorktreeAtRevision(WorktreeState),
+    AddDetachedWorktree(WorktreeState),
+    RemoveWorktree(WorktreeState),
+    WorktreeLock(WorktreeState),
+    RemoveWorktreeWithBranch(WorktreeState),
+    PruneWorktrees(Vec<Worktree>),
+
+    CreateTag(TagCreateOutcome),
+    DeleteTag(()),
+    ResetBranch(CommitOutcome),
+    RevertCommit(CommitOutcome),
+    RevertCommitRecoverable(CommitOutcome),
+    RevertNoCommit(CommitOutcome),
+    ContinueRevert(CommitOutcome),
+    AbortRevert(CommitOutcome),
+    HistoryEdit(RebaseExecution),
+    PurgeHistory(PurgeReport),
+    UndoHistoryPurge(PurgeReport),
+    FinalizeHistoryPurge(()),
+
+    StageFile(()),
+    UnstageFile(()),
+    UnstagePaths(Vec<String>),
+    StagePathspec(Vec<String>),
+    StageHunk(()),
+    UnstageHunk(()),
+    CreateCommit(CommitOutcome),
+    AmendCommit(CommitOutcome),
+    Checkout(CheckoutOutcome),
+    CheckoutCommit(CheckoutOutcome),
+    CreateBranch(()),
+    DeleteBranch(()),
+    RenameBranch(()),
+    SetBranchUpstream(()),
+    AddRemote(git_engine::RemoteMutationOutcome),
+    RemoveRemote(git_engine::RemoteMutationOutcome),
+    RenameRemote(git_engine::RemoteMutationOutcome),
+
+    InitSubmodule(()),
+    SyncSubmoduleUrl(()),
+    UpdateSubmoduleToRecordedCommit(()),
+    RemoveSubmodule(()),
+
+    AddSubtree(SubtreeEntry),
+    PullSubtree(SubtreeEntry),
+
+    SaveStash(StashEntry),
+    ApplyStash(StashListing),
+    PopStash(StashListing),
+    DropStash(StashListing),
+    MergeLocalPullRequest(MergeLocalPullRequestOutcome),
+}
+
+impl shared_types::remote_protocol::RpcOperation for MutationOperation {
+    fn method(&self) -> shared_types::remote_protocol::RpcMethod {
+        shared_types::remote_protocol::RpcMethod::RepositoryMutation
+    }
+}
+
+impl MutationOperation {
+    pub fn command_name(&self) -> &'static str {
+        match self {
+            Self::SaveWorkingFile { .. } => "save_working_file",
+            Self::IgnoreFile { .. } => "ignore_file",
+            Self::DiscardHunk { .. } => "discard_hunk",
+            Self::ApplyPatch { .. } => "apply_patch",
+            Self::ExecuteRebase { .. } => "execute_rebase_plan",
+            Self::RunNativeRebase { .. } => "run_native_rebase",
+            Self::ContinueNativeRebase { .. } => "continue_native_rebase",
+            Self::SkipNativeRebase { .. } => "skip_native_rebase",
+            Self::AbortNativeRebase { .. } => "abort_native_rebase",
+            Self::ContinueRebase { .. } => "continue_rebase_plan",
+            Self::ResolveConflicts { .. } => "resolve_merge_conflicts",
+            Self::AbortRebase { .. } => "abort_rebase",
+            Self::StartMerge { .. } => "start_merge",
+            Self::ContinueMerge { .. } => "continue_merge",
+            Self::AbortMerge { .. } => "abort_merge",
+            Self::CleanupBranch { .. } => "cleanup_branch",
+            Self::AddWorktree { .. } => "add_worktree",
+            Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
+            Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
+            Self::AddDetachedWorktree { .. } => "add_detached_worktree",
+            Self::RemoveWorktree { .. } => "remove_worktree",
+            Self::WorktreeLock { .. } => "set_worktree_lock",
+            Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
+            Self::PruneWorktrees { .. } => "prune_worktrees",
+            Self::CreateTag { .. } => "create_tag",
+            Self::DeleteTag { .. } => "delete_tag",
+            Self::ResetBranch { .. } => "reset_branch",
+            Self::RevertCommit { .. } => "revert_commit",
+            Self::RevertCommitRecoverable { .. } => "revert_commit_recoverable",
+            Self::RevertNoCommit { .. } => "revert_no_commit",
+            Self::ContinueRevert { .. } => "continue_revert",
+            Self::AbortRevert { .. } => "abort_revert",
+            Self::HistoryEdit { .. } => "apply_history_edit",
+            Self::PurgeHistory { .. } => "purge_history",
+            Self::UndoHistoryPurge { .. } => "undo_history_purge",
+            Self::FinalizeHistoryPurge { .. } => "finalize_history_purge",
+            Self::StageFile { .. } => "stage_file",
+            Self::UnstageFile { .. } => "unstage_file",
+            Self::UnstagePaths { .. } => "unstage_paths",
+            Self::StagePathspec { .. } => "stage_pathspec",
+            Self::StageHunk { .. } => "stage_hunk",
+            Self::UnstageHunk { .. } => "unstage_hunk",
+            Self::CreateCommit { .. } => "create_commit",
+            Self::AmendCommit { .. } => "amend_commit",
+            Self::Checkout { .. } => "checkout_branch",
+            Self::CheckoutCommit { .. } => "checkout_commit",
+            Self::CreateBranch { .. } => "create_branch",
+            Self::DeleteBranch { .. } => "delete_branch",
+            Self::RenameBranch { .. } => "rename_branch",
+            Self::SetBranchUpstream { .. } => "set_branch_upstream",
+            Self::AddRemote { .. } => "add_remote",
+            Self::RemoveRemote { .. } => "remove_remote",
+            Self::RenameRemote { .. } => "rename_remote",
+            Self::InitSubmodule { .. } => "init_submodule",
+            Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
+            Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
+            Self::RemoveSubmodule { .. } => "remove_submodule",
+            Self::AddSubtree { .. } => "add_subtree",
+            Self::PullSubtree { .. } => "pull_subtree",
+            Self::SaveStash { .. } => "save_stash",
+            Self::ApplyStash { .. } => "apply_stash",
+            Self::PopStash { .. } => "pop_stash",
+            Self::DropStash { .. } => "drop_stash",
+            Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
+        }
+    }
+}
+
+impl MutationResult {
+    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_save_working_file => SaveWorkingFile: WorkingFileSave,
+        into_ignore_file => IgnoreFile: (),
+        into_discard_hunk => DiscardHunk: (),
+        into_apply_patch => ApplyPatch: PatchApplyOutcome,
+        into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
+        into_run_native_rebase => RunNativeRebase: RebaseExecution,
+        into_continue_native_rebase => ContinueNativeRebase: CommitOutcome,
+        into_skip_native_rebase => SkipNativeRebase: CommitOutcome,
+        into_abort_native_rebase => AbortNativeRebase: CommitOutcome,
+        into_continue_rebase_plan => ContinueRebase: RebaseExecution,
+        into_resolve_merge_conflicts => ResolveConflicts: (),
+        into_abort_rebase => AbortRebase: RebaseRecovery,
+        into_add_worktree => AddWorktree: WorktreeState,
+        into_add_detached_worktree => AddDetachedWorktree: WorktreeState,
+        into_remove_worktree => RemoveWorktree: WorktreeState,
+        into_set_worktree_lock => WorktreeLock: WorktreeState,
+        into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
+        into_prune_worktrees => PruneWorktrees: Vec<Worktree>,
+        into_create_tag => CreateTag: TagCreateOutcome,
+        into_delete_tag => DeleteTag: (),
+        into_reset_branch => ResetBranch: CommitOutcome,
+        into_revert_commit => RevertCommit: CommitOutcome,
+        into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,
+        into_revert_no_commit => RevertNoCommit: CommitOutcome,
+        into_continue_revert => ContinueRevert: CommitOutcome,
+        into_abort_revert => AbortRevert: CommitOutcome,
+        into_apply_history_edit => HistoryEdit: RebaseExecution,
+        into_purge_history => PurgeHistory: PurgeReport,
+        into_undo_history_purge => UndoHistoryPurge: PurgeReport,
+        into_finalize_history_purge => FinalizeHistoryPurge: (),
+        into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
+        into_stage_file => StageFile: (),
+        into_unstage_file => UnstageFile: (),
+        into_unstage_paths => UnstagePaths: Vec<String>,
+        into_stage_pathspec => StagePathspec: Vec<String>,
+        into_stage_hunk => StageHunk: (),
+        into_unstage_hunk => UnstageHunk: (),
+        into_create_commit => CreateCommit: CommitOutcome,
+        into_amend_commit => AmendCommit: CommitOutcome,
+        into_checkout_branch => Checkout: CheckoutOutcome,
+        into_checkout_commit => CheckoutCommit: CheckoutOutcome,
+        into_create_branch => CreateBranch: (),
+        into_delete_branch => DeleteBranch: (),
+        into_set_branch_upstream => SetBranchUpstream: (),
+        into_rename_branch => RenameBranch: (),
+        into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
+        into_remove_remote => RemoveRemote: git_engine::RemoteMutationOutcome,
+        into_rename_remote => RenameRemote: git_engine::RemoteMutationOutcome,
+        into_init_submodule => InitSubmodule: (),
+        into_sync_submodule_url => SyncSubmoduleUrl: (),
+        into_update_submodule_to_recorded_commit => UpdateSubmoduleToRecordedCommit: (),
+        into_remove_submodule => RemoveSubmodule: (),
+        into_add_subtree => AddSubtree: SubtreeEntry,
+        into_pull_subtree => PullSubtree: SubtreeEntry,
+        into_save_stash => SaveStash: StashEntry,
+        into_apply_stash => ApplyStash: StashListing,
+        into_pop_stash => PopStash: StashListing,
+        into_drop_stash => DropStash: StashListing,
+    );
+
+    pub fn matches(&self, operation: &MutationOperation) -> bool {
+        matches!(
+            (self, operation),
+            (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
+                | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
+                | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
+                | (Self::ApplyPatch(_), MutationOperation::ApplyPatch { .. })
+                | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
+                | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
+                | (Self::ContinueNativeRebase(_), MutationOperation::ContinueNativeRebase { .. })
+                | (Self::SkipNativeRebase(_), MutationOperation::SkipNativeRebase { .. })
+                | (Self::AbortNativeRebase(_), MutationOperation::AbortNativeRebase { .. })
+                | (Self::ContinueRebase(_), MutationOperation::ContinueRebase { .. })
+                | (Self::ResolveConflicts(_), MutationOperation::ResolveConflicts { .. })
+                | (Self::AbortRebase(_), MutationOperation::AbortRebase { .. })
+                | (Self::StartMerge(_), MutationOperation::StartMerge { .. })
+                | (Self::ContinueMerge(_), MutationOperation::ContinueMerge { .. })
+                | (Self::AbortMerge(_), MutationOperation::AbortMerge { .. })
+                | (Self::CleanupBranch(_), MutationOperation::CleanupBranch { .. })
+                | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
+                | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
+                | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
+                | (Self::AddDetachedWorktree(_), MutationOperation::AddDetachedWorktree { .. })
+                | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktree { .. })
+                | (Self::WorktreeLock(_), MutationOperation::WorktreeLock { .. })
+                | (
+                    Self::RemoveWorktreeWithBranch(_),
+                    MutationOperation::RemoveWorktreeWithBranch { .. }
+                )
+                | (Self::PruneWorktrees(_), MutationOperation::PruneWorktrees { .. })
+                | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
+                | (Self::DeleteTag(_), MutationOperation::DeleteTag { .. })
+                | (Self::ResetBranch(_), MutationOperation::ResetBranch { .. })
+                | (Self::RevertCommit(_), MutationOperation::RevertCommit { .. })
+                | (
+                    Self::RevertCommitRecoverable(_),
+                    MutationOperation::RevertCommitRecoverable { .. }
+                )
+                | (Self::RevertNoCommit(_), MutationOperation::RevertNoCommit { .. })
+                | (Self::ContinueRevert(_), MutationOperation::ContinueRevert { .. })
+                | (Self::AbortRevert(_), MutationOperation::AbortRevert { .. })
+                | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
+                | (Self::PurgeHistory(_), MutationOperation::PurgeHistory { .. })
+                | (Self::UndoHistoryPurge(_), MutationOperation::UndoHistoryPurge { .. })
+                | (Self::FinalizeHistoryPurge(_), MutationOperation::FinalizeHistoryPurge { .. })
+                | (Self::StageFile(_), MutationOperation::StageFile { .. })
+                | (Self::UnstageFile(_), MutationOperation::UnstageFile { .. })
+                | (Self::UnstagePaths(_), MutationOperation::UnstagePaths { .. })
+                | (Self::StagePathspec(_), MutationOperation::StagePathspec { .. })
+                | (Self::StageHunk(_), MutationOperation::StageHunk { .. })
+                | (Self::UnstageHunk(_), MutationOperation::UnstageHunk { .. })
+                | (Self::CreateCommit(_), MutationOperation::CreateCommit { .. })
+                | (Self::AmendCommit(_), MutationOperation::AmendCommit { .. })
+                | (Self::Checkout(_), MutationOperation::Checkout { .. })
+                | (Self::CheckoutCommit(_), MutationOperation::CheckoutCommit { .. })
+                | (Self::CreateBranch(_), MutationOperation::CreateBranch { .. })
+                | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
+                | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
+                | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
+                | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
+                | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
+                | (Self::RenameRemote(_), MutationOperation::RenameRemote { .. })
+                | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
+                | (Self::SyncSubmoduleUrl(_), MutationOperation::SyncSubmoduleUrl { .. })
+                | (
+                    Self::UpdateSubmoduleToRecordedCommit(_),
+                    MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
+                )
+                | (Self::RemoveSubmodule(_), MutationOperation::RemoveSubmodule { .. })
+                | (Self::AddSubtree(_), MutationOperation::AddSubtree { .. })
+                | (Self::PullSubtree(_), MutationOperation::PullSubtree { .. })
+                | (Self::SaveStash(_), MutationOperation::SaveStash { .. })
+                | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
+                | (Self::PopStash(_), MutationOperation::PopStash { .. })
+                | (Self::DropStash(_), MutationOperation::DropStash { .. })
+                | (Self::MergeLocalPullRequest(_), MutationOperation::MergeLocalPullRequest { .. },)
+        )
+    }
+}
+
+pub type MutationPublicationCheckpoint<'a> = dyn Fn() -> Result<(), Error> + 'a;
+pub type MutationPublicationOperation<'operation> = dyn for<'checkpoint> FnMut(
+        &'checkpoint MutationPublicationCheckpoint<'checkpoint>,
+    ) -> Result<(), Error>
+    + 'operation;
+
+pub trait MutationGuard: Send {
+    fn checkpoint(&self) -> Result<(), Error>;
+    fn release(self: Box<Self>) -> Result<(), Error>;
+    fn execute_with_publication(
+        self: Box<Self>,
+        operation: &mut MutationPublicationOperation<'_>,
+    ) -> Result<(), Error>;
+}
+pub trait MutationAdmission: Send + Sync {
+    fn acquire(&self, admission: Arc<RepositoryAdmission>)
+    -> Result<Box<dyn MutationGuard>, Error>;
+}
+
+pub fn guarded_mutation_path(
+    path: &Path,
+    guard: Box<dyn MutationGuard>,
+) -> Result<(&str, Box<dyn MutationGuard>), Error> {
+    match path.to_str() {
+        Some(path) => Ok((path, guard)),
+        None => {
+            let primary = Error::Validation { reason: PATH_NOT_UTF8.to_string() };
+            match guard.release() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(Error::LeaseSettlement {
+                    operation: "repository_mutation",
+                    primary: Box::new(primary),
+                    cleanup: Box::new(cleanup),
+                }),
+            }
+        }
+    }
+}
+
+pub async fn execute_guarded_mutation(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: PathBuf,
+    operation: MutationOperation,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+    environment: GitEnvironmentPolicy,
+) -> Result<MutationResult, Error> {
+    let admission = Arc::new(scope.admit(&path)?);
+    let admission_scope = Arc::clone(&scope);
+    let admitted = Arc::clone(&admission);
+    scheduler
+        .run(GitOperationKind::Read, None, None, move |_| {
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
+        })
+        .await?;
+    execute_admitted_guarded_mutation(
+        scope,
+        scheduler,
+        admission,
+        operation,
+        job,
+        gate,
+        environment,
+        || Ok(()),
+    )
+    .await
+}
+
+#[expect(clippy::too_many_arguments, reason = "the host states its git environment policy")]
+pub async fn execute_admitted_guarded_mutation<F>(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    admission: Arc<RepositoryAdmission>,
+    operation: MutationOperation,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+    environment: GitEnvironmentPolicy,
+    external_checkpoint: F,
+) -> Result<MutationResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+{
+    let common = admission.common().to_path_buf();
+    let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
+        MutationInterruption::ResumableAtSafePoint
+    } else {
+        MutationInterruption::Unsupported
+    };
+    scheduler
+        .run_mutation(interruption, Some(common), job, move |context| {
+            scope.validate_repository_admission(&admission)?;
+            context.checkpoint()?;
+            external_checkpoint()?;
+            let guard = gate.acquire(Arc::clone(&admission))?;
+            let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
+            let mut result = None;
+            guard.execute_with_publication(&mut |publication| {
+                let checkpoint = || {
+                    scope.validate_repository_admission(&admission)?;
+                    context.checkpoint()?;
+                    external_checkpoint()?;
+                    publication()
+                };
+                let progress = |completed: usize, total: usize| {
+                    context.checkpoint_mutation_safe_point()?;
+                    let completed = u32::try_from(completed).map_err(|_| Error::Validation {
+                        reason: PURGE_PROGRESS_OVERFLOW.to_owned(),
+                    })?;
+                    let total = u32::try_from(total).map_err(|_| Error::Validation {
+                        reason: PURGE_PROGRESS_OVERFLOW.to_owned(),
+                    })?;
+                    context.report(completed, Some(total))?;
+                    checkpoint()
+                };
+                let begin_publication = || {
+                    checkpoint()?;
+                    context.begin_mutation_publication()
+                };
+                result = Some(admission.with_binding(|| {
+                    dispatch_mutation(
+                        path,
+                        operation.clone(),
+                        environment,
+                        &checkpoint,
+                        &progress,
+                        &begin_publication,
+                    )
+                })?);
+                Ok(())
+            })?;
+            result.ok_or_else(|| Error::Validation {
+                reason: "mutation publication returned no result".to_owned(),
+            })
+        })
+        .await
+}
+
+fn dispatch_mutation(
+    path: &str,
+    operation: MutationOperation,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(usize, usize) -> Result<(), Error>,
+    begin_publication: &dyn Fn() -> Result<(), Error>,
+) -> Result<MutationResult, Error> {
+    checkpoint()?;
+    match operation {
+        MutationOperation::SaveWorkingFile { request } => {
+            git_engine::save_working_file(path, &request).map(MutationResult::SaveWorkingFile)
+        }
+        MutationOperation::IgnoreFile { file } => {
+            git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)
+        }
+        MutationOperation::DiscardHunk { selection } => {
+            git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)
+        }
+        MutationOperation::ApplyPatch { request } => {
+            git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
+        }
+        MutationOperation::ExecuteRebase { plan } => {
+            git_engine::execute_rebase_plan(path, plan, environment)
+                .map(MutationResult::ExecuteRebase)
+        }
+        MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid } => {
+            git_engine::run_native_rebase(path, &upstream_oid, &expected_head_oid, environment)
+                .map(MutationResult::RunNativeRebase)
+        }
+        MutationOperation::ContinueNativeRebase {} => {
+            git_engine::continue_native_rebase(path, environment)
+                .map(MutationResult::ContinueNativeRebase)
+        }
+        MutationOperation::SkipNativeRebase {} => {
+            git_engine::skip_native_rebase(path, environment).map(MutationResult::SkipNativeRebase)
+        }
+        MutationOperation::AbortNativeRebase {} => {
+            git_engine::abort_native_rebase(path, environment)
+                .map(MutationResult::AbortNativeRebase)
+        }
+        MutationOperation::ContinueRebase { pause } => {
+            git_engine::continue_rebase_plan(path, pause, environment)
+                .map(MutationResult::ContinueRebase)
+        }
+        MutationOperation::ResolveConflicts { resolutions } => {
+            git_engine::resolve_merge_conflicts(path, &resolutions)
+                .map(MutationResult::ResolveConflicts)
+        }
+        MutationOperation::AbortRebase { pause } => {
+            git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
+        }
+        MutationOperation::StartMerge { revision, no_ff, message, cleanup } => {
+            let candidate = if cleanup {
+                Some(git_engine::validate_merge_cleanup_branch(path, &revision)?)
+            } else {
+                None
+            };
+            let merge_revision = match &candidate {
+                Some(candidate) => format!("refs/heads/{}", candidate.branch_name),
+                None => revision,
+            };
+            let mut outcome = git_engine::start_merge(
+                path,
+                &merge_revision,
+                no_ff,
+                message.as_deref(),
+                environment,
+            )?;
+            if let Some(candidate) = candidate {
+                if matches!(
+                    outcome.status,
+                    shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate
+                ) {
+                    outcome.cleanup =
+                        git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+                } else if matches!(
+                    outcome.status,
+                    shared_types::MergeStatus::Conflicted | shared_types::MergeStatus::Paused
+                ) {
+                    git_engine::record_merge_cleanup(path, &candidate)?;
+                    outcome.cleanup.skipped_reason = Some(MERGE_AWAITS_RESOLUTION.to_owned());
+                }
+            }
+            Ok(MutationResult::StartMerge(outcome))
+        }
+        MutationOperation::ContinueMerge { cleanup } => {
+            let candidate = match git_engine::read_merge_cleanup_record(path)? {
+                Some(candidate) => Some(candidate),
+                None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
+                None => None,
+            };
+            let mut outcome = git_engine::continue_merge(path, environment)?;
+            if let Some(candidate) = candidate {
+                outcome.cleanup = git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+            }
+            git_engine::clear_merge_cleanup_record(path)?;
+            Ok(MutationResult::ContinueMerge(outcome))
+        }
+        MutationOperation::AbortMerge {} => {
+            let outcome = git_engine::abort_merge(path, environment)?;
+            git_engine::clear_merge_cleanup_record(path)?;
+            Ok(MutationResult::AbortMerge(outcome))
+        }
+        MutationOperation::CleanupBranch { candidate, condition } => {
+            git_engine::cleanup_branch(path, &candidate, &condition, environment)
+                .map(MutationResult::CleanupBranch)
+        }
+
+        MutationOperation::AddWorktree { name, worktree_path, branch_name, placement } => {
+            git_engine::add_worktree_with_placement(
+                path,
+                &name,
+                &worktree_path,
+                &branch_name,
+                placement,
+                environment,
+            )
+            .map(MutationResult::AddWorktree)
+        }
+        MutationOperation::AddWorktreeFromStart {
+            name,
+            worktree_path,
+            branch_name,
+            start_point,
+            placement,
+        } => git_engine::add_worktree_from_start_with_placement(
+            path,
+            &name,
+            &worktree_path,
+            &branch_name,
+            &start_point,
+            placement,
+            environment,
+        )
+        .map(MutationResult::AddWorktreeFromStart),
+        MutationOperation::AddWorktreeAtRevision {
+            name,
+            worktree_path,
+            start_point,
+            placement,
+        } => git_engine::add_worktree_at_revision_with_placement(
+            path,
+            &name,
+            &worktree_path,
+            &start_point,
+            placement,
+            environment,
+        )
+        .map(MutationResult::AddWorktreeAtRevision),
+        MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid } => {
+            git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid, environment)
+                .map(MutationResult::AddDetachedWorktree)
+        }
+        MutationOperation::RemoveWorktree { worktree_path, force } => {
+            git_engine::remove_worktree(path, &worktree_path, force)
+                .map(MutationResult::RemoveWorktree)
+        }
+        MutationOperation::WorktreeLock { request } => {
+            git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
+        }
+        MutationOperation::RemoveWorktreeWithBranch { request, force } => {
+            git_engine::remove_worktree_with_branch(path, &request, force)
+                .map(MutationResult::RemoveWorktreeWithBranch)
+        }
+        MutationOperation::PruneWorktrees {} => {
+            git_engine::prune_worktrees(path).map(MutationResult::PruneWorktrees)
+        }
+
+        MutationOperation::CreateTag { request } => {
+            git_engine::create_tag(path, &request, environment).map(MutationResult::CreateTag)
+        }
+        MutationOperation::DeleteTag { name } => {
+            git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
+        }
+        MutationOperation::ResetBranch { request } => {
+            git_engine::reset_branch(path, &request, environment).map(MutationResult::ResetBranch)
+        }
+        MutationOperation::RevertCommit { request } => {
+            git_engine::revert_commit_aborting_conflicts(path, &request, environment)
+                .map(MutationResult::RevertCommit)
+        }
+        MutationOperation::RevertCommitRecoverable { request } => {
+            git_engine::revert_commit(path, &request, environment)
+                .map(MutationResult::RevertCommitRecoverable)
+        }
+        MutationOperation::RevertNoCommit { request } => {
+            git_engine::revert_no_commit(path, &request, environment)
+                .map(MutationResult::RevertNoCommit)
+        }
+        MutationOperation::ContinueRevert {} => {
+            git_engine::continue_revert(path, environment).map(MutationResult::ContinueRevert)
+        }
+        MutationOperation::AbortRevert {} => {
+            git_engine::abort_revert(path, environment).map(MutationResult::AbortRevert)
+        }
+        MutationOperation::HistoryEdit { edit } => {
+            git_engine::apply_history_edit(path, &edit, environment)
+                .map(MutationResult::HistoryEdit)
+        }
+        MutationOperation::PurgeHistory { request } => {
+            git_engine::history_purge::purge_history_with_publication(
+                Path::new(path),
+                &request,
+                environment,
+                progress,
+                begin_publication,
+            )
+            .map(MutationResult::PurgeHistory)
+        }
+        MutationOperation::UndoHistoryPurge { purge_id } => {
+            git_engine::history_purge::undo_history_purge(Path::new(path), &purge_id, environment)
+                .map(MutationResult::UndoHistoryPurge)
+        }
+        MutationOperation::FinalizeHistoryPurge { purge_id } => {
+            git_engine::history_purge::finalize_history_purge(
+                Path::new(path),
+                &purge_id,
+                environment,
+            )
+            .map(MutationResult::FinalizeHistoryPurge)
+        }
+
+        MutationOperation::StageFile { path: file } => git_engine::stage_file_with_retry(
+            path,
+            &file,
+            &mut git_engine::SystemIndexLockWait,
+            checkpoint,
+        )
+        .map(MutationResult::StageFile),
+        MutationOperation::UnstageFile { path: file } => git_engine::unstage_file_with_retry(
+            path,
+            &file,
+            &mut git_engine::SystemIndexLockWait,
+            checkpoint,
+        )
+        .map(MutationResult::UnstageFile),
+        MutationOperation::UnstagePaths { paths } => git_engine::unstage_paths_with_retry(
+            path,
+            &paths,
+            &mut git_engine::SystemIndexLockWait,
+            checkpoint,
+        )
+        .map(MutationResult::UnstagePaths),
+        MutationOperation::StagePathspec { paths: pathspecs, force } => {
+            git_engine::stage_pathspec_with_retry(
+                path,
+                &pathspecs,
+                force,
+                &mut git_engine::SystemIndexLockWait,
+                checkpoint,
+            )
+            .map(MutationResult::StagePathspec)
+        }
+        MutationOperation::StageHunk { selection } => {
+            git_engine::stage_hunk(path, &selection).map(MutationResult::StageHunk)
+        }
+        MutationOperation::UnstageHunk { selection } => {
+            git_engine::unstage_hunk(path, &selection).map(MutationResult::UnstageHunk)
+        }
+        MutationOperation::CreateCommit { request } => {
+            git_engine::create_commit(path, &request, environment).map(MutationResult::CreateCommit)
+        }
+        MutationOperation::AmendCommit { request } => {
+            git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
+        }
+        MutationOperation::Checkout { request } => {
+            git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)
+        }
+        MutationOperation::CheckoutCommit { commit_oid } => {
+            git_engine::checkout_commit(path, &commit_oid, environment)
+                .map(MutationResult::CheckoutCommit)
+        }
+        MutationOperation::CreateBranch { request } => {
+            git_engine::create_branch(path, &request).map(MutationResult::CreateBranch)
+        }
+        MutationOperation::DeleteBranch { request } => {
+            git_engine::delete_branch(path, &request).map(MutationResult::DeleteBranch)
+        }
+        MutationOperation::SetBranchUpstream { request } => {
+            git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)
+        }
+        MutationOperation::RenameBranch { request } => {
+            git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)
+        }
+        MutationOperation::AddRemote { name, url } => {
+            git_engine::add_remote(path, &name, &url, environment).map(MutationResult::AddRemote)
+        }
+        MutationOperation::RemoveRemote { name } => {
+            git_engine::remove_remote(path, &name, environment).map(MutationResult::RemoveRemote)
+        }
+        MutationOperation::RenameRemote { old_name, new_name } => {
+            git_engine::rename_remote(path, &old_name, &new_name, environment)
+                .map(MutationResult::RenameRemote)
+        }
+        MutationOperation::InitSubmodule { submodule_path } => {
+            git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)
+        }
+        MutationOperation::SyncSubmoduleUrl { submodule_path } => {
+            git_engine::sync_submodule_url(path, &submodule_path)
+                .map(MutationResult::SyncSubmoduleUrl)
+        }
+        MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path } => {
+            git_engine::update_submodule_to_recorded_commit(path, &submodule_path)
+                .map(MutationResult::UpdateSubmoduleToRecordedCommit)
+        }
+        MutationOperation::RemoveSubmodule { submodule_path } => {
+            git_engine::remove_submodule(path, &submodule_path).map(MutationResult::RemoveSubmodule)
+        }
+        MutationOperation::AddSubtree { request } => git_engine::add_subtree(
+            path,
+            &request.prefix,
+            &request.remote_url,
+            &request.git_ref,
+            request.squash,
+        )
+        .map(MutationResult::AddSubtree),
+        MutationOperation::PullSubtree { request } => git_engine::pull_subtree(
+            path,
+            &request.prefix,
+            &request.remote_url,
+            &request.git_ref,
+            request.squash,
+        )
+        .map(MutationResult::PullSubtree),
+        MutationOperation::SaveStash { request } => {
+            git_engine::save_stash(path, &request).map(MutationResult::SaveStash)
+        }
+        MutationOperation::ApplyStash { request } => {
+            git_engine::apply_stash(path, &request).map(MutationResult::ApplyStash)
+        }
+        MutationOperation::PopStash { request } => {
+            git_engine::pop_stash(path, &request).map(MutationResult::PopStash)
+        }
+        MutationOperation::DropStash { request } => {
+            git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
+        }
+        MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
+            merge_local_pull_request_mutation(
+                path,
+                request,
+                checks,
+                unresolved_threads,
+                environment,
+            )
+            .map(MutationResult::MergeLocalPullRequest)
+        }
+    }
+}
+
+pub fn merge_local_pull_request_mutation(
+    path: &str,
+    request: MergeLocalPullRequestRequest,
+    checks: LocalCheckVerdict,
+    unresolved_threads: u64,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome, Error> {
+    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let strategy = match request.strategy {
+        LocalMergeStrategy::Merge => git_engine::LocalMergeStrategy::Merge,
+        LocalMergeStrategy::Squash => git_engine::LocalMergeStrategy::Squash,
+    };
+    let engine_request = git_engine::MergeLocalPullRequestRequest {
+        id,
+        strategy,
+        expected_head_oid: request.expected_head_oid.as_str().to_owned(),
+        expected_base_oid: request.expected_base_oid.as_str().to_owned(),
+        target_branch: request.target_branch,
+        squash_message: request.squash_message,
+    };
+    let checks = match checks {
+        LocalCheckVerdict::Green => git_engine::LocalCheckVerdict::Green,
+        LocalCheckVerdict::Red { failed } => git_engine::LocalCheckVerdict::Red { failed },
+        LocalCheckVerdict::NotRun => git_engine::LocalCheckVerdict::NotRun,
+    };
+    let unresolved_threads = usize::try_from(unresolved_threads)
+        .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
+    let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
+    let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate, environment)?;
+    Ok(merge_outcome(outcome))
+}
+
+fn merge_outcome(value: git_engine::MergeLocalPullRequestOutcome) -> MergeLocalPullRequestOutcome {
+    match value {
+        git_engine::MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch } => {
+            MergeLocalPullRequestOutcome::Merged {
+                merge_oid: LocalCommitOid::new(merge_oid),
+                target_branch,
+                projection: LocalMergeProjection::RebuildPending,
+            }
+        }
+        git_engine::MergeLocalPullRequestOutcome::Refused(reason) => {
+            MergeLocalPullRequestOutcome::Refused { reason: merge_refusal(reason) }
+        }
+    }
+}
+
+fn merge_refusal(value: git_engine::LocalMergeRefusal) -> LocalMergeRefusal {
+    match value {
+        git_engine::LocalMergeRefusal::ChecksRed { failed } => {
+            LocalMergeRefusal::ChecksRed { failed }
+        }
+        git_engine::LocalMergeRefusal::ChecksNotRun => LocalMergeRefusal::ChecksNotRun,
+        git_engine::LocalMergeRefusal::UnresolvedThreads { count } => {
+            LocalMergeRefusal::UnresolvedThreads { count: count as u64 }
+        }
+        git_engine::LocalMergeRefusal::Missing => LocalMergeRefusal::Missing,
+        git_engine::LocalMergeRefusal::NotOpen => LocalMergeRefusal::NotOpen,
+        git_engine::LocalMergeRefusal::HeadChanged { expected, observed } => {
+            LocalMergeRefusal::HeadChanged {
+                expected: LocalCommitOid::new(expected),
+                observed: LocalCommitOid::new(observed),
+            }
+        }
+        git_engine::LocalMergeRefusal::BaseChanged { expected, observed } => {
+            LocalMergeRefusal::BaseChanged {
+                expected: LocalCommitOid::new(expected),
+                observed: LocalCommitOid::new(observed),
+            }
+        }
+        git_engine::LocalMergeRefusal::TargetMoved { expected, observed } => {
+            LocalMergeRefusal::TargetMoved {
+                expected: LocalCommitOid::new(expected),
+                observed: observed.map(LocalCommitOid::new),
+            }
+        }
+        git_engine::LocalMergeRefusal::Conflicts { paths, truncated } => {
+            LocalMergeRefusal::Conflicts { paths, truncated }
+        }
+        git_engine::LocalMergeRefusal::DirtyTargetWorktree { path } => {
+            LocalMergeRefusal::DirtyTargetWorktree { path }
+        }
+        git_engine::LocalMergeRefusal::Busy => LocalMergeRefusal::Busy,
+        git_engine::LocalMergeRefusal::Corrupt { cause } => LocalMergeRefusal::Corrupt { cause },
+        git_engine::LocalMergeRefusal::RevisionExhausted => {
+            LocalMergeRefusal::Corrupt { cause: LOCAL_PULL_REQUEST_REVISION_EXHAUSTED.to_owned() }
+        }
+    }
+}

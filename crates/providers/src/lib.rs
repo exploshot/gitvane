@@ -1,10 +1,42 @@
 use std::net::IpAddr;
 
+pub mod advisory;
+pub mod contract;
+pub mod feedback;
+pub mod git_config_credentials;
+pub mod github;
+mod github_inbox;
+mod github_signal;
+mod github_sync;
+pub mod gitlab;
+mod gitlab_inbox;
+mod gitlab_signal;
+mod gitlab_sync;
+mod issue_retry_after;
+pub mod issue_sources;
+pub mod issue_tracker;
+pub mod oauth;
+pub mod provider_issues;
+mod provider_link;
+pub mod pull_request_start;
+pub mod release;
+pub mod review_capture;
+pub mod review_repository;
+pub mod stack_markers;
+pub mod token_credentials;
+pub mod transport;
+mod wire;
+pub mod youtrack;
+
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
 };
 use shared_errors::{Error, Result};
+
+pub use provider_link::{
+    MALFORMED_REMOTE_PATH, RemoteRepositoryIdentity, parse_remote_repository_identity,
+};
 
 const KEYCHAIN_SERVICE_PREFIX: &str = "com.gitvane.git.credentials.v1";
 const INVALID_ACCOUNT: &str = "invalid credential account";

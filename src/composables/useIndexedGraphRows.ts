@@ -1,0 +1,24 @@
+import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
+import type { IndexedRowMapping } from '@/composables/useIndexedRowMapping'
+import { INDEX_COPY } from '@/constants/indexedHistory'
+import type { CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
+
+export function indexedGraphRows(
+  entries: ReadonlyArray<readonly [number, CommitNode]>,
+  mapping: IndexedRowMapping,
+  layoutByIndex: ReadonlyMap<number, GraphLayoutRow>,
+): CommitGraphRow[] {
+  const commits = entries.map(([index, node]) => {
+    const row = layoutByIndex.get(index)
+    if (row === undefined || row.sha !== node.sha) throw new RangeError(INDEX_COPY.invalidPosition)
+    return { ...row, row: mapping.toDisplayRow(index), edges: row.edges.map(edge => ({ ...edge, parentRow: mapping.toDisplayRow(edge.parentRow) })) }
+  })
+  const commitsBySha = new Map(commits.map(row => [row.sha, row]))
+  const worktreeRows = mapping.groups.flatMap((group, groupIndex) => group.worktrees.flatMap((tree, offset) => {
+    const head = commitsBySha.get(tree.headOid)
+    return head === undefined ? [] : [{ sha: `worktree:${tree.path}`, row: mapping.worktreeRow(groupIndex, offset),
+      lane: head.lane, worktree: true,
+      edges: [{ parentSha: head.sha, parentLane: head.lane, parentRow: head.row }] }]
+  }))
+  return [...worktreeRows, ...commits]
+}

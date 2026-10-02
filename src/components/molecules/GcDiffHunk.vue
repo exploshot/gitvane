@@ -1,16 +1,47 @@
 <script setup lang="ts">
-import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
-import type { DiffHunk } from '@/types/generated/bindings'
+import type { DependencyDecorations, DependencyTokenInteraction } from '@/constants/dependencyInsights'
+import { computed } from 'vue'
 
-defineProps<{ hunk: DiffHunk }>()
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import type { DiffMode } from '@/constants/repositoryWorkbench'
+import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
+
+const props = withDefaults(defineProps<{ hunk: DiffHunk; decorations?: DependencyDecorations; mode?: DiffMode; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; bounded?: boolean }>(), { mode: 'unified', selectedAnchor: null, activeLine: null, bounded: true })
+const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction] }>()
+const hunks = computed(() => [props.hunk])
 </script>
 
 <template>
-  <section :aria-label="hunk.header" tabindex="0" class="min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-ac">
-    <div class="min-w-max">
-      <h3 class="whitespace-pre bg-acbg px-gc-12 py-gc-6 font-mono text-gc-12 text-ac">{{ hunk.header }}</h3>
-      <slot name="actions" />
-      <GcDiffLine v-for="(line, index) in hunk.lines" :key="index" :line="line" />
-    </div>
+  <section
+    :aria-label="hunk.header"
+    tabindex="0"
+    class="min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-ac"
+  >
+    <GcVirtualDiff
+      :hunks="hunks"
+      :decorations="decorations"
+      :mode="mode"
+      :context-key="hunk.header"
+      :selected-anchor="selectedAnchor"
+      :active-line="activeLine"
+      :bounded="bounded"
+      @dependency-interaction="emit('dependencyInteraction', $event)"
+    >
+      <template #actions>
+        <slot name="actions" />
+      </template>
+      <template #line-affordance="scope">
+        <slot
+          name="line-affordance"
+          v-bind="scope"
+        />
+      </template>
+      <template #line-actions="scope">
+        <slot
+          name="line-actions"
+          v-bind="scope"
+        />
+      </template>
+    </GcVirtualDiff>
   </section>
 </template>

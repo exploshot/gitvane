@@ -1,0 +1,791 @@
+use shared_types::endpoint::parse_repository_endpoint;
+use shared_types::{
+    RebaseRecoveryEntry, RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError,
+};
+use std::collections::{HashMap, HashSet};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+use std::sync::RwLock;
+#[cfg(unix)]
+use std::sync::RwLockReadGuard;
+use std::sync::RwLockWriteGuard;
+
+#[cfg(unix)]
+use std::os::fd::{AsFd, OwnedFd};
+
+const REPOSITORY_SCOPE_LOCK_POISONED: &str = "repository scope lock is poisoned";
+const REPOSITORY_GRANT_GENERATION_EXHAUSTED: &str = "repository grant generation is exhausted";
+
+const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
+
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+
+const REPOSITORY_IDENTITY_OPERATION: &str = "repository_identity";
+
+const REPOSITORY_IDENTITY_CHANGED: &str =
+    "repository identity changed while the Git operation was queued";
+
+pub fn repository_identity_from_directory(
+    path: &Path,
+) -> shared_errors::Result<RepositoryIdentity> {
+    RepositoryIdentity::from_directory(path).map_err(map_repository_identity_error)
+}
+
+fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_errors::Error {
+    match error {
+        RepositoryIdentityError::Metadata { path, detail } => shared_errors::Error::Repo {
+            operation: REPOSITORY_SCOPE_IDENTITY_OPERATION,
+            path: Some(path),
+            detail,
+        },
+        RepositoryIdentityError::NotUtf8 { .. } => {
+            shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantSource {
+    HostConfiguration,
+    UserDialog,
+    RestoredGrant,
+    LinkedWorktree,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopeEntry {
+    pub endpoint: RepositoryEndpoint,
+    pub canonical: PathBuf,
+    pub granted: GrantSource,
+}
+
+#[derive(Debug)]
+struct VersionedScopeEntry {
+    entry: ScopeEntry,
+    generation: u64,
+    granted_common: Option<PathBuf>,
+    #[cfg(unix)]
+    pin: std::sync::Arc<std::fs::File>,
+}
+
+struct PreparedScopeEntry {
+    identity: RepositoryIdentity,
+    entry: ScopeEntry,
+    granted_common: Option<PathBuf>,
+    #[cfg(unix)]
+    pin: std::sync::Arc<std::fs::File>,
+}
+
+#[derive(Debug, Default)]
+struct RepositoryScopeState {
+    entries: HashMap<RepositoryIdentity, VersionedScopeEntry>,
+    generation: u64,
+}
+
+#[derive(Debug, Clone)]
+struct AuthorizedGrant {
+    identity: RepositoryIdentity,
+    generation: u64,
+    granted_common: Option<PathBuf>,
+    source: GrantSource,
+    #[cfg(unix)]
+    pin: std::sync::Arc<std::fs::File>,
+}
+impl PartialEq for AuthorizedGrant {
+    fn eq(&self, other: &Self) -> bool {
+        let same = self.identity == other.identity
+            && self.generation == other.generation
+            && self.granted_common == other.granted_common
+            && self.source == other.source;
+        #[cfg(unix)]
+        {
+            same && std::sync::Arc::ptr_eq(&self.pin, &other.pin)
+        }
+        #[cfg(not(unix))]
+        {
+            same
+        }
+    }
+}
+impl Eq for AuthorizedGrant {}
+
+#[derive(Debug, Default)]
+pub struct RepositoryScope {
+    entries: RwLock<RepositoryScopeState>,
+    authority: std::sync::Arc<()>,
+}
+
+#[cfg(unix)]
+pub struct CloneGrantGuard<'a> {
+    _entries: RwLockReadGuard<'a, RepositoryScopeState>,
+}
+
+#[cfg(unix)]
+impl RepositoryScope {
+    pub fn guard_clone_destination(
+        &self,
+        destination: &Path,
+        parent: &OwnedFd,
+    ) -> shared_errors::Result<CloneGrantGuard<'_>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        let parent_path = destination.parent().ok_or_else(invalid_clone_destination)?;
+        let canonical_parent =
+            parent_path.canonicalize().map_err(|_| invalid_clone_destination())?;
+        let path_metadata = canonical_parent.metadata().map_err(|_| invalid_clone_destination())?;
+        let descriptor = std::fs::File::from(
+            parent.as_fd().try_clone_to_owned().map_err(|_| invalid_clone_destination())?,
+        );
+        let descriptor_metadata = descriptor.metadata().map_err(|_| invalid_clone_destination())?;
+        if path_metadata.dev() != descriptor_metadata.dev()
+            || path_metadata.ino() != descriptor_metadata.ino()
+        {
+            return Err(invalid_clone_destination());
+        }
+        let segment = destination.file_name().ok_or_else(invalid_clone_destination)?;
+        let canonical_destination = canonical_parent.join(segment);
+        if entries.entries.values().any(|grant| {
+            canonical_destination.starts_with(&grant.entry.canonical)
+                || grant.entry.canonical.starts_with(&canonical_destination)
+        }) {
+            return Err(invalid_clone_destination());
+        }
+        Ok(CloneGrantGuard { _entries: entries })
+    }
+}
+
+#[cfg(unix)]
+fn invalid_clone_destination() -> shared_errors::Error {
+    shared_errors::Error::RemoteClone {
+        reason: shared_errors::RemoteCloneRefusal::InvalidDestination,
+    }
+}
+
+impl RepositoryScope {
+    pub fn insert(
+        &self,
+        identity: RepositoryIdentity,
+        entry: ScopeEntry,
+    ) -> shared_errors::Result<Option<ScopeEntry>> {
+        if entry.granted == GrantSource::LinkedWorktree {
+            return Err(refuse_repository(&entry.canonical));
+        }
+        self.insert_with_common(identity, entry, None)
+    }
+
+    fn insert_with_common(
+        &self,
+        identity: RepositoryIdentity,
+        entry: ScopeEntry,
+        granted_common: Option<PathBuf>,
+    ) -> shared_errors::Result<Option<ScopeEntry>> {
+        let prepared = Self::prepare_entry(identity, entry, granted_common)?;
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        Self::insert_prepared(&mut entries, prepared)
+    }
+
+    fn prepare_entry(
+        identity: RepositoryIdentity,
+        entry: ScopeEntry,
+        granted_common: Option<PathBuf>,
+    ) -> shared_errors::Result<PreparedScopeEntry> {
+        #[cfg(unix)]
+        let pin = {
+            let (opened_identity, file) = RepositoryIdentity::open_directory(&entry.canonical)
+                .map_err(map_repository_identity_error)?;
+            if opened_identity != identity {
+                return Err(refuse_repository(&entry.canonical));
+            }
+            std::sync::Arc::new(file)
+        };
+        Ok(PreparedScopeEntry {
+            identity,
+            entry,
+            granted_common,
+            #[cfg(unix)]
+            pin,
+        })
+    }
+
+    fn insert_prepared(
+        entries: &mut RwLockWriteGuard<'_, RepositoryScopeState>,
+        prepared: PreparedScopeEntry,
+    ) -> shared_errors::Result<Option<ScopeEntry>> {
+        let generation = entries.generation.checked_add(1).ok_or_else(|| {
+            shared_errors::Error::Ipc { detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string() }
+        })?;
+        entries.generation = generation;
+        Ok(entries
+            .entries
+            .insert(
+                prepared.identity,
+                VersionedScopeEntry {
+                    entry: prepared.entry,
+                    generation,
+                    granted_common: prepared.granted_common,
+                    #[cfg(unix)]
+                    pin: prepared.pin,
+                },
+            )
+            .map(|previous| previous.entry))
+    }
+
+    fn authorization(
+        &self,
+        identity: &RepositoryIdentity,
+    ) -> shared_errors::Result<Option<AuthorizedGrant>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries.entries.get(identity).map(|value| AuthorizedGrant {
+            identity: identity.clone(),
+            generation: value.generation,
+            granted_common: value.granted_common.clone(),
+            source: value.entry.granted,
+            #[cfg(unix)]
+            pin: std::sync::Arc::clone(&value.pin),
+        }))
+    }
+
+    pub fn lookup(
+        &self,
+        identity: &RepositoryIdentity,
+    ) -> shared_errors::Result<Option<ScopeEntry>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries.entries.get(identity).map(|value| value.entry.clone()))
+    }
+
+    pub fn list(&self) -> shared_errors::Result<Vec<(RepositoryIdentity, ScopeEntry)>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries
+            .entries
+            .iter()
+            .map(|(identity, value)| (identity.clone(), value.entry.clone()))
+            .collect())
+    }
+
+    fn list_with_granted_common(
+        &self,
+    ) -> shared_errors::Result<Vec<(ScopeEntry, Option<PathBuf>)>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries
+            .entries
+            .values()
+            .map(|value| (value.entry.clone(), value.granted_common.clone()))
+            .collect())
+    }
+
+    pub fn remove(
+        &self,
+        identity: &RepositoryIdentity,
+    ) -> shared_errors::Result<Option<ScopeEntry>> {
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries.entries.remove(identity).map(|value| value.entry))
+    }
+}
+
+fn scope_lock_poisoned() -> shared_errors::Error {
+    shared_errors::Error::Ipc { detail: REPOSITORY_SCOPE_LOCK_POISONED.to_string() }
+}
+
+impl RepositoryScope {
+    pub fn admitted_worktree_for_common_directory(
+        &self,
+        common_directory: &Path,
+    ) -> shared_errors::Result<PathBuf> {
+        let mut entries = self.list()?;
+        entries.sort_by(|(_, left), (_, right)| left.canonical.cmp(&right.canonical));
+        let mut unreadable_grant = None;
+        for (_, entry) in entries {
+            let admission = match self.admit(&entry.canonical) {
+                Ok(admission) => admission,
+                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                Err(error) => {
+                    unreadable_grant.get_or_insert(error);
+                    continue;
+                }
+            };
+            if admission.common() == common_directory {
+                match self.validate_repository_admission(&admission) {
+                    Ok(()) => return Ok(admission.local().to_path_buf()),
+                    Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        match unreadable_grant {
+            Some(error) => Err(error),
+            None => Err(shared_errors::Error::RepositoryNotInSession {
+                path: Some(common_directory.to_path_buf()),
+            }),
+        }
+    }
+
+    fn prepare_grant(
+        identity: RepositoryIdentity,
+        canonical: &Path,
+        granted: GrantSource,
+    ) -> shared_errors::Result<PreparedScopeEntry> {
+        let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        })?;
+        let endpoint = parse_repository_endpoint(text)?;
+        let granted_common = git_engine::repository_identity(text)?;
+        if granted == GrantSource::LinkedWorktree {
+            return Err(refuse_repository(canonical));
+        }
+        let entry = ScopeEntry { endpoint, canonical: canonical.to_path_buf(), granted };
+        Self::prepare_entry(identity, entry, Some(granted_common))
+    }
+
+    pub fn grant_repository_identity(
+        &self,
+        identity: RepositoryIdentity,
+        canonical: &Path,
+        granted: GrantSource,
+    ) -> shared_errors::Result<()> {
+        let prepared = Self::prepare_grant(identity, canonical, granted)?;
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        Self::insert_prepared(&mut entries, prepared)?;
+        Ok(())
+    }
+
+    pub fn try_grant_repository_identity(
+        &self,
+        identity: RepositoryIdentity,
+        canonical: &Path,
+        granted: GrantSource,
+    ) -> shared_errors::Result<()> {
+        let prepared = Self::prepare_grant(identity, canonical, granted)?;
+        let mut entries = self.entries.try_write().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => shared_errors::Error::RepositoryScopeBusy,
+            std::sync::TryLockError::Poisoned(_) => scope_lock_poisoned(),
+        })?;
+        Self::insert_prepared(&mut entries, prepared)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoredGrant {
+    Granted,
+    Unavailable,
+    IdentityMismatch,
+}
+
+impl RepositoryScope {
+    pub fn restore_repository_grant(
+        &self,
+        recorded_identity: &str,
+        canonical: &Path,
+    ) -> shared_errors::Result<RestoredGrant> {
+        match RepositoryIdentity::from_directory(canonical) {
+            Ok(identity) if identity.as_str() == recorded_identity => {
+                self.grant_repository_identity(identity, canonical, GrantSource::RestoredGrant)?;
+                Ok(RestoredGrant::Granted)
+            }
+            Ok(_) => Ok(RestoredGrant::IdentityMismatch),
+            Err(RepositoryIdentityError::Metadata { .. }) => Ok(RestoredGrant::Unavailable),
+            Err(error) => Err(map_repository_identity_error(error)),
+        }
+    }
+
+    pub fn remove_repository_grant(&self, identity: &str) -> shared_errors::Result<bool> {
+        let scope = self;
+        let matching = scope
+            .list()?
+            .into_iter()
+            .find(|(candidate, _)| candidate.as_str() == identity)
+            .map(|(candidate, _)| candidate);
+        match matching {
+            Some(candidate) => Ok(scope.remove(&candidate)?.is_some()),
+            None => Ok(false),
+        }
+    }
+
+    pub fn granted_repository_identities(&self) -> shared_errors::Result<Vec<String>> {
+        Ok(self.list()?.into_iter().map(|(identity, _)| identity.as_str().to_owned()).collect())
+    }
+
+    // NGG-293
+    pub fn grant_linked_worktree(
+        &self,
+        common: &Path,
+        worktree_path: &Path,
+    ) -> shared_errors::Result<()> {
+        let identity = RepositoryIdentity::from_directory(worktree_path)
+            .map_err(|_| refuse_repository(worktree_path))?;
+        if self.lookup(&identity)?.is_some() {
+            return Ok(());
+        }
+        let text = worktree_path.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        })?;
+        let worktree_common =
+            git_engine::repository_identity(text).map_err(|_| refuse_repository(worktree_path))?;
+        if worktree_common != common {
+            return Err(refuse_repository(worktree_path));
+        }
+        registered_worktree(common, worktree_path)?;
+        self.insert_linked_worktree(identity, common, worktree_path, text)
+    }
+
+    pub fn grant_linked_worktrees(
+        &self,
+        source: &Path,
+        common: &Path,
+        paths: &[&Path],
+    ) -> shared_errors::Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
+        let source_common =
+            git_engine::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
+        if source_common != common {
+            return Err(refuse_repository(source));
+        }
+        let registered: HashSet<PathBuf> = git_engine::list_worktrees(source_text)?
+            .into_iter()
+            .filter(|worktree| !worktree.prunable)
+            .map(|worktree| PathBuf::from(worktree.path))
+            .collect();
+        let mut identities = HashSet::new();
+        let mut prepared = Vec::with_capacity(paths.len());
+        for path in paths {
+            if !registered.contains(*path) {
+                return Err(refuse_repository(path));
+            }
+            let identity =
+                RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+            if self.lookup(&identity)?.is_some() || !identities.insert(identity.clone()) {
+                continue;
+            }
+            let text = path.to_str().ok_or_else(|| refuse_repository(path))?;
+            registered_worktree_metadata(common, path)?;
+            let entry = ScopeEntry {
+                endpoint: parse_repository_endpoint(text)?,
+                canonical: path.to_path_buf(),
+                granted: GrantSource::LinkedWorktree,
+            };
+            prepared.push(Self::prepare_entry(identity, entry, Some(common.to_path_buf()))?);
+        }
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        let insert_count = prepared
+            .iter()
+            .filter(|prepared| !entries.entries.contains_key(&prepared.identity))
+            .count();
+        let insert_count = u64::try_from(insert_count).map_err(|_| shared_errors::Error::Ipc {
+            detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string(),
+        })?;
+        entries.generation.checked_add(insert_count).ok_or_else(|| shared_errors::Error::Ipc {
+            detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string(),
+        })?;
+        for prepared in prepared {
+            if !entries.entries.contains_key(&prepared.identity) {
+                Self::insert_prepared(&mut entries, prepared)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn insert_linked_worktree(
+        &self,
+        identity: RepositoryIdentity,
+        common: &Path,
+        worktree_path: &Path,
+        text: &str,
+    ) -> shared_errors::Result<()> {
+        let endpoint = parse_repository_endpoint(text)?;
+        let entry = ScopeEntry {
+            endpoint,
+            canonical: worktree_path.to_path_buf(),
+            granted: GrantSource::LinkedWorktree,
+        };
+        let prepared = Self::prepare_entry(identity, entry, Some(common.to_path_buf()))?;
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        if !entries.entries.contains_key(&prepared.identity) {
+            Self::insert_prepared(&mut entries, prepared)?;
+        }
+        Ok(())
+    }
+
+    fn authorize_registered_repository(
+        &self,
+        path: &Path,
+    ) -> shared_errors::Result<AuthorizedGrant> {
+        let metadata = path.metadata().map_err(|error| error.kind());
+        let metadata = match metadata {
+            Ok(metadata) => metadata,
+            Err(std::io::ErrorKind::NotFound) => {
+                if self.list()?.iter().any(|(_, entry)| entry.canonical == path) {
+                    return Err(shared_errors::Error::RepositoryPathUnavailable {
+                        path: path.to_path_buf(),
+                    });
+                }
+                return Err(refuse_repository(path));
+            }
+            Err(_) => return Err(refuse_repository(path)),
+        };
+        if !metadata.is_dir() {
+            return Err(refuse_repository(path));
+        }
+        let identity =
+            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+        match self.authorization(&identity)? {
+            Some(grant) => {
+                if grant.source == GrantSource::LinkedWorktree {
+                    let common =
+                        grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
+                    let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
+                    registered_worktree(common, &canonical).map_err(|_| refuse_repository(path))?;
+                }
+                Ok(grant)
+            }
+            None => Err(refuse_repository(path)),
+        }
+    }
+
+    fn authorize_retained_sequencer(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
+        if !path.is_absolute()
+            || path.components().any(|component| matches!(component, Component::ParentDir))
+            || path.canonicalize().map_err(|_| refuse_repository(path))? != path
+        {
+            return Err(refuse_repository(path));
+        }
+        for (entry, granted_common) in self.list_with_granted_common()? {
+            if !granted_common
+                .as_deref()
+                .is_some_and(|common| git_engine::is_retained_rebase_sequencer_path(common, path))
+            {
+                continue;
+            }
+            let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
+            match git_engine::repository_metadata(source) {
+                Ok(_) => {}
+                Err(
+                    shared_errors::Error::Repo { .. } | shared_errors::Error::Validation { .. },
+                ) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            let recoveries = git_engine::list_rebase_recoveries(source)?;
+            let recorded = recoveries.entries.iter().any(|recovery| {
+                matches!(recovery, RebaseRecoveryEntry::Available(state)
+                    if state.execution.pause.as_ref().is_some_and(|pause|
+                        Path::new(&pause.sequencer_path) == path))
+            });
+            if recorded {
+                return self
+                    .authorize_registered_repository(&entry.canonical)
+                    .map_err(|_| refuse_repository(path));
+            }
+        }
+        Err(refuse_repository(path))
+    }
+
+    fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
+        match self.authorize_registered_repository(path) {
+            Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
+                self.authorize_retained_sequencer(path)
+            }
+            result => result,
+        }
+    }
+
+    fn grant_registered_worktree(&self, path: &Path) -> shared_errors::Result<()> {
+        let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
+        let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
+        let common =
+            git_engine::repository_identity(target).map_err(|_| refuse_repository(path))?;
+        let mut lookup_error = None;
+        for (identity, entry) in self.list()? {
+            let current = match RepositoryIdentity::from_directory(&entry.canonical) {
+                Ok(current) => current,
+                Err(RepositoryIdentityError::Metadata { .. }) => continue,
+                Err(error) => return Err(map_repository_identity_error(error)),
+            };
+            if current != identity {
+                continue;
+            }
+            let Some(grant) = self.authorization(&identity)? else { continue };
+            if !matches!(grant.granted_common, Some(ref bound) if bound == &common) {
+                continue;
+            }
+            let source = entry.canonical.to_str().ok_or_else(|| {
+                shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+            })?;
+            let source_common = match git_engine::repository_identity(source) {
+                Ok(source_common) => source_common,
+                Err(error) => {
+                    lookup_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            if source_common != common {
+                continue;
+            }
+            if entry.granted == GrantSource::LinkedWorktree {
+                match registered_worktree(&source_common, &entry.canonical) {
+                    Ok(()) => {}
+                    Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            let registered = git_engine::list_worktrees(source)?;
+            if registered.iter().any(|worktree| {
+                !worktree.prunable && Path::new(&worktree.path) == canonical.as_path()
+            }) {
+                return self.grant_linked_worktree(&common, &canonical);
+            }
+        }
+        if let Some(error) = lookup_error {
+            let metadata =
+                git_engine::repository_metadata(target).map_err(|_| refuse_repository(path))?;
+            if metadata.gitdir() != metadata.common() {
+                return Err(error);
+            }
+        }
+        Err(refuse_repository(path))
+    }
+}
+
+fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
+    registered_worktree_metadata(common, canonical)?;
+    let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
+    let registered =
+        git_engine::list_worktrees(target).map_err(|_| refuse_repository(canonical))?;
+    if !registered
+        .iter()
+        .any(|worktree| !worktree.prunable && Path::new(&worktree.path) == canonical)
+    {
+        return Err(refuse_repository(canonical));
+    }
+    Ok(())
+}
+
+fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
+    let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
+    let git_metadata = canonical.join(".git");
+    if git_metadata.is_dir() {
+        let directory = git_metadata.canonicalize().map_err(|_| refuse_repository(canonical))?;
+        if directory != common {
+            return Err(refuse_repository(canonical));
+        }
+    } else if !git_metadata.is_file() {
+        return Err(refuse_repository(canonical));
+    }
+    let current =
+        git_engine::repository_identity(target).map_err(|_| refuse_repository(canonical))?;
+    if current != common {
+        return Err(refuse_repository(canonical));
+    }
+    Ok(())
+}
+
+fn refuse_repository(path: &Path) -> shared_errors::Error {
+    shared_errors::Error::RepositoryNotInSession { path: Some(path.to_path_buf()) }
+}
+
+#[derive(Debug, Clone)]
+pub struct RepositoryAdmission {
+    local: PathBuf,
+    canonical: PathBuf,
+    metadata: git_engine::RepositoryMetadata,
+    grant: AuthorizedGrant,
+    authority: std::sync::Arc<()>,
+}
+
+impl RepositoryAdmission {
+    pub fn local(&self) -> &Path {
+        &self.local
+    }
+    pub fn canonical(&self) -> &Path {
+        &self.canonical
+    }
+    pub fn common(&self) -> &Path {
+        self.metadata.common()
+    }
+    pub fn gitdir(&self) -> &Path {
+        self.metadata.gitdir()
+    }
+    pub fn metadata(&self) -> &git_engine::RepositoryMetadata {
+        &self.metadata
+    }
+    pub fn with_binding<T>(
+        &self,
+        operation: impl FnOnce() -> shared_errors::Result<T>,
+    ) -> shared_errors::Result<T> {
+        git_engine::with_repository_binding(&self.canonical, &self.metadata, operation)
+    }
+
+    pub fn with_workdir_binding<T>(
+        &self,
+        operation: impl FnOnce(PathBuf) -> shared_errors::Result<T>,
+    ) -> shared_errors::Result<T> {
+        self.with_binding(|| operation(self.canonical.clone()))
+    }
+}
+
+impl RepositoryScope {
+    pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
+        let grant = match self.authorize_repository(path) {
+            Ok(grant) => grant,
+            Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
+                self.grant_registered_worktree(path)?;
+                self.authorize_repository(path)?
+            }
+            Err(error) => return Err(error),
+        };
+        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
+            operation: REPOSITORY_IDENTITY_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
+        let metadata = git_engine::repository_metadata(text)?;
+        Ok(RepositoryAdmission {
+            local: path.to_path_buf(),
+            canonical,
+            metadata,
+            grant,
+            authority: std::sync::Arc::clone(&self.authority),
+        })
+    }
+
+    pub fn validate_repository_admission(
+        &self,
+        admission: &RepositoryAdmission,
+    ) -> shared_errors::Result<()> {
+        if !std::sync::Arc::ptr_eq(&self.authority, &admission.authority) {
+            return Err(refuse_repository(&admission.local));
+        }
+        let current_grant = self.authorize_repository(&admission.local)?;
+        if current_grant != admission.grant {
+            return Err(refuse_repository(&admission.local));
+        }
+        let text = admission.local.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
+        let current =
+            admission.local.canonicalize().map_err(|error| shared_errors::Error::Repo {
+                operation: REPOSITORY_IDENTITY_OPERATION,
+                path: Some(admission.local.clone()),
+                detail: error.to_string(),
+            })?;
+        let metadata = git_engine::repository_metadata(text)?;
+        if current != admission.canonical || metadata != admission.metadata {
+            return Err(shared_errors::Error::Validation {
+                reason: REPOSITORY_IDENTITY_CHANGED.to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "../tests/unit/directory_pins.rs"]
+mod directory_pin_tests;

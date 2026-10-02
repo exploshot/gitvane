@@ -6,6 +6,8 @@ export const DIFF_COPY = {
   workdirToIndex: 'Working tree to index',
   indexToHead: 'Index to HEAD',
   treeToTree: 'Commit to commit',
+  emptyTreeToTree: 'Empty tree to commit',
+  treeToWorkdir: 'Commit to working tree',
   oldSha: 'Old commit SHA',
   newSha: 'New commit SHA',
   load: 'Load diff',
@@ -17,6 +19,7 @@ export const DIFF_COPY = {
   noHunks: 'No text hunks for this file.',
   noRepository: 'Open a repository before loading a diff.',
   invalidTarget: 'Enter both commit SHAs to compare commits.',
+  compareUnavailable: 'Commit history positions are unavailable for this comparison.',
   oldPath: 'Old path',
   newPath: 'New path',
   oldLine: 'Old line',
@@ -30,8 +33,8 @@ export const DIFF_COPY = {
 export const DIFF_TARGET_KINDS = ['workdirToIndex', 'indexToHead', 'treeToTree'] as const satisfies readonly DiffTarget['kind'][]
 export const DIFF_ORIGINS = {
   context: { marker: ' ', classes: 'text-tx' },
-  addition: { marker: '+', classes: 'bg-passed text-green' },
-  deletion: { marker: '−', classes: 'bg-failed text-red' },
+  addition: { marker: '+', classes: 'bg-diff-addition-bg text-diff-addition' },
+  deletion: { marker: '−', classes: 'bg-diff-deletion-bg text-diff-deletion' },
 } as const satisfies Record<DiffLineOrigin, { marker: string; classes: string }>
 
 export const MAX_BYTE = 255

@@ -1,0 +1,231 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
+import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
+
+vi.mock('@/types/generated/bindings', () => ({ commands: {} }))
+
+const api = vi.hoisted(() => {
+  class PullRequestApiError extends Error {
+    ipcError: IpcError
+    constructor(ipcError: IpcError) {
+      super(ipcError.message)
+      this.ipcError = ipcError
+    }
+  }
+  return {
+    PullRequestApiError,
+    syncPullRequests: vi.fn(),
+    listCachedPullRequests: vi.fn(),
+  }
+})
+vi.mock('@/api/pullRequests', () => api)
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn() }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
+
+enableAutoUnmount(afterEach)
+
+const repository: ProviderRepository = {
+  connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project',
+  webUrl: 'https://github.com/group/project', canWrite: true,
+}
+
+function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullRequest {
+  return {
+    id: overrides.id ?? `pr-${overrides.number ?? 1}`,
+    providerRepositoryId: 'repo-1',
+    remotePullRequestId: String(overrides.number ?? 1),
+    number: 1,
+    title: 'Add feature',
+    state: 'open',
+    headOid: 'a'.repeat(40),
+    fetchedAt: 1_700_000_000,
+    baseOid: 'b'.repeat(40),
+    author: 'octocat',
+    labels: [],
+    reviewDecision: null,
+    providerUpdatedAt: 1_699_000_000,
+    ...overrides,
+  }
+}
+
+function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
+  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
+}
+
+function mountDashboard() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(GcPullRequestDashboard, { props: { repository }, global: { plugins: [pinia] } })
+  return { wrapper, store: usePullRequestDashboardStore(pinia) }
+}
+
+beforeEach(() => { vi.resetAllMocks() })
+afterEach(() => { vi.useRealTimers() })
+
+describe('GcPullRequestDashboard', () => {
+  it('switches filter pills and requests the matching cached page', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await wrapper.vm.$nextTick()
+    expect(store.filter).toBe('open')
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'open', 0, 50)
+
+    const pills = wrapper.findAll('.pr-pill')
+    const population = pills.length
+    expect(population).toBe(3)
+    const closedPill = pills.find(pill => pill.text() === 'Closed')
+    expect(closedPill).toBeDefined()
+    await closedPill?.trigger('click')
+
+    expect(store.filter).toBe('closed')
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50)
+  })
+
+  it('clears the pill highlight while a saved view drives the list', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    const closedPill = wrapper.findAll('.pr-pill').find(pill => pill.text() === 'Closed')
+    expect(closedPill).toBeDefined()
+    await closedPill?.trigger('click')
+    await vi.waitFor(() => expect(store.filter).toBe('closed'))
+    expect(closedPill?.attributes('aria-pressed')).toBe('true')
+
+    store.setSavedView('account-1', { and: [{ state: 'open' }, { ciStatus: 'failure' }] }, 'failing-ci')
+    await vi.waitFor(() => expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalled())
+    await wrapper.vm.$nextTick()
+    const pills = wrapper.findAll('.pr-pill')
+    expect(pills).toHaveLength(3)
+    expect(pills.every(pill => pill.attributes('aria-pressed') === 'false')).toBe(true)
+    expect(wrapper.find('.pr-pill-active').exists()).toBe(false)
+
+    await pills[0]?.trigger('click')
+    expect(store.activeView).toBeNull()
+    expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
+  })
+
+  it('cancels a pending search when a saved view is selected', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const matched = pr({ id: 'matching-view-row', title: 'A matching review' })
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: [{ pullRequest: matched, repositoryRemoteId: repository.remoteId, repositoryFullPath: repository.fullPath }],
+      truncated: false,
+    })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    vi.useFakeTimers()
+
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('absent')
+    expect(search.element).toHaveProperty('value', 'absent')
+    expect(store.searchQuery).toBe('')
+    store.setSavedView('account-1', { state: 'open' }, 'open-view')
+    await vi.advanceTimersByTimeAsync(PR_SEARCH_DEBOUNCE_MS)
+    await wrapper.vm.$nextTick()
+
+    expect(search.element).toHaveProperty('value', '')
+    expect(store.searchQuery).toBe('')
+    expect(store.displayItems).toHaveLength(1)
+    expect(store.displayItems[0]?.id).toBe(matched.id)
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith('account-1', { state: 'open' })
+  })
+
+  it('shows the refresh spinner state while a sync is in flight and clears it after', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    let resolveSync!: (value: unknown) => void
+    api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    const trigger = wrapper.getComponent(GcButton).get('button')
+
+    await trigger.trigger('click')
+    expect(store.syncState).toBe('syncing')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncing)
+    expect(wrapper.find('.pr-spin').exists()).toBe(true)
+
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
+    await vi.waitFor(() => expect(store.syncState).toBe('idle'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.pr-spin').exists()).toBe(false)
+  })
+
+  it('clears the sync spinner after switching to a saved view during sync', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    let resolveSync!: (value: unknown) => void
+    api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    const trigger = wrapper.getComponent(GcButton).get('button')
+    await trigger.trigger('click')
+    expect(store.syncState).toBe('syncing')
+    expect(trigger.attributes('disabled')).toBeDefined()
+
+    store.setSavedView('account-1', { state: 'open' }, 'open-view')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
+    await vi.waitFor(() => expect(store.syncState).toBe('idle'))
+    await wrapper.vm.$nextTick()
+
+    expect(trigger.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.pr-spin').exists()).toBe(false)
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders fresh, stale and offline freshness text from the cached snapshot', async () => {
+    const oneHourAgo = Math.floor(Date.now() / 1000) - 3_600
+    api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: oneHourAgo } }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.pr-freshness').text()).toContain('Synced')
+
+    api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'stale', fetchedAt: oneHourAgo, reason: 'authentication' } }))
+    await store.loadPage(0)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.pr-freshness').text()).toContain('Stale since')
+
+    api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'offline' } }))
+    await store.loadPage(0)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.pr-freshness').exists()).toBe(false)
+  })
+
+  it('shows the unsupported sync banner after a sync the adapter cannot run', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+    await store.refresh()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncUnsupported)
+  })
+
+  it('keeps the rows and shows the sync error banner when a refresh fails', async () => {
+    const items = [pr({ number: 1 })]
+    api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    api.syncPullRequests.mockRejectedValue(new api.PullRequestApiError({ code: 'transport', message: 'No network connection.' }))
+    await store.refresh()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncError)
+    expect(wrapper.text()).not.toContain('No network connection.')
+    expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
+  })
+})

@@ -3,3 +3,34 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+.graph-hover-row {
+  --graph-hover-dim-opacity: 0.3;
+  --graph-hover-selected-opacity: 0.75;
+  --graph-hover-transition-duration: 150ms;
+  opacity: 1;
+  transition: opacity var(--graph-hover-transition-duration) ease-out,
+    background-color var(--graph-hover-transition-duration) ease-out;
+}
+
+.graph-hover-row[data-hover-dimmed="true"] {
+  opacity: var(--graph-hover-dim-opacity);
+}
+
+.graph-hover-row[data-hover-dimmed="true"][data-selected="true"] {
+  opacity: var(--graph-hover-selected-opacity);
+}
+
+.graph-hover-row[data-hover-origin="true"] {
+  box-shadow: inset var(--gc-size-2) 0 0 var(--gc-ac);
+}
+
+.graph-hover-row:focus-within {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-hover-row {
+    transition: none;
+  }
+}

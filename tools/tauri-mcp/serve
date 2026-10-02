@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec pnpm --dir "$tool_dir" exec node "$tool_dir/server.mjs"

@@ -1,15 +1,27 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { registeredCommandPaths, rustTokens } from '@/tests/support/rustSource'
+import type { RustToken } from '@/tests/support/rustSource'
 
-const BASELINE_COMMAND_COUNT = 20
+const BASELINE_COMMAND_COUNT = 56
+const REVIEW_ANALYSIS_COMMANDS = [
+  'analyze_pull_request',
+  'get_review_analysis_manifest',
+  'get_review_analysis_page',
+  'get_review_density',
+  'set_review_density',
+  'get_review_node_expansions',
+  'set_review_node_expanded',
+  'set_review_nodes_expanded',
+  'rank_pull_request_inbox',
+  'get_review_file_diff',
+] as const
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
-const IPC_PATH = 'src-tauri/src/ipc/mod.rs'
 const BINDINGS_PATH = 'src/types/generated/bindings.ts'
 const IDENTIFIER = /^[A-Za-z_][A-Za-z_0-9]*$/
-const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
 const PRIMITIVES: Record<string, string> = {
   String: 'string', bool: 'boolean', u8: 'number', u16: 'number',
   u32: 'number', u64: 'number', usize: 'number', i8: 'number',
@@ -17,9 +29,17 @@ const PRIMITIVES: Record<string, string> = {
   f32: 'number', f64: 'number',
 }
 
-type Token = string | { open: string; children: Token[] }
+type Token = RustToken
 type Parameter = { name: string; type: string }
 type Signature = { name: string; parameters: Parameter[]; returns: string }
+
+const TAURI_INJECTED_PARAMETER_NAMES = new Set(['AppHandle', 'Window', 'WebviewWindow'])
+
+function isTauriInjectedParameter(type: Token[]): boolean {
+  if (type.length === 1) return TAURI_INJECTED_PARAMETER_NAMES.has(String(type[0]))
+  if (type.length !== 3 || type[1] !== '::') return false
+  return type[0] === 'tauri' && TAURI_INJECTED_PARAMETER_NAMES.has(String(type[2]))
+}
 
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined) throw new Error(`Missing ${label}`)
@@ -31,61 +51,6 @@ function group(token: Token | undefined, open: string): Token[] {
     throw new Error(`Expected ${open} group, got ${JSON.stringify(token)}`)
   }
   return token.children
-}
-
-function rustTokens(source: string): Token[] {
-  let offset = 0
-  function parse(close?: string): Token[] {
-    const tokens: Token[] = []
-    while (offset < source.length) {
-      const rest = source.slice(offset)
-      const whitespace = /^\s+/.exec(rest)
-      if (whitespace) { offset += whitespace[0].length; continue }
-      if (rest.startsWith('//')) {
-        const end = source.indexOf('\n', offset)
-        offset = end < 0 ? source.length : end
-        continue
-      }
-      if (rest.startsWith('/*')) {
-        let depth = 1
-        offset += '/*'.length
-        while (depth > 0 && offset < source.length) {
-          if (source.startsWith('/*', offset)) { depth++; offset += '/*'.length }
-          else if (source.startsWith('*/', offset)) { depth--; offset += '*/'.length }
-          else offset++
-        }
-        if (depth !== 0) throw new Error('Unterminated Rust comment')
-        continue
-      }
-      const raw = /^r(#+)?"/.exec(rest)
-      if (raw) {
-        const hashes = raw[1] ?? ''
-        const terminator = `"${hashes}`
-        const end = source.indexOf(terminator, offset + raw[0].length)
-        if (end < 0) throw new Error('Unterminated Rust raw string')
-        tokens.push(source.slice(offset, end + terminator.length))
-        offset = end + terminator.length
-        continue
-      }
-      const literal = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')/s.exec(rest)
-      if (literal) { tokens.push(literal[0]); offset += literal[0].length; continue }
-      const character = source[offset]
-      if (character === close) { offset++; return tokens }
-      if (Object.values(CLOSERS).includes(character)) throw new Error(`Unexpected ${character}`)
-      if (Object.hasOwn(CLOSERS, character)) {
-        offset++
-        tokens.push({ open: character, children: parse(CLOSERS[character]) })
-        continue
-      }
-      const atom = /^(?:'[A-Za-z_][A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*|::|->|.)/s.exec(rest)
-      const token = required(atom?.[0], 'Rust token')
-      tokens.push(token)
-      offset += token.length
-    }
-    if (close) throw new Error(`Unclosed ${close}`)
-    return tokens
-  }
-  return parse()
 }
 
 function splitArguments(tokens: Token[]): Token[][] {
@@ -108,28 +73,18 @@ function splitArguments(tokens: Token[]): Token[][] {
 }
 
 function registeredCommands(source: string): string[] {
-  const invocations: Token[][] = []
-  function visit(tokens: Token[]) {
-    tokens.forEach((token, index) => {
-      if (token === 'collect_commands' && tokens[index + 1] === '!') {
-        const argument = tokens[index + 2]
-        if (typeof argument !== 'object') throw new Error('Missing command macro arguments')
-        invocations.push(argument.children)
-      }
-      if (typeof token === 'object') visit(token.children)
-    })
+  return registeredCommandPaths(source).map(({ name }) => name)
+}
+
+function commandModuleFile(module: string[]): string {
+  if (module.length === 0) throw new Error('Command path missing module')
+  const [head, ...rest] = module
+  if (rest.length === 0) {
+    const directoryModule = resolve(ROOT, 'src-tauri/src', head, 'mod.rs')
+    return existsSync(directoryModule) ? `src-tauri/src/${head}/mod.rs` : `src-tauri/src/${head}.rs`
   }
-  visit(rustTokens(source))
-  expect(invocations).toHaveLength(1)
-  return splitArguments(invocations[0]).map((path) => {
-    path.forEach((token, index) => {
-      if (typeof token !== 'string' || (index % 2 === 0 ? !IDENTIFIER.test(token) : token !== '::')) {
-        throw new Error(`Unsupported command path ${JSON.stringify(path)}`)
-      }
-    })
-    if (path.length % 2 !== 1) throw new Error('Incomplete command path')
-    return String(path[path.length - 1])
-  })
+  if (rest.length === 1) return `src-tauri/src/${head}/${rest[0]}.rs`
+  throw new Error(`Unsupported command module path ${module.join('::')}`)
 }
 
 function camelCase(name: string): string {
@@ -137,6 +92,11 @@ function camelCase(name: string): string {
 }
 
 function rustType(tokens: Token[]): string {
+  if (tokens.length === 3 && tokens[0] === 'shared_types' && tokens[1] === '::'
+    && typeof tokens[2] === 'string' && IDENTIFIER.test(tokens[2])) return tokens[2]
+  if (tokens.length === 3 && tokens[0] === 'workers' && tokens[1] === '::'
+    && (tokens[2] === 'RemoteWorkerOutputEvent' || tokens[2] === 'RemoteWorkerSubscription')) return tokens[2]
+
   if (tokens.length === 1) {
     const token = tokens[0]
     if (typeof token === 'object' && token.open === '(' && token.children.length === 0) return 'null'
@@ -144,7 +104,9 @@ function rustType(tokens: Token[]): string {
   }
   if (tokens[1] === '<' && tokens[tokens.length - 1] === '>') {
     const args = splitArguments(tokens.slice(2, -1)).map(rustType)
+    if (tokens[0] === 'Channel' && args.length === 1) return `TAURI_CHANNEL<${args[0]}>`
     if (tokens[0] === 'Vec' && args.length === 1) return `Array<${args[0]}>`
+    if (tokens[0] === 'Option' && args.length === 1) return `${args[0]}|null`
     if (tokens[0] === 'Result' && args.length === 2) return `Result<${args.join(',')}>`
   }
   throw new Error(`Unsupported Rust type: ${JSON.stringify(tokens)}`)
@@ -169,6 +131,7 @@ function rustCommands(source: string): Signature[] {
       if (typeof parameter[0] !== 'string' || parameter[1] !== ':') throw new Error('Unsupported Rust parameter')
       const type = parameter.slice(2)
       if (type[0] === 'State' && type[1] === '<' && type[type.length - 1] === '>') return []
+      if (isTauriInjectedParameter(type)) return []
       return [{ name: camelCase(parameter[0]), type: rustType(type) }]
     })
     if (tokens[++index] !== '->') throw new Error(`Missing return type for ${name}`)
@@ -189,6 +152,7 @@ function rustCommands(source: string): Signature[] {
 function typescriptType(node: ts.TypeNode): string {
   if (ts.isArrayTypeNode(node)) return `Array<${typescriptType(node.elementType)}>`
   if (ts.isParenthesizedTypeNode(node)) return typescriptType(node.type)
+  if (ts.isUnionTypeNode(node)) return node.types.map(typescriptType).join('|')
   if (ts.isTypeReferenceNode(node)) {
     const argumentsList = node.typeArguments?.map(typescriptType)
     return node.typeName.getText() + (argumentsList ? `<${argumentsList.join(',')}>` : '')
@@ -262,8 +226,10 @@ function assertPopulation(registered: string[], rust: Signature[], generated: Si
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8')
 
 function liveSurface() {
-  const rust = rustCommands(read(IPC_PATH))
-  const registered = registeredCommands(read(REGISTRY_PATH))
+  const registeredPaths = registeredCommandPaths(read(REGISTRY_PATH))
+  const modulePaths = [...new Set(registeredPaths.map(({ module }) => commandModuleFile(module)))]
+  const rust = modulePaths.flatMap((path) => rustCommands(read(path)))
+  const registered = registeredPaths.map(({ name }) => name)
   const generated = generatedCommands(read(BINDINGS_PATH))
   assertPopulation(registered, rust, generated)
   return { registered, rust, generated }
@@ -292,9 +258,36 @@ function fixtureSurface() {
 }
 
 describe('NGG-32 generated IPC coverage', () => {
+  it('matches the private worker Channel generic and retains strict unknown type refusal', () => {
+    expect(rustType(rustTokens('Channel<workers::RemoteWorkerOutputEvent>'))).toBe('TAURI_CHANNEL<RemoteWorkerOutputEvent>')
+    expect(rustType(rustTokens('Result<workers::RemoteWorkerSubscription, IpcError>'))).toBe('Result<RemoteWorkerSubscription,IpcError>')
+    expect(() => rustType(rustTokens('workers::UnknownAuthority'))).toThrow('Unsupported Rust type')
+  })
+
   it('covers both command populations and Rust signatures', () => {
     const { registered, rust, generated } = liveSurface()
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+  })
+
+  it('exports all nine review analysis commands', () => {
+    const { registered, rust, generated } = liveSurface()
+    const rustNames = rust.map(({ name }) => name)
+    const generatedNames = generated.map(({ name }) => name)
+    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(10)
+    for (const name of REVIEW_ANALYSIS_COMMANDS) {
+      expect(registered).toContain(name)
+      expect(rustNames).toContain(name)
+      expect(generatedNames).toContain(name)
+    }
+  })
+
+  it('excludes only native-injected window parameters from the client signature', () => {
+    const { registered, generated } = fixtureSurface()
+    const source = FIXTURE_RUST.replace('repo_path: String,', 'repo_path: String, window: tauri::WebviewWindow,')
+    const rust = rustCommands(source)
+    expect(rust).toHaveLength(1)
+    expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+    expect(() => rustCommands(source.replace('tauri::WebviewWindow', 'custom::WebviewWindow'))).toThrow('Unsupported Rust type')
   })
 
   it('reports exactly the command deliberately omitted from registration', () => {
@@ -323,6 +316,19 @@ describe('NGG-32 generated IPC coverage', () => {
     const changed = generatedCommands(FIXTURE_BINDING.replace(before, after))
     expect(changed).toHaveLength(generated.length)
     expect(compare(registered, rust, changed)).toEqual({ ...EMPTY_REPORT, signatureDrift: registered })
+  })
+
+  it('normalizes generated nullable arrays nested in Result', () => {
+    const rust = rustCommands(FIXTURE_RUST.replace('Vec<Item>', 'Option<Vec<Item>>'))
+    const generated = generatedCommands(FIXTURE_BINDING.replace('Item[]', 'Item[] | null'))
+    const registered = registeredCommands(FIXTURE_REGISTRY)
+    expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+
+    const changed = generatedCommands(FIXTURE_BINDING.replace('Item[]', 'Item[] | string'))
+    expect(compare(registered, rust, changed)).toEqual({
+      ...EMPTY_REPORT,
+      signatureDrift: registered,
+    })
   })
 
   it('parses nested groups, comments, strings and trailing commas', () => {

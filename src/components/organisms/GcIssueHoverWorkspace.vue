@@ -1,0 +1,254 @@
+<script setup lang="ts">
+import { computed, provide, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
+import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
+import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
+import { useIssueHovercard } from '@/composables/useIssueHovercard'
+import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
+import type { IssueProviderContext } from '@/composables/issueReferences'
+import type { IssueHoverReference } from '@/composables/useIssueHovercard'
+import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { trackerFailureDetail } from '@/composables/issueErrors'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useProvidersStore } from '@/stores/providers'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { commands } from '@/types/generated/bindings'
+import type { ProviderRepository, TrackerIssuePreview } from '@/types/generated/bindings'
+
+const props = defineProps<{ view: string }>()
+const workspace = useWorkspaceStore()
+const tracker = useIssueTrackerStore()
+const toast = useToastStore()
+const { bindings } = storeToRefs(tracker)
+const provider = ref<IssueProviderContext | null>(null)
+const providerRepository = ref<ProviderRepository | null>(null)
+const reviewRepository = ref<string | null>(null)
+function sourceFailure(source: 'provider' | 'tracker', connectionId: string, detail: string): void {
+  const key = source === 'tracker' && path.value !== null
+    ? trackerIssueToastKey(path.value, connectionId) : `issue-source:${path.value}:${connectionId}`
+  toast.show({ key, kind: 'error',
+    message: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed, details: detail })
+}
+const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
+const repositoryTabIdentities = computed(() => repositoryTabs.value.map(tab => ({ id: tab.id, repoPath: tab.repoPath })))
+const reviewing = computed(() => props.view === 'review' && workspace.activeTab?.kind === 'review')
+const providerReview = computed(() => reviewing.value && workspace.activeTab?.kind === 'review'
+  && workspace.activeTab.reviewSource === 'provider' ? workspace.activeTab.review : null)
+const reviewIdentity = computed(() => workspace.activeTab?.kind === 'review'
+  ? JSON.stringify([workspace.activeTab.review, workspace.activeTab.localReview]) : null)
+watch(() => [workspace.activeTabId, props.view, reviewIdentity.value], () => { reviewRepository.value = null }, { flush: 'sync' })
+watch(repositoryTabIdentities, (current, previous) => {
+  if (reviewRepository.value === null) return
+  const selected = previous.find(tab => tab.repoPath === reviewRepository.value)
+  if (selected === undefined) return
+  reviewRepository.value = current.find(tab => tab.id === selected.id)?.repoPath ?? null
+}, { flush: 'sync' })
+watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repositoryTabIdentities.value], async () => {
+  const active = workspace.activeTab
+  if (props.view !== 'review' || active?.kind !== 'review') return
+  if (active.reviewSource === 'local') { reviewRepository.value = active.repoPath; return }
+  if (reviewRepository.value !== null) return
+  const identity = reviewIdentity.value
+  const tabsIdentity = repositoryTabIdentities.value
+  const results = await Promise.all(repositoryTabs.value.map(async tab => {
+    if (tab.repoPath === null) return { path: null, failed: false }
+    try {
+      const link = await resolveRepositoryIssueProviderLink(tab.repoPath)
+      if (link.kind === 'error') return { path: null, failed: true }
+      return {
+        path: link.kind === 'connected' && link.connectionId === active.review.connectionId
+          && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null,
+        failed: false,
+      }
+    } catch { return { path: null, failed: true } }
+  }))
+  if (identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
+    || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
+  if (results.some(result => result.failed)) {
+    sourceFailure('provider', active.review.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+  }
+  const matches = results.map(result => result.path).filter((path): path is string => path !== null)
+  if (matches.length === 1) reviewRepository.value = matches[0]
+}, { immediate: true })
+const path = computed(() => {
+  if (reviewing.value) {
+    const selected = repositoryTabs.value.find(tab => tab.repoPath === reviewRepository.value)
+    return selected?.repoPath ?? null
+  }
+  return props.view === 'repository' && workspace.activeTab?.kind === 'repository' && workspace.activeTab.available ? workspace.activeTab.repoPath : null
+})
+const providerPath = computed(() => providerReview.value === null ? path.value : null)
+watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
+watch(() => tracker.bindingFailure, failure => {
+  if (failure !== null && path.value !== null) {
+    sourceFailure('tracker', 'bindings', REPOSITORY_ISSUES_COPY.invalidResponse)
+  }
+})
+watch(() => tracker.lookupFailures, failures => {
+  if (path.value === null) return
+  const reported = new Set<string>()
+  for (const failure of failures) {
+    if (reported.has(failure.connectionId)) continue
+    reported.add(failure.connectionId)
+    sourceFailure('tracker', failure.connectionId, trackerFailureDetail(failure.reason))
+  }
+})
+let providerRequest = 0
+watch([providerPath, providerReview, reviewIdentity], async ([value, review]) => {
+  const request = ++providerRequest
+  provider.value = null
+  providerRepository.value = null
+  if (review !== null) {
+    try {
+      await bootstrapProviderAccounts()
+      if (request !== providerRequest) return
+      const account = useProvidersStore().accounts.find(item => item.connectionId === review.connectionId)
+      if (account === undefined) return
+      const mapped = await commands.mapProviderRepository(review.connectionId, review.fullPath)
+      if (request !== providerRequest) return
+      if (mapped.status === 'error' || mapped.data.connectionId !== review.connectionId
+        || mapped.data.fullPath !== review.fullPath) {
+        sourceFailure('provider', review.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+        return
+      }
+      providerRepository.value = mapped.data
+      provider.value = { connectionId: review.connectionId, fullPath: review.fullPath }
+    } catch {
+      if (request === providerRequest) sourceFailure('provider', review.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+    }
+    return
+  }
+  if (value === null) return
+  try {
+    const link = await resolveRepositoryIssueProviderLink(value)
+    if (request !== providerRequest) return
+    if (link.kind === 'error') {
+      sourceFailure('provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable)
+      return
+    }
+    if (link.kind !== 'connected') return
+    const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
+    if (account === undefined) return
+    const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+    if (request !== providerRequest) return
+    if (mapped.status === 'error' || mapped.data.connectionId !== link.connectionId
+      || mapped.data.fullPath !== link.repository.fullPath) {
+      sourceFailure('provider', link.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+      return
+    }
+    providerRepository.value = mapped.data
+    provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath }
+  } catch {
+    if (request === providerRequest) sourceFailure('provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable)
+  }
+}, { immediate: true })
+const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
+const hover = useIssueHovercard(context, async reference => {
+  const owner = context.value
+  const reportFailure = (source: 'provider' | 'tracker', connectionId: string, detail: string): void => {
+    if (owner === context.value) sourceFailure(source, connectionId, detail)
+  }
+  if (provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')) {
+    const target = providerRepository.value
+    if (target === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    const number = Number(reference.issueId.slice(1))
+    if (!Number.isSafeInteger(number) || number < 1) {
+      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
+      return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    }
+    const result = await useProvidersStore().getIssue(target, number)
+    if (result.status === 'error') {
+      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+      return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    }
+    if (result.data.number !== number) {
+      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
+      return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    }
+    return { kind: 'provider', ...reference, issue: result.data }
+  }
+  const repoPath = path.value
+  if (repoPath === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+  const connectionIds = reference.connectionIds ?? [reference.connectionId]
+  const results: PromiseSettledResult<Awaited<ReturnType<typeof commands.getIssueTrackerPreview>>>[] = []
+  for (let offset = 0; offset < connectionIds.length; offset += TRACKER_HOVER_LOOKUP_CONCURRENCY) {
+    const batch = connectionIds.slice(offset, offset + TRACKER_HOVER_LOOKUP_CONCURRENCY)
+    results.push(...await Promise.allSettled(batch.map(connectionId =>
+      commands.getIssueTrackerPreview(repoPath, connectionId, reference.issueId))))
+  }
+  const hits: TrackerIssuePreview[] = []
+  let failed = false
+  for (const [index, result] of results.entries()) {
+    const connectionId = connectionIds[index]
+    if (connectionId === undefined) continue
+    if (result.status === 'rejected' || result.value.status === 'error') {
+      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
+      failed = true
+      continue
+    }
+    const outcome = result.value.data
+    const identity = outcome.kind === 'found' ? outcome.issue : outcome
+    if (identity.connectionId !== connectionId || identity.issueId !== reference.issueId) {
+      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
+      failed = true
+    } else if (outcome.kind === 'found') hits.push(outcome.issue)
+    else if (outcome.kind === 'unavailable' || outcome.kind === 'signInRequired') {
+      reportFailure('tracker', connectionId, outcome.kind === 'signInRequired' ? REPOSITORY_ISSUES_COPY.signInRequired : trackerFailureDetail(outcome.reason))
+      failed = true
+    }
+  }
+  const [hit] = hits
+  if (hits.length === 1 && hit !== undefined) return { kind: 'found', issue: hit }
+  if (hits.length > 1) return { kind: 'sourcePicker', ...reference, sources: hits.map(issue => ({ issue,
+    label: `${tracker.connections.find(connection => connection.connectionId === issue.connectionId)?.label ?? issue.connectionId} · ${issue.connectionId}` })) }
+  return failed ? { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' } : { kind: 'notFound', ...reference }
+}, reference => sourceFailure(reference.issueId.startsWith('#') ? 'provider' : 'tracker', reference.connectionId,
+  reference.issueId.startsWith('#') ? REPOSITORY_ISSUES_COPY.providerUnavailable : REPOSITORY_ISSUES_COPY.connectionUnavailable))
+const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
+const loadAsset = useIssueTrackerAssets(assetContext, path)
+provide(ISSUE_HOVER_CONTEXT, {
+  loadAsset,
+  bindings, provider, id: hover.id,
+  active: reference => {
+    const target = hover.target.value
+    return hover.visible.value && target !== null && target.reference.connectionId === reference.connectionId && target.reference.issueId === reference.issueId
+  },
+  enter: hover.enter, leave: hover.leave, dismiss: hover.dismiss, focusCard: hover.focusCard,
+})
+provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
+async function open(reference: IssueHoverReference): Promise<void> {
+  const repoPath = path.value
+  const owner = context.value
+  try {
+    if (provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')) {
+      const target = providerRepository.value
+      if (target === null) return
+      const number = Number(reference.issueId.slice(1))
+      if (!Number.isSafeInteger(number) || number < 1) return
+      const result = await commands.openProviderIssueInBrowser(target, number)
+      if (owner === context.value && result.status === 'error') sourceFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+      return
+    }
+    if (repoPath === null) return
+    const result = await commands.openIssueTrackerIssue(repoPath, reference.connectionId, reference.issueId)
+    if (owner === context.value && result.status === 'error') sourceFailure('tracker', reference.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
+  } catch { if (owner === context.value) sourceFailure(reference.issueId.startsWith('#') ? 'provider' : 'tracker', reference.connectionId,
+    reference.issueId.startsWith('#') ? REPOSITORY_ISSUES_COPY.providerUnavailable : REPOSITORY_ISSUES_COPY.connectionUnavailable) }
+}
+</script>
+<template>
+  <div class="issue-workspace">
+    <div class="issue-workspace-content"><slot /></div>
+    <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" @element="hover.card.value = $event"
+      @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
+  </div>
+</template>
+<style scoped>
+.issue-workspace { display: flex; height: 100%; min-height: 0; flex-direction: column; }
+.issue-workspace-content { min-height: 0; flex: 1; overflow: auto; }
+</style>

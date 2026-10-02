@@ -1,0 +1,646 @@
+use crate::common;
+
+use common::{assert_failure, assert_success, gv_in, json_in};
+use git2::BranchType;
+use std::process::Command;
+
+fn upstream_matches_git(target: &str, remote_target: bool) {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture.repo.branch("base", &commit, false).unwrap();
+        fixture.repo.branch("tracked", &commit, false).unwrap();
+        if remote_target {
+            fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+            fixture
+                .repo
+                .reference("refs/remotes/origin/main", fixture.head, false, "fixture")
+                .unwrap();
+        }
+    }
+    let stock_head = stock.repo.head().unwrap().target();
+    let gv_head = gv.repo.head().unwrap().target();
+    let stock_result = Command::new("git")
+        .arg("branch")
+        .arg(format!("--set-upstream-to={target}"))
+        .arg("tracked")
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    let (gv_exit, reply) = json_in(&gv.path, ["branch", "upstream", "tracked", target]);
+    assert_eq!(gv_exit, stock_result.status.code().unwrap());
+    assert_success(&reply, "branch.upstream", "setBranchUpstream");
+    let stock_branch = stock.repo.find_branch("tracked", BranchType::Local).unwrap();
+    let gv_branch = gv.repo.find_branch("tracked", BranchType::Local).unwrap();
+    assert_eq!(
+        gv_branch.upstream().unwrap().get().name().unwrap(),
+        stock_branch.upstream().unwrap().get().name().unwrap()
+    );
+    let stock_config = stock.repo.config().unwrap();
+    let gv_config = gv.repo.config().unwrap();
+    assert_eq!(
+        gv_config.get_string("branch.tracked.remote").unwrap(),
+        stock_config.get_string("branch.tracked.remote").unwrap()
+    );
+    assert_eq!(
+        gv_config.get_string("branch.tracked.merge").unwrap(),
+        stock_config.get_string("branch.tracked.merge").unwrap()
+    );
+    assert_eq!(stock.repo.head().unwrap().target(), stock_head);
+    assert_eq!(gv.repo.head().unwrap().target(), gv_head);
+}
+
+#[test]
+fn branch_upstream_local_target_matches_git() {
+    upstream_matches_git("base", false);
+}
+
+#[test]
+fn branch_upstream_short_remote_target_matches_git() {
+    upstream_matches_git("origin/main", true);
+}
+
+#[test]
+fn branch_list_reports_a_population_of_local_branches() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("second", &head_commit, false).unwrap();
+    let expected_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(expected_population >= 2);
+    let (exit, reply) = json_in(&fixture.path, ["branch", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.list", "branches");
+    let branches = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(branches.len(), expected_population);
+    assert!(branches.iter().any(|branch| branch["name"] == "second"));
+}
+
+#[test]
+fn branch_create_without_start_uses_head() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "feature"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("feature", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn duplicate_branch_creation_is_refused_and_preserves_the_ref_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let commit = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture.repo.branch("occupied", &commit, false).unwrap();
+    }
+    let stock_result =
+        Command::new("git").args(["branch", "occupied"]).current_dir(&stock.path).output().unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "create", "occupied"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(String::from_utf8_lossy(&stock_result.stderr).contains("already exists"));
+    assert!(reply["message"].as_str().unwrap().contains("already exists"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch("occupied", BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
+fn branch_create_with_start_resolves_an_existing_branch_name() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("base", &head_commit, false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "derived", "--start", "base"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("derived", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_with_a_literal_oid_start_point_is_accepted() {
+    let fixture = common::repository();
+    let start = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "from-oid", "--start", &start]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("from-oid", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_with_checkout_switches_head_to_the_new_branch() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "checked-out", "--checkout"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), "checked-out");
+}
+
+#[test]
+fn branch_create_checkout_failure_reports_the_created_branch_as_partial_action() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), "committed change\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "advance", &tree, &[&parent])
+        .unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), "modified\n").unwrap();
+    let start = fixture.head.to_string();
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "create", "partial", "--start", &start, "--checkout"]);
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure");
+    assert!(
+        reply["message"].as_str().unwrap().contains("created branch; checkout did not complete")
+    );
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("partial", BranchType::Local).is_ok());
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), original_branch);
+}
+
+#[test]
+fn branch_delete_removes_a_merged_non_current_branch() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("doomed", &head_commit, false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "doomed"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.delete", "deleteBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("doomed", BranchType::Local).is_err());
+}
+
+#[test]
+fn branch_delete_refuses_the_checked_out_branch_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    let current = gv.repo.head().unwrap().shorthand().unwrap().to_string();
+    let stock_result = Command::new("git")
+        .args(["branch", "-d", &current])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "delete", &current]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(
+        String::from_utf8_lossy(&stock_result.stderr)
+            .to_lowercase()
+            .contains("cannot delete branch")
+    );
+    assert!(reply["message"].as_str().unwrap().contains("cannot delete"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch(&current, BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
+fn branch_delete_refuses_a_branch_checked_out_in_a_linked_worktree_like_git() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        let linked = fixture.temp.path().join("linked");
+        let added = Command::new("git")
+            .args(["worktree", "add", "-b", "occupied"])
+            .arg(&linked)
+            .arg("HEAD")
+            .current_dir(&fixture.path)
+            .output()
+            .unwrap();
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+        let linked_repo = git2::Repository::open(&linked).unwrap();
+        assert_eq!(linked_repo.head().unwrap().shorthand().unwrap(), "occupied");
+    }
+    let stock_result = Command::new("git")
+        .args(["branch", "-D", "occupied"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["branch", "delete", "occupied", "--force"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("occupied"));
+    for fixture in [&stock, &gv] {
+        assert_eq!(
+            fixture.repo.find_branch("occupied", BranchType::Local).unwrap().get().target(),
+            Some(fixture.head)
+        );
+    }
+}
+
+#[test]
+fn branch_delete_of_an_unknown_branch_is_not_found() {
+    let fixture = common::repository();
+    let stock_result = Command::new("git")
+        .args(["branch", "-d", "does-not-exist"])
+        .current_dir(&fixture.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "does-not-exist"]);
+    assert_eq!(exit, 3);
+    assert_failure(&reply, "git_ref_not_found", "not_found");
+    assert!(reply["message"].as_str().unwrap().contains("does-not-exist"));
+}
+
+fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    let mut builder = fixture.repo.treebuilder(Some(&head_commit.tree().unwrap())).unwrap();
+    let blob = fixture.repo.blob(b"unmerged\n").unwrap();
+    builder.insert("unmerged.txt", blob, 0o100_644).unwrap();
+    let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let tip = fixture
+        .repo
+        .commit(None, &signature, &signature, "diverged", &tree, &[&head_commit])
+        .unwrap();
+    let tip_commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(name, &tip_commit, false).unwrap();
+}
+
+#[test]
+fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-topic", &head_commit, false).unwrap();
+    create_unmerged_branch(&fixture, "diverged-topic");
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let local_count = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(local_count >= 3);
+    assert_eq!(local_count, 3);
+
+    let (json_exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(json_exit, 0, "{reply}");
+    let entries = reply["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), local_count - 1);
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'));
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), entries.len() + 2);
+    assert_eq!(lines[0], "Branch hygiene");
+    assert!(lines[1].contains("BRANCH"));
+    assert!(lines[1].contains("VERDICT"));
+    assert!(lines[1].contains("SINCE FORK"));
+    assert!(lines[1].contains("WORKTREE"));
+    assert!(lines[1].contains("DIRTY"));
+    for (line, entry) in lines[2..].iter().zip(entries) {
+        let branch = entry["branchName"].as_str().unwrap();
+        let verdict = entry["verdict"]["kind"].as_str().unwrap();
+        let columns = line.split_whitespace().collect::<Vec<_>>();
+        assert_eq!(columns[0], branch);
+        assert_eq!(columns[1], verdict);
+        assert!(entry.get("worktreePath").is_some());
+        assert!(entry.get("worktreeDirty").is_some());
+    }
+    assert_eq!(entries[0]["branchName"], "diverged-topic");
+    assert_eq!(entries[0]["verdict"]["kind"], "diverged");
+    assert_eq!(entries[1]["branchName"], "landed-topic");
+    assert_eq!(entries[1]["verdict"]["kind"], "landed");
+    assert!(entries[1]["commitsSinceFork"].is_null());
+    assert!(lines[3].contains('—'));
+}
+
+#[test]
+fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-clean", &head_commit, false).unwrap();
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 2);
+
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    assert!(
+        git2::Repository::open(&fixture.path)
+            .unwrap()
+            .find_branch("landed-clean", BranchType::Local)
+            .is_ok()
+    );
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8(output.stdout).unwrap().contains("Removed branch landed-clean"));
+    assert!(
+        git2::Repository::open(&fixture.path)
+            .unwrap()
+            .find_branch("landed-clean", BranchType::Local)
+            .is_err()
+    );
+}
+
+#[test]
+fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-clean", &head_commit, false).unwrap();
+    fixture.repo.branch("landed-dirty", &head_commit, false).unwrap();
+    let dirty_path = fixture.temp.path().join("dirty-worktree");
+    let dirty_path_text = dirty_path.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", dirty_path_text, "--branch", "landed-dirty"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    std::fs::write(dirty_path.join("untracked.txt"), "dirty\n").unwrap();
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 3);
+
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    let dry = &dry_reply["result"];
+    let planned = dry["planned"].as_array().unwrap();
+    assert!(!planned.is_empty());
+    assert!(
+        planned
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean")
+    );
+    assert!(dry["removed"].as_array().unwrap().is_empty());
+    assert!(
+        dry["report"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["branchName"] == "landed-clean")
+    );
+
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    let result = &reply["result"];
+    let removed = result["removed"].as_array().unwrap();
+    let skipped = result["skipped"].as_array().unwrap();
+    let report = result["report"]["entries"].as_array().unwrap();
+    assert!(!removed.is_empty());
+    assert!(!skipped.is_empty());
+    assert!(!report.is_empty());
+    assert!(
+        removed
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean")
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|skip| skip["branchName"] == "landed-dirty" && skip["reason"] == "dirty")
+    );
+    assert!(result["planned"].as_array().unwrap().is_empty());
+    assert!(!report.iter().any(|entry| entry["branchName"] == "landed-clean"));
+    assert!(report.iter().any(|entry| entry["branchName"] == "landed-dirty"));
+}
+
+#[test]
+fn branch_hygiene_cleanup_reports_dirty_and_locked_worktrees_as_skipped() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("dirty-topic", &head_commit, false).unwrap();
+    fixture.repo.branch("locked-topic", &head_commit, false).unwrap();
+    let dirty_path = fixture.temp.path().join("dirty-topic-worktree");
+    let locked_path = fixture.temp.path().join("locked-topic-worktree");
+    let dirty_path_text = dirty_path.to_str().unwrap();
+    let locked_path_text = locked_path.to_str().unwrap();
+    let (dirty_add_exit, dirty_add) =
+        json_in(&fixture.path, ["worktree", "add", dirty_path_text, "--branch", "dirty-topic"]);
+    assert_eq!(dirty_add_exit, 0, "{dirty_add}");
+    let (locked_add_exit, locked_add) =
+        json_in(&fixture.path, ["worktree", "add", locked_path_text, "--branch", "locked-topic"]);
+    assert_eq!(locked_add_exit, 0, "{locked_add}");
+    std::fs::write(dirty_path.join("untracked.txt"), "dirty\n").unwrap();
+    let (lock_exit, locked) = json_in(&fixture.path, ["worktree", "lock", locked_path_text]);
+    assert_eq!(lock_exit, 0, "{locked}");
+
+    let worktree_population =
+        git2::Repository::open(&fixture.path).unwrap().worktrees().unwrap().len();
+    assert!(worktree_population >= 2);
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    let dry_text = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    let dry_text = String::from_utf8(dry_text.stdout).unwrap();
+    assert!(dry_text.contains("Skipped branch dirty-topic: dirty"));
+    assert!(dry_text.contains("Skipped branch locked-topic: locked"));
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Skipped branch dirty-topic: dirty"));
+    assert!(text.contains("Skipped branch locked-topic: locked"));
+    assert!(dirty_path.exists());
+    assert!(locked_path.exists());
+}
+
+// NGG-597
+#[test]
+fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
+    let stock = common::repository();
+    let gv = common::repository();
+    for fixture in [&stock, &gv] {
+        create_unmerged_branch(fixture, "doomed");
+    }
+
+    let stock_plain = Command::new("git")
+        .args(["branch", "-d", "doomed"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    let (gv_plain_exit, gv_plain_reply) = json_in(&gv.path, ["branch", "delete", "doomed"]);
+    assert!(!stock_plain.status.success());
+    assert_eq!(gv_plain_exit, 4);
+    assert_failure(&gv_plain_reply, "branch_mutation_refused", "refused");
+    assert!(gv_plain_reply["message"].as_str().unwrap().contains("not merged"));
+    assert!(
+        git2::Repository::open(&stock.path)
+            .unwrap()
+            .find_branch("doomed", BranchType::Local)
+            .is_ok()
+    );
+    assert!(
+        git2::Repository::open(&gv.path).unwrap().find_branch("doomed", BranchType::Local).is_ok()
+    );
+
+    let stock_forced = Command::new("git")
+        .args(["branch", "-D", "doomed"])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    let (gv_forced_exit, gv_forced_reply) =
+        json_in(&gv.path, ["branch", "delete", "doomed", "--force"]);
+    assert_eq!(gv_forced_exit, stock_forced.status.code().unwrap());
+    assert_success(&gv_forced_reply, "branch.delete", "deleteBranch");
+    assert!(
+        git2::Repository::open(&stock.path)
+            .unwrap()
+            .find_branch("doomed", BranchType::Local)
+            .is_err()
+    );
+    assert!(
+        git2::Repository::open(&gv.path).unwrap().find_branch("doomed", BranchType::Local).is_err()
+    );
+}
+
+#[test]
+fn branch_rename_updates_the_reference_name_and_keeps_the_target() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("old-name", &head_commit, false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "rename", "old-name", "new-name"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.rename", "renameBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("old-name", BranchType::Local).is_err());
+    let renamed = repo.find_branch("new-name", BranchType::Local).unwrap();
+    assert_eq!(renamed.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_upstream_sets_the_local_branchs_tracking_reference() {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", fixture.head, false, "test remote branch")
+        .unwrap();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("tracked", &head_commit, false).unwrap();
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "upstream", "tracked", "refs/remotes/origin/main"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.upstream", "setBranchUpstream");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("tracked", BranchType::Local).unwrap();
+    let upstream = branch.upstream().unwrap();
+    assert_eq!(upstream.name().unwrap(), Some("origin/main"));
+}
+
+#[test]
+fn human_table_lists_branches() {
+    let fixture = common::repository();
+    let human = gv_in(&fixture.path, ["branch", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.starts_with("Branches\nKIND"));
+}
+
+#[test]
+fn human_branch_list_reports_ahead_and_behind_counts() {
+    let fixture = common::repository();
+    let repo = &fixture.repo;
+    repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    repo.reference("refs/remotes/origin/main", fixture.head, false, "test remote branch").unwrap();
+    let base = repo.find_commit(fixture.head).unwrap();
+    let tree = base.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let mut branch = repo.branch("ab-repro", &base, false).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    let first = repo
+        .commit(Some("refs/heads/ab-repro"), &signature, &signature, "local one", &tree, &[&base])
+        .unwrap();
+    let first = repo.find_commit(first).unwrap();
+    repo.commit(Some("refs/heads/ab-repro"), &signature, &signature, "local two", &tree, &[&first])
+        .unwrap();
+    repo.commit(
+        Some("refs/remotes/origin/main"),
+        &signature,
+        &signature,
+        "remote one",
+        &tree,
+        &[&base],
+    )
+    .unwrap();
+
+    let expected_population = repo.branches(None).unwrap().count();
+    assert!(expected_population >= 3);
+    let (exit, reply) = json_in(&fixture.path, ["branch", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.list", "branches");
+    let branches = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(branches.len(), expected_population);
+    let tracked = branches.iter().find(|branch| branch["name"] == "ab-repro").unwrap();
+    assert_eq!(tracked["ahead"], 2);
+    assert_eq!(tracked["behind"], 1);
+
+    let human = gv_in(&fixture.path, ["branch", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).unwrap();
+    let headers: Vec<_> = text.lines().nth(1).unwrap().split_whitespace().collect();
+    assert_eq!(headers, ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"]);
+    let rows: Vec<_> =
+        text.lines().skip(2).map(|line| line.split_whitespace().collect::<Vec<_>>()).collect();
+    assert_eq!(rows.len(), expected_population);
+    assert!(rows.iter().all(|row| row.len() == headers.len()));
+    let tracked_row = rows.iter().find(|row| row[1] == "ab-repro").unwrap();
+    assert_eq!(tracked_row[3], "origin/main");
+    assert_eq!(tracked_row[4], tracked["ahead"].as_u64().unwrap().to_string());
+    assert_eq!(tracked_row[5], tracked["behind"].as_u64().unwrap().to_string());
+}
+
+#[test]
+fn branch_create_accepts_unique_abbreviated_oid() {
+    const ABBREVIATION_LENGTH: usize = 8;
+    let fixture = common::repository();
+    let start = fixture.head.to_string();
+    let abbreviation = &start[..ABBREVIATION_LENGTH];
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "create", "from-short", "--start", abbreviation]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "branch.create", "createBranch");
+    let branch = fixture.repo.find_branch("from-short", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_refuses_ambiguous_abbreviated_oid() {
+    use std::collections::HashMap;
+    const ABBREVIATION_LENGTH: usize = 4;
+    const MAX_BLOBS: usize = 20_000;
+    let fixture = common::repository();
+    let mut prefixes = HashMap::new();
+    let mut ambiguous = None;
+    for number in 0..MAX_BLOBS {
+        let oid = fixture.repo.blob(number.to_string().as_bytes()).unwrap();
+        let full = oid.to_string();
+        let prefix = full[..ABBREVIATION_LENGTH].to_owned();
+        if let Some(previous) = prefixes.insert(prefix.clone(), oid)
+            && previous != oid
+        {
+            ambiguous = Some(prefix);
+            break;
+        }
+    }
+    assert!(prefixes.len() >= 2);
+    let abbreviation = ambiguous.expect("test fixture must contain an ambiguous abbreviation");
+    assert_eq!(
+        fixture.repo.revparse_single(&abbreviation).unwrap_err().code(),
+        git2::ErrorCode::Ambiguous
+    );
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "create", "ambiguous", "--start", &abbreviation]);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "revision_ambiguous", "invalid_input");
+    assert!(fixture.repo.find_branch("ambiguous", BranchType::Local).is_err());
+}

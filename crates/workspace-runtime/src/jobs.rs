@@ -1,0 +1,985 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::{Future, poll_fn};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+use serde::Serialize;
+use shared_errors::Error;
+use shared_types::{
+    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
+};
+use store::JobSequenceLedger;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitOperationKind {
+    Read,
+    IndexedRead,
+    Refresh,
+    HeavyRead,
+    BackgroundRead,
+    Mutation,
+    TransportMutation,
+}
+
+const READ_CAPACITY: usize = 2;
+const REFRESH_CAPACITY: usize = 2;
+const INDEXED_READ_CAPACITY: usize = 1;
+const HEAVY_READ_CAPACITY: usize = 2;
+const REPOSITORY_READ_CAPACITY: usize = 1;
+const BACKGROUND_READ_CAPACITY: usize = 1;
+const MUTATION_CAPACITY: usize = 4;
+const ADMISSION_CAPACITY: usize = 32;
+const JOB_CAPACITY: usize = 128;
+const SEQUENCE_MARKS_PER_RECORD: usize = 256;
+const RESULT_BYTES: usize = 32 * 1024 * 1024;
+const QUERY_KEY_BYTES: usize = 256;
+const ERROR_BYTES: usize = 1024;
+const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
+pub const RUNNING_MUTATION_NOT_INTERRUPTIBLE: &str =
+    "a running Git mutation cannot be cancelled; wait for completion";
+const CLOSED: &str = "Git command dispatcher is closed";
+const FAILED_WORKER: &str = "Git command worker did not complete";
+const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
+
+#[derive(Debug, Clone)]
+pub struct SchedulerLimits {
+    pub admitted: usize,
+    pub records: usize,
+    pub result_bytes: usize,
+}
+
+impl Default for SchedulerLimits {
+    fn default() -> Self {
+        Self { admitted: ADMISSION_CAPACITY, records: JOB_CAPACITY, result_bytes: RESULT_BYTES }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ReadClass {
+    Ordinary,
+    Refresh,
+    Heavy,
+}
+
+struct State {
+    closed: bool,
+    anonymous_sequence: u32,
+    latest_sequences: HashSet<String>,
+    sequence_order: VecDeque<String>,
+    sequence_ledger: Option<JobSequenceLedger>,
+    records: HashMap<JobId, Arc<Record>>,
+    order: VecDeque<JobId>,
+    repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
+    read_slots: HashMap<(PathBuf, ReadClass), Weak<Semaphore>>,
+}
+
+struct Inner {
+    state: Mutex<State>,
+    active_mutations: AtomicUsize,
+    mutations_drained: Notify,
+    admission: Arc<Semaphore>,
+    reads: Arc<Semaphore>,
+    refresh: Arc<Semaphore>,
+    indexed: Arc<Semaphore>,
+    heavy: Arc<Semaphore>,
+    background: Arc<Semaphore>,
+    mutations: Arc<Semaphore>,
+    legacy_mutation: Arc<Semaphore>,
+    limits: SchedulerLimits,
+}
+
+#[derive(Clone)]
+pub struct GitScheduler {
+    inner: Arc<Inner>,
+}
+
+impl Default for GitScheduler {
+    fn default() -> Self {
+        Self::with_limits(SchedulerLimits::default())
+    }
+}
+
+type SlotAcquisition =
+    Pin<Box<dyn Future<Output = Result<OwnedSemaphorePermit, tokio::sync::AcquireError>> + Send>>;
+
+struct RecordState {
+    slot_acquisition: Option<SlotAcquisition>,
+    acquired_slots: Vec<OwnedSemaphorePermit>,
+    admission: Option<OwnedSemaphorePermit>,
+    progress: JobProgress,
+    cancellation: Option<JobCancellationReason>,
+    publication_started: bool,
+}
+struct Record {
+    state: Mutex<RecordState>,
+    kind: GitOperationKind,
+    interruption: MutationInterruption,
+    notify: Notify,
+}
+
+struct RegisteredJob {
+    record: Arc<Record>,
+    repository_slot: Option<Arc<Semaphore>>,
+    read_slot: Option<Arc<Semaphore>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationCancellation {
+    RequestedBeforeExecution,
+    AlreadyRunningOrFinished,
+}
+
+// see NGG-374: a mutation that stops between whole units of work, leaving a
+// resumable journal, may be flagged for cancellation while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationInterruption {
+    Unsupported,
+    ResumableAtSafePoint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunningMutationPolicy {
+    Interrupt,
+    Leave,
+}
+
+#[derive(Clone)]
+pub struct JobContext {
+    record: Arc<Record>,
+}
+
+impl JobContext {
+    pub fn checkpoint(&self) -> Result<(), Error> {
+        let mut state = lock(&self.record.state)?;
+        if !matches!(
+            self.record.kind,
+            GitOperationKind::Mutation | GitOperationKind::TransportMutation
+        ) && let Some(reason) = state.cancellation
+        {
+            state.progress.phase =
+                JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        Ok(())
+    }
+
+    pub fn cancellation_requested(&self) -> Result<bool, Error> {
+        Ok(lock(&self.record.state)?.cancellation.is_some())
+    }
+
+    pub fn complete_transport_cancellation(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::TransportMutation {
+            return Err(invalid("only transport mutations have cooperative cancellation"));
+        }
+        let mut state = lock(&self.record.state)?;
+        let reason = state
+            .cancellation
+            .ok_or_else(|| invalid("transport cancellation was not requested"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
+        Ok(())
+    }
+
+    pub fn complete_safe_point_cancellation(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::Mutation
+            || self.record.interruption != MutationInterruption::ResumableAtSafePoint
+        {
+            return Err(invalid("only resumable mutations stop at a safe point"));
+        }
+        let mut state = lock(&self.record.state)?;
+        let reason = state
+            .cancellation
+            .ok_or_else(|| invalid("safe-point cancellation was not requested"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
+        Ok(())
+    }
+
+    pub fn checkpoint_mutation_safe_point(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::Mutation
+            || self.record.interruption != MutationInterruption::ResumableAtSafePoint
+        {
+            return Err(invalid("only safe-point mutations have a cancellation checkpoint"));
+        }
+        let mut state = lock(&self.record.state)?;
+        if let Some(reason) = state.cancellation {
+            state.progress.phase =
+                JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        Ok(())
+    }
+
+    pub fn begin_mutation_publication(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::Mutation
+            || self.record.interruption != MutationInterruption::ResumableAtSafePoint
+        {
+            return Err(invalid("only safe-point mutations have a publication barrier"));
+        }
+        let mut state = lock(&self.record.state)?;
+        if let Some(reason) = state.cancellation {
+            state.progress.phase =
+                JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        if state.publication_started {
+            return Err(invalid("mutation publication has already begun"));
+        }
+        state.publication_started = true;
+        Ok(())
+    }
+
+    pub fn report(&self, completed_units: u32, total_units: Option<u32>) -> Result<(), Error> {
+        self.checkpoint()?;
+        let mut state = lock(&self.record.state)?;
+        if !matches!(state.progress.phase, JobPhase::Running) {
+            return Err(invalid("job is not running"));
+        }
+        if completed_units < state.progress.completed_units
+            || total_units.is_some_and(|total| completed_units > total)
+        {
+            return Err(invalid("job progress must be monotonic and within its total"));
+        }
+        state.progress.completed_units = completed_units;
+        state.progress.total_units = total_units;
+        Ok(())
+    }
+}
+
+impl GitScheduler {
+    pub fn new(limits: SchedulerLimits) -> Result<Self, Error> {
+        if limits.admitted == 0
+            || limits.admitted > ADMISSION_CAPACITY
+            || limits.records < limits.admitted
+            || limits.records > JOB_CAPACITY
+            || limits.result_bytes == 0
+            || limits.result_bytes > RESULT_BYTES
+        {
+            return Err(invalid("invalid job scheduler limits"));
+        }
+        Ok(Self::with_limits(limits))
+    }
+
+    fn with_limits(limits: SchedulerLimits) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                active_mutations: AtomicUsize::new(0),
+                mutations_drained: Notify::new(),
+                admission: Arc::new(Semaphore::new(limits.admitted)),
+                reads: Arc::new(Semaphore::new(READ_CAPACITY)),
+                refresh: Arc::new(Semaphore::new(REFRESH_CAPACITY)),
+                indexed: Arc::new(Semaphore::new(INDEXED_READ_CAPACITY)),
+                heavy: Arc::new(Semaphore::new(HEAVY_READ_CAPACITY)),
+                background: Arc::new(Semaphore::new(BACKGROUND_READ_CAPACITY)),
+                mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
+                legacy_mutation: Arc::new(Semaphore::new(1)),
+                state: Mutex::new(State {
+                    closed: false,
+                    anonymous_sequence: 0,
+                    latest_sequences: HashSet::new(),
+                    sequence_order: VecDeque::new(),
+                    sequence_ledger: None,
+                    records: HashMap::new(),
+                    order: VecDeque::new(),
+                    repository_slots: HashMap::new(),
+                    read_slots: HashMap::new(),
+                }),
+                limits,
+            }),
+        }
+    }
+
+    pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
+        let record = self.record(job)?;
+        let progress = lock(&record.state)?.progress.clone();
+        Ok(progress)
+    }
+
+    pub fn retained_sequence_count(&self) -> Result<usize, Error> {
+        Ok(lock(&self.inner.state)?.latest_sequences.len())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_sequence_write(&self) -> Result<(), Error> {
+        let mut state = lock(&self.inner.state)?;
+        state
+            .sequence_ledger
+            .as_mut()
+            .ok_or_else(|| invalid("job sequence ledger is missing"))?
+            .fail_next_write();
+        Ok(())
+    }
+
+    fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
+        validate_job(job)?;
+        lock(&self.inner.state)?.records.get(job).cloned().ok_or_else(|| Error::JobNotFound {
+            query_key: job.query_key.clone(),
+            sequence: job.sequence,
+        })
+    }
+
+    pub fn cancel(&self, request: &JobCancelRequest) -> Result<JobProgress, Error> {
+        if request.reason != JobCancellationReason::RequestedByUser {
+            return Err(invalid("only user-requested cancellation may be submitted"));
+        }
+        let record = self.record(&request.job)?;
+        request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
+        self.poll(&request.job)
+    }
+
+    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
+        validate_job(job)?;
+        let state = lock(&self.inner.state)?;
+        if state.closed {
+            return Err(ipc(CLOSED));
+        }
+        for (id, record) in &state.records {
+            if id.query_key == job.query_key
+                && id.sequence < job.sequence
+                && !matches!(
+                    record.kind,
+                    GitOperationKind::Mutation | GitOperationKind::TransportMutation
+                )
+            {
+                request_cancellation(
+                    record,
+                    JobCancellationReason::SupersededByNewerRequest,
+                    RunningMutationPolicy::Leave,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn cancel_queued_mutation(&self, job: &JobId) -> Result<MutationCancellation, Error> {
+        let record = self.record(job)?;
+        if record.kind != GitOperationKind::Mutation {
+            return Err(invalid("mutation cancellation requires a mutation job"));
+        }
+        let mut state = lock(&record.state)?;
+        if terminal(&state.progress.phase) || state.progress.phase == JobPhase::Running {
+            return Ok(MutationCancellation::AlreadyRunningOrFinished);
+        }
+        if state.cancellation.is_none() {
+            state.cancellation = Some(JobCancellationReason::RequestedByUser);
+        }
+        record.notify.notify_one();
+        Ok(MutationCancellation::RequestedBeforeExecution)
+    }
+
+    pub fn shutdown(&self) -> Result<(), Error> {
+        let mut state = lock(&self.inner.state)?;
+        state.closed = true;
+        self.inner.admission.close();
+        for record in state.records.values() {
+            request_cancellation(
+                record,
+                JobCancellationReason::SchedulerShutdown,
+                RunningMutationPolicy::Leave,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub async fn shutdown_and_drain(&self) -> Result<(), Error> {
+        self.shutdown()?;
+        loop {
+            let notified = self.inner.mutations_drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.inner.active_mutations.load(Ordering::Acquire) == 0 {
+                return Ok(());
+            }
+            notified.await;
+        }
+    }
+
+    pub async fn run<T, F>(
+        &self,
+        kind: GitOperationKind,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        self.submit(kind, MutationInterruption::Unsupported, repository, job, operation).await
+    }
+
+    pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
+    where
+        T: Serialize,
+        F: FnOnce(JobContext) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>>,
+    {
+        let RegisteredJob { record, .. } = self.register(
+            GitOperationKind::Read,
+            MutationInterruption::Unsupported,
+            None,
+            Some(job),
+        )?;
+        let _guard = AsyncReadGuard(Arc::clone(&record));
+        acquire(Arc::clone(&self.inner.reads), &record).await?;
+        let context = JobContext { record: Arc::clone(&record) };
+        let _permits = {
+            let mut state = lock(&record.state)?;
+            if let Some(reason) = state.cancellation {
+                return Err(cancelled_error(&state.progress.job, reason));
+            }
+            state.progress.phase = JobPhase::Running;
+            (
+                state.admission.take().ok_or_else(|| invalid("read admission is missing"))?,
+                std::mem::take(&mut state.acquired_slots),
+            )
+        };
+        let result = tokio::select! {
+            biased;
+            _ = record.notify.notified() => {
+                context.checkpoint()?;
+                Err(invalid("read notification without cancellation"))
+            }
+            result = operation(context.clone()) => result.and_then(|value| {
+                context.checkpoint()?;
+                check_result(&value, self.inner.limits.result_bytes)?;
+                Ok(value)
+            }),
+        };
+        finish(&record, &result)?;
+        result
+    }
+
+    pub async fn run_mutation<T, F>(
+        &self,
+        interruption: MutationInterruption,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        self.submit(GitOperationKind::Mutation, interruption, repository, job, operation).await
+    }
+
+    async fn submit<T, F>(
+        &self,
+        kind: GitOperationKind,
+        interruption: MutationInterruption,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        let runtime =
+            tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
+        let RegisteredJob { record, repository_slot, read_slot } =
+            self.register(kind, interruption, repository, job)?;
+        let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
+        if let Some(slot) = repository_slot {
+            acquire(slot, &record).await?;
+        }
+        if let Some(slot) = read_slot {
+            acquire(slot, &record).await?;
+        }
+        let slots = match kind {
+            GitOperationKind::Read => &self.inner.reads,
+            GitOperationKind::Refresh => &self.inner.refresh,
+            GitOperationKind::IndexedRead => &self.inner.indexed,
+            GitOperationKind::HeavyRead => &self.inner.heavy,
+            GitOperationKind::BackgroundRead => &self.inner.background,
+            GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+                &self.inner.mutations
+            }
+        };
+        acquire(Arc::clone(slots), &record).await?;
+        let permits = {
+            let mut state = lock(&record.state)?;
+            if let Some(reason) = state.cancellation {
+                state.progress.phase =
+                    JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
+                return Err(cancelled_error(&state.progress.job, reason));
+            }
+            if matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation) {
+                self.inner.active_mutations.fetch_add(1, Ordering::AcqRel);
+            }
+            state.progress.phase = JobPhase::Running;
+            let admission =
+                state.admission.take().ok_or_else(|| invalid("queued admission is missing"))?;
+            (admission, std::mem::take(&mut state.acquired_slots))
+        };
+        let mutation = MutationCompletion {
+            inner: Arc::clone(&self.inner),
+            active: matches!(
+                kind,
+                GitOperationKind::Mutation | GitOperationKind::TransportMutation
+            ),
+        };
+        guard.started = true;
+        let result_bytes = self.inner.limits.result_bytes;
+        runtime
+            .spawn_blocking(move || {
+                let _mutation = mutation;
+                let _permits = permits;
+                let context = JobContext { record: Arc::clone(&record) };
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    operation(context.clone())
+                }))
+                .map_err(|_| ipc(FAILED_WORKER))
+                .and_then(|result| result)
+                .and_then(|value| {
+                    context.checkpoint()?;
+                    check_result(&value, result_bytes)?;
+                    Ok(value)
+                });
+                finish(&record, &result)?;
+                result
+            })
+            .await
+            .map_err(|_| ipc(FAILED_WORKER))?
+    }
+
+    fn register(
+        &self,
+        kind: GitOperationKind,
+        interruption: MutationInterruption,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+    ) -> Result<RegisteredJob, Error> {
+        let mut state = lock(&self.inner.state)?;
+        if state.closed {
+            return Err(ipc(CLOSED));
+        }
+        let explicit = job.is_some();
+        let job = match job {
+            Some(job) => {
+                validate_job(&job)?;
+                if job.query_key == ANONYMOUS_QUERY {
+                    return Err(invalid("job query key is reserved"));
+                }
+                job
+            }
+            None => {
+                state.anonymous_sequence = state
+                    .anonymous_sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("anonymous job sequence exhausted"))?;
+                JobId { query_key: ANONYMOUS_QUERY.to_string(), sequence: state.anonymous_sequence }
+            }
+        };
+        if state.records.contains_key(&job) {
+            return Err(invalid("job identity has already been submitted"));
+        }
+        if explicit {
+            let ledger = match state.sequence_ledger.as_ref() {
+                Some(ledger) => ledger,
+                None => {
+                    state.sequence_ledger = Some(JobSequenceLedger::new()?);
+                    state
+                        .sequence_ledger
+                        .as_ref()
+                        .ok_or_else(|| invalid("job sequence ledger is missing"))?
+                }
+            };
+            if ledger.get(&job.query_key)?.is_some_and(|sequence| sequence >= job.sequence) {
+                return Err(invalid("job sequence must increase"));
+            }
+        }
+        let removable = if state.records.len() >= self.inner.limits.records {
+            let mut removable = None;
+            for (index, id) in state.order.iter().enumerate() {
+                let old =
+                    state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
+                let old_state = lock(&old.state)?;
+                if terminal(&old_state.progress.phase)
+                    || (explicit
+                        && id.query_key == job.query_key
+                        && matches!(old_state.progress.phase, JobPhase::Queued))
+                {
+                    removable = Some(index);
+                    break;
+                }
+            }
+            Some(removable.ok_or_else(|| Error::SchedulerSaturated {
+                queued: state.records.len() as u32,
+                capacity: self.inner.limits.records as u32,
+            })?)
+        } else {
+            None
+        };
+        if self.inner.admission.available_permits() == 0 {
+            let mut reclaimable = false;
+            if explicit {
+                for (id, old) in &state.records {
+                    if id.query_key == job.query_key && lock(&old.state)?.admission.is_some() {
+                        reclaimable = true;
+                        break;
+                    }
+                }
+            }
+            if !reclaimable {
+                return Err(Error::SchedulerSaturated {
+                    queued: self.inner.limits.admitted as u32,
+                    capacity: self.inner.limits.admitted as u32,
+                });
+            }
+        }
+        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
+            if matches!(error, tokio::sync::TryAcquireError::Closed) {
+                ipc(CLOSED)
+            } else {
+                Error::SchedulerSaturated {
+                    queued: self.inner.limits.admitted as u32,
+                    capacity: self.inner.limits.admitted as u32,
+                }
+            }
+        })?;
+        if explicit {
+            state
+                .sequence_ledger
+                .as_mut()
+                .ok_or_else(|| invalid("job sequence ledger is missing"))?
+                .put(&job.query_key, job.sequence)?;
+            for (id, old) in &state.records {
+                if id.query_key == job.query_key {
+                    request_cancellation(
+                        old,
+                        JobCancellationReason::SupersededByNewerRequest,
+                        RunningMutationPolicy::Leave,
+                    )?;
+                }
+            }
+        }
+        if let Some(index) = removable {
+            let id = state
+                .order
+                .remove(index)
+                .ok_or_else(|| invalid("job registry order is inconsistent"))?;
+            state.records.remove(&id);
+        }
+        if explicit
+            && !state.latest_sequences.contains(&job.query_key)
+            && state.sequence_order.len() >= self.inner.limits.records * SEQUENCE_MARKS_PER_RECORD
+        {
+            evict_sequence_mark(&mut state)?;
+        }
+        let record = Arc::new(Record {
+            kind,
+            interruption,
+            notify: Notify::new(),
+            state: Mutex::new(RecordState {
+                admission: Some(admission),
+                slot_acquisition: None,
+                acquired_slots: Vec::new(),
+                progress: JobProgress {
+                    job: job.clone(),
+                    phase: JobPhase::Queued,
+                    completed_units: 0,
+                    total_units: None,
+                },
+                cancellation: None,
+                publication_started: false,
+            }),
+        });
+        state.order.push_back(job.clone());
+        if explicit && state.latest_sequences.insert(job.query_key.clone()) {
+            state.sequence_order.push_back(job.query_key.clone());
+        }
+        state.records.insert(job, Arc::clone(&record));
+        state.read_slots.retain(|_, slot| slot.strong_count() > 0);
+        let read_class = match kind {
+            GitOperationKind::Read => Some(ReadClass::Ordinary),
+            GitOperationKind::Refresh => Some(ReadClass::Refresh),
+            GitOperationKind::HeavyRead => Some(ReadClass::Heavy),
+            _ => None,
+        };
+        let read_slot = match (repository.as_ref(), read_class) {
+            (Some(path), Some(class)) => {
+                let key = (path.clone(), class);
+                let slot = match state.read_slots.get(&key).and_then(Weak::upgrade) {
+                    Some(slot) => slot,
+                    None => {
+                        let slot = Arc::new(Semaphore::new(REPOSITORY_READ_CAPACITY));
+                        state.read_slots.insert(key, Arc::downgrade(&slot));
+                        slot
+                    }
+                };
+                Some(slot)
+            }
+            _ => None,
+        };
+        let repository_slot = if matches!(
+            kind,
+            GitOperationKind::Mutation
+                | GitOperationKind::TransportMutation
+                | GitOperationKind::Refresh
+        ) {
+            match repository {
+                None if kind == GitOperationKind::Refresh => None,
+                None => Some(Arc::clone(&self.inner.legacy_mutation)),
+                Some(path) => {
+                    state.repository_slots.retain(|_, slot| slot.strong_count() > 0);
+                    let slot = match state.repository_slots.get(&path).and_then(Weak::upgrade) {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = Arc::new(Semaphore::new(1));
+                            state.repository_slots.insert(path, Arc::downgrade(&slot));
+                            slot
+                        }
+                    };
+                    Some(slot)
+                }
+            }
+        } else {
+            None
+        };
+        Ok(RegisteredJob { record, repository_slot, read_slot })
+    }
+}
+
+fn evict_sequence_mark(state: &mut State) -> Result<(), Error> {
+    let candidates = state.sequence_order.len();
+    for _ in 0..candidates {
+        let key = state
+            .sequence_order
+            .pop_front()
+            .ok_or_else(|| invalid("job sequence order is inconsistent"))?;
+        if state.records.keys().any(|id| id.query_key == key) {
+            state.sequence_order.push_back(key);
+            continue;
+        }
+        if !state.latest_sequences.remove(&key) {
+            return Err(invalid("job sequence mark is missing"));
+        }
+        return Ok(());
+    }
+    Err(invalid("job sequence registry has no evictable mark"))
+}
+
+struct MutationCompletion {
+    inner: Arc<Inner>,
+    active: bool,
+}
+impl Drop for MutationCompletion {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        match self.inner.active_mutations.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |count| count.checked_sub(1),
+        ) {
+            Ok(1) => self.inner.mutations_drained.notify_waiters(),
+            Ok(_) => {}
+            Err(_) => eprintln!("Git mutation completion count is inconsistent"),
+        }
+    }
+}
+
+struct AsyncReadGuard(Arc<Record>);
+
+impl Drop for AsyncReadGuard {
+    fn drop(&mut self) {
+        if let Err(error) = request_cancellation(
+            &self.0,
+            JobCancellationReason::RequestedByUser,
+            RunningMutationPolicy::Leave,
+        ) {
+            eprintln!("{error}");
+            return;
+        }
+        let context = JobContext { record: Arc::clone(&self.0) };
+        if let Err(error) = context.checkpoint()
+            && !matches!(error, Error::JobCancelled { .. })
+        {
+            eprintln!("{error}");
+        }
+    }
+}
+
+struct QueuedGuard {
+    record: Arc<Record>,
+    started: bool,
+}
+impl Drop for QueuedGuard {
+    fn drop(&mut self) {
+        if self.started {
+            return;
+        }
+        match self.record.state.lock() {
+            Ok(mut state) => {
+                state.slot_acquisition.take();
+                state.acquired_slots.clear();
+                state.admission.take();
+                if matches!(state.progress.phase, JobPhase::Queued) {
+                    let reason = match state.cancellation {
+                        Some(reason) => reason,
+                        None => JobCancellationReason::RequestedByUser,
+                    };
+                    state.progress.phase = JobPhase::Cancelled {
+                        reason,
+                        point: JobCancellationPoint::BeforeExecution,
+                    };
+                }
+            }
+            Err(poisoned) => {
+                let mut state = poisoned.into_inner();
+                state.slot_acquisition.take();
+                state.acquired_slots.clear();
+                state.admission.take();
+                state.progress.phase =
+                    JobPhase::Failed { detail: "job state lock poisoned".to_string() };
+            }
+        }
+    }
+}
+
+async fn acquire(slot: Arc<Semaphore>, record: &Record) -> Result<(), Error> {
+    {
+        let mut state = lock(&record.state)?;
+        if let Some(reason) = state.cancellation {
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        state.slot_acquisition = Some(Box::pin(slot.acquire_owned()));
+    }
+    tokio::select! {
+        permit = poll_fn(|context| {
+            let mut state = match lock(&record.state) {
+                Ok(state) => state,
+                Err(error) => return std::task::Poll::Ready(Err(error)),
+            };
+            if let Some(reason) = state.cancellation {
+                return std::task::Poll::Ready(Err(cancelled_error(&state.progress.job, reason)));
+            }
+            let acquisition = match state.slot_acquisition.as_mut() {
+                Some(acquisition) => acquisition,
+                None => return std::task::Poll::Ready(Err(invalid("slot acquisition is missing"))),
+            };
+            let result = acquisition.as_mut().poll(context).map(|permit| {
+                permit.map(|permit| state.acquired_slots.push(permit)).map_err(|_| ipc(CLOSED))
+            });
+            if result.is_ready() {
+                state.slot_acquisition.take();
+            }
+            result
+        }) => permit,
+        _ = record.notify.notified() => {
+            let state = lock(&record.state)?;
+            let reason = state.cancellation.ok_or_else(|| invalid("job cancellation notification has no reason"))?;
+            Err(cancelled_error(&state.progress.job, reason))
+        }
+    }
+}
+
+fn request_cancellation(
+    record: &Record,
+    reason: JobCancellationReason,
+    policy: RunningMutationPolicy,
+) -> Result<(), Error> {
+    let mut state = lock(&record.state)?;
+    if terminal(&state.progress.phase) {
+        return Ok(());
+    }
+    if record.kind == GitOperationKind::Mutation
+        && matches!(state.progress.phase, JobPhase::Running)
+    {
+        match (policy, record.interruption) {
+            (RunningMutationPolicy::Leave, _) => return Ok(()),
+            (RunningMutationPolicy::Interrupt, MutationInterruption::Unsupported) => {
+                return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+            }
+            (RunningMutationPolicy::Interrupt, MutationInterruption::ResumableAtSafePoint) => {
+                if state.publication_started {
+                    return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+                }
+            }
+        }
+    }
+    if state.cancellation.is_none() {
+        state.cancellation = Some(reason);
+    }
+    if matches!(state.progress.phase, JobPhase::Queued) {
+        state.slot_acquisition.take();
+        state.acquired_slots.clear();
+        state.admission.take();
+        let reason = state.cancellation.ok_or_else(|| invalid("cancellation reason is missing"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
+    }
+    record.notify.notify_one();
+    Ok(())
+}
+
+fn finish<T>(record: &Record, result: &Result<T, Error>) -> Result<(), Error> {
+    let mut state = lock(&record.state)?;
+    if matches!(state.progress.phase, JobPhase::Cancelled { .. }) {
+        return Ok(());
+    }
+    state.progress.phase = match result {
+        Ok(_) => JobPhase::Succeeded,
+        Err(error) => {
+            JobPhase::Failed { detail: error.to_string().chars().take(ERROR_BYTES / 4).collect() }
+        }
+    };
+    Ok(())
+}
+
+fn terminal(phase: &JobPhase) -> bool {
+    matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })
+}
+fn validate_job(job: &JobId) -> Result<(), Error> {
+    if job.query_key.is_empty()
+        || job.query_key.len() > QUERY_KEY_BYTES
+        || job.query_key.chars().any(char::is_control)
+    {
+        return Err(invalid("job query key is invalid"));
+    }
+    Ok(())
+}
+fn cancelled_error(job: &JobId, reason: JobCancellationReason) -> Error {
+    Error::JobCancelled {
+        query_key: job.query_key.clone(),
+        sequence: job.sequence,
+        reason: format!("{reason:?}"),
+    }
+}
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {
+    mutex.lock().map_err(|_| ipc("job state lock poisoned"))
+}
+fn invalid(detail: &str) -> Error {
+    Error::Validation { reason: detail.to_string() }
+}
+fn ipc(detail: &str) -> Error {
+    Error::Ipc { detail: detail.to_string() }
+}
+
+struct ResultBudget {
+    written: usize,
+    maximum: usize,
+}
+impl Write for ResultBudget {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if buffer.len() > self.maximum - self.written {
+            return Err(io::Error::other("Git command result exceeds the payload budget"));
+        }
+        self.written += buffer.len();
+        Ok(buffer.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn check_result(value: &impl Serialize, maximum: usize) -> Result<(), Error> {
+    serde_json::to_writer(ResultBudget { written: 0, maximum }, value)
+        .map_err(|error| invalid(&format!("Git command result rejected: {error}")))
+}

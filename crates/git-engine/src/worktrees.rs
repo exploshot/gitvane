@@ -1,26 +1,138 @@
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
-    BranchType, ErrorCode, Reference, Repository, Worktree as GitWorktree, WorktreeAddOptions,
-    WorktreeLockStatus, WorktreePruneOptions,
+    Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
+    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus,
 };
+#[cfg(unix)]
+use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
-use shared_types::{Worktree, WorktreeState};
+use shared_types::{
+    BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    WorktreeUnavailableReason,
+};
 
 use crate::{
+    checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
+    consequences::MAX_CONSEQUENCE_ENTRIES,
+    git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
-    status::get_repository_status,
-    validation::validated_repo_path,
+    status::{get_repository_status, worktree_ignored_path_count},
+    validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
 const ADD_OPERATION: &str = "add";
+const ALREADY_LOCKED: &str = "worktree is already locked";
+const BLOCKER_SEPARATOR: &str = "; ";
+const BRANCH_NOT_FOUND: &str = "local branch does not exist";
+const BARE_REPOSITORY_WORKTREE: &str = "bare repositories have no worktree";
+const BRANCH_CHECKED_OUT: &str = "the branch is checked out in another worktree";
+const BRANCH_KIND: &str = "branch name";
+const CURRENT_WORKTREE_BLOCKER: &str = "the worktree is the current worktree";
+const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
+const DIRTY_WORKTREE_BLOCKER: &str = "the worktree has uncommitted changes";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
+const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
+const CONTROL_WORKTREE_PATH: &str = "worktree path must not contain control characters";
 const CURRENT_WORKTREE_OPERATION: &str = "current_worktree";
+const EMPTY_LOCK_REASON: &str = "lock reason must not be blank";
+const EMPTY_WORKTREE_PATH: &str = "worktree path cannot be empty";
+const EXISTING_WORKTREE_NAME: &str = "worktree name already exists";
 const FIND_OPERATION: &str = "find";
+const INVALID_BRANCH_NAME: &str = "branch name is invalid";
 const LIST_OPERATION: &str = "list";
+const LOCK_OPERATION: &str = "set_worktree_lock";
+const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
+const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
+const CURRENT_WORKTREE_NOT_REMOVABLE: &str = "the repository's current worktree cannot be removed";
+const FORCE_OVERRIDE_DIRTY: u8 = 1;
+const FORCE_OVERRIDE_LOCKED: u8 = 2;
+const MAX_LOCK_REASON_LENGTH: usize = 512;
+pub const MAX_WORKTREE_STATE_PATHS: usize = 256;
+const NOT_LOCKED: &str = "worktree is not locked";
+const NO_MATCHING_WORKTREE: &str = "no worktree matches the requested path";
+const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
+const REMOVE_OPERATION: &str = "remove";
+const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
+const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
+const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
+const UNLOCK_CARRIES_REASON: &str = "an unlock request must not carry a lock reason";
+const DETACHED_WORKTREE_SORT_KEY: &str = "";
+const DETACH_BRANCH_PREFIX: &str = "gv-worktree-detach/";
+const DETACH_TIMESTAMP_UNAVAILABLE: &str = "system clock is before the Unix epoch";
+const HEAD_FILE: &str = "HEAD";
+const GITDIR_FILE: &str = "gitdir";
+const GITLINK_FILE: &str = ".git";
+const GITDIR_PREFIX: &str = "gitdir: ";
+const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
+const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
+const SYMBOLIC_REF_PREFIX: &str = "ref: ";
+const WORKTREE_ADMIN_DIR: &str = "worktrees";
+const INVALID_WORKTREE_NAME: &str = "worktree name is invalid";
+const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is invalid";
+const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
+    "worktree common directory resolves outside the git directory";
+const INVALID_WORKTREE_GITLINK: &str = "worktree .git file does not point to its registration";
+const INVALID_WORKTREE_METADATA_FILE: &str = "worktree metadata file is not a regular file";
+const WORKTREE_PATH_HAS_NO_PARENT: &str = "worktree path has no parent";
+const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no existing ancestor";
+const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
+const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository metadata";
+const WORKTREE_PATH_INSIDE_REPOSITORY: &str = "worktree path must be outside the repository";
+const WORKTREE_PATH_ALREADY_USED: &str = "worktree path is already used by a linked worktree";
+const WORKTREE_PATH_INSIDE_LINKED_WORKTREE: &str =
+    "worktree path must be outside existing linked worktrees";
+const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
+const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
+const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
+const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
+const GIT_PROGRAM: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
+const CHECKOUT_INDEX: &str = "checkout-index";
+const READ_TREE: &str = "read-tree";
+const HEAD_REVISION: &str = "HEAD";
+const CHECKOUT_ALL: &str = "--all";
+const CHECKOUT_FORCE: &str = "--force";
+const POST_CHECKOUT_HOOK: &str = "post-checkout";
+const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
+const GIT_DIR_ENV: &str = "GIT_DIR";
+const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const BRANCH_CHECKOUT_FLAG: &str = "1";
+const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
+const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
+const MAX_WORKTREE_LINK_BYTES: usize = 8192;
+const WORKTREE_LINK_TOO_LONG: &str = "worktree link file exceeds maximum length";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreePlacement {
+    ContainedInRepository,
+    UserChosenPath,
+    OutsideRepository,
+}
+
+static NEXT_DETACH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+struct AddRollback<'a> {
+    name: &'a str,
+    branch_name: &'a str,
+    target: &'a Path,
+    created_parents: &'a [PathBuf],
+    admin_root_existed: bool,
+    existed: bool,
+    created_branch: bool,
+}
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
@@ -28,6 +140,10 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
 }
 
 fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
+    collect_worktree_records(repo, true)
+}
+
+fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<Worktree>, Error> {
     let mut worktrees = Vec::new();
 
     if repo.workdir().is_some() {
@@ -36,18 +152,89 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
 
     if repo.is_worktree() {
         let main = main_repository(repo)?;
-        push_repository_worktree_record(&mut worktrees, &main)?;
+        // NGG-590: a bare main repository has no workdir of its own to record.
+        if main.workdir().is_some() {
+            push_repository_worktree_record(&mut worktrees, &main)?;
+        }
     }
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    let mut linked = Vec::new();
+    let mut seen: HashSet<String> = worktrees.iter().map(|record| record.path.clone()).collect();
+    let mut seen_names = HashSet::new();
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
+        seen_names.insert(name.to_string());
+        if admin_worktree_access_denied(repo, name)? {
+            let admin_path = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+            let record = unavailable_admin_record(&admin_path)?;
+            if seen.insert(record.path.clone()) {
+                linked.push(record);
+            }
+            continue;
+        }
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
-        push_worktree_record(&mut worktrees, &worktree)?;
+        let record = worktree_record(repo, &worktree)?;
+        if seen.insert(record.path.clone()) {
+            linked.push(record);
+        }
     }
+    let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+    match std::fs::read_dir(&admin_root) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?;
+                if !entry
+                    .file_type()
+                    .map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?
+                    .is_dir()
+                {
+                    continue;
+                }
+                let name = entry.file_name();
+                let name = name
+                    .to_str()
+                    .ok_or_else(|| invalid_worktree(LIST_OPERATION, INVALID_WORKTREE_NAME))?;
+                if seen_names.contains(name) || !admin_worktree_access_denied(repo, name)? {
+                    continue;
+                }
+                let record = unavailable_admin_record(&entry.path())?;
+                if seen.insert(record.path.clone()) {
+                    linked.push(record);
+                }
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(worktree_err(LIST_OPERATION, &err.to_string())),
+    }
+    if sort_linked {
+        linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
+    }
+    worktrees.extend(linked);
 
     Ok(worktrees)
+}
+
+fn unavailable_admin_record(admin_path: &Path) -> Result<Worktree, Error> {
+    Ok(Worktree {
+        path: path_as_string(admin_path, LIST_OPERATION)?,
+        branch_name: None,
+        head_oid: None,
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
+    })
+}
+
+fn worktree_sort_key(worktree: &Worktree) -> (&str, &str) {
+    let branch_name = match worktree.branch_name.as_deref() {
+        Some(name) => name,
+        None => DETACHED_WORKTREE_SORT_KEY,
+    };
+    (branch_name, worktree.path.as_str())
 }
 
 pub fn add_worktree(
@@ -55,48 +242,1057 @@ pub fn add_worktree(
     name: &str,
     worktree_path: &str,
     branch_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        WorktreePlacement::ContainedInRepository,
+        environment,
+    )
+}
+
+pub fn add_worktree_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    add_worktree_with_placement_internal(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        placement,
+        true,
+        environment,
+    )
+}
+
+fn add_worktree_with_placement_internal(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    placement: WorktreePlacement,
+    run_hook: bool,
+    environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
 
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, ADD_OPERATION, false)?;
-    let branch = find_or_create_branch(&repo, branch_name)?;
+    let target_path = resolve_add_worktree_path(&repo, worktree_path, placement)?;
+    ensure_worktree_name_available(&repo, name)?;
+    let admin_root_existed =
+        !directory_missing(&repo.commondir().join(WORKTREE_ADMIN_DIR), ADD_OPERATION)?;
+    let created_parents = missing_directories(&target_path)?;
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| invalid_worktree(ADD_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
+    if let Err(error) = std::fs::create_dir_all(parent) {
+        let original = worktree_err(ADD_OPERATION, &error.to_string());
+        return Err(with_rollback(original, rollback_directories(&created_parents)));
+    }
+    let existed = target_path.is_dir();
+    if target_path.is_dir()
+        && let Err(error) = std::fs::remove_dir(&target_path)
+    {
+        let original = worktree_err(ADD_OPERATION, &error.to_string());
+        return Err(with_rollback(original, rollback_directories(&created_parents)));
+    }
+    let mut rollback = AddRollback {
+        name,
+        branch_name,
+        target: &target_path,
+        created_parents: &created_parents,
+        admin_root_existed,
+        existed,
+        created_branch: false,
+    };
+    let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
+        Ok(branch) => branch,
+        Err(err) => {
+            return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
+        }
+    };
+    rollback.created_branch = created_branch;
+    if let Err(err) = require_worktree_branch_available(&repo, branch_name) {
+        return Err(with_rollback(err, rollback_add(&repo, &rollback, true)));
+    }
+    let new_oid = match branch.get().peel_to_commit() {
+        Ok(commit) => commit.id(),
+        Err(err) => {
+            return Err(with_rollback(
+                git_err(ADD_OPERATION, err),
+                rollback_add(&repo, &rollback, true),
+            ));
+        }
+    };
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
-    let worktree = repo
-        .worktree(name, &target_path, Some(&options))
-        .map_err(|err| git_err(ADD_OPERATION, err))?;
-    ensure_worktree_within_repository(&repo, &worktree, ADD_OPERATION)?;
+    let worktree = match repo.worktree(name, &target_path, Some(&options)) {
+        Ok(worktree) => worktree,
+        Err(err) => {
+            let preserve_paths = err.code() == ErrorCode::Exists;
+            let original = git_err(ADD_OPERATION, err);
+            return Err(with_rollback(original, rollback_add(&repo, &rollback, preserve_paths)));
+        }
+    };
+    let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment) {
+        return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
+    }
+    if run_hook {
+        run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid, environment)?;
+    }
+    match worktree_state(&repo, &worktree) {
+        Ok(state) => Ok(state),
+        Err(original) if run_hook => Err(original),
+        Err(original) => Err(with_rollback(original, rollback_add(&repo, &rollback, false))),
+    }
+}
+
+pub fn add_worktree_from_start(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    start_point: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    add_worktree_from_start_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        start_point,
+        WorktreePlacement::ContainedInRepository,
+        environment,
+    )
+}
+
+pub fn add_worktree_from_start_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    start_point: &str,
+    placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    validate_worktree_name(name)?;
+    validate_branch_name(branch_name)?;
+    resolve_add_worktree_path(&repo, worktree_path, placement)?;
+    ensure_worktree_name_available(&repo, name)?;
+    // NGG-590: creates the branch directly, unlike checkout::create_branch, so
+    // a worktree add is never blocked by an unrelated in-progress operation in
+    // the current checkout (a merge/rebase/cherry-pick has no bearing here).
+    create_branch_at_revision(repo_path, &repo, branch_name, start_point)?;
+    match add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        placement,
+        environment,
+    ) {
+        Ok(state) => Ok(state),
+        Err(err) => Err(with_rollback(
+            err,
+            delete_created_branch_if_worktree_absent(&repo, name, branch_name),
+        )),
+    }
+}
+
+pub fn add_worktree_at_revision(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    add_worktree_at_revision_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        start_point,
+        WorktreePlacement::ContainedInRepository,
+        environment,
+    )
+}
+
+pub fn add_detached_worktree(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    commit_oid: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    let oid = validated_oid(commit_oid)?;
+    let repo = open_repository(repo_path)?;
+    add_worktree_detached_at_revision(
+        repo_path,
+        &repo,
+        name,
+        worktree_path,
+        oid,
+        WorktreePlacement::ContainedInRepository,
+        environment,
+    )
+}
+
+// NGG-590: a bare positional start point matches `git worktree add`'s own
+// dispatch: an existing local branch is checked out, anything else resolves
+// to a commit and the worktree lands there with a detached HEAD.
+pub fn add_worktree_at_revision_with_placement(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    start_point: &str,
+    placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let start_is_branch_name =
+        local_branch_name_is_valid(start_point).map_err(|err| git_err(ADD_OPERATION, err))?;
+    if start_is_branch_name {
+        match repo.find_branch(start_point, BranchType::Local) {
+            Ok(_) => {
+                return add_worktree_with_placement(
+                    repo_path,
+                    name,
+                    worktree_path,
+                    start_point,
+                    placement,
+                    environment,
+                );
+            }
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(ADD_OPERATION, err)),
+        }
+    }
+    // NGG-590: git resolves the start point as a revision before it ever
+    // guesses a remote-tracking branch (builtin/worktree.c), so a tag or SHA
+    // sharing a name with a remote branch still wins over the DWIM guess.
+    match crate::revision::resolve_revision(repo_path, start_point) {
+        Ok(resolved) => {
+            let commit_oid = validated_oid(&resolved)?;
+            add_worktree_detached_at_revision(
+                repo_path,
+                &repo,
+                name,
+                worktree_path,
+                commit_oid,
+                placement,
+                environment,
+            )
+        }
+        Err(resolution_err) => {
+            // NGG-590: mirrors unique_tracking_name — no local branch, no
+            // direct revision, but exactly one remote-tracking branch of
+            // this short name: create and track it.
+            if start_is_branch_name
+                && let Some(tracking) = unique_tracking_branch(&repo, start_point)?
+            {
+                return add_worktree_from_tracking_branch(
+                    repo_path,
+                    &repo,
+                    name,
+                    worktree_path,
+                    start_point,
+                    tracking,
+                    placement,
+                    environment,
+                );
+            }
+            Err(resolution_err)
+        }
+    }
+}
+
+fn unique_tracking_branch<'repo>(
+    repo: &'repo Repository,
+    short_name: &str,
+) -> Result<Option<(Branch<'repo>, String)>, Error> {
+    let mut matches: Vec<(Branch<'repo>, String, String)> = Vec::new();
+    let branches =
+        repo.branches(Some(BranchType::Remote)).map_err(|err| git_err(ADD_OPERATION, err))?;
+    for entry in branches {
+        let (branch, _) = entry.map_err(|err| git_err(ADD_OPERATION, err))?;
+        if branch.get().symbolic_target().map_err(|err| git_err(ADD_OPERATION, err))?.is_some() {
+            continue;
+        }
+        let reference_name =
+            branch.get().name().map(str::to_owned).map_err(|err| git_err(ADD_OPERATION, err))?;
+        let Some(remote_qualified) = reference_name.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
+            continue;
+        };
+        // NGG-590: NotFound/Ambiguous are legitimate skips; anything else
+        // (e.g. a config read failure) must propagate, not vanish silently.
+        let remote_buf = match repo.branch_remote_name(&reference_name) {
+            Ok(remote_buf) => remote_buf,
+            Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::Ambiguous => {
+                continue;
+            }
+            Err(err) => return Err(git_err(ADD_OPERATION, err)),
+        };
+        let remote = remote_buf.as_str().map_err(|err| git_err(ADD_OPERATION, err))?;
+        let prefix = format!("{remote}/");
+        let Some(local_short) = remote_qualified.strip_prefix(&prefix) else {
+            continue;
+        };
+        if local_short != short_name {
+            continue;
+        }
+        matches.push((branch, remote.to_string(), remote_qualified.to_string()));
+    }
+    select_tracking_branch(repo, matches)
+}
+
+fn select_tracking_branch<'repo>(
+    repo: &'repo Repository,
+    matches: Vec<(Branch<'repo>, String, String)>,
+) -> Result<Option<(Branch<'repo>, String)>, Error> {
+    if matches.len() == 1 {
+        return Ok(matches
+            .into_iter()
+            .next()
+            .map(|(branch, _, remote_qualified)| (branch, remote_qualified)));
+    }
+    if matches.is_empty() {
+        return Ok(None);
+    }
+    // NGG-590: git's unique_tracking_name only gives up on an ambiguous short
+    // name after checkout.defaultRemote fails to break the tie.
+    let Some(default_remote) = checkout_default_remote(repo)? else {
+        return Ok(None);
+    };
+    let mut preferred: Vec<_> =
+        matches.into_iter().filter(|(_, remote, _)| *remote == default_remote).collect();
+    if preferred.len() != 1 {
+        return Ok(None);
+    }
+    Ok(preferred.pop().map(|(branch, _, remote_qualified)| (branch, remote_qualified)))
+}
+
+fn checkout_default_remote(repo: &Repository) -> Result<Option<String>, Error> {
+    let config = repo.config().map_err(|err| git_err(ADD_OPERATION, err))?;
+    match config.get_string(CHECKOUT_DEFAULT_REMOTE_KEY) {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(git_err(ADD_OPERATION, err)),
+    }
+}
+
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
+fn add_worktree_from_tracking_branch(
+    repo_path: &str,
+    repo: &Repository,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    (tracking, upstream): (Branch<'_>, String),
+    placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    validate_worktree_name(name)?;
+    validate_branch_name(branch_name)?;
+    resolve_add_worktree_path(repo, worktree_path, placement)?;
+    ensure_worktree_name_available(repo, name)?;
+    let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let mut local =
+        repo.branch(branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    if let Err(err) = local.set_upstream(Some(upstream.as_str())) {
+        let original = git_err(ADD_OPERATION, err);
+        let cleanup = local.delete().map_err(|cleanup| git_err(ADD_OPERATION, cleanup));
+        return Err(with_rollback(original, cleanup));
+    }
+    match add_worktree_with_placement(
+        repo_path,
+        name,
+        worktree_path,
+        branch_name,
+        placement,
+        environment,
+    ) {
+        Ok(state) => Ok(state),
+        Err(err) => Err(with_rollback(
+            err,
+            delete_created_branch_if_worktree_absent(repo, name, branch_name),
+        )),
+    }
+}
+
+fn add_worktree_detached_at_revision(
+    repo_path: &str,
+    repo: &Repository,
+    name: &str,
+    worktree_path: &str,
+    commit_oid: Oid,
+    placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
+) -> Result<WorktreeState, Error> {
+    // NGG-590: validate before creating anything, so a refused add leaves no
+    // temporary branch or ref behind.
+    validate_worktree_name(name)?;
+    resolve_add_worktree_path(repo, worktree_path, placement)?;
+    ensure_worktree_name_available(repo, name)?;
+    let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let temp_branch_name = temporary_detach_branch_name()?;
+    repo.branch(&temp_branch_name, &commit, false).map_err(|err| git_err(ADD_OPERATION, err))?;
+    let state = match add_worktree_with_placement_internal(
+        repo_path,
+        name,
+        worktree_path,
+        &temp_branch_name,
+        placement,
+        false,
+        environment,
+    ) {
+        Ok(state) => state,
+        Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
+    };
+    let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if let Err(error) = detach_worktree_head(repo, &git_dir, commit_oid, &temp_branch_name) {
+        return Err(with_rollback(
+            error,
+            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+        ));
+    }
+    run_post_checkout_hook(
+        Path::new(&state.worktree.path),
+        &git_dir,
+        Oid::ZERO_SHA1,
+        commit_oid,
+        environment,
+    )?;
+    get_worktree_state(repo_path, &state.worktree.path)
+}
+
+fn checkout_worktree_with_git(
+    path: &Path,
+    git_dir: &Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    run_worktree_git_command(path, git_dir, &[READ_TREE, HEAD_REVISION], environment)?;
+    run_worktree_git_command(
+        path,
+        git_dir,
+        &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE],
+        environment,
+    )
+}
+
+pub(crate) fn run_post_checkout_hook(
+    path: &Path,
+    git_dir: &Path,
+    old_oid: Oid,
+    new_oid: Oid,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
+    let hooks_directory = match crate::git_environment::configured_hooks_path(&repo, environment)? {
+        Some(configured) if configured.is_absolute() => configured,
+        Some(configured) => path.join(configured),
+        None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
+    };
+    let hook = hooks_directory.join(POST_CHECKOUT_HOOK);
+    #[cfg(unix)]
+    match rustix::fs::access(&hook, Access::EXEC_OK) {
+        Ok(()) => {}
+        Err(Errno::NOENT | Errno::ACCESS) => return Ok(()),
+        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
+    }
+    #[cfg(not(unix))]
+    match std::fs::metadata(&hook) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(worktree_err(ADD_OPERATION, "post-checkout hook is not a file")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
+    }
+    let old_oid = old_oid.to_string();
+    let new_oid = new_oid.to_string();
+    let mut command = Command::new(&hook);
+    command
+        .arg(&old_oid)
+        .arg(&new_oid)
+        .arg(BRANCH_CHECKOUT_FLAG)
+        .current_dir(path)
+        .stdin(Stdio::null());
+    select_repository_location_without_selection(&mut command, environment);
+    command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
+    let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(output)
+}
+
+fn run_worktree_git_command(
+    path: &Path,
+    git_dir: &Path,
+    args: &[&str],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
+    select_repository_location_without_selection(&mut command, environment);
+    command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
+    let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(output)
+}
+
+fn git_command_output(output: std::process::Output) -> Result<(), Error> {
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail: String = String::from_utf8_lossy(&output.stderr)
+        .trim()
+        .chars()
+        .take(MAX_GIT_DIAGNOSTIC_CHARS)
+        .collect();
+    if detail.is_empty() {
+        Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))
+    } else {
+        Err(worktree_err(ADD_OPERATION, &detail))
+    }
+}
+
+fn detach_worktree_head(
+    repo: &Repository,
+    git_dir: &Path,
+    commit_oid: Oid,
+    temp_branch_name: &str,
+) -> Result<(), Error> {
+    let worktree_repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
+    worktree_repo.set_head_detached(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
+    delete_created_branch(repo, temp_branch_name)
+}
+
+fn rollback_detached_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    temp_branch_name: &str,
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let mut failures = Vec::new();
+    if let Err(error) = remove_worktree(repo_path, worktree_path, FORCE_OVERRIDE_LOCKED) {
+        failures.push(error.to_string());
+    }
+    match repo.find_branch(temp_branch_name, BranchType::Local) {
+        Ok(_) => {
+            if let Err(error) = delete_created_branch(&repo, temp_branch_name) {
+                failures.push(error.to_string());
+            }
+        }
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => failures.push(git_err(ADD_OPERATION, err).to_string()),
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
+    }
+}
+
+fn temporary_detach_branch_name() -> Result<String, Error> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| worktree_err(ADD_OPERATION, DETACH_TIMESTAMP_UNAVAILABLE))?;
+    let sequence = NEXT_DETACH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    Ok(format!("{DETACH_BRANCH_PREFIX}{process}-{}-{sequence}", stamp.as_nanos()))
+}
+
+fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
+    match rollback {
+        Ok(()) => original,
+        Err(error) => Error::WorktreeRollbackFailed {
+            original: Box::new(original),
+            rollback_detail: error.to_string(),
+        },
+    }
+}
+
+fn rollback_add(
+    repo: &Repository,
+    rollback: &AddRollback<'_>,
+    preserve_paths: bool,
+) -> Result<(), Error> {
+    let mut failures = Vec::new();
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(rollback.name);
+    if !preserve_paths {
+        match worktree_links_match(&admin, rollback.target) {
+            Ok(true) => {
+                for path in [&admin, rollback.target] {
+                    if let Err(error) = remove_created_directory(path) {
+                        failures.push(error.to_string());
+                    }
+                }
+            }
+            Ok(false) => {
+                if let Err(error) = remove_unlinked_partial_add(&admin, rollback.target) {
+                    failures.push(error.to_string());
+                }
+            }
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    if !preserve_paths && !rollback.admin_root_existed {
+        let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+        match directory_missing(&admin_root, ADD_OPERATION) {
+            Ok(false) => {
+                if let Err(error) = std::fs::remove_dir(&admin_root) {
+                    failures.push(error.to_string());
+                }
+            }
+            Ok(true) => {}
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    if rollback.existed {
+        match directory_missing(rollback.target, ADD_OPERATION) {
+            Ok(true) => {
+                if let Err(error) = std::fs::create_dir(rollback.target) {
+                    failures.push(error.to_string());
+                }
+            }
+            Ok(false) => {}
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    if rollback.created_branch
+        && let Err(error) = delete_created_branch(repo, rollback.branch_name)
+    {
+        failures.push(error.to_string());
+    }
+    if let Err(error) = rollback_directories(rollback.created_parents) {
+        failures.push(error.to_string());
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
+    }
+}
+
+fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
+    let admin_gitdir = read_worktree_link(&admin.join(GITDIR_FILE))?;
+    let target_gitlink = read_worktree_link(&target.join(GITLINK_FILE))?;
+    let admin_matches = match admin_gitdir {
+        Some(link) => Path::new(&link) == target.join(GITLINK_FILE),
+        None => true,
+    };
+    Ok(admin_matches
+        && matches!(target_gitlink, Some(ref link) if link.strip_prefix(GITDIR_PREFIX)
+            .is_some_and(|path| Path::new(path) == admin)))
+}
+
+fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if bytes.len() > MAX_WORKTREE_LINK_BYTES {
+        return Err(worktree_err(PRUNE_OPERATION, WORKTREE_LINK_TOO_LONG));
+    }
+    let value = String::from_utf8(bytes)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    Ok(Some(value.trim_end_matches('\n').to_string()))
+}
+
+fn remove_created_directory(path: &Path) -> Result<(), Error> {
+    if directory_missing(path, PRUNE_OPERATION)? {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(path).map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
+}
+
+fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error> {
+    if directory_missing(admin, PRUNE_OPERATION)? {
+        return Ok(());
+    }
+    let target_link = read_worktree_link(&target.join(GITLINK_FILE))?;
+    if target_link.is_some() {
+        return Ok(());
+    }
+    let mut entries = std::fs::read_dir(admin)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if let Some(entry) = entries.next() {
+        entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+        return Ok(());
+    }
+    let target_exists = match std::fs::symlink_metadata(target) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            false
+        }
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    if target_exists {
+        match std::fs::remove_dir(target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => return Ok(()),
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        }
+    }
+    std::fs::remove_dir(admin).map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
+}
+
+fn delete_created_branch(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    repo.find_branch(branch_name, BranchType::Local)
+        .map_err(|error| git_err(ADD_OPERATION, error))?
+        .delete()
+        .map_err(|error| git_err(ADD_OPERATION, error))
+}
+
+fn delete_created_branch_if_worktree_absent(
+    repo: &Repository,
+    name: &str,
+    branch_name: &str,
+) -> Result<(), Error> {
+    match repo.find_worktree(name) {
+        Ok(_) => Ok(()),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            delete_created_branch(repo, branch_name)
+        }
+        Err(error) => Err(git_err(ADD_OPERATION, error)),
+    }
+}
+
+fn missing_directories(target: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut missing = Vec::new();
+    let mut current = target
+        .parent()
+        .ok_or_else(|| invalid_worktree(ADD_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
+    loop {
+        match std::fs::symlink_metadata(current) {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(current.to_path_buf());
+                current = current.parent().ok_or_else(|| {
+                    invalid_worktree(ADD_OPERATION, WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR)
+                })?;
+            }
+            Err(error) => return Err(worktree_err(ADD_OPERATION, &error.to_string())),
+        }
+    }
+    Ok(missing)
+}
+
+fn rollback_directories(created_parents: &[PathBuf]) -> Result<(), Error> {
+    let mut failures = Vec::new();
+    for directory in created_parents {
+        match directory_missing(directory, ADD_OPERATION) {
+            Ok(false) => {
+                if let Err(error) = std::fs::remove_dir(directory) {
+                    failures.push(error.to_string());
+                }
+            }
+            Ok(true) => {}
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(worktree_err(ADD_OPERATION, &failures.join(BLOCKER_SEPARATOR)))
+    }
+}
+
+pub fn remove_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    force: u8,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
+        .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+    let worktree =
+        require_linked_worktree(&repo, &target_path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
+            .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+    let checkout = worktree.path();
+    let checkout_exists = match std::fs::symlink_metadata(checkout) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::WorktreeRemoveSymlink {
+                worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
+            });
+        }
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    };
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(REMOVE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if checkout_exists {
+        let gitlink = checkout.join(GITLINK_FILE);
+        let metadata = match std::fs::symlink_metadata(&gitlink) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
+            }
+            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+        };
+        if !metadata.is_file() || !worktree_links_match(&admin, checkout)? {
+            return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
+        }
+    }
+    let state = worktree_state(&repo, &worktree)?;
+
+    if state.is_current {
+        return Err(invalid_worktree(REMOVE_OPERATION, CURRENT_WORKTREE_NOT_REMOVABLE));
+    }
+
+    if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
+        return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
+    }
+
+    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
+        return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
+    }
+    if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        let count = worktree_ignored_path_count(&linked)?;
+        if count > 0 {
+            return Err(Error::WorktreeRemoveIgnored {
+                worktree_path: state.worktree.path.clone(),
+                count,
+            });
+        }
+    }
+
+    let parent = checkout
+        .parent()
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
+    let admin_staging = tempfile::Builder::new()
+        .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
+        .tempdir_in(repo.commondir())
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let staged_admin = admin_staging.path().to_path_buf();
+    admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    if !checkout_exists {
+        std::fs::rename(&admin, &staged_admin)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+        std::fs::remove_dir_all(&staged_admin).map_err(|error| {
+            Error::WorktreeStagedDeletionFailed {
+                staging_path: staged_admin.clone(),
+                detail: format!("{}: {error}", staged_admin.display()),
+            }
+        })?;
+        return Ok(state);
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(REMOVAL_STAGING_PREFIX)
+        .tempdir_in(parent)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let staged = staging.path().to_path_buf();
+    staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    std::fs::rename(checkout, &staged)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+
+    if let Err(error) = std::fs::rename(&admin, &staged_admin) {
+        let original = worktree_err(REMOVE_OPERATION, &error.to_string());
+        return match std::fs::rename(&staged, checkout) {
+            Ok(()) => Err(original),
+            Err(rollback_error) => Err(Error::WorktreeRollbackFailed {
+                original: Box::new(original),
+                rollback_detail: format!(
+                    "could not restore {} from {}: {rollback_error}",
+                    checkout.display(),
+                    staged.display()
+                ),
+            }),
+        };
+    }
+    let mut deletion_failures = Vec::new();
+    for path in [&staged, &staged_admin] {
+        if let Err(error) = std::fs::remove_dir_all(path) {
+            deletion_failures.push((path.to_path_buf(), error));
+        }
+    }
+    if let Some((staging_path, _)) = deletion_failures.first() {
+        return Err(Error::WorktreeStagedDeletionFailed {
+            staging_path: staging_path.clone(),
+            detail: deletion_failures
+                .iter()
+                .map(|(path, error)| format!("{}: {error}", path.display()))
+                .collect::<Vec<_>>()
+                .join(BLOCKER_SEPARATOR),
+        });
+    }
+    Ok(state)
+}
+
+pub fn set_worktree_lock(
+    repo_path: &str,
+    request: &WorktreeLockRequest,
+) -> Result<WorktreeState, Error> {
+    let reason =
+        validated_lock_reason(&request.worktree_path, request.locked, request.reason.as_deref())?;
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, &request.worktree_path, LOCK_OPERATION)
+        .map_err(|err| lock_refused(&request.worktree_path, &err.to_string()))?;
+    let worktree =
+        require_linked_worktree(&repo, &target_path, LOCK_OPERATION, MAIN_WORKTREE_NOT_LOCKABLE)
+            .map_err(|err| lock_refused(&request.worktree_path, &err.to_string()))?;
+
+    let status = worktree.is_locked().map_err(|err| git_err(LOCK_OPERATION, err))?;
+    match (request.locked, status) {
+        (true, WorktreeLockStatus::Locked(_)) => {
+            return Err(lock_refused(&request.worktree_path, ALREADY_LOCKED));
+        }
+        (true, WorktreeLockStatus::Unlocked) => worktree
+            .lock(reason.as_deref())
+            .map_err(|err| lock_refused(&request.worktree_path, err.message()))?,
+        (false, WorktreeLockStatus::Unlocked) => {
+            return Err(lock_refused(&request.worktree_path, NOT_LOCKED));
+        }
+        (false, WorktreeLockStatus::Locked(_)) => {
+            worktree.unlock().map_err(|err| lock_refused(&request.worktree_path, err.message()))?
+        }
+    }
 
     worktree_state(&repo, &worktree)
 }
 
-pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
-    let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION, true)?;
-    let worktree = find_worktree_at_path(&repo, &target_path)?;
-    let state = worktree_state(&repo, &worktree)?;
-
-    if state.is_current {
+pub fn remove_worktree_with_branch(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+    force: u8,
+) -> Result<WorktreeState, Error> {
+    let (state, blockers) =
+        inspect_worktree_removal(repo_path, request, REMOVE_WITH_BRANCH_OPERATION, force)?;
+    if !blockers.is_empty() {
         return Err(invalid_worktree(
-            PRUNE_OPERATION,
-            "the repository's current worktree cannot be removed",
+            REMOVE_WITH_BRANCH_OPERATION,
+            &format!("{REMOVAL_BLOCKED}: {}", describe_blockers(&blockers)),
         ));
     }
 
-    if state.worktree.locked {
-        return Err(invalid_worktree(PRUNE_OPERATION, "locked worktrees cannot be removed"));
-    }
+    let removed = remove_worktree(repo_path, &state.worktree.path, force)?;
+    let delete_request =
+        BranchDeleteRequest { branch_name: request.branch_name.clone(), force: false };
+    delete_branch(repo_path, &delete_request).map_err(|err| {
+        Error::WorktreeRemovalPartiallySucceeded {
+            worktree_path: removed.worktree.path.clone(),
+            branch_name: request.branch_name.clone(),
+            detail: err.to_string(),
+        }
+    })?;
 
-    if !state.status.entries.is_empty() {
-        return Err(invalid_worktree(PRUNE_OPERATION, "dirty worktrees cannot be removed"));
-    }
+    Ok(removed)
+}
 
-    let mut options = WorktreePruneOptions::new();
-    options.valid(true).working_tree(true);
-    worktree.prune(Some(&mut options)).map_err(|err| git_err(PRUNE_OPERATION, err))?;
-    Ok(state)
+pub fn preview_worktree_removal_with_branch(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+) -> Result<OperationConsequence, Error> {
+    let (state, blockers) = inspect_worktree_removal(repo_path, request, PREVIEW_OPERATION, 0)?;
+    let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
+    let worktree_path = state.worktree.path;
+
+    Ok(OperationConsequence {
+        operation: DestructiveOperation::RemoveWorktreeWithBranch {
+            worktree_path: worktree_path.clone(),
+            branch_name: request.branch_name.clone(),
+        },
+        discarded_commits: Vec::new(),
+        deleted_refs: vec![format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)],
+        discarded_paths,
+        changed_paths: Vec::new(),
+        removed_worktree_paths: vec![worktree_path],
+        truncated,
+        blockers,
+    })
+}
+
+fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bool), Error> {
+    let repo = open_repository(worktree_path)?;
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .renames_head_to_index(true)
+        .renames_index_to_workdir(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|err| git_err(PREVIEW_OPERATION, err))?;
+
+    let mut paths = Vec::new();
+    let mut truncated = false;
+    for entry in statuses.iter() {
+        if entry.status() == GitStatus::CURRENT {
+            continue;
+        }
+        if paths.len() >= MAX_CONSEQUENCE_ENTRIES {
+            truncated = true;
+            break;
+        }
+        paths.push(entry.path().map_err(|err| git_err(PREVIEW_OPERATION, err))?.to_string());
+    }
+    Ok((paths, truncated))
+}
+
+fn describe_blockers(blockers: &[ConsequenceBlocker]) -> String {
+    blockers.iter().map(describe_blocker).collect::<Vec<_>>().join(BLOCKER_SEPARATOR)
+}
+
+fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
+    match blocker {
+        ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path } => {
+            format!("{BRANCH_CHECKED_OUT}: {worktree_path}")
+        }
+        ConsequenceBlocker::WorktreeIsCurrent => CURRENT_WORKTREE_BLOCKER.to_string(),
+        ConsequenceBlocker::WorktreeLocked => LOCKED_WORKTREE_BLOCKER.to_string(),
+        ConsequenceBlocker::BranchUnmerged { branch_name } => {
+            format!("branch '{branch_name}' is not fully merged")
+        }
+        ConsequenceBlocker::DirtyWorktree => DIRTY_WORKTREE_BLOCKER.to_string(),
+        ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
+            format!("commit {commit_oid} is outside the rewritable range")
+        }
+        ConsequenceBlocker::MergeCommitUnsupported { commit_oid } => {
+            format!("commit {commit_oid} is a merge commit, which is unsupported")
+        }
+    }
+}
+
+pub fn current_worktree_path(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    match repo.workdir() {
+        Some(workdir) => Ok(Some(path_as_string(
+            &canonicalize_path(workdir, CURRENT_WORKTREE_OPERATION)?,
+            CURRENT_WORKTREE_OPERATION,
+        )?)),
+        None => Ok(None),
+    }
 }
 
 pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
@@ -105,11 +1301,12 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let mut pruned = Vec::new();
 
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
-            let record = worktree_record(&worktree)?;
+            let record = worktree_record(&repo, &worktree)?;
             worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
             pruned.push(record);
         }
@@ -118,14 +1315,96 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     Ok(pruned)
 }
 
+pub fn get_worktree_states(
+    repo_path: &str,
+    paths: &[String],
+) -> Result<Vec<WorktreeStateRead>, Error> {
+    validate_worktree_state_paths(paths)?;
+    let repo = open_repository(repo_path)?;
+    let current = repo
+        .workdir()
+        .map(|path| {
+            canonicalize_path(path, STATE_OPERATION)
+                .and_then(|path| path_as_string(&path, STATE_OPERATION))
+        })
+        .transpose()?;
+    let records: HashMap<String, Worktree> = collect_worktree_records(&repo, false)?
+        .into_iter()
+        .map(|record| (record.path.clone(), record))
+        .collect();
+    paths
+        .iter()
+        .map(|path| {
+            let result = match records.get(path) {
+                Some(record) => {
+                    let status = if record.prunable || record.unavailable_reason.is_some() {
+                        Ok(unavailable_status())
+                    } else {
+                        directory_missing(Path::new(path), STATE_OPERATION).and_then(|missing| {
+                            if missing {
+                                Ok(unavailable_status())
+                            } else {
+                                get_repository_status(path)
+                            }
+                        })
+                    };
+                    status.map(|status| WorktreeState {
+                        worktree: record.clone(),
+                        is_current: current.as_deref() == Some(path.as_str()),
+                        status,
+                    })
+                }
+                None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
+            };
+            Ok(match result {
+                Ok(state) => {
+                    WorktreeStateRead { path: path.clone(), state: Some(state), error: None }
+                }
+                Err(error) => WorktreeStateRead {
+                    path: path.clone(),
+                    state: None,
+                    error: Some(error.to_string()),
+                },
+            })
+        })
+        .collect()
+}
+
+pub fn validate_worktree_state_paths(paths: &[String]) -> Result<(), Error> {
+    if paths.len() > MAX_WORKTREE_STATE_PATHS {
+        return Err(Error::Validation {
+            reason: format!(
+                "worktree state requests accept at most {MAX_WORKTREE_STATE_PATHS} paths"
+            ),
+        });
+    }
+    let unique_paths: HashSet<&String> = paths.iter().collect();
+    if unique_paths.len() != paths.len() {
+        return Err(Error::Validation {
+            reason: "worktree state requests must not contain duplicate paths".to_owned(),
+        });
+    }
+    Ok(())
+}
+
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION, true)?;
+    if let Some(record) = worktree_records(&repo)?
+        .into_iter()
+        .find(|record| record.path == worktree_path && record.unavailable_reason.is_some())
+    {
+        return Ok(WorktreeState {
+            worktree: record,
+            is_current: false,
+            status: unavailable_status(),
+        });
+    }
+    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION)?;
 
-    if let Some(current_path) = repo.workdir() {
-        if paths_match(current_path, &target_path)? {
-            return repository_worktree_state(&repo, true);
-        }
+    if let Some(current_path) = repo.workdir()
+        && paths_match(current_path, &target_path)?
+    {
+        return repository_worktree_state(&repo, true);
     }
 
     if repo.is_worktree() {
@@ -142,72 +1421,137 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
 fn find_or_create_branch<'repo>(
     repo: &'repo Repository,
     branch_name: &str,
-) -> Result<git2::Branch<'repo>, Error> {
+) -> Result<(git2::Branch<'repo>, bool), Error> {
     match repo.find_branch(branch_name, BranchType::Local) {
-        Ok(branch) => Ok(branch),
+        Ok(branch) => Ok((branch, false)),
         Err(err) if err.code() == ErrorCode::NotFound => {
             let head = repo.head().map_err(|err| git_err(BRANCH_OPERATION, err))?;
             let commit = head.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?;
-            repo.branch(branch_name, &commit, false).map_err(|err| git_err(BRANCH_OPERATION, err))
+            repo.branch(branch_name, &commit, false)
+                .map(|branch| (branch, true))
+                .map_err(|err| git_err(BRANCH_OPERATION, err))
         }
         Err(err) => Err(git_err(BRANCH_OPERATION, err)),
+    }
+}
+
+// NGG-590: `worktree add` always targets a brand-new path, so any worktree
+// (including the current/main one) already holding this branch is a genuine
+// conflict — unlike `checkout`, there is no already-current case to exempt.
+fn require_worktree_branch_available(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    for worktree in worktree_records(repo)? {
+        if worktree.branch_name.as_deref() == Some(branch_name) {
+            return Err(Error::WorktreeBranchCheckedOut {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn ensure_worktree_name_available(repo: &Repository, name: &str) -> Result<(), Error> {
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    match std::fs::symlink_metadata(&admin) {
+        Ok(_) => return Err(invalid_worktree(ADD_OPERATION, EXISTING_WORKTREE_NAME)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(worktree_err(ADD_OPERATION, &error.to_string())),
+    }
+    match repo.find_worktree(name) {
+        Ok(_) => Err(invalid_worktree(ADD_OPERATION, EXISTING_WORKTREE_NAME)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(ADD_OPERATION, err)),
     }
 }
 
 fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWorktree, Error> {
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        if worktree.path() == target_path {
+            return Ok(worktree);
+        }
+        if linked_worktree_access_denied(repo, &worktree)? {
+            continue;
+        }
         if paths_match(worktree.path(), target_path)? {
             return Ok(worktree);
         }
     }
 
-    Err(invalid_worktree(FIND_OPERATION, "no worktree matches the requested path"))
+    Err(invalid_worktree(FIND_OPERATION, NO_MATCHING_WORKTREE))
 }
 
 fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeState, Error> {
     let worktree_path = worktree.path();
+    let record = worktree_record(repo, worktree)?;
     let is_current = match repo.workdir() {
-        Some(current_path) => paths_match(worktree_path, current_path)?,
-        None => false,
+        Some(current_path) if record.unavailable_reason.is_none() => {
+            paths_match(worktree_path, current_path)?
+        }
+        _ => false,
     };
+    // NGG-293: a pruned/moved worktree directory yields a typed empty
+    // status instead of a raw open failure surfacing to the caller.
+    if record.prunable
+        || record.unavailable_reason.is_some()
+        || directory_missing(worktree_path, STATE_OPERATION)?
+    {
+        return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
+    }
     let path = path_as_string(worktree_path, STATE_OPERATION)?;
     let status = get_repository_status(&path)?;
 
-    Ok(WorktreeState { worktree: worktree_record(worktree)?, is_current, status })
+    Ok(WorktreeState { worktree: record, is_current, status })
 }
 
-fn worktree_record(worktree: &GitWorktree) -> Result<Worktree, Error> {
-    let locked = match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
-        WorktreeLockStatus::Unlocked => false,
-        WorktreeLockStatus::Locked(_) => true,
-    };
-    let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
-    if prunable {
+fn unavailable_status() -> shared_types::RepositoryStatus {
+    shared_types::RepositoryStatus {
+        head: None,
+        head_sha: None,
+        detached: false,
+        entries: Vec::new(),
+    }
+}
+
+fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {
+    if linked_worktree_access_denied(repo, worktree)? {
         return Ok(Worktree {
             path: path_as_string(worktree.path(), STATE_OPERATION)?,
             branch_name: None,
             head_oid: None,
-            locked,
-            prunable,
+            locked: false,
+            lock_reason: None,
+            prunable: false,
+            unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
         });
     }
-
-    let repo = Repository::open(worktree.path()).map_err(|err| git_err(STATE_OPERATION, err))?;
-    let (branch_name, head_oid) = head_details(&repo)?;
+    let (locked, lock_reason) =
+        match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
+            WorktreeLockStatus::Unlocked => (false, None),
+            WorktreeLockStatus::Locked(reason) => (true, reason),
+        };
+    let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
+    // see NGG-501
+    let missing = directory_missing(worktree.path(), STATE_OPERATION)?;
+    let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
+    let path = if prunable || missing {
+        worktree.path().to_path_buf()
+    } else {
+        canonicalize_path(worktree.path(), STATE_OPERATION)?
+    };
 
     Ok(Worktree {
-        path: path_as_string(
-            &canonicalize_path(worktree.path(), STATE_OPERATION)?,
-            STATE_OPERATION,
-        )?,
+        path: path_as_string(&path, STATE_OPERATION)?,
         branch_name,
         head_oid,
         locked,
+        lock_reason,
         prunable,
+        unavailable_reason: None,
     })
 }
 
@@ -232,14 +1576,107 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
         branch_name,
         head_oid,
         locked: false,
+        lock_reason: None,
         prunable: false,
+        unavailable_reason: None,
     })
+}
+
+pub(crate) fn linked_worktree_access_denied(
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<bool, Error> {
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(STATE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+    if admin_worktree_access_denied(repo, name)? {
+        return Ok(true);
+    }
+    file_access_denied(&worktree.path().join(GITLINK_FILE))
+}
+
+pub(crate) fn admin_worktree_access_denied(repo: &Repository, name: &str) -> Result<bool, Error> {
+    let directory = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    match std::fs::read_dir(&directory) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    }
+    let paths =
+        [directory.join(COMMONDIR_FILE), directory.join(GITDIR_FILE), directory.join(HEAD_FILE)];
+    for path in paths {
+        if file_access_denied(&path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn file_access_denied(path: &Path) -> Result<bool, Error> {
+    match std::fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(invalid_worktree(STATE_OPERATION, INVALID_WORKTREE_METADATA_FILE));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    }
+    match std::fs::File::open(path) {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => Ok(true),
+        Err(err) => Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    }
+}
+
+// NGG-398: a prunable worktree cannot be opened, so its branch comes from the
+// admin HEAD git2 keeps under the common directory.
+fn admin_head_details(
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<(Option<String>, Option<String>), Error> {
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(STATE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let head_path = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name).join(HEAD_FILE);
+    let head = match std::fs::read_to_string(&head_path) {
+        Ok(head) => head,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(err) => return Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    };
+    let head = head.trim();
+    let Some(reference) = head.strip_prefix(SYMBOLIC_REF_PREFIX) else {
+        return match Oid::from_str(head) {
+            Ok(oid) => Ok((None, Some(oid.to_string()))),
+            Err(_) => Err(invalid_worktree(STATE_OPERATION, MALFORMED_WORKTREE_HEAD)),
+        };
+    };
+    let branch_name = match reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(short) => short.to_string(),
+        None => reference.to_string(),
+    };
+    let head_oid = match repo.refname_to_id(reference) {
+        Ok(oid) => Some(oid.to_string()),
+        Err(err) if err.code() == ErrorCode::NotFound => None,
+        Err(err) => return Err(git_err(STATE_OPERATION, err)),
+    };
+    Ok((Some(branch_name), head_oid))
 }
 
 fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
     match repo.head() {
         Ok(head) => {
-            Ok((head.shorthand().map(str::to_string), head.target().map(|oid| oid.to_string())))
+            let detached = repo.head_detached().map_err(|err| git_err(STATE_OPERATION, err))?;
+            let head_oid = head.target().map(|oid| oid.to_string());
+            let branch_name = if detached {
+                None
+            } else {
+                Some(head.shorthand().map_err(|err| git_err(STATE_OPERATION, err))?.to_string())
+            };
+            Ok((branch_name, head_oid))
         }
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
             Ok((None, None))
@@ -252,52 +1689,187 @@ fn resolve_worktree_path(
     repo: &Repository,
     input: &str,
     operation: &'static str,
-    accepts_record_path: bool,
 ) -> Result<PathBuf, Error> {
     let input_path = Path::new(input);
-    if input_path.as_os_str().is_empty() || input.contains('\0') {
-        return Err(invalid_worktree(operation, "worktree path cannot be empty"));
+    if input_path.as_os_str().is_empty() {
+        return Err(invalid_worktree(operation, EMPTY_WORKTREE_PATH));
+    }
+    if input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, CONTROL_WORKTREE_PATH));
     }
 
     if input_path.is_absolute() {
-        if !accepts_record_path {
-            return Err(invalid_worktree(
-                operation,
-                "worktree path must be relative and cannot traverse outside the repository",
-            ));
-        }
-
-        let canonical_input = canonicalize_path(input_path, operation)?;
-        if path_as_string(&canonical_input, operation)? != input {
-            return Err(invalid_worktree(operation, "worktree record path must be canonical"));
-        }
-
+        // NGG-293: a deleted registered worktree resolves by its record path.
+        let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
+            let records = worktree_records(repo)?;
+            if records
+                .iter()
+                .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == input)
+            {
+                return Ok(input_path.to_path_buf());
+            }
+            let resolved = resolve_user_chosen_path(repo, input, operation)?;
+            let resolved_text = path_as_string(&resolved, operation)?;
+            let is_registered = records.iter().any(|worktree| {
+                (worktree.prunable || worktree.locked) && worktree.path == resolved_text
+            });
+            if !is_registered {
+                return Err(invalid_worktree(operation, NO_MATCHING_WORKTREE));
+            }
+            return Ok(resolved);
+        };
         let canonical_input_string = path_as_string(&canonical_input, operation)?;
         let is_registered =
             worktree_records(repo)?.iter().any(|worktree| worktree.path == canonical_input_string);
         if !is_registered {
-            return Err(invalid_worktree(operation, "no worktree matches the requested path"));
+            return Err(invalid_worktree(operation, NO_MATCHING_WORKTREE));
         }
 
         return Ok(canonical_input);
     }
 
+    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
+    let candidate = root.join(input_path);
+    for record in worktree_records(repo)? {
+        if paths_match(Path::new(&record.path), &candidate)? {
+            return Ok(PathBuf::from(record.path));
+        }
+    }
+
     validated_repo_path(repo, input).map_err(|err| invalid_worktree(operation, &err.to_string()))
 }
 
-fn ensure_worktree_within_repository(
+fn resolve_add_worktree_path(
     repo: &Repository,
-    worktree: &GitWorktree,
-    operation: &'static str,
-) -> Result<(), Error> {
-    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
-    let target = canonicalize_path(worktree.path(), operation)?;
-
-    if !target.starts_with(&root) {
-        return Err(invalid_worktree(operation, "worktree path resolves outside the repository"));
+    input: &str,
+    placement: WorktreePlacement,
+) -> Result<PathBuf, Error> {
+    let target = match placement {
+        WorktreePlacement::ContainedInRepository => {
+            let target = validated_repo_path(repo, input)
+                .map_err(|err| invalid_worktree(ADD_OPERATION, &err.to_string()))?;
+            canonicalize_missing_target(&target, ADD_OPERATION)?
+        }
+        WorktreePlacement::UserChosenPath => resolve_user_chosen_path(repo, input, ADD_OPERATION)?,
+        WorktreePlacement::OutsideRepository => {
+            resolve_outside_repository_path(repo, input, ADD_OPERATION)?
+        }
+    };
+    let gitdir = if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        canonicalize_path(main.path(), ADD_OPERATION)?
+    } else {
+        canonicalize_path(repo.path(), ADD_OPERATION)?
+    };
+    let root = canonicalize_path(&repository_workdir(repo)?, ADD_OPERATION)?;
+    if target.starts_with(&gitdir) || target == root {
+        return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA));
     }
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
+        }
+        Ok(_) => {
+            let mut entries = std::fs::read_dir(&target)
+                .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
+            if entries.next().is_some() {
+                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY));
+            }
+            Ok(target)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(error) => Err(worktree_err(ADD_OPERATION, &error.to_string())),
+    }
+}
 
-    Ok(())
+fn resolve_user_chosen_path(
+    repo: &Repository,
+    input: &str,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let input_path = Path::new(input);
+    if input_path.as_os_str().is_empty() {
+        return Err(invalid_worktree(operation, EMPTY_WORKTREE_PATH));
+    }
+    if input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, CONTROL_WORKTREE_PATH));
+    }
+    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
+    let candidate =
+        if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
+    canonicalize_missing_target(&candidate, operation)
+}
+
+fn resolve_outside_repository_path(
+    repo: &Repository,
+    input: &str,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let input_path = Path::new(input);
+    if input_path.as_os_str().is_empty() {
+        return Err(invalid_worktree(operation, EMPTY_WORKTREE_PATH));
+    }
+    if input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, CONTROL_WORKTREE_PATH));
+    }
+    if input_path.components().any(|component| component == Component::ParentDir) {
+        return Err(invalid_worktree(operation, WORKTREE_PATH_TRAVERSAL));
+    }
+    let root = if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        canonicalize_path(&repository_workdir(&main)?, operation)?
+    } else {
+        canonicalize_path(&repository_workdir(repo)?, operation)?
+    };
+    let candidate = if input_path.is_absolute() {
+        input_path.to_path_buf()
+    } else {
+        root.parent()
+            .ok_or_else(|| invalid_worktree(operation, WORKTREE_PATH_HAS_NO_PARENT))?
+            .join(input_path)
+    };
+    let target = canonicalize_missing_target(&candidate, operation)?;
+    if target.starts_with(&root) {
+        return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
+    }
+    for record in worktree_records(repo)? {
+        let registered_path = Path::new(&record.path);
+        if target == registered_path {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_ALREADY_USED));
+        }
+        if target.starts_with(registered_path) {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));
+        }
+    }
+    Ok(target)
+}
+
+fn canonicalize_missing_target(
+    candidate: &Path,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let mut missing = Vec::new();
+    let mut ancestor = candidate;
+    loop {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let name = ancestor.file_name().ok_or_else(|| {
+                    invalid_worktree(operation, WORKTREE_PATH_MUST_NAME_DIRECTORY)
+                })?;
+                missing.push(name.to_os_string());
+                ancestor = ancestor
+                    .parent()
+                    .ok_or_else(|| invalid_worktree(operation, WORKTREE_PATH_HAS_NO_PARENT))?;
+            }
+            Err(error) => return Err(worktree_err(operation, &error.to_string())),
+        }
+    }
+    let mut resolved = canonicalize_path(ancestor, operation)?;
+    for name in missing.iter().rev() {
+        resolved.push(name);
+    }
+    Ok(resolved)
 }
 
 fn main_repository(repo: &Repository) -> Result<Repository, Error> {
@@ -307,7 +1879,7 @@ fn main_repository(repo: &Repository) -> Result<Repository, Error> {
         .map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?;
     let commondir = Path::new(commondir.trim_end_matches(['\r', '\n']));
     if commondir.as_os_str().is_empty() {
-        return Err(invalid_worktree(LIST_OPERATION, "worktree common directory is invalid"));
+        return Err(invalid_worktree(LIST_OPERATION, INVALID_WORKTREE_COMMON_DIRECTORY));
     }
 
     let common_dir = if commondir.is_absolute() {
@@ -316,21 +1888,10 @@ fn main_repository(repo: &Repository) -> Result<Repository, Error> {
         canonicalize_path(&git_dir.join(commondir), LIST_OPERATION)?
     };
     if !git_dir.starts_with(&common_dir) {
-        return Err(invalid_worktree(
-            LIST_OPERATION,
-            "worktree common directory resolves outside the git directory",
-        ));
+        return Err(invalid_worktree(LIST_OPERATION, INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION));
     }
 
-    Repository::open(&common_dir).map_err(|err| git_err(LIST_OPERATION, err))
-}
-
-fn push_worktree_record(records: &mut Vec<Worktree>, worktree: &GitWorktree) -> Result<(), Error> {
-    let record = worktree_record(worktree)?;
-    if !records.iter().any(|listed| listed.path == record.path) {
-        records.push(record);
-    }
-    Ok(())
+    crate::repository::open_repository_directory(&common_dir, LIST_OPERATION)
 }
 
 fn push_repository_worktree_record(
@@ -345,23 +1906,44 @@ fn push_repository_worktree_record(
 }
 
 fn repository_workdir(repo: &Repository) -> Result<PathBuf, Error> {
-    repo.workdir().map(Path::to_path_buf).ok_or_else(|| {
-        worktree_err(CURRENT_WORKTREE_OPERATION, "bare repositories have no worktree")
-    })
+    repo.workdir()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| worktree_err(CURRENT_WORKTREE_OPERATION, BARE_REPOSITORY_WORKTREE))
 }
 
 fn canonicalize_path(path: &Path, operation: &'static str) -> Result<PathBuf, Error> {
     path.canonicalize().map_err(|err| worktree_err(operation, &err.to_string()))
 }
 
+// NGG-293: a worktree directory that no longer exists cannot canonicalize;
+// its identity then falls back to the raw path git2 recorded for it.
+fn canonicalize_or_missing(path: &Path, operation: &'static str) -> Result<Option<PathBuf>, Error> {
+    match path.canonicalize() {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(worktree_err(operation, &err.to_string())),
+    }
+}
+
+pub(crate) fn directory_missing(path: &Path, operation: &'static str) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(err) => Err(worktree_err(operation, &err.to_string())),
+    }
+}
+
 fn paths_match(first: &Path, second: &Path) -> Result<bool, Error> {
-    Ok(canonicalize_path(first, FIND_OPERATION)? == canonicalize_path(second, FIND_OPERATION)?)
+    let first_canonical = canonicalize_or_missing(first, FIND_OPERATION)?;
+    let second_canonical = canonicalize_or_missing(second, FIND_OPERATION)?;
+    match (first_canonical, second_canonical) {
+        (Some(first), Some(second)) => Ok(first == second),
+        _ => Ok(first == second),
+    }
 }
 
 fn path_as_string(path: &Path, operation: &'static str) -> Result<String, Error> {
-    path.to_str()
-        .map(str::to_string)
-        .ok_or_else(|| worktree_err(operation, "worktree path is not UTF-8"))
+    path.to_str().map(str::to_string).ok_or_else(|| worktree_err(operation, WORKTREE_PATH_NOT_UTF8))
 }
 
 fn has_parent_component(path: &Path) -> bool {
@@ -378,16 +1960,16 @@ fn validate_worktree_name(name: &str) -> Result<(), Error> {
         || has_parent_component(name_path)
         || !name_path.components().all(|component| matches!(component, Component::Normal(_)))
     {
-        return Err(invalid_worktree(ADD_OPERATION, "worktree name is invalid"));
+        return Err(invalid_worktree(ADD_OPERATION, INVALID_WORKTREE_NAME));
     }
     Ok(())
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {
-    validate_name(name, "branch name")?;
-    let full_name = format!("refs/heads/{name}");
+    validate_name(name, BRANCH_KIND)?;
+    let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
     if !Reference::is_valid_name(&full_name) {
-        return Err(invalid_worktree(ADD_OPERATION, "branch name is invalid"));
+        return Err(invalid_worktree(ADD_OPERATION, INVALID_BRANCH_NAME));
     }
     Ok(())
 }
@@ -404,8 +1986,155 @@ fn validate_name(name: &str, kind: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn inspect_worktree_removal(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+    operation: &'static str,
+    force: u8,
+) -> Result<(WorktreeState, Vec<ConsequenceBlocker>), Error> {
+    validate_deletable_branch_name(&request.branch_name, operation)?;
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, &request.worktree_path, operation)?;
+    let worktree =
+        require_linked_worktree(&repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
+    let state = worktree_state(&repo, &worktree)?;
+    let branch = require_local_branch(&repo, &request.branch_name, operation)?;
+    let blockers = worktree_removal_blockers(&repo, &state, &branch, &request.branch_name, force)?;
+
+    Ok((state, blockers))
+}
+
+fn worktree_removal_blockers(
+    repo: &Repository,
+    state: &WorktreeState,
+    branch: &Branch<'_>,
+    branch_name: &str,
+    force: u8,
+) -> Result<Vec<ConsequenceBlocker>, Error> {
+    let mut blockers = Vec::new();
+
+    if state.is_current {
+        blockers.push(ConsequenceBlocker::WorktreeIsCurrent);
+    }
+    if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
+        blockers.push(ConsequenceBlocker::WorktreeLocked);
+    }
+    if force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
+            blockers.push(ConsequenceBlocker::DirtyWorktree);
+        }
+    }
+    for record in worktree_records(repo)? {
+        if record.branch_name.as_deref() == Some(branch_name) && record.path != state.worktree.path
+        {
+            blockers
+                .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
+        }
+    }
+    if !branch_is_merged(repo, branch, BRANCH_OPERATION)? {
+        blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name: branch_name.to_string() });
+    }
+
+    Ok(blockers)
+}
+
+fn require_local_branch<'repo>(
+    repo: &'repo Repository,
+    branch_name: &str,
+    operation: &'static str,
+) -> Result<Branch<'repo>, Error> {
+    match repo.find_branch(branch_name, BranchType::Local) {
+        Ok(branch) => Ok(branch),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            Err(invalid_worktree(operation, BRANCH_NOT_FOUND))
+        }
+        Err(err) => Err(git_err(operation, err)),
+    }
+}
+
+fn require_linked_worktree(
+    repo: &Repository,
+    target_path: &Path,
+    operation: &'static str,
+    main_worktree_detail: &'static str,
+) -> Result<GitWorktree, Error> {
+    match find_worktree_at_path(repo, target_path) {
+        Ok(worktree) => Ok(worktree),
+        Err(err) => {
+            if is_main_worktree_path(repo, target_path)? {
+                return Err(invalid_worktree(operation, main_worktree_detail));
+            }
+            Err(err)
+        }
+    }
+}
+
+fn is_main_worktree_path(repo: &Repository, target_path: &Path) -> Result<bool, Error> {
+    if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        return paths_match(&repository_workdir(&main)?, target_path);
+    }
+    match repo.workdir() {
+        Some(workdir) => paths_match(workdir, target_path),
+        None => Ok(false),
+    }
+}
+
+fn validated_lock_reason(
+    worktree_path: &str,
+    locked: bool,
+    reason: Option<&str>,
+) -> Result<Option<String>, Error> {
+    match (locked, reason) {
+        (false, Some(_)) => Err(lock_refused(worktree_path, UNLOCK_CARRIES_REASON)),
+        (false, None) | (true, None) => Ok(None),
+        (true, Some(reason)) => {
+            let trimmed = reason.trim();
+            if trimmed.is_empty() {
+                return Err(lock_refused(worktree_path, EMPTY_LOCK_REASON));
+            }
+            if trimmed.chars().any(char::is_control) {
+                return Err(lock_refused(worktree_path, CONTROL_LOCK_REASON));
+            }
+            if trimmed.chars().count() > MAX_LOCK_REASON_LENGTH {
+                return Err(lock_refused(
+                    worktree_path,
+                    &format!("lock reason exceeds {MAX_LOCK_REASON_LENGTH} characters"),
+                ));
+            }
+            Ok(Some(trimmed.to_string()))
+        }
+    }
+}
+
+fn validate_deletable_branch_name(name: &str, operation: &'static str) -> Result<(), Error> {
+    if name.is_empty()
+        || !local_branch_name_is_valid(name).map_err(|err| git_err(operation, err))?
+    {
+        return Err(invalid_worktree(operation, INVALID_BRANCH_NAME));
+    }
+    Ok(())
+}
+
+fn lock_refused(worktree_path: &str, detail: &str) -> Error {
+    Error::WorktreeLockRefused {
+        worktree_path: worktree_path.to_string(),
+        detail: detail.to_string(),
+    }
+}
+
 fn invalid_worktree(operation: &'static str, reason: &str) -> Error {
     Error::Worktree { operation, detail: reason.to_string() }
+}
+
+fn not_a_working_tree_if_unmatched(err: Error, worktree_path: &str) -> Error {
+    match err {
+        Error::Worktree { detail, .. } if detail == NO_MATCHING_WORKTREE => {
+            Error::WorktreeNotAWorkingTree { worktree_path: worktree_path.to_string() }
+        }
+        other => other,
+    }
 }
 
 fn worktree_err(operation: &'static str, detail: &str) -> Error {

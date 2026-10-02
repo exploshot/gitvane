@@ -1,0 +1,127 @@
+pub const SQL_RECORD_SUBJECT: &str = "sql_record";
+pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
+pub const REPOSITORY_TABLE: &str = "repository";
+pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
+pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
+pub const WORKTREE_TABLE: &str = "worktree";
+pub const PROVIDER_ACCOUNT_TABLE: &str = "provider_account";
+pub const PROVIDER_REPOSITORY_TABLE: &str = "provider_repository";
+pub const REPOSITORY_PROVIDER_LINK_TABLE: &str = "repository_provider_link";
+pub const PULL_REQUEST_TABLE: &str = "pull_request";
+pub const PULL_REQUEST_CACHE_REVISION_TABLE: &str = "pull_request_cache_revision";
+pub const PULL_REQUEST_REVIEW_COMPARISON_TABLE: &str = "pull_request_review_comparison";
+pub const PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE: &str =
+    "pull_request_review_publication_state";
+pub const PULL_REQUEST_REVIEWER_TABLE: &str = "pull_request_reviewer";
+pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
+pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
+pub const LOCAL_PULL_REQUEST_PROJECTION_TABLE: &str = "local_pull_request_projection";
+pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
+pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
+pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
+pub const REVIEW_ANALYSIS_CHUNK_TABLE: &str = "review_analysis_chunk";
+pub const REVIEW_ANALYSIS_FILE_INDEX_TABLE: &str = "review_analysis_file_index";
+pub const REVIEW_ANALYSIS_SECTIONS_TABLE: &str = "review_analysis_sections";
+pub const REVIEW_MARK_TABLE: &str = "review_mark";
+pub const REVIEW_MARK_HEAD_TABLE: &str = "review_mark_head";
+pub const REVIEW_ANALYSIS_NODE_EXPANSION_TABLE: &str = "review_analysis_node_expansion";
+pub const REVIEW_ANALYSIS_SETTINGS_TABLE: &str = "review_analysis_settings";
+pub const REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE: &str = "review_analysis_configured_teammate";
+pub const DRAFT_COMMENT_TABLE: &str = "draft_comment";
+pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
+pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";
+pub const PULL_REQUEST_INBOX_ENTRY_TABLE: &str = "pull_request_inbox_entry";
+pub const PULL_REQUEST_INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
+pub const SAVED_PR_INBOX_FILTER_TABLE: &str = "saved_pr_inbox_filter";
+pub const PR_INBOX_LAST_USED_FILTER_TABLE: &str = "pr_inbox_last_used_filter";
+pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_validator";
+pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
+pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
+pub const STACK_TABLE: &str = "stack";
+pub const STACK_NODE_TABLE: &str = "stack_node";
+pub const STACK_EDGE_TABLE: &str = "stack_edge";
+pub const STACK_FROZEN_BRANCH_TABLE: &str = "stack_frozen_branch";
+pub const STACK_PROVIDER_BINDING_TABLE: &str = "stack_provider_binding";
+pub const STACK_IMPORT_TABLE: &str = "stack_import";
+pub const STACK_OPERATION_TABLE: &str = "stack_operation";
+pub const STACK_OPERATION_STEP_TABLE: &str = "stack_operation_step";
+pub const STACK_OPERATION_RESTORE_EDGE_TABLE: &str = "stack_operation_restore_edge";
+pub const STACK_RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
+pub const DROPPED_ENTITY_CHANGE_TABLE: &str = "dropped_entity_change";
+pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
+pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
+pub const DURABLE_WORKSPACE_SESSION_TABLE: &str = "durable_workspace_session";
+pub const DURABLE_WORKTREE_VIEW_STATE_TABLE: &str = "durable_worktree_view_state";
+pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
+pub const DURABLE_AUTHORIZED_REPOSITORIES_TABLE: &str = "durable_authorized_repositories";
+pub const DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE: &str = "durable_remote_deployment_consent";
+pub const DURABLE_REPOSITORY_CONFIGURATION_TABLE: &str = "durable_repository_configuration";
+pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
+pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
+pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
+pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
+pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
+pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
+pub const SQL_TABLE_NAMES: [&str; 61] = [
+    RECENT_REPOSITORY_TABLE,
+    RECENT_REPOSITORY_IMPORT_TABLE,
+    DROPPED_ENTITY_CHANGE_TABLE,
+    DURABLE_APP_SETTINGS_TABLE,
+    DURABLE_WORKSPACE_SESSION_TABLE,
+    DURABLE_WORKTREE_VIEW_STATE_TABLE,
+    DURABLE_PROVIDER_PROFILES_TABLE,
+    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+    DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+    DURABLE_ACCOUNT_REGISTRY_TABLE,
+    DURABLE_TRACKER_CONNECTIONS_TABLE,
+    DURABLE_TRACKER_BINDINGS_TABLE,
+    DURABLE_IMPORT_COMPLETION_TABLE,
+    REPOSITORY_TABLE,
+    WORKTREE_TABLE,
+    PROVIDER_ACCOUNT_TABLE,
+    PROVIDER_REPOSITORY_TABLE,
+    REPOSITORY_PROVIDER_LINK_TABLE,
+    PULL_REQUEST_TABLE,
+    PULL_REQUEST_CACHE_REVISION_TABLE,
+    PULL_REQUEST_REVIEW_COMPARISON_TABLE,
+    PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
+    PULL_REQUEST_REVIEWER_TABLE,
+    PULL_REQUEST_SYNC_STATE_TABLE,
+    REVIEW_DRAFT_TABLE,
+    LOCAL_PULL_REQUEST_PROJECTION_TABLE,
+    LOCAL_CHECK_DEFINITIONS_TABLE,
+    LOCAL_CHECK_RUNS_TABLE,
+    REVIEW_ANALYSIS_TABLE,
+    REVIEW_ANALYSIS_CHUNK_TABLE,
+    REVIEW_ANALYSIS_FILE_INDEX_TABLE,
+    REVIEW_ANALYSIS_SECTIONS_TABLE,
+    REVIEW_MARK_TABLE,
+    REVIEW_MARK_HEAD_TABLE,
+    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE,
+    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    DRAFT_COMMENT_TABLE,
+    SAVED_PR_VIEW_TABLE,
+    SAVED_PR_VIEW_PRESET_SEED_TABLE,
+    PULL_REQUEST_INBOX_ENTRY_TABLE,
+    PULL_REQUEST_INBOX_STATE_TABLE,
+    SAVED_PR_INBOX_FILTER_TABLE,
+    PR_INBOX_LAST_USED_FILTER_TABLE,
+    CONDITIONAL_REQUEST_VALIDATOR_TABLE,
+    PROVIDER_ACCOUNT_TEAM_TABLE,
+    PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+    STACK_TABLE,
+    STACK_NODE_TABLE,
+    STACK_EDGE_TABLE,
+    STACK_FROZEN_BRANCH_TABLE,
+    STACK_PROVIDER_BINDING_TABLE,
+    STACK_IMPORT_TABLE,
+    STACK_OPERATION_TABLE,
+    STACK_OPERATION_STEP_TABLE,
+    STACK_OPERATION_RESTORE_EDGE_TABLE,
+    STACK_RECORDED_RESOLUTION_TABLE,
+    STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
+    ADVISORY_CORPUS_POINTER_TABLE,
+    DEPENDENCY_ANALYSIS_PROVENANCE_TABLE,
+];

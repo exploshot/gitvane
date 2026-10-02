@@ -1,0 +1,347 @@
+use std::{
+    io::{self, Read},
+    path::PathBuf,
+    process::{Command, Stdio},
+    thread,
+};
+
+use git2::{Oid, Repository, RepositoryState};
+use shared_errors::Error;
+use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
+
+use crate::{
+    conflicts::{ConflictPathsError, conflicted_index_paths},
+    git_environment::{GitEnvironmentPolicy, select_repository_location},
+    rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
+    repository::open_repository,
+    validation::validated_oid,
+};
+
+const OPERATION: &str = "native_rebase";
+const GIT_PROGRAM: &str = "git";
+const DIRECTORY_FLAG: &str = "-C";
+const REBASE_COMMAND: &str = "rebase";
+const AUTOSTASH_FLAG: &str = "--autostash";
+const CONTINUE_FLAG: &str = "--continue";
+const SKIP_FLAG: &str = "--skip";
+const ABORT_FLAG: &str = "--abort";
+const REBASE_HEAD: &str = "REBASE_HEAD";
+const EMPTY_DIAGNOSTIC: &str = "git rebase failed without diagnostic output";
+const MISSING_CONFLICT_PATH: &str = "rebase conflict did not identify a path";
+const SOURCE_CHANGED: &str = "the source branch or tip changed before rebase";
+const NO_ACTIVE_REBASE: &str = "no paused rebase is recoverable in this repository";
+const OPERATION_IN_PROGRESS: &str = "complete the current Git operation before starting a rebase";
+const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
+const NO_STEPS_APPLIED: u32 = 0;
+const MAX_ERROR_CHARS: usize = 4096;
+const MAX_REBASE_STDERR_BYTES: usize = 64 * 1024;
+const REBASE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
+const REBASE_STDERR_PIPE_UNAVAILABLE: &str = "rebase stderr pipe is unavailable";
+const REBASE_STDERR_READER_FAILED: &str = "rebase stderr reader failed";
+const GIT_EDITOR: &str = "GIT_EDITOR";
+const NONINTERACTIVE_EDITOR: &str = "true";
+const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
+
+struct StagedChanges {
+    head: Oid,
+    tree: Oid,
+}
+
+pub fn run_native_rebase(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, false, environment)
+}
+
+pub(crate) fn run_native_rebase_autostash(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, true, environment)
+}
+
+fn run_native_rebase_with_autostash(
+    repo_path: &str,
+    upstream_oid: &str,
+    expected_head_oid: &str,
+    autostash: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
+    let upstream = validated_oid(upstream_oid)?;
+    let expected_head = validated_oid(expected_head_oid)?;
+    let repo = open_repository(repo_path)?;
+    if native_rebase_state(&repo) {
+        return Err(Error::RebaseInProgress);
+    }
+    if repo.state() != RepositoryState::Clean {
+        return Err(Error::Validation { reason: OPERATION_IN_PROGRESS.to_owned() });
+    }
+    let actual_head = repo
+        .head()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .peel_to_commit()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .id();
+    if actual_head != expected_head {
+        return Err(rebase_error(SOURCE_CHANGED.to_owned()));
+    }
+    let recoveries = list_rebase_recoveries(repo_path)?;
+    if recoveries.entries.iter().any(|entry| {
+        matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
+    }) {
+        return Err(Error::RebaseInProgress);
+    }
+    ensure_no_active_rebase_in(&repo)?;
+    let staged = if autostash { staged_entries(&repo, expected_head)? } else { None };
+    match run(&repo, repo_path, upstream_oid, autostash, environment) {
+        Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
+        Err(error) => {
+            if native_rebase_state(&repo) {
+                abort_native_rebase(repo_path, environment)?;
+            }
+            return Err(error);
+        }
+        Ok(()) => {}
+    }
+    if let Some(staged) = staged {
+        restore_staged_entries(&repo, staged)?;
+    }
+    let after = repo
+        .head()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .peel_to_commit()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .id();
+    let replayed_nothing = repo
+        .graph_descendant_of(actual_head, upstream)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let applied_step_count = if replayed_nothing {
+        NO_STEPS_APPLIED
+    } else {
+        let (applied, _) = repo
+            .graph_ahead_behind(after, upstream)
+            .map_err(|error| rebase_error(error.to_string()))?;
+        u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
+    };
+    Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
+}
+
+fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
+    let tree = repo
+        .find_commit(head)
+        .map_err(|error| rebase_error(error.to_string()))?
+        .tree()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    let diff = repo
+        .diff_tree_to_index(Some(&tree), Some(&index), None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    if diff.deltas().next().is_none() {
+        return Ok(None);
+    }
+    let staged_tree = index.write_tree().map_err(|error| rebase_error(error.to_string()))?;
+    Ok(Some(StagedChanges { head, tree: staged_tree }))
+}
+
+fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {
+    let old_tree = repo
+        .find_commit(staged.head)
+        .map_err(|error| rebase_error(error.to_string()))?
+        .tree()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let rebased_tree = repo
+        .head()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .peel_to_commit()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .tree()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let staged_tree =
+        repo.find_tree(staged.tree).map_err(|error| rebase_error(error.to_string()))?;
+    let mut merged = repo
+        .merge_trees(&old_tree, &rebased_tree, &staged_tree, None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    if merged.has_conflicts() {
+        return Err(rebase_error(STAGED_CHANGES_CONFLICT.to_owned()));
+    }
+    let merged_tree_oid =
+        merged.write_tree_to(repo).map_err(|error| rebase_error(error.to_string()))?;
+    let merged_tree =
+        repo.find_tree(merged_tree_oid).map_err(|error| rebase_error(error.to_string()))?;
+    let diff = repo
+        .diff_tree_to_tree(Some(&rebased_tree), Some(&merged_tree), None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let mut paths = Vec::new();
+    for delta in diff.deltas() {
+        for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
+            if !paths.iter().any(|item: &PathBuf| item == path) {
+                paths.push(path.to_path_buf());
+            }
+        }
+    }
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    index.read(true).map_err(|error| rebase_error(error.to_string()))?;
+    for path in paths {
+        match merged.get_path(&path, 0) {
+            Some(entry) => index.add(&entry).map_err(|error| rebase_error(error.to_string()))?,
+            None if index.get_path(&path, 0).is_some() => {
+                index.remove_path(&path).map_err(|error| rebase_error(error.to_string()))?
+            }
+            None => {}
+        }
+    }
+    index.write().map_err(|error| rebase_error(error.to_string()))
+}
+
+pub fn continue_native_rebase(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_native_rebase(&repo)?;
+    run(&repo, repo_path, CONTINUE_FLAG, false, environment)?;
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
+}
+
+pub fn skip_native_rebase(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_native_rebase(&repo)?;
+    run(&repo, repo_path, SKIP_FLAG, false, environment)?;
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
+}
+
+pub fn abort_native_rebase(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_native_rebase(&repo)?;
+    run(&repo, repo_path, ABORT_FLAG, false, environment)?;
+    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
+}
+
+pub fn native_rebase_in_progress(repo_path: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    Ok(native_rebase_state(&repo))
+}
+
+fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
+    if !native_rebase_state(repo) {
+        return Err(Error::Validation { reason: NO_ACTIVE_REBASE.to_owned() });
+    }
+    Ok(())
+}
+
+pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
+    matches!(
+        repo.state(),
+        RepositoryState::Rebase
+            | RepositoryState::RebaseInteractive
+            | RepositoryState::RebaseMerge
+            | RepositoryState::ApplyMailboxOrRebase
+    )
+}
+
+fn run(
+    repo: &Repository,
+    repo_path: &str,
+    argument: &str,
+    autostash: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut command = git_command(repo, environment)?;
+    command.arg(REBASE_COMMAND);
+    if autostash {
+        command.arg(AUTOSTASH_FLAG);
+    }
+    let mut child = command
+        .arg(argument)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| rebase_error(REBASE_STDERR_PIPE_UNAVAILABLE.to_owned()))?;
+    let stderr_reader = thread::spawn(move || read_capped_stderr(stderr));
+    let status = child.wait().map_err(|error| rebase_error(error.to_string()))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| rebase_error(REBASE_STDERR_READER_FAILED.to_owned()))?
+        .map_err(|error| rebase_error(error.to_string()))?;
+    if status.success() {
+        return Ok(());
+    }
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    index.read(true).map_err(|error| rebase_error(error.to_string()))?;
+    if index.has_conflicts() {
+        let paths = conflicted_index_paths(&index, OPERATION).map_err(|error| match error {
+            ConflictPathsError::Git { detail, .. } => rebase_error(detail),
+            ConflictPathsError::NonUtf8(error) => rebase_error(error.to_string()),
+        })?;
+        if paths.is_empty() {
+            return Err(rebase_error(MISSING_CONFLICT_PATH.to_string()));
+        }
+        let commit_oid = repo
+            .revparse_single(REBASE_HEAD)
+            .map_err(|error| rebase_error(error.to_string()))?
+            .id()
+            .to_string();
+        return Err(Error::RebaseConflict {
+            commit_oid,
+            paths: paths.into_iter().collect(),
+            sequencer_path: PathBuf::from(repo_path),
+        });
+    }
+    let detail: String =
+        String::from_utf8_lossy(&stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+    Err(rebase_error(if detail.is_empty() { EMPTY_DIAGNOSTIC.to_string() } else { detail }))
+}
+
+fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    command
+        .arg(DIRECTORY_FLAG)
+        .arg(repo.workdir().ok_or_else(|| rebase_error("rebase requires a worktree".to_owned()))?);
+    select_repository_location(&mut command, repo, environment)?;
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
+    command.stdin(Stdio::null());
+    Ok(command)
+}
+
+fn read_capped_stderr(mut reader: impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(MAX_REBASE_STDERR_BYTES);
+    let mut buffer = [0; REBASE_OUTPUT_READ_BUFFER_BYTES];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        let remaining = MAX_REBASE_STDERR_BYTES.saturating_sub(bytes.len());
+        let retained = read.min(remaining);
+        bytes.extend_from_slice(&buffer[..retained]);
+    }
+}
+
+fn head_oid(repo: &Repository) -> Result<String, Error> {
+    Ok(repo
+        .head()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .peel_to_commit()
+        .map_err(|error| rebase_error(error.to_string()))?
+        .id()
+        .to_string())
+}
+
+fn rebase_error(detail: String) -> Error {
+    Error::Rebase { step: OPERATION.to_owned(), detail }
+}

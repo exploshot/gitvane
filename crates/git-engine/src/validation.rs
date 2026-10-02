@@ -1,20 +1,55 @@
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Oid, Repository};
+use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 
+const REF_NAME_PREFIX: &str = "refs/";
+pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
+pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
+
+pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
+    value.len() == CANONICAL_OID_HEX_LEN
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error> {
+    Ok(!name.starts_with(REF_NAME_PREFIX) && Branch::name_is_valid(name)?)
+}
+
+pub(crate) fn repository_operation_in_progress(repo: &Repository) -> bool {
+    repo.state() != RepositoryState::Clean
+}
+
 pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {
-    if path.is_empty() || path.as_bytes().contains(&0) {
+    validated_relative_path(path, true)
+}
+
+pub(crate) fn validated_diff_path(path: &str) -> Result<PathBuf, Error> {
+    validated_relative_path(path, false)
+}
+
+fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf, Error> {
+    if path.is_empty() {
         return Err(Error::Validation {
             reason: "path must not be empty or contain NUL".to_string(),
         });
     }
-    if path.chars().any(char::is_control) {
+    let decoded = crate::path_identity::decode(path)?;
+    if decoded.contains(&0) {
+        return Err(Error::Validation {
+            reason: "path must not be empty or contain NUL".to_string(),
+        });
+    }
+    if reject_controls
+        && decoded.as_slice() == path.as_bytes()
+        && decoded.iter().any(u8::is_ascii_control)
+    {
         return Err(Error::Validation {
             reason: "path must not contain control characters".to_string(),
         });
     }
-    let candidate = Path::new(path);
+    let candidate = Path::new(std::ffi::OsStr::from_bytes(&decoded));
     if candidate.is_absolute() {
         return Err(Error::Validation {
             reason: format!("path '{path}' must be relative to the repository root"),
@@ -28,6 +63,13 @@ pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {
         }
     }
     Ok(candidate.to_path_buf())
+}
+
+pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
+    if pathspec.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(validated_path(pathspec)?.as_os_str().as_bytes().to_vec())
 }
 
 pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
@@ -46,6 +88,27 @@ pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathB
     Ok(target)
 }
 
+pub(crate) fn validated_index_entry_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
+    let relative_path = validated_path(path)?;
+    let root = canonical_repository_workdir(repo)?;
+    let target = root.join(relative_path);
+    let parent = target.parent().ok_or_else(|| Error::Validation {
+        reason: format!("path '{path}' has no parent directory"),
+    })?;
+    let ancestor = nearest_existing_ancestor(parent)?;
+    let canonical_ancestor = ancestor.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("path '{path}' ancestor cannot be canonicalized: {err}"),
+    })?;
+    if !canonical_ancestor.starts_with(&root) {
+        return Err(Error::Validation {
+            reason: format!("path '{path}' resolves outside the repository root"),
+        });
+    }
+    reject_git_directory_path(repo, path, &canonical_ancestor)?;
+    reject_git_directory_path(repo, path, &target)?;
+    Ok(target)
+}
+
 pub(crate) fn canonical_existing_repo_path(
     repo: &Repository,
     path: &str,
@@ -60,7 +123,148 @@ pub(crate) fn canonical_existing_repo_path(
             reason: format!("path '{path}' resolves outside the repository root"),
         });
     }
+    reject_git_directory_path(repo, path, &canonical_target)?;
+    reject_non_regular_file(path, &canonical_target)?;
     Ok(canonical_target)
+}
+
+pub(crate) fn existing_repo_file_metadata_raw(
+    repo: &Repository,
+    path_bytes: &[u8],
+) -> Result<Option<std::fs::Metadata>, Error> {
+    if path_bytes.is_empty() || path_bytes.contains(&0) {
+        return Err(Error::Validation {
+            reason: "diff path must not be empty or contain NUL".to_string(),
+        });
+    }
+    let path = Path::new(std::ffi::OsStr::from_bytes(path_bytes));
+    if path.is_absolute()
+        || path.components().any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(Error::Validation {
+            reason: "diff path must be relative to the repository root".to_string(),
+        });
+    }
+    let root = canonical_repository_workdir(repo)?;
+    let display = path.to_string_lossy();
+    let unresolved = root.join(path);
+    let mut ancestor = root.clone();
+    if let Some(parent) = path.parent() {
+        for component in parent.components() {
+            ancestor.push(component.as_os_str());
+            match ancestor.symlink_metadata() {
+                Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+                    return Ok(None);
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(err) => {
+                    return Err(Error::Validation {
+                        reason: format!("path '{display}' ancestor metadata cannot be read: {err}"),
+                    });
+                }
+            }
+        }
+    }
+    match unresolved.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => return Ok(None),
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(Error::Validation {
+                reason: format!("path '{display}' metadata cannot be read: {err}"),
+            });
+        }
+    }
+    let target = match unresolved.canonicalize() {
+        Ok(target) => target,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let ancestor = nearest_existing_ancestor(&unresolved)?;
+            let canonical_ancestor =
+                ancestor.canonicalize().map_err(|error| Error::Validation {
+                    reason: format!("path '{display}' ancestor cannot be canonicalized: {error}"),
+                })?;
+            if !canonical_ancestor.starts_with(&root) {
+                return Err(Error::Validation {
+                    reason: format!("path '{display}' resolves outside the repository root"),
+                });
+            }
+            reject_git_directory_path(repo, &display, &canonical_ancestor)?;
+            return Ok(None);
+        }
+        Err(err) => {
+            return Err(Error::Validation {
+                reason: format!("path '{display}' cannot be canonicalized: {err}"),
+            });
+        }
+    };
+    if !target.starts_with(&root) {
+        return Err(Error::Validation {
+            reason: format!("path '{display}' resolves outside the repository root"),
+        });
+    }
+    reject_git_directory_path(repo, &display, &target)?;
+    let metadata = match std::fs::metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(Error::Validation {
+                reason: format!("path '{display}' metadata cannot be read: {err}"),
+            });
+        }
+    };
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(metadata))
+}
+
+fn reject_git_directory_path(
+    repo: &Repository,
+    path: &str,
+    canonical_target: &Path,
+) -> Result<(), Error> {
+    let common = canonicalize_git_directory(repo.commondir())?;
+    for git_dir in canonical_git_directories(repo)? {
+        if canonical_target.starts_with(&git_dir) {
+            if repo.is_worktree() && git_dir == common {
+                let workdir = canonical_repository_workdir(repo)?;
+                let restack_root = common.join(STACK_RESTACK_WORKTREE_DIR_NAME);
+                if workdir.parent() == Some(restack_root.as_path())
+                    && canonical_target.starts_with(&workdir)
+                {
+                    continue;
+                }
+            }
+            return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
+        }
+    }
+    Ok(())
+}
+
+fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+    let mut directories = vec![canonicalize_git_directory(repo.path())?];
+    let commondir = canonicalize_git_directory(repo.commondir())?;
+    if !directories.contains(&commondir) {
+        directories.push(commondir);
+    }
+    Ok(directories)
+}
+
+fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository git directory cannot be canonicalized: {err}"),
+    })
+}
+
+fn reject_non_regular_file(path: &str, canonical_target: &Path) -> Result<(), Error> {
+    let metadata = std::fs::metadata(canonical_target).map_err(|err| Error::Validation {
+        reason: format!("path '{path}' metadata cannot be read: {err}"),
+    })?;
+    if !metadata.is_file() {
+        return Err(Error::NonRegularFileAccessRefused { path: path.to_string() });
+    }
+    Ok(())
 }
 
 pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {
@@ -80,15 +284,43 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
             reason: "commit OID must not be empty or contain NUL".to_string(),
         });
     }
-    Oid::from_str(value).map_err(|err| Error::Validation {
+    let oid = Oid::from_str(value).map_err(|err| Error::Validation {
         reason: format!("commit OID '{value}' is malformed: {err}"),
-    })
+    })?;
+    if oid.to_string() != value {
+        return Err(Error::Validation {
+            reason: format!("commit OID '{value}' is not canonical full-length hex"),
+        });
+    }
+    Ok(oid)
 }
+
+pub fn is_canonical_oid(value: &str) -> bool {
+    validated_oid(value).is_ok()
+}
+
+pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
+    if value.len() == CANONICAL_OID_HEX_LEN
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !is_canonical_oid_hex(value)
+    {
+        return Err(Error::Validation { reason: reason.to_string() });
+    }
+    let oid = validated_oid(value)?;
+    if oid.is_zero() || oid.to_string() != value {
+        return Err(Error::Validation { reason: reason.to_string() });
+    }
+    Ok(oid)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/validation.rs"]
+mod tests;
 
 pub(crate) fn nearest_existing_ancestor(path: &Path) -> Result<PathBuf, Error> {
     let mut candidate = path.to_path_buf();
     loop {
-        if candidate.exists() {
+        if candidate.symlink_metadata().is_ok() {
             return Ok(candidate);
         }
         let parent = candidate.parent().ok_or_else(|| Error::Validation {

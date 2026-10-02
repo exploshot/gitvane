@@ -1,0 +1,37 @@
+[package]
+autotests = false
+name = "workspace-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+lease-test-support = []
+test-support = ["store/test-support"]
+
+[dependencies]
+agents = { workspace = true }
+notify = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
+libc = { workspace = true }
+specta = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt"] }
+git-engine = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+store = { workspace = true }
+getrandom = { workspace = true }
+
+[dev-dependencies]
+workspace-runtime = { path = ".", features = ["test-support"] }
+git2 = { workspace = true }
+store = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
+tempfile = { workspace = true }
+
+[[test]]
+name = "workspace_runtime_integration"
+path = "tests/workspace-runtime/main.rs"

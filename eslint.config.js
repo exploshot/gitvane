@@ -11,6 +11,26 @@ export default [
     languageOptions: { sourceType: 'commonjs' },
   },
   {
+    files: ['tools/tauri-wdio/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        browser: 'readonly',
+        describe: 'readonly',
+        it: 'readonly',
+        before: 'readonly',
+        after: 'readonly',
+        beforeEach: 'readonly',
+        document: 'readonly',
+        window: 'readonly',
+        Element: 'readonly',
+        Event: 'readonly',
+        DragEvent: 'readonly',
+        DataTransfer: 'readonly',
+      },
+    },
+  },
+  {
     files: ['**/*.vue'],
     languageOptions: {
       parserOptions: {
@@ -19,13 +39,25 @@ export default [
     },
   },
   {
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', {
+        argsIgnorePattern: '^_',
+        varsIgnorePattern: '^_',
+        caughtErrorsIgnorePattern: '^_',
+      }],
+    },
+  },
+  {
     ignores: [
       '.claude/**',
       'dist/**',
+      'docs/**',
       'node_modules/**',
+      'vendor/**',
       'src/types/generated/**',
       'src-tauri/**',
       'ci/**',
+      'crates/**',
       'tools/agent-queue/web/**',
     ],
   },

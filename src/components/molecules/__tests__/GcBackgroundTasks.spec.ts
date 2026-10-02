@@ -1,0 +1,251 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
+import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+
+const TRIGGER = '[data-ui="background-tasks.trigger"]'
+const PANEL = '[data-ui="background-tasks.panel"]'
+const ANNOUNCEMENT = '[data-ui="background-tasks.announcement"]'
+const TIMER_BOUNDARY_MS = 1
+
+enableAutoUnmount(afterEach)
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => { vi.useRealTimers() })
+
+function setup() {
+  const pinia = createPinia()
+  const tasks = useBackgroundTasksStore(pinia)
+  const wrapper = mount(GcBackgroundTasks, { global: { plugins: [pinia] }, attachTo: document.body })
+  return { tasks, wrapper }
+}
+
+function panel(): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>(PANEL)
+}
+
+describe('GcBackgroundTasks', () => {
+  it('renders nothing visible while idle but keeps a polite live region mounted', () => {
+    const { wrapper } = setup()
+    expect(wrapper.find(TRIGGER).exists()).toBe(false)
+    const region = wrapper.get(ANNOUNCEMENT)
+    expect(region.attributes('aria-live')).toBe('polite')
+    expect(region.text()).toBe('')
+  })
+
+  it('shows the current task label with a spinner and +N for the other running tasks', async () => {
+    const { tasks, wrapper } = setup()
+    tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    await nextTick()
+    expect(wrapper.find(TRIGGER).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    expect(wrapper.find('[data-ui="background-tasks.more"]').exists()).toBe(false)
+    tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })
+    tasks.begin({ kind: 'indexing', repoPath: '/other' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.running).toHaveLength(3)
+    expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    expect(wrapper.get('[data-ui="background-tasks.more"]').text()).toBe(BACKGROUND_TASK_COPY.more(2))
+    expect(wrapper.get(TRIGGER).attributes('aria-expanded')).toBe('false')
+  })
+
+  it('opens a drop-up popover listing every running task and closes it on Escape with focus returned', async () => {
+    const { tasks, wrapper } = setup()
+    const cancel = vi.fn()
+    tasks.begin({ kind: 'pull', repoPath: '/work/repo', subject: 'main', cancel })
+    const indexing = tasks.begin({ kind: 'indexing', repoPath: '/work/other' })
+    tasks.report(indexing, 40, 160)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    const trigger = wrapper.get(TRIGGER)
+    await trigger.trigger('click')
+    await nextTick()
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    const opened = panel()
+    expect(opened).not.toBeNull()
+    expect(opened?.getAttribute('role')).toBe('dialog')
+    expect(trigger.attributes('aria-controls')).toBe(opened?.id)
+    expect(document.activeElement).toBe(opened)
+    const rows = [...(opened?.querySelectorAll('[data-ui="background-tasks.task"]') ?? [])]
+    expect(rows).toHaveLength(2)
+    expect(rows.map(row => row.querySelector('[data-ui="background-tasks.task-label"]')?.textContent))
+      .toEqual([BACKGROUND_TASK_COPY.label('pull', 'main'), BACKGROUND_TASK_COPY.label('indexing', null)])
+    expect(rows.map(row => row.querySelector('[data-ui="background-tasks.repository"]')?.textContent)).toEqual(['repo', 'other'])
+    const progress = opened?.querySelectorAll('[data-ui="background-tasks.progress"]') ?? []
+    expect(progress).toHaveLength(1)
+    expect(progress[0]?.getAttribute('aria-valuenow')).toBe('25')
+    expect(rows[0]?.querySelector('[data-ui="background-tasks.elapsed"]')?.textContent).toBe(BACKGROUND_TASK_COPY.elapsed(BACKGROUND_TASK_REVEAL_MS))
+    const cancelButtons = opened?.querySelectorAll<HTMLButtonElement>('[data-ui="background-tasks.cancel"]') ?? []
+    expect(cancelButtons).toHaveLength(1)
+    cancelButtons[0]?.click()
+    await nextTick()
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(cancelButtons[0]?.disabled).toBe(true)
+    expect(cancelButtons[0]?.textContent).toBe(BACKGROUND_TASK_COPY.cancelling)
+
+    opened?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    await nextTick()
+    expect(panel()).toBeNull()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger.element)
+  })
+
+  it('toggles the popover from the trigger and closes it on an outside pointer press', async () => {
+    const { tasks, wrapper } = setup()
+    tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()).not.toBeNull()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()).toBeNull()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()).not.toBeNull()
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(panel()).toBeNull()
+  })
+
+  it('keeps the popover open with an idle note when the last task settles', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    tasks.settle(id)
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.idle"]')?.textContent).toBe(BACKGROUND_TASK_COPY.idle)
+    expect(wrapper.find(TRIGGER).exists()).toBe(true)
+  })
+
+  it('tracks PR file paging by PR identity with determinate progress and settles on completion', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ kind: 'pr-files', subject: 'group/project#14' })
+    tasks.report(id, 1200, 3145)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+
+    expect(panel()?.querySelector('[data-ui="background-tasks.task-label"]')?.textContent).toBe(BACKGROUND_TASK_COPY.label('pr-files', 'group/project#14'))
+    expect(panel()?.querySelector('[data-ui="background-tasks.repository"]')?.textContent).toBe('group/project#14')
+    expect(wrapper.get('[data-ui="background-tasks.status-progress"] span').attributes('style')).toContain('width: 38%')
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')?.getAttribute('aria-valuenow')).toBe('38')
+    expect(panel()?.querySelector('[data-ui="background-tasks.count"]')?.textContent).toBe('1,200 / 3,145')
+
+    tasks.settle(id)
+    await nextTick()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('opens review stack page progress and its phase detail from the footer', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ kind: 'review-analysis-page', subject: 'group/project#14', detail: 'Stack 2 of 4 · Resolving repository' })
+    tasks.report(id, 0, 1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.task-label"]')?.textContent)
+      .toBe(BACKGROUND_TASK_COPY.label('review-analysis-page', 'group/project#14'))
+    expect(panel()?.querySelector('[data-ui="background-tasks.detail"]')?.textContent).toContain('Stack 2 of 4')
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')?.getAttribute('aria-valuenow')).toBe('0')
+    tasks.describe(id, 'Stack 2 of 4 · Preparing repository')
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.detail"]')?.textContent).toContain('Preparing repository')
+    tasks.report(id, 1, 1)
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')?.getAttribute('aria-valuenow')).toBe('100')
+    tasks.settle(id)
+    await nextTick()
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(0)
+  })
+
+  it('records PR task failures with their identity and retry action', async () => {
+    const { tasks, wrapper } = setup()
+    const retry = vi.fn()
+    tasks.fail(tasks.begin({ kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+
+    expect(panel()?.textContent).toContain('group/project#14')
+    expect(panel()?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Provider unavailable')
+    panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
+    await nextTick()
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('lists a failed task with its error text and retries it from the popover', async () => {
+    const { tasks, wrapper } = setup()
+    const retry = vi.fn()
+    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retryAlways(retry))
+    await nextTick()
+    expect(wrapper.get('[data-ui="background-tasks.failed"]').text()).toBe(BACKGROUND_TASK_COPY.failureCount(1))
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    const failures = panel()?.querySelectorAll('[data-ui="background-tasks.failure"]') ?? []
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.querySelector('[data-ui="background-tasks.failure-label"]')?.textContent).toBe(BACKGROUND_TASK_COPY.failed('fetch', 'origin'))
+    expect(failures[0]?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Could not resolve host')
+    failures[0]?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
+    await nextTick()
+    expect(retry).toHaveBeenCalledOnce()
+    expect(tasks.failures).toHaveLength(0)
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.failure"]')).toHaveLength(0)
+    expect(document.activeElement).toBe(panel())
+  })
+
+  it('dismisses a failure without retrying it', async () => {
+    const { tasks, wrapper } = setup()
+    const retry = vi.fn()
+    tasks.recordFailure({ kind: 'refresh', repoPath: '/repo' }, 'Automatic refresh failed.', retryAlways(retry))
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.dismiss"]')?.click()
+    await nextTick()
+    expect(retry).not.toHaveBeenCalled()
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('announces status changes through the live region at most once per throttle window', async () => {
+    const { tasks, wrapper } = setup()
+    const refresh = tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await nextTick()
+    await vi.runOnlyPendingTimersAsync()
+    await nextTick()
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    tasks.settle(refresh)
+    await nextTick()
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_ANNOUNCE_MS - BACKGROUND_TASK_REVEAL_MS - TIMER_BOUNDARY_MS)
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    await vi.advanceTimersByTimeAsync(TIMER_BOUNDARY_MS)
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('fetch', 'origin'))
+  })
+
+  it('disables Retry for a failure that cannot be retried from the current repository', async () => {
+    const { tasks, wrapper } = setup()
+    const run = vi.fn()
+    tasks.recordFailure({ kind: 'fetch', repoPath: '/elsewhere', subject: 'origin' }, 'offline', { available: () => false, run })
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    const retry = panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')
+    expect(retry?.disabled).toBe(true)
+    expect(retry?.title).toBe(BACKGROUND_TASK_COPY.retryElsewhere)
+    retry?.click()
+    await nextTick()
+    expect(run).not.toHaveBeenCalled()
+    expect(tasks.failures).toHaveLength(1)
+  })
+})

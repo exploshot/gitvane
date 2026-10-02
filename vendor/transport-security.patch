@@ -1,0 +1,120 @@
+--- git2-0.21.0/src/remote.rs
++++ vendor/git2/src/remote.rs
+@@ -237,6 +237,26 @@
+             _proxy: proxy_options,
+             remote: self,
+         })
++    }
++
++    /// Connect with an explicit redirect policy (NGG-143, NGG-144).
++    pub fn connect_auth_with_redirects<'connection, 'cb>(
++        &'connection mut self,
++        dir: Direction,
++        cb: RemoteCallbacks<'cb>,
++        redirects: RemoteRedirect,
++    ) -> Result<RemoteConnection<'repo, 'connection, 'cb>, Error> {
++        let cb = Box::new(cb);
++        let proxy_options = ProxyOptions::new();
++        unsafe {
++            let mut opts: raw::git_remote_connect_options = mem::zeroed();
++            try_call!(raw::git_remote_connect_options_init(&mut opts, 1));
++            opts.callbacks = cb.raw();
++            opts.proxy_opts = proxy_options.raw();
++            opts.follow_redirects = redirects.raw();
++            try_call!(raw::git_remote_connect_ext(self.raw, dir, &opts));
++        }
++        Ok(RemoteConnection { _callbacks: cb, _proxy: proxy_options, remote: self })
+     }
+ 
+     /// Check whether the remote is connected
+--- git2-0.21.0/src/remote_callbacks.rs
++++ vendor/git2/src/remote_callbacks.rs
+@@ -398,7 +398,10 @@
+             Some(ref mut c) => c,
+             None => return true,
+         };
+-        let refname = str::from_utf8(CStr::from_ptr(refname).to_bytes()).unwrap();
++        let refname = match str::from_utf8(CStr::from_ptr(refname).to_bytes()) {
++            Ok(value) => value,
++            Err(_) => return false,
++        };
+         let a = Binding::from_raw(a);
+         let b = Binding::from_raw(b);
+         callback(refname, a, b)
+@@ -423,7 +426,8 @@
+             None => return Ok(CertificateCheckStatus::CertificatePassthrough),
+         };
+         let cert = Binding::from_raw(cert);
+-        let hostname = str::from_utf8(CStr::from_ptr(hostname).to_bytes()).unwrap();
++        let hostname = str::from_utf8(CStr::from_ptr(hostname).to_bytes())
++            .map_err(|_| Error::from_str("certificate hostname is not UTF-8"))?;
+         callback(&cert, hostname)
+     });
+     match ok {
+@@ -448,11 +452,17 @@
+             Some(ref mut c) => c,
+             None => return 0,
+         };
+-        let refname = str::from_utf8(CStr::from_ptr(refname).to_bytes()).unwrap();
++        let refname = match str::from_utf8(CStr::from_ptr(refname).to_bytes()) {
++            Ok(value) => value,
++            Err(_) => return Error::from_str("push reference is not UTF-8").raw_set_git_error(),
++        };
+         let status = if status.is_null() {
+             None
+         } else {
+-            Some(str::from_utf8(CStr::from_ptr(status).to_bytes()).unwrap())
++            Some(match str::from_utf8(CStr::from_ptr(status).to_bytes()) {
++                Ok(value) => value,
++                Err(_) => return Error::from_str("push status is not UTF-8").raw_set_git_error(),
++            })
+         };
+         match callback(refname, status) {
+             Ok(()) => 0,
+--- libgit2-sys-0.18.8+1.9.7/lib.rs
++++ vendor/libgit2-sys/lib.rs
+@@ -2575,6 +2575,15 @@
+     pub fn git_remote_pushurl(remote: *const git_remote) -> *const c_char;
+     pub fn git_remote_refspec_count(remote: *const git_remote) -> size_t;
+     pub fn git_remote_url(remote: *const git_remote) -> *const c_char;
++    pub fn git_remote_connect_ext(
++        remote: *mut git_remote,
++        direction: git_direction,
++        opts: *const git_remote_connect_options,
++    ) -> c_int;
++    pub fn git_remote_connect_options_init(
++        opts: *mut git_remote_connect_options,
++        version: c_uint,
++    ) -> c_int;
+     pub fn git_remote_connect(
+         remote: *mut git_remote,
+         dir: git_direction,
+--- libgit2-sys-0.18.8+1.9.7/libgit2/src/libgit2/transports/winhttp.c
++++ vendor/libgit2-sys/libgit2/src/libgit2/transports/winhttp.c
+@@ -1182,6 +1182,12 @@
+ 			DWORD location_length;
+ 			char *location8;
+ 
++			/* NGG-143, NGG-144, NGG-145 */
++			if (t->owner->connect_opts.follow_redirects == GIT_REMOTE_REDIRECT_NONE) {
++				git_error_set(GIT_ERROR_HTTP, "redirects are disabled");
++				return -1;
++			}
++
+ 			/* OK, fetch the Location header from the redirect. */
+ 			if (WinHttpQueryHeaders(s->request,
+ 				WINHTTP_QUERY_LOCATION,
+--- libgit2-sys-0.18.8+1.9.7/libgit2/src/libgit2/transports/http.c
++++ vendor/libgit2-sys/libgit2/src/libgit2/transports/http.c
+@@ -244,6 +244,11 @@
+ 	*complete = false;
+ 
+ 	if (allow_replay && git_http_response_is_redirect(response)) {
++		/* NGG-143, NGG-144, NGG-145 */
++		if (transport->owner->connect_opts.follow_redirects == GIT_REMOTE_REDIRECT_NONE) {
++			git_error_set(GIT_ERROR_HTTP, "redirects are disabled");
++			return -1;
++		}
+ 		if (!response->location) {
+ 			git_error_set(GIT_ERROR_HTTP, "redirect without location");
+ 			return -1;

@@ -1,0 +1,13 @@
+refs/heads/capture-alpha 7c41417e4b605a0b419eec1c38259aed8a9f19de
+refs/heads/capture-alpha-top 08f86006a641d8b5f6ad491d06d15ddd2ed79c62
+refs/heads/capture-beta a2636753467bcdce7965ed276d420f02450c03a8
+refs/heads/capture-beta-top a7b0d5519ccd5d4423897787a33065a2bf5676cd
+refs/heads/gitbutler/target be678f998f9a728a93415a3812e0bed6042553ea
+refs/heads/gitbutler/workspace 2807abf2d1aeea808a853715c2948735d90af0f0
+refs/heads/main be678f998f9a728a93415a3812e0bed6042553ea
+refs/remotes/gb-local/HEAD be678f998f9a728a93415a3812e0bed6042553ea
+refs/remotes/gb-local/capture-alpha 7c41417e4b605a0b419eec1c38259aed8a9f19de
+refs/remotes/gb-local/capture-beta be678f998f9a728a93415a3812e0bed6042553ea
+refs/remotes/gb-local/gitbutler/target be678f998f9a728a93415a3812e0bed6042553ea
+refs/remotes/gb-local/gitbutler/workspace 5f2761f7bcaaf4b4b65b01268b3e6fdd3b48ef40
+refs/remotes/gb-local/main be678f998f9a728a93415a3812e0bed6042553ea

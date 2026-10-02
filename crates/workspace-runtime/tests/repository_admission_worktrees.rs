@@ -1,0 +1,320 @@
+use std::path::Path;
+use std::sync::Barrier;
+use std::thread;
+
+use shared_errors::Error;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
+};
+
+const EXPECTED_WORKTREES: usize = 2;
+const EXPECTED_GRANTS: usize = 2;
+const GRANT_RACE_ATTEMPTS: usize = 256;
+
+#[test]
+fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
+    let (root, main, linked) = fixture();
+    let repository = git2::Repository::open(&main).expect("main repository");
+    let second = root.path().join("second");
+    repository.worktree("second", &second, None).expect("second linked checkout");
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    let paths = [linked.as_path(), second.as_path()];
+    scope.grant_linked_worktrees(&main, &common, &paths).expect("batch grant");
+    for path in paths {
+        let identity = repository_identity_from_directory(path).expect("linked identity");
+        assert_eq!(
+            scope.lookup(&identity).expect("linked lookup").expect("linked grant").granted,
+            GrantSource::LinkedWorktree
+        );
+        assert!(scope.admit(path).is_ok());
+    }
+    assert!(matches!(
+        scope.grant_linked_worktrees(&main, &common, &[unrelated.as_path()]),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(scope.list().expect("grants").len(), paths.len() + 1);
+}
+
+#[test]
+fn concurrent_linked_grant_preserves_explicit_grant() {
+    let (_root, main, linked) = fixture();
+    let identity = repository_identity_from_directory(&linked).expect("linked identity");
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    for _ in 0..GRANT_RACE_ATTEMPTS {
+        let scope = RepositoryScope::default();
+        let barrier = Barrier::new(2);
+        thread::scope(|threads| {
+            threads.spawn(|| {
+                barrier.wait();
+                scope.grant_linked_worktree(&common, &linked).expect("linked grant");
+            });
+            threads.spawn(|| {
+                barrier.wait();
+                scope
+                    .grant_repository_identity(identity.clone(), &linked, GrantSource::UserDialog)
+                    .expect("explicit grant");
+            });
+        });
+        assert_eq!(
+            scope.lookup(&identity).expect("grant lookup").expect("grant").granted,
+            GrantSource::UserDialog
+        );
+    }
+}
+
+#[test]
+fn rejected_linked_worktree_batch_does_not_grant_earlier_paths() {
+    let (root, main, linked) = fixture();
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    let paths = [linked.as_path(), unrelated.as_path()];
+    assert!(paths.len() >= EXPECTED_WORKTREES);
+
+    assert!(matches!(
+        scope.grant_linked_worktrees(&main, &common, &paths),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+
+    let grants = scope.list().expect("source grant remains");
+    assert!(!grants.is_empty());
+    assert_eq!(grants.len(), 1);
+    let linked_identity = repository_identity_from_directory(&linked).expect("linked identity");
+    assert!(scope.lookup(&linked_identity).expect("linked lookup").is_none());
+}
+
+fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let root = tempfile::tempdir().expect("temporary root");
+    let main = root.path().join("main");
+    let linked = root.path().join("linked");
+    let repository = git2::Repository::init(&main).expect("main checkout");
+    std::fs::write(main.join("tracked.txt"), "fixture\n").expect("tracked file");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new("tracked.txt")).expect("indexed file");
+    let tree = repository.find_tree(index.write_tree().expect("tree id")).expect("tree");
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    repository.worktree("linked", &linked, None).expect("linked checkout");
+    (root, main, linked)
+}
+
+fn grant(scope: &RepositoryScope, path: &Path) {
+    let identity = repository_identity_from_directory(path).expect("directory identity");
+    scope.grant_repository_identity(identity, path, GrantSource::UserDialog).expect("grant");
+}
+
+#[test]
+fn admitted_main_and_linked_checkout_resolve_through_the_gitdir_file() {
+    let (root, main, linked) = fixture();
+    assert!(main.join(".git").is_dir());
+    assert!(linked.join(".git").is_file());
+    let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("worktrees");
+    assert!(listed.len() >= EXPECTED_WORKTREES);
+    assert_eq!(listed.len(), EXPECTED_WORKTREES);
+
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let nonrepository = root.path().join("nonrepository");
+    std::fs::create_dir(&nonrepository).expect("nonrepository directory");
+    let identity = repository_identity_from_directory(&nonrepository).expect("directory identity");
+    assert!(
+        scope.grant_repository_identity(identity, &nonrepository, GrantSource::UserDialog).is_err()
+    );
+    let main_admission = scope.admit(&main).expect("main admission");
+    let linked_admission = scope.admit(&linked).expect("linked admission");
+    assert_eq!(main_admission.common(), linked_admission.common());
+    scope.validate_repository_admission(&main_admission).expect("main validation");
+    scope.validate_repository_admission(&linked_admission).expect("linked validation");
+
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated checkout");
+    assert!(matches!(scope.admit(&unrelated), Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[test]
+fn granted_linked_checkout_can_admit_the_registered_main_checkout() {
+    let (_root, main, linked) = fixture();
+    assert!(linked.join(".git").is_file());
+    let scope = RepositoryScope::default();
+    grant(&scope, &linked);
+    let linked_admission = scope.admit(&linked).expect("linked admission");
+    let main_admission = scope.admit(&main).expect("main admission");
+    assert_eq!(main_admission.common(), linked_admission.common());
+    scope.validate_repository_admission(&main_admission).expect("main validation");
+}
+
+#[test]
+fn linked_grant_refuses_a_gitdir_rewritten_to_an_unrelated_repository() {
+    let (root, main, linked) = fixture();
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let admitted = scope.admit(&linked).expect("linked admission");
+    let original_identity =
+        repository_identity_from_directory(&linked).expect("directory identity");
+    std::fs::write(linked.join(".git"), format!("gitdir: {}\n", unrelated.join(".git").display()))
+        .expect("rewrite gitdir");
+    assert_eq!(
+        repository_identity_from_directory(&linked).expect("same directory"),
+        original_identity
+    );
+    assert!(matches!(scope.admit(&linked), Err(Error::RepositoryNotInSession { .. })));
+    assert!(matches!(
+        scope.validate_repository_admission(&admitted),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert!(scope.admit(&main).is_ok());
+}
+
+#[test]
+fn granted_repository_identity_lookup_errors_are_propagated_during_worktree_admission() {
+    let (root, main, source) = fixture();
+    let candidate = root.path().join("candidate");
+    git2::Repository::open(&main)
+        .expect("main repository")
+        .worktree("candidate", &candidate, None)
+        .expect("candidate linked checkout");
+    let scope = RepositoryScope::default();
+    grant(&scope, &source);
+    let missing_gitdir = root.path().join("missing-gitdir");
+    std::fs::write(source.join(".git"), format!("gitdir: {}\n", missing_gitdir.display()))
+        .expect("invalidate granted repository gitdir");
+    assert!(matches!(
+        git_engine::repository_identity(source.to_str().expect("source path")),
+        Err(Error::Repo { .. } | Error::Validation { .. })
+    ));
+
+    assert!(matches!(scope.admit(&candidate), Err(Error::Repo { .. } | Error::Validation { .. })));
+}
+
+#[test]
+fn unreadable_grant_does_not_block_a_matching_worktree_grant() {
+    let (root, main, source) = fixture();
+    let stale = root.path().join("stale");
+    let candidate = root.path().join("candidate");
+    let repository = git2::Repository::open(&main).expect("main repository");
+    git2::Repository::init(&stale).expect("unrelated repository");
+    repository.worktree("candidate", &candidate, None).expect("candidate linked checkout");
+    let scope = RepositoryScope::default();
+    grant(&scope, &source);
+    grant(&scope, &stale);
+    let grants = scope.list().expect("grants");
+    assert_eq!(grants.len(), EXPECTED_GRANTS);
+    let missing_gitdir = root.path().join("missing-gitdir");
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable"))
+        .expect("invalidate unrelated repository metadata");
+    std::fs::write(stale.join(".git"), format!("gitdir: {}\n", missing_gitdir.display()))
+        .expect("invalidate granted repository gitdir");
+    assert!(matches!(
+        git_engine::repository_identity(stale.to_str().expect("source path")),
+        Err(Error::Repo { .. } | Error::Validation { .. })
+    ));
+
+    let admission = scope.admit(&candidate).expect("matching grant admits candidate");
+    assert_eq!(admission.canonical(), candidate.as_path());
+    scope.validate_repository_admission(&admission).expect("candidate admission remains valid");
+}
+
+fn repointed_source_grant_cannot_expand(grant_source: GrantSource) {
+    let (_original_root, _original_main, source) = fixture();
+    let (_other_root, other_main, other_worktree) = fixture();
+    let scope = RepositoryScope::default();
+    let source_identity = repository_identity_from_directory(&source).expect("source identity");
+    match grant_source {
+        GrantSource::UserDialog => grant(&scope, &source),
+        GrantSource::RestoredGrant => {
+            assert_eq!(
+                scope
+                    .restore_repository_grant(source_identity.as_str(), &source)
+                    .expect("restore source grant"),
+                RestoredGrant::Granted
+            );
+        }
+        _ => unreachable!(),
+    }
+    let expected_grants = 1;
+    assert_eq!(scope.list().expect("grants").len(), expected_grants);
+    std::fs::write(source.join(".git"), format!("gitdir: {}\n", other_main.join(".git").display()))
+        .expect("repoint source repository");
+    assert_eq!(
+        repository_identity_from_directory(&source).expect("source identity after repoint"),
+        source_identity
+    );
+    let source_text = source.to_str().expect("source path");
+    let other_common = git_engine::repository_identity(other_main.to_str().expect("other path"))
+        .expect("other repository");
+    assert_eq!(
+        git_engine::repository_identity(source_text).expect("repointed source"),
+        other_common
+    );
+    let registered = git_engine::list_worktrees(source_text).expect("other registered worktrees");
+    assert!(registered.len() >= EXPECTED_WORKTREES);
+    assert!(registered.iter().any(|worktree| Path::new(&worktree.path) == other_worktree));
+    assert!(matches!(
+        scope.admit(&other_worktree),
+        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == other_worktree
+    ));
+    assert_eq!(scope.list().expect("grants after refusal").len(), expected_grants);
+}
+
+#[test]
+fn repointed_user_dialog_grant_cannot_expand_to_another_repository_worktree() {
+    repointed_source_grant_cannot_expand(GrantSource::UserDialog);
+}
+
+#[test]
+fn repointed_restored_grant_cannot_expand_to_another_repository_worktree() {
+    repointed_source_grant_cannot_expand(GrantSource::RestoredGrant);
+}
+
+#[test]
+fn a_gitdir_file_pointing_to_separate_metadata_is_a_valid_main_checkout() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    let metadata = root.path().join("metadata.git");
+    std::fs::create_dir(&checkout).expect("checkout directory");
+    let output = std::process::Command::new("git")
+        .arg("init")
+        .arg("--separate-git-dir")
+        .arg(&metadata)
+        .arg(&checkout)
+        .output()
+        .expect("git init");
+    assert!(output.status.success());
+    assert!(checkout.join(".git").is_file());
+    assert!(metadata.is_dir());
+    let scope = RepositoryScope::default();
+    grant(&scope, &checkout);
+    let admission = scope.admit(&checkout).expect("separate gitdir admission");
+    let canonical_metadata = metadata.canonicalize().expect("metadata path");
+    assert_eq!(admission.common(), canonical_metadata.as_path());
+    scope.validate_repository_admission(&admission).expect("separate gitdir validation");
+}
+
+#[test]
+fn a_stale_saved_checkout_has_a_specific_error_and_cannot_be_admitted() {
+    let (root, main, linked) = fixture();
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    std::fs::remove_dir_all(&linked).expect("remove linked checkout");
+    assert!(!linked.exists());
+    let error = scope.admit(&linked).expect_err("stale selection");
+    assert!(matches!(error, Error::RepositoryNotInSession { path: Some(path) } if path == linked));
+    assert!(scope.admit(&main).is_ok());
+    assert!(matches!(
+        scope.admit(&root.path().join("unrelated")),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process;
 
-use git2::{build::CheckoutBuilder, Oid, Repository, Signature};
+use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
@@ -106,7 +106,7 @@ fn repo_path(fixture: &Fixture) -> &str {
 }
 
 #[test]
-fn resolve_merge_conflicts_treats_checkout_pathspec_as_literal() {
+fn resolve_merge_conflicts_treats_metacharacters_as_literal() {
     let fixture = build_fixture();
     let conflicts =
         git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");

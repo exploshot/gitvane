@@ -1,0 +1,1954 @@
+use super::read_jobs::{
+    JobKind, READ_JOB_CAPACITY, READ_SEQUENCE_CAPACITY, ReadJobs, TransportSettlement,
+};
+use super::routing::{
+    RemoteRoute, cancel_job, list_leases, poll_job, read, read_job, repository_transport,
+    reserve_local,
+};
+use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
+use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
+use super::*;
+use crate::ipc::dispatch::{
+    run_repository_mutation, run_repository_read, run_repository_transport,
+};
+use providers_remote::{InvalidationReceiver, ReadHandler, TransportLimits};
+use shared_errors::Result as BackendResult;
+use shared_types::endpoint::REMOTE_SCHEME;
+use shared_types::remote_catalog::RepositoryGrants;
+use shared_types::remote_connect::decode_remote_connect_intent;
+use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseList};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
+    RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
+};
+use shared_types::{
+    AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
+    DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
+    FetchRequest, HistoryIndexStatus, JobCancellationPoint, JobCancellationReason, JobPhase,
+    PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind, RefUpdate,
+    RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
+};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
+
+const WAIT: Duration = Duration::from_secs(20);
+const RETRY: Duration = Duration::from_millis(25);
+const MAIN: &str = "main";
+const SIDE: &str = "side";
+const GHOST: &str = "ghost";
+const INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#;
+
+const COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const SNAPSHOT: &str = "ngg-243-snapshot";
+const MERGE_BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const INDEXED_COUNT: u64 = 1;
+const CHANGE_TOKEN: &str = "ngg-243-change-token";
+const BRANCH: &str = "main";
+const BRANCH_REF: &str = "refs/heads/main";
+const AUTHOR: &str = "Fixture Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const SUMMARY: &str = "fixture commit";
+const REMOTE_NAME: &str = "origin";
+const REMOTE_URL: &str = "https://example.test/repository.git";
+const WORKTREE_PATH: &str = "/fixture/repository";
+const CHANGED_FILE: &str = "tracked.txt";
+const OCCUPIED_FILE: &str = "occupied.txt";
+const UNCONFIRMED_FILE: &str = "unconfirmed.txt";
+const OCCUPIED_OWNER: &str = "AgentQ";
+const OCCUPIED_TASK: &str = "run-243";
+const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const LEASE_REMAINING_MS: u64 = 60_000;
+
+const LEASE_COMMAND: &str = "list_agent_worktree_leases";
+const STASHES_COMMAND: &str = "list_stashes";
+const BRANCHES_COMMAND: &str = "list_branches";
+const STAGE_COMMAND: &str = "stage_file";
+const GRAPH_COMMAND: &str = "get_commit_graph";
+const OPEN_PATH: [&str; 12] = [
+    "get_commit_index_status",
+    "get_repository_change_token",
+    GRAPH_COMMAND,
+    BRANCHES_COMMAND,
+    "get_repository_status",
+    "list_remotes",
+    "list_worktrees",
+    "get_worktree_state",
+    "list_diff_files",
+    "resolve_merge_base",
+    "get_diff",
+    LEASE_COMMAND,
+];
+
+const UNSCRIPTED: &str = "unscripted fixture operation";
+const HOST_CANCELLED: &str = "fixture read observed cancellation";
+const UNCONFIRMED: &str = "fixture mutation outcome cannot be confirmed";
+const RESULT_MISMATCH: &str = "remote result mismatch";
+const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
+const WINDOW_UNREGISTERED: &str = "remote window not registered";
+const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
+const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
+const REGISTRY_CLOSED: &str = "remote registry closed";
+const FOREIGN_JOB: &str = "remote job belongs to another window";
+const STALE_SEQUENCE: &str = "job sequence must increase";
+const DUPLICATE_JOB: &str = "job identity has already been submitted";
+const LOCAL_COLLISION: &str = "job identity is held by a local repository job";
+const REMOTE_COLLISION: &str = "job identity is held by a remote repository job";
+const USER_CANCEL_ONLY: &str = "only user-requested cancellation may be submitted";
+const SLOTS_EXHAUSTED: &str = "client request capacity exhausted";
+const BYTES_EXHAUSTED: &str = "client request byte capacity exhausted";
+const HOST_BUSY: &str = "Remote request capacity is busy; request was not started";
+
+const MISMATCH_KEY: &str = "ngg-243:routing:mismatch";
+const MUTATION_KEY: &str = "ngg-243:routing:mutation";
+const CLOSED_KEY: &str = "ngg-243:routing:closed";
+const CANCEL_KEY: &str = "ngg-243:routing:cancel";
+const SUPERSEDE_KEY: &str = "ngg-243:routing:supersede";
+const LOCAL_KEY: &str = "ngg-243:routing:local";
+const SATURATION_KEY: &str = "ngg-243:routing:saturation";
+const OVERFLOW_KEY: &str = "ngg-243:routing:overflow";
+const REUSE_KEY: &str = "ngg-243:routing:reuse";
+const EVICTED_SEQUENCE_KEY: &str = "ngg-1202:routing:evicted-sequence";
+const ADMISSION_KEY: &str = "ngg-243:routing:admission";
+const PROGRESS_COMMAND: &str = "get_commit_index_progress";
+
+const FETCH_COMMAND: &str = "fetch_remote";
+const PULL_COMMAND: &str = "pull_branch";
+const PUSH_COMMAND: &str = "push_branch";
+const DELETE_REMOTE_COMMAND: &str = "delete_remote_branch";
+const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
+const REMOTE_REF: &str = "refs/remotes/origin/main";
+const ADVANCED_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
+const TRANSPORT_RUNNING: &str = "job query key is held by an unfinished remote transport job";
+const INCONSISTENT: &str = "remote job registry is inconsistent";
+const CONNECTION_CLOSED: &str = "remote connection closed";
+const HOST_SECRET: &str = "ghp_fixture-secret denied for fixture.example.test";
+const SESSION_ID: &str = "ngg-243-fixture-session";
+const INCARNATION_ID: &str = "ngg-243-fixture-incarnation";
+const GRANT_ID: &str = "ngg-243-fixture-grant";
+const PULL_KEY: &str = "ngg-243:routing:pull";
+const SHAPE_KEY: &str = "ngg-243:routing:transport-shape";
+const CLOSED_PULL_KEY: &str = "ngg-243:routing:closed-pull";
+const LOCAL_PULL_KEY: &str = "ngg-243:routing:local-pull";
+const EXCLUSIVE_KEY: &str = "ngg-243:routing:exclusive";
+const SWAPPED_KEY: &str = "ngg-243:routing:swapped";
+
+#[derive(Default)]
+struct Script {
+    inner: Handler,
+    observed: Mutex<Vec<&'static str>>,
+    blocked: Notify,
+    gate: Notify,
+    cancelled: AtomicUsize,
+    swapped: AtomicBool,
+}
+impl Script {
+    fn record(&self, command: &'static str) {
+        self.observed.lock().unwrap().push(command);
+    }
+    fn observed(&self) -> Vec<&'static str> {
+        self.observed.lock().unwrap().clone()
+    }
+    async fn execute(
+        &self,
+        operation: RepositoryOperation,
+        cancellation: Cancellation,
+    ) -> BackendResult<RepositoryResult> {
+        match operation {
+            RepositoryOperation::Read(operation) => {
+                self.record(operation.command_name());
+                self.read(operation, cancellation).await.map(RepositoryResult::Read)
+            }
+            RepositoryOperation::Mutation(operation) => {
+                self.record(operation.command_name());
+                mutate(operation).map(RepositoryResult::Mutation)
+            }
+            RepositoryOperation::LeaseControl(LeaseControlOperation::List {}) => {
+                self.record(LEASE_COMMAND);
+                let leases = RemoteLeaseList::try_from(vec![lease()])?;
+                Ok(RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }))
+            }
+            RepositoryOperation::Transport(operation) => {
+                self.record(operation.command_name());
+                let operation = self.scripted(operation);
+                Ok(RepositoryResult::Transport(self.transport(operation, cancellation).await))
+            }
+            _ => Err(Error::RemoteTransport { reason: UNSCRIPTED }),
+        }
+    }
+    fn scripted(&self, operation: TransportOperation) -> TransportOperation {
+        if self.swapped.load(Ordering::SeqCst) {
+            return rotated(operation);
+        }
+        operation
+    }
+    async fn transport(
+        &self,
+        operation: TransportOperation,
+        cancellation: Cancellation,
+    ) -> TransportResult {
+        match operation {
+            TransportOperation::Fetch { request } => TransportResult::Fetch(FetchOutcome {
+                remote_name: request.remote_name,
+                updates: vec![RefUpdate {
+                    ref_name: REMOTE_REF.to_owned(),
+                    old_oid: COMMIT_SHA.to_owned(),
+                    new_oid: ADVANCED_SHA.to_owned(),
+                }],
+            }),
+            TransportOperation::DeleteRemoteBranch { request } => {
+                TransportResult::DeleteRemoteBranch(DeleteRemoteBranchOutcome {
+                    remote_name: request.remote_name,
+                    branch_name: request.branch_name,
+                    deleted_remote_oid: request.expected_remote_oid.unwrap(),
+                    warnings: vec![],
+                })
+            }
+            TransportOperation::Push { request } => TransportResult::Push(PushOutcome {
+                remote_name: request.remote_name,
+                branch_name: request.branch_name,
+                local_oid: ADVANCED_SHA.to_owned(),
+                advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                warnings: vec![],
+            }),
+            TransportOperation::PushRefspec { request } => {
+                TransportResult::PushRefspec(PushOutcome {
+                    remote_name: request.remote_name,
+                    branch_name: request.destination_branch,
+                    local_oid: ADVANCED_SHA.to_owned(),
+                    advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                    warnings: vec![],
+                })
+            }
+            TransportOperation::Pull { request }
+            | TransportOperation::PullAbortingConflicts { request } => {
+                let status = match request.policy {
+                    PullPolicy::FastForwardOnly => PullStatus::FastForwarded,
+                    PullPolicy::Merge => PullStatus::Merged,
+                    PullPolicy::Rebase => {
+                        self.blocked.notify_one();
+                        tokio::select! {
+                            () = cancellation.cancelled() => {
+                                self.cancelled.fetch_add(1, Ordering::SeqCst);
+                                PullStatus::Cancelled
+                            }
+                            () = self.gate.notified() => PullStatus::Rebased,
+                        }
+                    }
+                };
+                TransportResult::Pull(pulled(status))
+            }
+        }
+    }
+    async fn read(
+        &self,
+        operation: ReadOperation,
+        cancellation: Cancellation,
+    ) -> BackendResult<ReadResult> {
+        Ok(match operation {
+            ReadOperation::CommitIndexStatus { .. } => {
+                ReadResult::CommitIndexStatus(HistoryIndexStatus {
+                    snapshot: SNAPSHOT.to_owned(),
+                    indexed_count: INDEXED_COUNT,
+                    is_complete: true,
+                    total_count: Some(INDEXED_COUNT),
+                })
+            }
+            ReadOperation::CommitIndexProgress { snapshot } => {
+                self.blocked.notify_one();
+                self.gate.notified().await;
+                ReadResult::CommitIndexProgress(HistoryIndexStatus {
+                    snapshot,
+                    indexed_count: INDEXED_COUNT,
+                    is_complete: true,
+                    total_count: Some(INDEXED_COUNT),
+                })
+            }
+            ReadOperation::ChangeToken {} => ReadResult::ChangeToken(CHANGE_TOKEN.to_owned()),
+            ReadOperation::CommitGraph { .. } => ReadResult::CommitGraph(Arc::new(vec![commit()])),
+            ReadOperation::Branches {} | ReadOperation::MergeConflicts {} => {
+                ReadResult::Branches(vec![branch()])
+            }
+            ReadOperation::ResolveMergeBase { .. } => {
+                ReadResult::ResolveMergeBase(MERGE_BASE_OID.to_owned())
+            }
+            ReadOperation::Status {} => ReadResult::Status(status()),
+            ReadOperation::Remotes {} => ReadResult::Remotes(vec![RemoteEntry {
+                name: REMOTE_NAME.to_owned(),
+                sanitized_url: REMOTE_URL.to_owned(),
+            }]),
+            ReadOperation::Worktrees {} => ReadResult::Worktrees(vec![worktree()]),
+            ReadOperation::WorktreeState { .. } => ReadResult::WorktreeState(WorktreeState {
+                worktree: worktree(),
+                is_current: true,
+                status: status(),
+            }),
+            ReadOperation::DiffFiles { .. } => ReadResult::DiffFiles(vec![DiffFileSummary {
+                old_path: Some(CHANGED_FILE.to_owned()),
+                new_path: Some(CHANGED_FILE.to_owned()),
+                status: DiffFileStatus::Modified,
+                identity: Some("content-id".to_owned()),
+            }]),
+            ReadOperation::Diff { .. } => ReadResult::Diff(vec![DiffFile {
+                context: None,
+                context_unavailable_reason: None,
+                old_path: Some(CHANGED_FILE.to_owned()),
+                new_path: Some(CHANGED_FILE.to_owned()),
+                status: DiffFileStatus::Modified,
+                binary: false,
+                hunks: Vec::new(),
+            }]),
+            ReadOperation::Stashes {} => {
+                self.blocked.notify_one();
+                cancellation.cancelled().await;
+                self.cancelled.fetch_add(1, Ordering::SeqCst);
+                return Err(Error::RemoteTransport { reason: HOST_CANCELLED });
+            }
+            _ => return Err(Error::RemoteTransport { reason: UNSCRIPTED }),
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+struct Scripted(Arc<Script>);
+impl ReadHandler for Scripted {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+    fn session_opened(&self, welcome: &ServerWelcome) -> BackendResult<()> {
+        self.0.inner.session_opened(welcome)
+    }
+    fn session_closed(&self, session: &RemoteSessionId) {
+        self.0.inner.session_closed(session);
+    }
+    fn take_invalidations(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> BackendResult<Option<InvalidationReceiver>> {
+        self.0.inner.take_invalidations(welcome)
+    }
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> BackendResult<Option<RepositoryGrants>> {
+        self.0.inner.repository_grants(welcome)
+    }
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> BackendResult<RemoteGrantId> {
+        self.0.inner.resolve_grant(request)
+    }
+    fn matches_result(&self, _: &Self::Operation, _: &Self::Output) -> bool {
+        true
+    }
+    async fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        cancellation: Cancellation,
+    ) -> BackendResult<Self::Output> {
+        self.0.execute(request.params, cancellation).await
+    }
+}
+
+fn mutate(operation: MutationOperation) -> BackendResult<MutationResult> {
+    match operation {
+        MutationOperation::StageFile { path } if path == CHANGED_FILE => {
+            Ok(MutationResult::StageFile(()))
+        }
+        MutationOperation::StageFile { path } if path == OCCUPIED_FILE => Err(occupied()),
+        _ => Err(Error::RemoteTransport { reason: UNCONFIRMED }),
+    }
+}
+fn occupied() -> Error {
+    Error::WorktreeOccupiedByAgent {
+        worktree_path: WORKTREE_PATH.to_owned(),
+        owner: OCCUPIED_OWNER.to_owned(),
+        task_id: OCCUPIED_TASK.to_owned(),
+    }
+}
+fn signature() -> Signature {
+    Signature {
+        name: AUTHOR.to_owned(),
+        email: AUTHOR_EMAIL.to_owned(),
+        timestamp: 0,
+        offset_minutes: 0,
+    }
+}
+fn commit() -> CommitNode {
+    CommitNode {
+        sha: COMMIT_SHA.to_owned(),
+        parents: Vec::new(),
+        author: signature(),
+        committer: signature(),
+        summary: SUMMARY.to_owned(),
+        body: None,
+    }
+}
+fn branch() -> BranchRef {
+    BranchRef {
+        name: BRANCH.to_owned(),
+        full_name: BRANCH_REF.to_owned(),
+        kind: RefKind::LocalBranch,
+        remote_name: None,
+        target_sha: COMMIT_SHA.to_owned(),
+        is_head: true,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    }
+}
+fn status() -> RepositoryStatus {
+    RepositoryStatus {
+        head: Some(BRANCH.to_owned()),
+        head_sha: Some(COMMIT_SHA.to_owned()),
+        detached: false,
+        entries: Vec::new(),
+    }
+}
+fn worktree() -> Worktree {
+    Worktree {
+        path: WORKTREE_PATH.to_owned(),
+        branch_name: Some(BRANCH.to_owned()),
+        head_oid: Some(COMMIT_SHA.to_owned()),
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        unavailable_reason: None,
+    }
+}
+fn lease() -> AgentWorktreeLease {
+    AgentWorktreeLease {
+        lease_id: LEASE_ID.to_owned(),
+        worktree_path: WORKTREE_PATH.to_owned(),
+        owner: OCCUPIED_OWNER.to_owned(),
+        task_id: OCCUPIED_TASK.to_owned(),
+        remaining_ms: LEASE_REMAINING_MS,
+        status: AgentLeaseStatus::Active,
+    }
+}
+fn pulled(status: PullStatus) -> PullOutcome {
+    PullOutcome {
+        branch_name: Some(BRANCH.to_owned()),
+        remote_name: Some(REMOTE_NAME.to_owned()),
+        upstream_ref: Some(REMOTE_REF.to_owned()),
+        previous_oid: Some(COMMIT_SHA.to_owned()),
+        target_oid: Some(ADVANCED_SHA.to_owned()),
+        head_oid: Some(ADVANCED_SHA.to_owned()),
+        status,
+        refusal_reason: None,
+        rebase: None,
+    }
+}
+fn fetch() -> TransportOperation {
+    TransportOperation::Fetch {
+        request: FetchRequest {
+            remote_name: REMOTE_NAME.to_owned(),
+            refspecs: vec![FETCH_REFSPEC.to_owned()],
+            prune: false,
+            download_tags: false,
+        },
+    }
+}
+fn pull(policy: PullPolicy) -> TransportOperation {
+    TransportOperation::PullAbortingConflicts { request: PullRequest { policy } }
+}
+fn rotated(operation: TransportOperation) -> TransportOperation {
+    match operation {
+        TransportOperation::Fetch { .. } => push(),
+        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => {
+            fetch()
+        }
+        TransportOperation::Push { .. } => pull(PullPolicy::FastForwardOnly),
+        TransportOperation::PushRefspec { .. } => pull(PullPolicy::FastForwardOnly),
+        TransportOperation::DeleteRemoteBranch { .. } => push(),
+    }
+}
+fn delete_remote() -> TransportOperation {
+    TransportOperation::DeleteRemoteBranch {
+        request: DeleteRemoteBranchRequest {
+            remote_name: REMOTE_NAME.to_owned(),
+            branch_name: BRANCH.to_owned(),
+            expected_remote_oid: Some(ADVANCED_SHA.to_owned()),
+        },
+    }
+}
+fn push() -> TransportOperation {
+    TransportOperation::Push {
+        request: PushRequest {
+            remote_name: REMOTE_NAME.to_owned(),
+            branch_name: BRANCH.to_owned(),
+            force: false,
+        },
+    }
+}
+
+#[derive(Default)]
+struct CountingCredentials(AtomicUsize);
+impl git_engine::CredentialSource for CountingCredentials {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> BackendResult<git_engine::GitCredential> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(Error::MissingCredential { host: request.remote().host().to_owned(), username: None })
+    }
+}
+impl CountingCredentials {
+    fn prompts(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+async fn transported(
+    route: Option<RemoteRoute<'_>>,
+    endpoint: &str,
+    operation: TransportOperation,
+    credentials: &Arc<CountingCredentials>,
+    job: Option<JobId>,
+) -> Result<TransportResult, IpcError> {
+    let credentials: Arc<dyn git_engine::RepositoryCredentials> =
+        Arc::new(CountingRepositories(Arc::clone(credentials)));
+    run_repository_transport(route, endpoint.to_owned(), operation, credentials, job).await
+}
+struct CountingRepositories(Arc<CountingCredentials>);
+impl git_engine::RepositoryCredentials for CountingRepositories {
+    fn for_repository(
+        &self,
+        _repository: &std::path::Path,
+    ) -> Arc<dyn git_engine::CredentialSource> {
+        self.0.clone()
+    }
+}
+fn unknown_outcome() -> IpcError {
+    IpcError {
+        code: IpcErrorCode::RemoteProtocol,
+        message: OUTCOME_UNKNOWN.to_owned(),
+        remote_connect: None,
+        remote_clone: None,
+        refusal: None,
+        source: None,
+    }
+}
+fn unknown_phase() -> JobPhase {
+    JobPhase::Failed { detail: OUTCOME_UNKNOWN.to_owned() }
+}
+fn refusal<T>(result: BackendResult<T>) -> IpcError {
+    match result {
+        Err(error) => IpcError::from(error),
+        Ok(_) => panic!("expected a refusal"),
+    }
+}
+async fn host_cancels(script: &Script, expected: usize) {
+    tokio::time::timeout(WAIT, async {
+        while script.cancelled.load(Ordering::SeqCst) < expected {
+            tokio::time::sleep(RETRY).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(script.cancelled.load(Ordering::SeqCst), expected, "expected vs actual cancels");
+}
+
+fn job_id(query_key: &str, sequence: u32) -> JobId {
+    JobId { query_key: query_key.to_owned(), sequence }
+}
+fn transport_error(reason: &'static str) -> IpcError {
+    IpcError::from(Error::RemoteTransport { reason })
+}
+fn validation_error(reason: &str) -> IpcError {
+    IpcError::from(Error::Validation { reason: reason.to_owned() })
+}
+fn cancelled_error(job: &JobId, reason: JobCancellationReason) -> IpcError {
+    IpcError::from(Error::JobCancelled {
+        query_key: job.query_key.clone(),
+        sequence: job.sequence,
+        reason: format!("{reason:?}"),
+    })
+}
+fn cancelled_phase(reason: JobCancellationReason) -> JobPhase {
+    JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint }
+}
+fn assert_capacity<T: std::fmt::Debug>(result: Result<T, IpcError>) {
+    let error = result.unwrap_err();
+    let busy = IpcError {
+        code: IpcErrorCode::RemoteProtocol,
+        message: HOST_BUSY.to_owned(),
+        remote_connect: None,
+        remote_clone: None,
+        refusal: None,
+        source: None,
+    };
+    let expected = [transport_error(SLOTS_EXHAUSTED), transport_error(BYTES_EXHAUSTED), busy];
+    assert!(expected.contains(&error), "expected a capacity refusal, got {error:?}");
+}
+async fn dispatched(
+    route: Option<RemoteRoute<'_>>,
+    endpoint: &str,
+    operation: ReadOperation,
+) -> Result<ReadResult, IpcError> {
+    run_repository_read(route, endpoint.to_owned(), operation, ReadServices::default(), None).await
+}
+async fn staged(
+    route: Option<RemoteRoute<'_>>,
+    endpoint: &str,
+    path: &str,
+    job: Option<JobId>,
+) -> Result<MutationResult, IpcError> {
+    let operation = MutationOperation::StageFile { path: path.to_owned() };
+    run_repository_mutation(route, endpoint.to_owned(), operation, job).await
+}
+
+async fn register(
+    service: &RemoteConnectionService,
+    windows: &RemoteWindowRegistry,
+    label: &str,
+) -> RegisteredRemoteWindow {
+    let window = service.insert(service.scope(label.to_owned(), service_window())).await.unwrap();
+    windows.insert(label.to_owned(), window.clone()).unwrap();
+    window
+}
+async fn connect(
+    service: &RemoteConnectionService,
+    window: &RegisteredRemoteWindow,
+    release: &Notify,
+) -> String {
+    release.notify_one();
+    let intent = decode_remote_connect_intent(INTENT).unwrap();
+    let catalog = service.connect(window, intent).await.unwrap();
+    assert_eq!(catalog.repositories().len(), 1);
+    catalog.repositories()[0].endpoint().to_owned()
+}
+
+struct Harness {
+    registry: Arc<RemoteConnections>,
+    service: RemoteConnectionService,
+    windows: RemoteWindowRegistry,
+    main: RegisteredRemoteWindow,
+    endpoint: String,
+    scripts: Vec<Scripted>,
+    fixtures: Vec<ServiceFixture>,
+    release: Arc<Notify>,
+}
+impl Harness {
+    async fn new(sessions: usize) -> Self {
+        let registry = Arc::new(RemoteConnections::default());
+        let release = Arc::new(Notify::new());
+        let scripts: Vec<Scripted> = (0..sessions).map(|_| Scripted::default()).collect();
+        assert_eq!(scripts.len(), sessions);
+        let (connector, fixtures) = service_connector_with(
+            Arc::clone(&registry),
+            scripts.clone(),
+            Arc::new(Notify::new()),
+            Arc::clone(&release),
+            0,
+        )
+        .await;
+        assert_eq!(fixtures.len(), sessions);
+        let service = RemoteConnectionService::with_connector(
+            Handle::current(),
+            Arc::clone(&registry),
+            connector,
+        );
+        let windows = RemoteWindowRegistry::default();
+        let main = register(&service, &windows, MAIN).await;
+        let endpoint = connect(&service, &main, &release).await;
+        Self { registry, service, windows, main, endpoint, scripts, fixtures, release }
+    }
+    fn route<'a>(&'a self, label: &'a str) -> Option<RemoteRoute<'a>> {
+        Some(RemoteRoute::labelled(label, &self.service, &self.windows))
+    }
+    fn observed(&self, session: usize) -> Vec<&'static str> {
+        self.scripts[session].0.observed()
+    }
+    async fn finish(self) {
+        self.service.shutdown().await.unwrap();
+        for fixture in self.fixtures {
+            fixture.joined().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn registered_window_completes_the_initial_remote_open_path() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+
+    let operation = ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false };
+    let index = read(route, endpoint, operation).await.unwrap();
+    assert_eq!(index.into_commit_index_status().unwrap().snapshot, SNAPSHOT);
+    let token = dispatched(route, endpoint, ReadOperation::ChangeToken {}).await.unwrap();
+    assert_eq!(token.into_change_token().unwrap(), CHANGE_TOKEN);
+    let operation = ReadOperation::CommitGraph { seed_filter: None };
+    let graph = dispatched(route, endpoint, operation).await.unwrap().into_commit_graph().unwrap();
+    assert_eq!(graph.len(), 1);
+    assert_eq!(graph[0].sha, COMMIT_SHA);
+    let branches = dispatched(route, endpoint, ReadOperation::Branches {}).await.unwrap();
+    assert_eq!(branches.into_branches().unwrap().len(), 1);
+    let status = dispatched(route, endpoint, ReadOperation::Status {}).await.unwrap();
+    assert_eq!(status.into_status().unwrap().head_sha.as_deref(), Some(COMMIT_SHA));
+    let remotes = dispatched(route, endpoint, ReadOperation::Remotes {}).await.unwrap();
+    let remotes = remotes.into_list_remotes().unwrap();
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].name, REMOTE_NAME);
+    let worktrees = dispatched(route, endpoint, ReadOperation::Worktrees {}).await.unwrap();
+    assert_eq!(worktrees.into_list_worktrees().unwrap().len(), 1);
+    let operation = ReadOperation::WorktreeState { worktree_path: WORKTREE_PATH.to_owned() };
+    let state = dispatched(route, endpoint, operation).await.unwrap();
+    assert!(state.into_get_worktree_state().unwrap().is_current);
+    let operation =
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false };
+    let files = dispatched(route, endpoint, operation).await.unwrap().into_diff_files().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, DiffFileStatus::Modified);
+    let operation = ReadOperation::ResolveMergeBase {
+        base_sha: COMMIT_SHA.to_owned(),
+        head_sha: COMMIT_SHA.to_owned(),
+    };
+    let merge_base = dispatched(route, endpoint, operation).await.unwrap();
+    assert_eq!(merge_base.into_resolve_merge_base().unwrap(), MERGE_BASE_OID);
+    let operation = ReadOperation::Diff { target: DiffTarget::WorkdirToIndex };
+    let diff = dispatched(route, endpoint, operation).await.unwrap().into_diff().unwrap();
+    assert_eq!(diff.len(), 1);
+    let leases = list_leases(route, endpoint).await.unwrap();
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].lease_id, LEASE_ID);
+
+    let observed = harness.observed(0);
+    assert_eq!(observed.len(), OPEN_PATH.len(), "expected vs actual host commands");
+    assert_eq!(observed, OPEN_PATH);
+
+    let error = dispatched(route, endpoint, ReadOperation::MergeConflicts {}).await.unwrap_err();
+    assert_eq!(error, transport_error(RESULT_MISMATCH));
+    let job = job_id(MISMATCH_KEY, 1);
+    let operation = ReadOperation::MergeConflicts {};
+    let error = read_job(route, endpoint, operation, Some(job.clone())).await.unwrap_err();
+    assert_eq!(error, transport_error(RESULT_MISMATCH));
+    let progress = poll_job(route, &job).unwrap();
+    assert!(matches!(progress.phase, JobPhase::Failed { .. }), "{:?}", progress.phase);
+    assert_eq!(harness.observed(0).len(), OPEN_PATH.len() + 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_mutations_preserve_typed_refusals_and_unknown_outcomes() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+
+    let result = staged(route, endpoint, CHANGED_FILE, None).await.unwrap();
+    result.into_stage_file().unwrap();
+    let error = staged(route, endpoint, OCCUPIED_FILE, None).await.unwrap_err();
+    assert_eq!(error, IpcError::from(occupied()));
+    let error = staged(route, endpoint, UNCONFIRMED_FILE, None).await.unwrap_err();
+    let unknown = IpcError {
+        code: IpcErrorCode::RemoteProtocol,
+        message: OUTCOME_UNKNOWN.to_owned(),
+        remote_connect: None,
+        remote_clone: None,
+        refusal: None,
+        source: None,
+    };
+    assert_eq!(error, unknown);
+    let job = Some(job_id(MUTATION_KEY, 1));
+    let error = staged(route, endpoint, CHANGED_FILE, job).await.unwrap_err();
+    assert_eq!(error, validation_error(MUTATION_JOB));
+
+    let observed = harness.observed(0);
+    assert_eq!(observed, [STAGE_COMMAND; 3], "expected vs actual host mutations");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn unknown_foreign_and_unrouted_windows_are_refused_without_local_fallback() {
+    let harness = Harness::new(1).await;
+    register(&harness.service, &harness.windows, SIDE).await;
+    let endpoint = harness.endpoint.as_str();
+    let refusals = [
+        (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
+        (harness.route(SIDE), transport_error(FOREIGN_ENDPOINT)),
+        (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
+    ];
+    assert_eq!(refusals.len(), 3);
+    for (route, expected) in &refusals {
+        let error = dispatched(*route, endpoint, ReadOperation::Branches {}).await.unwrap_err();
+        assert_eq!(&error, expected);
+        let error = staged(*route, endpoint, CHANGED_FILE, None).await.unwrap_err();
+        assert_eq!(&error, expected);
+    }
+    assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
+
+    let local = tempfile::NamedTempFile::new().unwrap();
+    let local = local.path().to_str().unwrap().to_owned();
+    let error = dispatched(harness.route(MAIN), &local, ReadOperation::Branches {}).await;
+    assert!(matches!(error.unwrap_err().code, IpcErrorCode::RepositoryNotInSession));
+    assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
+
+    let route = harness.route(MAIN);
+    let branches = dispatched(route, endpoint, ReadOperation::Branches {}).await.unwrap();
+    assert_eq!(branches.into_branches().unwrap().len(), 1);
+    assert_eq!(harness.observed(0), [BRANCHES_COMMAND]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
+    let harness = Harness::new(2).await;
+    let route = harness.route(MAIN);
+    let old = harness.endpoint.clone();
+    let job = job_id(CLOSED_KEY, 1);
+    let result = {
+        let pending = read_job(route, &old, ReadOperation::Stashes {}, Some(job.clone()));
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("blocking read finished before the host: {result:?}"),
+        }
+        let (closed, result) = tokio::join!(harness.service.close_window(&harness.main), pending);
+        closed.unwrap();
+        result
+    };
+    let shutdown = JobCancellationReason::SchedulerShutdown;
+    assert_eq!(result.unwrap_err(), cancelled_error(&job, shutdown));
+    assert_eq!(poll_job(route, &job).unwrap().phase, cancelled_phase(shutdown));
+    let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
+    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+
+    let released = harness.windows.take_for_release(MAIN).unwrap();
+    assert!(released.is_some(), "reload must release the closed window before replacing it");
+    let replacement = register(&harness.service, &harness.windows, MAIN).await;
+    let endpoint = connect(&harness.service, &replacement, &harness.release).await;
+    assert_ne!(endpoint, old);
+    let route = harness.route(MAIN);
+    let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error, transport_error(ENDPOINT_UNREGISTERED));
+    let operation = ReadOperation::CommitGraph { seed_filter: None };
+    let graph = dispatched(route, &endpoint, operation).await.unwrap().into_commit_graph().unwrap();
+    assert_eq!(graph.len(), 1);
+
+    assert_eq!(harness.observed(0), [STASHES_COMMAND]);
+    assert_eq!(harness.observed(1), [GRAPH_COMMAND]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn cancelled_pending_reads_release_client_capacity_beyond_the_slot_count() {
+    let harness = Harness::new(1).await;
+    let script = &harness.scripts[0].0;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let cycles = TransportLimits::default().pending + 1;
+    let user = JobCancellationReason::RequestedByUser;
+    let mut sequence = 0;
+    for _ in 0..cycles {
+        let job = tokio::time::timeout(WAIT, async {
+            loop {
+                sequence += 1;
+                let job = job_id(CANCEL_KEY, sequence);
+                let operation = ReadOperation::Stashes {};
+                let pending = read_job(route, endpoint, operation, Some(job.clone()));
+                tokio::pin!(pending);
+                tokio::select! {
+                    () = script.blocked.notified() => {
+                        let request = JobCancelRequest { job: job.clone(), reason: user };
+                        assert_eq!(cancel_job(route, &request).unwrap().phase, JobPhase::Running);
+                        assert_eq!(pending.await.unwrap_err(), cancelled_error(&job, user));
+                        return job;
+                    }
+                    result = &mut pending => assert_capacity(result),
+                }
+                tokio::time::sleep(RETRY).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(poll_job(route, &job).unwrap().phase, cancelled_phase(user));
+    }
+
+    tokio::time::timeout(WAIT, async {
+        while script.cancelled.load(Ordering::SeqCst) < cycles {
+            tokio::time::sleep(RETRY).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(script.cancelled.load(Ordering::SeqCst), cycles, "expected vs actual cancels");
+    let entered = harness.observed(0).into_iter().filter(|name| *name == STASHES_COMMAND);
+    assert_eq!(entered.count(), cycles, "expected vs actual host reads");
+
+    let branches = tokio::time::timeout(WAIT, async {
+        loop {
+            match dispatched(route, endpoint, ReadOperation::Branches {}).await {
+                Ok(result) => return result,
+                Err(error) => assert_capacity::<ReadResult>(Err(error)),
+            }
+            tokio::time::sleep(RETRY).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(branches.into_branches().unwrap().len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn window_owned_job_ids_supersede_fence_foreign_windows_and_never_collide() {
+    let harness = Harness::new(1).await;
+    register(&harness.service, &harness.windows, SIDE).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+
+    let first = job_id(SUPERSEDE_KEY, 2);
+    let newer = job_id(SUPERSEDE_KEY, 3);
+    let superseded = JobCancellationReason::SupersededByNewerRequest;
+    {
+        let pending = read_job(route, endpoint, ReadOperation::Stashes {}, Some(first.clone()));
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("blocking read finished before the host: {result:?}"),
+        }
+        let operation = ReadOperation::Branches {};
+        let branches = read_job(route, endpoint, operation, Some(newer.clone())).await.unwrap();
+        assert_eq!(branches.into_branches().unwrap().len(), 1);
+        assert_eq!(pending.await.unwrap_err(), cancelled_error(&first, superseded));
+    }
+    assert_eq!(poll_job(route, &first).unwrap().phase, cancelled_phase(superseded));
+    assert_eq!(poll_job(route, &newer).unwrap().phase, JobPhase::Succeeded);
+    let stale = Some(job_id(SUPERSEDE_KEY, 1));
+    let error = read_job(route, endpoint, ReadOperation::Branches {}, stale).await.unwrap_err();
+    assert_eq!(error, validation_error(STALE_SEQUENCE));
+    let repeated = Some(newer.clone());
+    let error = read_job(route, endpoint, ReadOperation::Branches {}, repeated).await.unwrap_err();
+    assert_eq!(error, validation_error(DUPLICATE_JOB));
+
+    let user = JobCancellationReason::RequestedByUser;
+    let request = JobCancelRequest { job: newer.clone(), reason: user };
+    for label in [SIDE, GHOST] {
+        let foreign = harness.route(label);
+        assert_eq!(poll_job(foreign, &newer).unwrap_err(), transport_error(FOREIGN_JOB));
+        assert_eq!(cancel_job(foreign, &request).unwrap_err(), transport_error(FOREIGN_JOB));
+    }
+    let request = JobCancelRequest { job: newer.clone(), reason: superseded };
+    assert_eq!(cancel_job(route, &request).unwrap_err(), validation_error(USER_CANCEL_ONLY));
+
+    match reserve_local(route, Some(&newer)) {
+        Err(error) => assert_eq!(IpcError::from(error), validation_error(REMOTE_COLLISION)),
+        Ok(_) => panic!("a remote job identity must refuse a local reservation"),
+    }
+    let local = job_id(LOCAL_KEY, 1);
+    let reservation = match reserve_local(route, Some(&local)) {
+        Ok(Some(reservation)) => reservation,
+        Ok(None) => panic!("a routed local job must be reserved"),
+        Err(error) => panic!("local reservation refused: {error}"),
+    };
+    let held = Some(local.clone());
+    let error = read_job(route, endpoint, ReadOperation::Branches {}, held).await.unwrap_err();
+    assert_eq!(error, validation_error(LOCAL_COLLISION));
+    drop(reservation);
+    let released = Some(local.clone());
+    let branches = read_job(route, endpoint, ReadOperation::Branches {}, released).await.unwrap();
+    assert_eq!(branches.into_branches().unwrap().len(), 1);
+
+    let observed = harness.observed(0);
+    assert_eq!(observed, [STASHES_COMMAND, BRANCHES_COMMAND, BRANCHES_COMMAND]);
+    harness.finish().await;
+}
+
+#[test]
+fn read_job_table_saturates_at_capacity_and_evicts_only_terminal_jobs() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let registered: Vec<JobId> = (0..READ_JOB_CAPACITY)
+        .map(|index| job_id(&format!("{SATURATION_KEY}:{index}"), 1))
+        .collect();
+    assert_eq!(registered.len(), READ_JOB_CAPACITY);
+    let registrations: Vec<_> = registered
+        .iter()
+        .map(|job| jobs.register(job, &owner, Weak::new(), false, JobKind::Read).unwrap().1)
+        .collect();
+    assert_eq!(registrations.len(), READ_JOB_CAPACITY);
+    let overflow = job_id(OVERFLOW_KEY, 1);
+    let error = match jobs.register(&overflow, &owner, Weak::new(), false, JobKind::Read) {
+        Err(error) => error,
+        Ok(_) => panic!("a full job table must refuse registration"),
+    };
+    let capacity = u32::try_from(READ_JOB_CAPACITY).unwrap();
+    let saturated = Error::SchedulerSaturated { queued: capacity, capacity };
+    assert_eq!(IpcError::from(error), IpcError::from(saturated));
+
+    jobs.complete(&registered[0], registrations[0], true, None).unwrap();
+    jobs.register(&overflow, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    assert!(jobs.poll(&registered[0], Some(&owner)).unwrap().is_none());
+    let progress = jobs.poll(&overflow, Some(&owner)).unwrap().unwrap();
+    assert_eq!(progress.phase, JobPhase::Running);
+    let running = registered.iter().skip(1).filter(|job| {
+        jobs.poll(job, Some(&owner)).unwrap().is_some_and(|p| p.phase == JobPhase::Running)
+    });
+    assert_eq!(running.count(), READ_JOB_CAPACITY - 1);
+}
+
+#[test]
+fn evicted_remote_job_keeps_its_sequence_watermark() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let completed = job_id(EVICTED_SEQUENCE_KEY, 2);
+    let (_, completed_registration) =
+        jobs.register(&completed, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    jobs.complete(&completed, completed_registration, true, None).unwrap();
+
+    let fillers: Vec<JobId> = (0..READ_JOB_CAPACITY - 1)
+        .map(|index| job_id(&format!("{EVICTED_SEQUENCE_KEY}:{index}"), 1))
+        .collect();
+    assert!(!fillers.is_empty());
+    let registrations: Vec<_> = fillers
+        .iter()
+        .map(|job| jobs.register(job, &owner, Weak::new(), false, JobKind::Read).unwrap().1)
+        .collect();
+    jobs.complete(&fillers[0], registrations[0], true, None).unwrap();
+    assert!(!jobs.jobs.is_empty());
+    assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
+
+    let evictor = job_id(&format!("{EVICTED_SEQUENCE_KEY}:evictor"), 1);
+    jobs.register(&evictor, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    assert!(jobs.poll(&completed, Some(&owner)).unwrap().is_none());
+
+    let stale = job_id(EVICTED_SEQUENCE_KEY, 1);
+    let result = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == STALE_SEQUENCE));
+}
+
+#[test]
+fn evicted_caller_sequence_does_not_reject_an_unrelated_query_key() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let population = READ_SEQUENCE_CAPACITY * 2 + 1;
+    let mut admitted = 0;
+    for index in 0..population {
+        let sequence = if index == 0 { u32::MAX } else { u32::try_from(index).unwrap() };
+        let job = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:{index}"), sequence);
+        let (_, registration) =
+            jobs.register(&job, &owner, Weak::new(), false, JobKind::Read).unwrap();
+        jobs.complete(&job, registration, true, None).unwrap();
+        admitted += 1;
+    }
+    assert_eq!(admitted, population);
+    assert!(admitted > READ_SEQUENCE_CAPACITY);
+    assert_eq!(jobs.sequences.len(), READ_SEQUENCE_CAPACITY);
+    assert_eq!(jobs.sequence_order.len(), READ_SEQUENCE_CAPACITY);
+    let fresh = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:fresh"), 1);
+    assert!(jobs.register(&fresh, &owner, Weak::new(), false, JobKind::Read).is_ok());
+    assert_eq!(jobs.sequences.len(), READ_SEQUENCE_CAPACITY);
+}
+
+#[test]
+fn issued_job_sequences_increase_globally() {
+    let first = crate::ipc::issue_job_sequence().unwrap();
+    let second = crate::ipc::issue_job_sequence().unwrap();
+    assert!(second > first);
+}
+
+#[test]
+fn saturated_read_job_registry_preserves_superseded_candidate() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let candidate = job_id(SATURATION_KEY, 1);
+    let (candidate_stop, _) =
+        jobs.register(&candidate, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    let mut fillers = Vec::new();
+    for index in 1..READ_JOB_CAPACITY {
+        let job = job_id(&format!("{SATURATION_KEY}:{index}"), 1);
+        jobs.register(&job, &owner, Weak::new(), false, JobKind::Read).unwrap();
+        fillers.push(job);
+    }
+    assert!(!fillers.is_empty());
+    assert_eq!(fillers.len() + 1, READ_JOB_CAPACITY);
+    assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
+
+    let replacement = job_id(SATURATION_KEY, 2);
+    assert!(matches!(
+        jobs.register(&replacement, &owner, Weak::new(), false, JobKind::Read),
+        Err(Error::SchedulerSaturated { .. })
+    ));
+
+    assert!(!candidate_stop.requested());
+    let progress = jobs.poll(&candidate, Some(&owner)).unwrap().unwrap();
+    assert_eq!(progress.phase, JobPhase::Running);
+}
+
+#[test]
+fn stale_abandonment_guard_leaves_a_reused_job_id_running() {
+    let state = Arc::new(Mutex::new(Connections::default()));
+    let owner = Arc::new(());
+    let reused = job_id(REUSE_KEY, 1);
+    let (_, old) =
+        recover(&state).jobs.register(&reused, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    let stale =
+        AbandonOnDrop { state: Arc::downgrade(&state), job: reused.clone(), registration: old };
+    recover(&state).jobs.complete(&reused, old, true, None).unwrap();
+
+    let fillers: Vec<JobId> =
+        (0..READ_JOB_CAPACITY).map(|index| job_id(&format!("{REUSE_KEY}:{index}"), 1)).collect();
+    assert_eq!(fillers.len(), READ_JOB_CAPACITY);
+    let (last, rest) = fillers.split_last().unwrap();
+    for job in rest {
+        recover(&state).jobs.register(job, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    }
+    let (_, evictor) =
+        recover(&state).jobs.register(last, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    assert!(recover(&state).jobs.poll(&reused, Some(&owner)).unwrap().is_none());
+    recover(&state).jobs.complete(last, evictor, true, None).unwrap();
+    for index in 0..(READ_SEQUENCE_CAPACITY - fillers.len()) {
+        let filler = job_id(&format!("{REUSE_KEY}:retire:{index}"), 1);
+        let (_, registration) = recover(&state)
+            .jobs
+            .register(&filler, &owner, Weak::new(), false, JobKind::Read)
+            .unwrap();
+        recover(&state).jobs.complete(&filler, registration, true, None).unwrap();
+    }
+    let (stop, fresh) =
+        recover(&state).jobs.register(&reused, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    assert_ne!(fresh, old);
+    assert!(recover(&state).jobs.poll(last, Some(&owner)).unwrap().is_none());
+
+    drop(stale);
+    assert!(!stop.requested());
+    let progress = recover(&state).jobs.poll(&reused, Some(&owner)).unwrap().unwrap();
+    assert_eq!(progress.phase, JobPhase::Running);
+    let running = rest.iter().chain([&reused]).filter(|job| {
+        let progress = recover(&state).jobs.poll(job, Some(&owner)).unwrap();
+        progress.is_some_and(|p| p.phase == JobPhase::Running)
+    });
+    assert_eq!(running.count(), READ_JOB_CAPACITY, "expected vs actual running jobs");
+
+    drop(AbandonOnDrop { state: Arc::downgrade(&state), job: reused.clone(), registration: fresh });
+    assert!(stop.requested());
+    let progress = recover(&state).jobs.poll(&reused, Some(&owner)).unwrap().unwrap();
+    assert_eq!(progress.phase, cancelled_phase(JobCancellationReason::RequestedByUser));
+}
+
+#[tokio::test]
+async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
+    let harness = Harness::new(1).await;
+    {
+        let script = &harness.scripts[0].0;
+        let route = harness.route(MAIN);
+        let endpoint = harness.endpoint.as_str();
+        let progress = || ReadOperation::CommitIndexProgress { snapshot: SNAPSHOT.to_owned() };
+
+        let pending = read(route, endpoint, progress());
+        tokio::pin!(pending);
+        tokio::select! {
+            () = script.blocked.notified() => {}
+            result = &mut pending => panic!("index read finished before the host: {result:?}"),
+        }
+        recover(&harness.registry.state).closed = true;
+        script.gate.notify_one();
+        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        recover(&harness.registry.state).closed = false;
+
+        let pending = read(route, endpoint, progress());
+        tokio::pin!(pending);
+        tokio::select! {
+            () = script.blocked.notified() => {}
+            result = &mut pending => panic!("index read finished before the host: {result:?}"),
+        }
+        let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+        retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+            .unwrap();
+        script.gate.notify_one();
+        assert_eq!(pending.await.unwrap_err(), transport_error(SESSION_RETIRED));
+        session.request_stop();
+    }
+
+    let observed = harness.observed(0);
+    assert_eq!(observed.len(), 2, "expected vs actual host index reads");
+    assert_eq!(observed, [PROGRESS_COMMAND; 2]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn read_jobs_refuse_effectful_operations_before_registration() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let job = job_id(ADMISSION_KEY, 1);
+    let stage = MutationOperation::StageFile { path: CHANGED_FILE.to_owned() };
+    let refused = [
+        RepositoryOperation::Mutation(stage),
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    ];
+    assert_eq!(refused.len(), 2);
+    for operation in refused {
+        let service = &harness.service;
+        let error = service.request_job(&harness.main, endpoint, job.clone(), operation).await;
+        assert_eq!(IpcError::from(error.unwrap_err()), validation_error(READ_JOB_ONLY));
+    }
+    assert!(harness.service.poll_job(Some(&harness.main), &job).unwrap().is_none());
+    assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
+
+    let operation = ReadOperation::Branches {};
+    let branches = read_job(route, endpoint, operation, Some(job.clone())).await.unwrap();
+    assert_eq!(branches.into_branches().unwrap().len(), 1);
+    assert_eq!(poll_job(route, &job).unwrap().phase, JobPhase::Succeeded);
+    assert_eq!(harness.observed(0), [BRANCHES_COMMAND]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_transports_reach_the_host_without_desktop_credentials() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let credentials = Arc::new(CountingCredentials::default());
+    let job = job_id(PULL_KEY, 1);
+
+    let fetched = transported(route, endpoint, fetch(), &credentials, None).await.unwrap();
+    let fetched = fetched.into_fetch_remote().unwrap();
+    assert_eq!(fetched.updates.len(), 1);
+    assert_eq!(fetched.updates[0].new_oid, ADVANCED_SHA);
+    let operation = pull(PullPolicy::FastForwardOnly);
+    let pulled = transported(route, endpoint, operation, &credentials, Some(job.clone())).await;
+    assert_eq!(pulled.unwrap().into_pull_branch().unwrap().status, PullStatus::FastForwarded);
+    assert_eq!(poll_job(route, &job).unwrap().phase, JobPhase::Succeeded);
+    let pushed = transported(route, endpoint, push(), &credentials, None).await.unwrap();
+    assert_eq!(pushed.into_push_branch().unwrap().local_oid, ADVANCED_SHA);
+    let deleted = transported(route, endpoint, delete_remote(), &credentials, None).await.unwrap();
+    assert_eq!(deleted.into_delete_remote_branch().unwrap().deleted_remote_oid, ADVANCED_SHA);
+
+    let observed = harness.observed(0);
+    assert_eq!(observed.len(), 4, "expected vs actual host transports");
+    assert_eq!(observed, [FETCH_COMMAND, PULL_COMMAND, PUSH_COMMAND, DELETE_REMOTE_COMMAND]);
+    assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_transports_refuse_job_shapes_and_foreign_routes_without_local_fallback() {
+    let harness = Harness::new(1).await;
+    register(&harness.service, &harness.windows, SIDE).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let credentials = Arc::new(CountingCredentials::default());
+    let job = job_id(SHAPE_KEY, 1);
+
+    let shapes = [
+        (pull(PullPolicy::FastForwardOnly), None),
+        (fetch(), Some(job.clone())),
+        (push(), Some(job.clone())),
+    ];
+    assert_eq!(shapes.len(), 3);
+    for (operation, job) in shapes {
+        let error = transported(route, endpoint, operation, &credentials, job).await.unwrap_err();
+        assert_eq!(error, validation_error(TRANSPORT_JOB));
+    }
+    let direct = repository_transport(route, endpoint, fetch(), Some(job.clone())).await;
+    assert_eq!(direct.unwrap_err(), validation_error(TRANSPORT_JOB));
+    assert!(harness.service.poll_job(Some(&harness.main), &job).unwrap().is_none());
+
+    let refusals = [
+        (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
+        (harness.route(SIDE), transport_error(FOREIGN_ENDPOINT)),
+        (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
+    ];
+    assert_eq!(refusals.len(), 3);
+    for (foreign, expected) in &refusals {
+        let calls = [
+            (fetch(), None),
+            (pull(PullPolicy::FastForwardOnly), Some(job.clone())),
+            (push(), None),
+        ];
+        assert_eq!(calls.len(), 3);
+        for (operation, job) in calls {
+            let error = transported(*foreign, endpoint, operation, &credentials, job).await;
+            assert_eq!(&error.unwrap_err(), expected);
+        }
+    }
+    assert!(harness.service.poll_job(Some(&harness.main), &job).unwrap().is_none());
+    assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
+    assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_pull_jobs_are_owned_exclusive_and_cancel_as_unknown_outcomes() {
+    let harness = Harness::new(1).await;
+    register(&harness.service, &harness.windows, SIDE).await;
+    let script = &harness.scripts[0].0;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let credentials = Arc::new(CountingCredentials::default());
+    let local = tempfile::NamedTempFile::new().unwrap();
+    let local = local.path().to_str().unwrap().to_owned();
+    let job = job_id(PULL_KEY, 2);
+    let user = JobCancellationReason::RequestedByUser;
+    {
+        let operation = pull(PullPolicy::Rebase);
+        let pending = transported(route, endpoint, operation, &credentials, Some(job.clone()));
+        tokio::pin!(pending);
+        tokio::select! {
+            () = script.blocked.notified() => {}
+            result = &mut pending => panic!("blocking pull finished before the host: {result:?}"),
+        }
+        let request = JobCancelRequest { job: job.clone(), reason: user };
+        for label in [SIDE, GHOST] {
+            let foreign = harness.route(label);
+            assert_eq!(poll_job(foreign, &job).unwrap_err(), transport_error(FOREIGN_JOB));
+            assert_eq!(cancel_job(foreign, &request).unwrap_err(), transport_error(FOREIGN_JOB));
+        }
+        let superseded = JobCancellationReason::SupersededByNewerRequest;
+        let internal = JobCancelRequest { job: job.clone(), reason: superseded };
+        assert_eq!(cancel_job(route, &internal).unwrap_err(), validation_error(USER_CANCEL_ONLY));
+
+        let newer = Some(job_id(PULL_KEY, 3));
+        let operation = pull(PullPolicy::FastForwardOnly);
+        let error = transported(route, endpoint, operation, &credentials, newer).await;
+        assert_eq!(error.unwrap_err(), validation_error(TRANSPORT_RUNNING));
+        let newer = Some(job_id(PULL_KEY, 4));
+        let error = read_job(route, endpoint, ReadOperation::Branches {}, newer).await;
+        assert_eq!(error.unwrap_err(), validation_error(TRANSPORT_RUNNING));
+        assert_eq!(refusal(reserve_local(route, Some(&job))), validation_error(REMOTE_COLLISION));
+        let operation = pull(PullPolicy::FastForwardOnly);
+        let error = transported(route, &local, operation, &credentials, Some(job.clone())).await;
+        assert_eq!(error.unwrap_err(), validation_error(REMOTE_COLLISION));
+        assert_eq!(poll_job(route, &job).unwrap().phase, JobPhase::Running);
+
+        assert_eq!(cancel_job(route, &request).unwrap().phase, JobPhase::Running);
+        assert_eq!(pending.await.unwrap_err(), unknown_outcome());
+    }
+    assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
+    host_cancels(script, 1).await;
+
+    let stale = Some(job_id(PULL_KEY, 1));
+    let operation = pull(PullPolicy::FastForwardOnly);
+    let error = transported(route, endpoint, operation, &credentials, stale).await;
+    assert_eq!(error.unwrap_err(), validation_error(STALE_SEQUENCE));
+    let operation = pull(PullPolicy::FastForwardOnly);
+    let error = transported(route, endpoint, operation, &credentials, Some(job.clone())).await;
+    assert_eq!(error.unwrap_err(), validation_error(DUPLICATE_JOB));
+    let held = job_id(LOCAL_PULL_KEY, 1);
+    let reservation = match reserve_local(route, Some(&held)) {
+        Ok(Some(reservation)) => reservation,
+        Ok(None) => panic!("a routed local job must be reserved"),
+        Err(error) => panic!("local reservation refused: {error}"),
+    };
+    let operation = pull(PullPolicy::FastForwardOnly);
+    let error = transported(route, endpoint, operation, &credentials, Some(held)).await;
+    assert_eq!(error.unwrap_err(), validation_error(LOCAL_COLLISION));
+    drop(reservation);
+
+    let next = job_id(PULL_KEY, 5);
+    let operation = pull(PullPolicy::FastForwardOnly);
+    let pulled = transported(route, endpoint, operation, &credentials, Some(next.clone())).await;
+    assert_eq!(pulled.unwrap().into_pull_branch().unwrap().status, PullStatus::FastForwarded);
+    assert_eq!(poll_job(route, &next).unwrap().phase, JobPhase::Succeeded);
+    assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
+
+    let observed = harness.observed(0);
+    assert_eq!(observed.len(), 2, "expected vs actual host pulls");
+    assert_eq!(observed, [PULL_COMMAND; 2]);
+    assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn closing_the_window_during_a_remote_pull_reports_an_unknown_outcome() {
+    let harness = Harness::new(1).await;
+    let script = &harness.scripts[0].0;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.clone();
+    let credentials = Arc::new(CountingCredentials::default());
+    let job = job_id(CLOSED_PULL_KEY, 1);
+    let result = {
+        let operation = pull(PullPolicy::Rebase);
+        let pending = transported(route, &endpoint, operation, &credentials, Some(job.clone()));
+        tokio::pin!(pending);
+        tokio::select! {
+            () = script.blocked.notified() => {}
+            result = &mut pending => panic!("blocking pull finished before the host: {result:?}"),
+        }
+        let (closed, result) = tokio::join!(harness.service.close_window(&harness.main), pending);
+        closed.unwrap();
+        result
+    };
+    assert_eq!(result.unwrap_err(), unknown_outcome());
+    assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
+    let error = transported(route, &endpoint, fetch(), &credentials, None).await.unwrap_err();
+    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+
+    assert_eq!(harness.observed(0), [PULL_COMMAND]);
+    assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn mismatched_transport_successes_report_unknown_outcomes() {
+    let harness = Harness::new(1).await;
+    register(&harness.service, &harness.windows, SIDE).await;
+    let script = &harness.scripts[0].0;
+    script.swapped.store(true, Ordering::SeqCst);
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let credentials = Arc::new(CountingCredentials::default());
+    let job = job_id(SWAPPED_KEY, 1);
+
+    let calls =
+        [(fetch(), None), (pull(PullPolicy::FastForwardOnly), Some(job.clone())), (push(), None)];
+    assert_eq!(calls.len(), 3);
+    for (operation, job) in calls {
+        let error = transported(route, endpoint, operation, &credentials, job).await;
+        assert_eq!(error.unwrap_err(), unknown_outcome());
+    }
+    assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
+
+    let shape = Some(job_id(SWAPPED_KEY, 2));
+    let error = transported(route, endpoint, fetch(), &credentials, shape).await;
+    assert_eq!(error.unwrap_err(), validation_error(TRANSPORT_JOB));
+    let foreign = harness.route(SIDE);
+    let error = transported(foreign, endpoint, push(), &credentials, None).await;
+    assert_eq!(error.unwrap_err(), transport_error(FOREIGN_ENDPOINT));
+
+    let observed = harness.observed(0);
+    assert_eq!(observed.len(), 3, "expected vs actual host transports");
+    assert_eq!(observed, [FETCH_COMMAND, PULL_COMMAND, PUSH_COMMAND]);
+    assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
+    harness.finish().await;
+}
+
+#[test]
+fn host_credential_refusals_become_a_static_credential_error() {
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::HostCredentialUnavailable,
+            message: ProtocolText::try_from(HOST_SECRET.to_owned()).unwrap(),
+            data: None,
+            git_exit: None,
+            typed: None,
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    let expected = IpcError {
+        code: IpcErrorCode::Credential,
+        message: HOST_CREDENTIAL_UNAVAILABLE.to_owned(),
+        remote_connect: None,
+        remote_clone: None,
+        refusal: None,
+        source: None,
+    };
+    assert_eq!(error, expected);
+    assert!(!error.message.contains(HOST_SECRET));
+}
+
+#[test]
+fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
+    let cases = [
+        ("branch_integration", IpcErrorCode::BranchIntegration),
+        ("authentication", IpcErrorCode::Credential),
+        ("transport_dns", IpcErrorCode::Transport),
+        ("transport_unreachable", IpcErrorCode::Transport),
+        ("transport_connection_refused", IpcErrorCode::Transport),
+        ("transport_timeout", IpcErrorCode::Transport),
+        ("transport_host_key", IpcErrorCode::Transport),
+        ("transport_repository_not_found", IpcErrorCode::Transport),
+        ("transport_protocol", IpcErrorCode::Transport),
+        ("transport", IpcErrorCode::Transport),
+        ("validation", IpcErrorCode::Validation),
+        ("revision_not_found", IpcErrorCode::NotFound),
+        ("revision_invalid", IpcErrorCode::RevisionInvalid),
+        ("revision_ambiguous", IpcErrorCode::Validation),
+        ("revision_not_commit", IpcErrorCode::Validation),
+        ("hunk_id_invalid", IpcErrorCode::Validation),
+        ("hunk_id_stale", IpcErrorCode::Conflict),
+        ("rate_limited", IpcErrorCode::Provider),
+        ("provider_response", IpcErrorCode::Provider),
+        ("provider", IpcErrorCode::Provider),
+        ("worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),
+        ("repository_lease_handoff_refused", IpcErrorCode::RepositoryLeaseHandoffRefused),
+        ("agent_lease_not_found", IpcErrorCode::AgentLeaseNotFound),
+        ("remote_transport", IpcErrorCode::Transport),
+        ("remote_protocol", IpcErrorCode::RemoteProtocol),
+        ("remote_watch_retries_exhausted", IpcErrorCode::RemoteProtocol),
+        ("remote_cleanup_lock_poisoned", IpcErrorCode::RemoteProtocol),
+        ("remote_clone", IpcErrorCode::RemoteClone),
+        ("account_registry", IpcErrorCode::AccountRegistry),
+        ("remote_daemon_artifact_unavailable", IpcErrorCode::RemoteDaemonArtifactUnavailable),
+        ("repo", IpcErrorCode::Repo),
+        ("repository_not_found", IpcErrorCode::RepositoryNotFound),
+        ("git", IpcErrorCode::Git),
+        ("output_limit_exceeded", IpcErrorCode::Git),
+        ("tag_count_limit_exceeded", IpcErrorCode::Git),
+        ("structural_helper_unavailable", IpcErrorCode::StructuralHelperUnavailable),
+        ("diff", IpcErrorCode::Diff),
+        ("worktree_wip_unrelated_histories", IpcErrorCode::Diff),
+        ("staging", IpcErrorCode::Staging),
+        ("rebase", IpcErrorCode::Rebase),
+        ("rebase_in_progress", IpcErrorCode::Rebase),
+        ("rebase_plan_empty", IpcErrorCode::RebasePlanEmpty),
+        ("rebase_plan_commit_outside_range", IpcErrorCode::RebasePlanCommitOutsideRange),
+        ("rebase_plan_duplicate_commit", IpcErrorCode::RebasePlanDuplicateCommit),
+        ("rebase_plan_missing_commit", IpcErrorCode::RebasePlanMissingCommit),
+        ("rebase_plan_illegal_reorder", IpcErrorCode::RebasePlanIllegalReorder),
+        ("rebase_conflict", IpcErrorCode::RebaseConflict),
+        ("merge_conflict", IpcErrorCode::Conflict),
+        ("stack_restack_conflict", IpcErrorCode::Conflict),
+        ("conflict", IpcErrorCode::Conflict),
+        ("worktree", IpcErrorCode::Worktree),
+        ("worktree_locked_by_agent", IpcErrorCode::WorktreeLockedByAgent),
+        ("store", IpcErrorCode::Store),
+        ("record_not_found", IpcErrorCode::NotFound),
+        ("migration", IpcErrorCode::Migration),
+        ("agent", IpcErrorCode::Agent),
+        ("ipc", IpcErrorCode::Ipc),
+        ("checkout_refused", IpcErrorCode::Checkout),
+        ("commit", IpcErrorCode::Commit),
+        ("push_non_fast_forward", IpcErrorCode::PushNonFastForward),
+        ("push_rejected", IpcErrorCode::PushRejected),
+        ("remote_branch_delete_refused", IpcErrorCode::RemoteBranchDeleteRefused),
+        ("missing_credential", IpcErrorCode::Credential),
+        ("credential_file", IpcErrorCode::CredentialFileRefused),
+        ("repository_uri_invalid", IpcErrorCode::RepositoryUriInvalid),
+        ("repository_endpoint_unsupported", IpcErrorCode::RepositoryEndpointUnsupported),
+        ("repository_not_in_session", IpcErrorCode::RepositoryNotInSession),
+        ("repository_path_unavailable", IpcErrorCode::RepositoryPathUnavailable),
+        ("git_directory_access_refused", IpcErrorCode::GitDirectoryAccessRefused),
+        ("non_regular_file_access_refused", IpcErrorCode::NonRegularFileAccessRefused),
+        ("executable_file_access_refused", IpcErrorCode::ExecutableFileAccessRefused),
+        ("workdir_file_replaced", IpcErrorCode::WorkdirFileReplaced),
+        ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
+        ("job_cancelled", IpcErrorCode::JobCancelled),
+        ("review_analysis_cancelled", IpcErrorCode::JobCancelled),
+        ("job_not_found", IpcErrorCode::JobNotFound),
+        ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
+        ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
+        ("review_precompute_capacity_busy", IpcErrorCode::ReviewPrecomputeCapacityBusy),
+        ("review_precompute_runtime_unavailable", IpcErrorCode::ReviewPrecomputeRuntimeUnavailable),
+        ("view_state_recovery", IpcErrorCode::ViewStateRecovery),
+        ("working_file_stale", IpcErrorCode::WorkingFileStale),
+        ("working_file_unsupported", IpcErrorCode::WorkingFileUnsupported),
+        ("working_file_published", IpcErrorCode::WorkingFilePublished),
+        ("working_file", IpcErrorCode::WorkingFile),
+        ("reset_refused", IpcErrorCode::ResetRefused),
+        ("branch_upstream_refused", IpcErrorCode::BranchUpstreamRefused),
+        ("branch_rename_refused", IpcErrorCode::BranchRenameRefused),
+        ("branch_mutation_refused", IpcErrorCode::BranchMutationRefused),
+        ("tag_exists", IpcErrorCode::TagExists),
+        ("tag_target_invalid", IpcErrorCode::TagTargetInvalid),
+        ("patch_rejected", IpcErrorCode::PatchRejected),
+        ("patch_path_refused", IpcErrorCode::PatchPathRefused),
+        ("patch_conflict", IpcErrorCode::PatchConflict),
+        ("stage_path_ignored", IpcErrorCode::Staging),
+        ("stage_pathspec_unmatched", IpcErrorCode::StagePathspecUnmatched),
+        ("worktree_lock_refused", IpcErrorCode::WorktreeLockRefused),
+        ("worktree_remove_dirty", IpcErrorCode::WorktreeRemoveDirty),
+        ("worktree_remove_ignored", IpcErrorCode::WorktreeRemoveIgnored),
+        ("worktree_not_a_working_tree", IpcErrorCode::WorktreeNotAWorkingTree),
+        ("worktree_remove_locked", IpcErrorCode::WorktreeRemoveLocked),
+        ("worktree_remove_symlink", IpcErrorCode::WorktreeRemoveSymlink),
+        ("worktree_staged_deletion_failed", IpcErrorCode::WorktreeStagedDeletionFailed),
+        ("worktree_branch_checked_out", IpcErrorCode::Worktree),
+        ("revert_refused", IpcErrorCode::RevertRefused),
+        ("revert_mainline_required", IpcErrorCode::RevertMainlineRequired),
+        ("revert_conflict", IpcErrorCode::RevertConflict),
+        ("revert_mainline_invalid", IpcErrorCode::RevertMainlineInvalid),
+        ("history_edit_refused", IpcErrorCode::HistoryEditRefused),
+        ("history_purge_refused", IpcErrorCode::HistoryPurgeRefused),
+        ("history_purge_ref_moved", IpcErrorCode::HistoryPurgeRefMoved),
+        ("history_purge_plan_changed", IpcErrorCode::HistoryPurgePlanChanged),
+        ("history_purge_malformed_remote_ref", IpcErrorCode::HistoryPurgeMalformedRemoteRef),
+        ("review_partially_submitted", IpcErrorCode::ReviewPartiallySubmitted),
+        ("branch_removal_backup_ref_malformed", IpcErrorCode::BranchRemovalBackupRefMalformed),
+        ("worktree_rollback_failed", IpcErrorCode::WorktreeRollbackFailed),
+        ("local_check_cleanup_failed", IpcErrorCode::Worktree),
+        ("youtrack_rate_limited", IpcErrorCode::YouTrackRateLimited),
+        ("worktree_removal_partially_succeeded", IpcErrorCode::WorktreeRemovalPartiallySucceeded),
+        ("review_anchor", IpcErrorCode::ReviewAnchorRejected),
+        ("review_capture", IpcErrorCode::ReviewCaptureRejected),
+        ("review_repository", IpcErrorCode::ReviewRepositoryRejected),
+        ("local_review_refused", IpcErrorCode::LocalReviewRefused),
+        ("pull_request_start", IpcErrorCode::PullRequestStartRefused),
+        ("review_order_rules", IpcErrorCode::ReviewOrderRulesRejected),
+        ("dependency_insights", IpcErrorCode::DependencyInsightsRejected),
+        ("stack", IpcErrorCode::Stack),
+        ("structural_identity", IpcErrorCode::Validation),
+        ("stack_checkout_refresh_failed", IpcErrorCode::Stack),
+        ("branch_hygiene", IpcErrorCode::BranchHygiene),
+        ("branch_removal", IpcErrorCode::BranchRemoval),
+        ("saved_pr_view", IpcErrorCode::SavedPrView),
+        ("lease_settlement", IpcErrorCode::LeaseSettlement),
+        ("repository_configuration", IpcErrorCode::RepositoryConfiguration),
+        ("submodule_url_unusable", IpcErrorCode::SubmoduleUrlUnusable),
+        ("subtree_trailer_malformed", IpcErrorCode::SubtreeTrailerMalformed),
+        ("subtree_mutation_refused", IpcErrorCode::SubtreeMutationRefused),
+        ("subtree_merge_conflict", IpcErrorCode::Conflict),
+        ("git_ref_not_found", IpcErrorCode::GitRefNotFound),
+        ("submodule_removal_refused", IpcErrorCode::SubmoduleRemovalRefused),
+        ("stash_mutation_refused", IpcErrorCode::StashMutationRefused),
+        ("subtree_rollback_failed", IpcErrorCode::SubtreeRollbackFailed),
+        ("repository_scope_busy", IpcErrorCode::RepositoryScopeBusy),
+        ("repository_lease_state_unavailable", IpcErrorCode::RepositoryLeaseStateUnavailable),
+        ("repository_lease_closed", IpcErrorCode::RepositoryLeaseClosed),
+        ("repository_lease_pending", IpcErrorCode::RepositoryLeasePending),
+        ("repository_lease_fenced", IpcErrorCode::RepositoryLeaseFenced),
+        (
+            "repository_lease_malformed_control_record",
+            IpcErrorCode::RepositoryLeaseMalformedControlRecord,
+        ),
+        ("repository_lease_not_found", IpcErrorCode::RepositoryLeaseNotFound),
+        ("repository_lease_foreign_owner", IpcErrorCode::RepositoryLeaseForeignOwner),
+        ("repository_lease_capacity", IpcErrorCode::RepositoryLeaseCapacity),
+        ("repository_lease_invalid_input", IpcErrorCode::RepositoryLeaseInvalidInput),
+        ("repository_lease_invalid_clock", IpcErrorCode::RepositoryLeaseInvalidClock),
+        ("repository_lease_generation_exhausted", IpcErrorCode::RepositoryLeaseGenerationExhausted),
+        ("repository_lease_random_unavailable", IpcErrorCode::RepositoryLeaseRandomUnavailable),
+        ("git_exit", IpcErrorCode::Git),
+        ("cli_output_closed", IpcErrorCode::CliOutputClosed),
+        ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
+        ("history_pin_retirement_overflow", IpcErrorCode::HistoryPinRetirementOverflow),
+        ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
+    ];
+    assert!(cases.len() >= shared_errors::ERROR_CODES.len());
+    assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());
+    for code in shared_errors::ERROR_CODES {
+        assert!(cases.iter().any(|(candidate, _)| candidate == code));
+    }
+    for (code, expected) in cases {
+        let class = shared_errors::error_class_for_code(code).unwrap();
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).unwrap(),
+                data: None,
+                typed: Some(Box::new(RpcTypedFailure::new(code, class).unwrap())),
+                git_exit: None,
+            },
+        };
+        let result = rpc_failure_ipc_error(failure);
+        assert_eq!(result.code, expected, "{code}");
+        assert_eq!(result.message, code);
+    }
+}
+
+#[test]
+fn typed_daemon_refusals_round_trip_each_payload_kind() {
+    let cases = [
+        ("stash_mutation_refused", serde_json::json!({"kind": "stash", "reason": "entryMoved"})),
+        (
+            "submodule_url_unusable",
+            serde_json::json!({"kind": "submoduleUrl", "reason": "missing"}),
+        ),
+        (
+            "submodule_removal_refused",
+            serde_json::json!({"kind": "submoduleRemoval", "reason": "gitmodulesSectionMissing"}),
+        ),
+        (
+            "subtree_mutation_refused",
+            serde_json::json!({"kind": "subtreeMutation", "reason": "prefixAbsolute"}),
+        ),
+        (
+            "subtree_trailer_malformed",
+            serde_json::json!({"kind": "subtreeTrailer", "reason": "prefixEmpty"}),
+        ),
+        ("worktree_lock_refused", serde_json::json!({"kind": "worktree", "reason": "lockRefused"})),
+        (
+            "saved_pr_view",
+            serde_json::json!({"kind": "savedPrView", "reason": "notOwnedByAccount"}),
+        ),
+        ("stack", serde_json::json!({"kind": "stack", "reason": "schemaVersionUnsupported"})),
+        (
+            "stack_checkout_refresh_failed",
+            serde_json::json!({"kind": "stackCheckoutRefreshFailed", "completedPaths": ["done"], "failedPath": "failed", "untouchedPaths": ["pending"]}),
+        ),
+        (
+            "branch_hygiene",
+            serde_json::json!({"kind": "branchHygiene", "reason": "baseRefMalformed"}),
+        ),
+        (
+            "branch_upstream_refused",
+            serde_json::json!({"kind": "branchUpstream", "reason": "invalidLocalBranch"}),
+        ),
+        (
+            "branch_integration",
+            serde_json::json!({"kind": "branchIntegration", "reason": "invalidPair"}),
+        ),
+        (
+            "review_capture",
+            serde_json::json!({"kind": "reviewCapture", "reason": "connectionAccountChanged"}),
+        ),
+        (
+            "review_repository",
+            serde_json::json!({"kind": "reviewRepository", "reason": {"kind": "offline"}}),
+        ),
+        (
+            "pull_request_start",
+            serde_json::json!({"kind": "pullRequestStart", "reason": "disconnectedAccount"}),
+        ),
+        (
+            "review_order_rules",
+            serde_json::json!({"kind": "reviewOrderRules", "tableSource": "global", "reason": "unsupportedVersion"}),
+        ),
+        (
+            "dependency_insights",
+            serde_json::json!({"kind": "dependencyInsights", "reason": "bundleOverBudget"}),
+        ),
+    ];
+    let source = syn::parse_file(include_str!("../../../crates/shared-types/src/ipc_refusal.rs"))
+        .expect("valid refusal source");
+    let population = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "IpcRefusal" => Some(item.variants.len()),
+            _ => None,
+        })
+        .expect("IpcRefusal is declared");
+    assert!(population > 1);
+    assert_eq!(cases.len(), population);
+    for (code, refusal) in cases {
+        let class = shared_errors::error_class_for_code(code).expect("known error code");
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).unwrap(),
+                data: None,
+                git_exit: None,
+                typed: Some(Box::new(RpcTypedFailure::new(code, class).unwrap())),
+            },
+        };
+        let mut wire = serde_json::to_value(failure).unwrap();
+        wire["error"]["typed"]["refusal"] = refusal.clone();
+        let mut mismatch = wire.clone();
+        mismatch["error"]["typed"]["code"] = serde_json::json!("validation");
+        mismatch["error"]["typed"]["class"] = serde_json::json!("invalid_input");
+        assert!(serde_json::from_value::<RpcErrorResponse>(mismatch).is_err());
+        let decoded: RpcErrorResponse = serde_json::from_value(wire).unwrap();
+        let desktop = rpc_failure_ipc_error(decoded);
+        assert_eq!(desktop.message, code);
+        assert_eq!(serde_json::to_value(desktop.refusal).unwrap(), refusal);
+    }
+}
+
+#[test]
+fn daemon_stash_entry_moved_refusal_reaches_the_desktop() {
+    let error = Error::StashMutationRefused {
+        operation: "apply",
+        reason: shared_errors::StashMutationRefusal::EntryMoved {
+            index: 0,
+            expected_oid: COMMIT_SHA.to_owned(),
+            actual_oid: GHOST.to_owned(),
+        },
+    };
+    let typed = RpcTypedFailure::from_error(&error).unwrap();
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(error.to_string()).unwrap(),
+            data: None,
+            git_exit: None,
+            typed: Some(Box::new(typed)),
+        },
+    };
+    let wire = serde_json::to_value(failure).unwrap();
+    let refusal = serde_json::json!({"kind": "stash", "reason": "entryMoved"});
+    assert_eq!(wire["error"]["typed"]["refusal"], refusal);
+    let decoded: RpcErrorResponse = serde_json::from_value(wire).unwrap();
+    let desktop = rpc_failure_ipc_error(decoded);
+    assert_eq!(serde_json::to_value(desktop.refusal).unwrap(), refusal);
+}
+
+#[test]
+fn remote_revert_mainline_rpc_codes_keep_desktop_codes() {
+    let cases = [
+        (RpcFailureCode::RevertMainlineRequired, IpcErrorCode::RevertMainlineRequired),
+        (RpcFailureCode::RevertMainlineInvalid, IpcErrorCode::RevertMainlineInvalid),
+    ];
+    for (code, expected) in cases {
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code,
+                message: ProtocolText::try_from("revert mainline failure".to_owned()).unwrap(),
+                data: None,
+                typed: None,
+                git_exit: None,
+            },
+        };
+        let result = rpc_failure_ipc_error(failure);
+        assert_eq!(result.code, expected);
+        assert_eq!(result.message, "revert mainline failure");
+    }
+}
+
+#[test]
+fn typed_daemon_published_working_file_keeps_its_desktop_error_code() {
+    let message = "working file write was published but unconfirmed";
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(message.to_owned()).unwrap(),
+            data: None,
+            typed: Some(Box::new(
+                RpcTypedFailure::new("working_file_published", shared_errors::ErrorClass::Refused)
+                    .unwrap(),
+            )),
+            git_exit: None,
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::WorkingFilePublished);
+    assert_eq!(error.message, message);
+}
+
+#[test]
+fn typed_daemon_validation_keeps_its_desktop_error_class() {
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from("validation rejected input".to_owned()).unwrap(),
+            data: None,
+            typed: Some(Box::new(
+                RpcTypedFailure::new("validation", shared_errors::ErrorClass::InvalidInput)
+                    .unwrap(),
+            )),
+            git_exit: None,
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    assert_eq!(error.message, "validation rejected input");
+}
+
+#[test]
+fn typed_daemon_stale_working_file_keeps_its_desktop_error_code() {
+    let message = "working file changed on disk";
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(message.to_owned()).unwrap(),
+            data: None,
+            typed: Some(Box::new(
+                RpcTypedFailure::new("working_file_stale", shared_errors::ErrorClass::Refused)
+                    .unwrap(),
+            )),
+            git_exit: None,
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::WorkingFileStale);
+    assert_eq!(error.message, message);
+}
+
+#[test]
+fn lost_transport_replies_settle_as_unknown_outcomes() {
+    let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
+    let lost = transport_reply(Err(transport(CONNECTION_CLOSED)), &operation);
+    assert!(matches!(lost, Ok(TransportReply::OutcomeUnknown)));
+    assert!(matches!(transport_settlement(&lost), TransportSettlement::OutcomeUnknown));
+    let invalid = Error::Validation { reason: TRANSPORT_JOB.to_owned() };
+    let refused = transport_reply(Err(invalid), &operation);
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert!(matches!(transport_settlement(&refused), TransportSettlement::Failed(_)));
+}
+
+#[test]
+fn transport_jobs_never_overlap_and_settle_or_abandon_truthfully() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let user = JobCancellationReason::RequestedByUser;
+    let phase = |jobs: &ReadJobs, job: &JobId| jobs.poll(job, Some(&owner)).unwrap().unwrap().phase;
+
+    let first = job_id(EXCLUSIVE_KEY, 1);
+    let (stop, registration) =
+        jobs.register(&first, &owner, Weak::new(), false, JobKind::Transport).unwrap();
+    let kinds = [JobKind::Read, JobKind::Transport];
+    assert_eq!(kinds.len(), 2);
+    for kind in kinds {
+        let newer = job_id(EXCLUSIVE_KEY, 2);
+        let error = refusal(jobs.register(&newer, &owner, Weak::new(), false, kind));
+        assert_eq!(error, validation_error(TRANSPORT_RUNNING));
+    }
+    assert!(!stop.requested());
+    assert_eq!(phase(&jobs, &first), JobPhase::Running);
+    jobs.settle_transport(&first, registration, TransportSettlement::Succeeded).unwrap();
+    assert_eq!(phase(&jobs, &first), JobPhase::Succeeded);
+    let again = jobs.settle_transport(&first, registration, TransportSettlement::Succeeded);
+    assert_eq!(refusal(again), validation_error(INCONSISTENT));
+
+    let read = job_id(EXCLUSIVE_KEY, 2);
+    let (read_stop, read_registration) =
+        jobs.register(&read, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    let blocked = job_id(EXCLUSIVE_KEY, 3);
+    let error = refusal(jobs.register(&blocked, &owner, Weak::new(), false, JobKind::Transport));
+    assert_eq!(error, validation_error(TRANSPORT_RUNNING));
+    assert!(!read_stop.requested());
+    let misuse = jobs.settle_transport(&read, read_registration, TransportSettlement::Succeeded);
+    assert_eq!(refusal(misuse), validation_error(INCONSISTENT));
+    jobs.complete(&read, read_registration, true, None).unwrap();
+
+    let abandoned = job_id(EXCLUSIVE_KEY, 3);
+    let (stop, registration) =
+        jobs.register(&abandoned, &owner, Weak::new(), false, JobKind::Transport).unwrap();
+    jobs.abandon(&abandoned, registration);
+    assert!(stop.requested());
+    assert_eq!(phase(&jobs, &abandoned), unknown_phase());
+
+    let cancelled = job_id(EXCLUSIVE_KEY, 4);
+    let (stop, registration) =
+        jobs.register(&cancelled, &owner, Weak::new(), false, JobKind::Transport).unwrap();
+    let request = JobCancelRequest { job: cancelled.clone(), reason: user };
+    assert_eq!(jobs.cancel(&request, Some(&owner)).unwrap().unwrap().phase, JobPhase::Running);
+    assert!(stop.requested());
+    jobs.settle_transport(&cancelled, registration, TransportSettlement::HostCancelled).unwrap();
+    assert_eq!(phase(&jobs, &cancelled), cancelled_phase(user));
+
+    let failed = job_id(EXCLUSIVE_KEY, 5);
+    let (_, registration) =
+        jobs.register(&failed, &owner, Weak::new(), false, JobKind::Transport).unwrap();
+    let settlement = TransportSettlement::Failed(HOST_BUSY.to_owned());
+    jobs.settle_transport(&failed, registration, settlement).unwrap();
+    assert_eq!(phase(&jobs, &failed), JobPhase::Failed { detail: HOST_BUSY.to_owned() });
+}

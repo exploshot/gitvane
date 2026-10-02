@@ -18,12 +18,34 @@ window.__NGG_QA__.reset()
 
 The log snapshots command/args in invocation order. `fail` rejects that command
 with `{ code: 'ipc', message: '...' }` until reset. Reset clears the log and forced
-failures and restores the dialog path; it does not reset Vue state. Click Open
-again to reload. A null dialog path simulates cancellation.
+failures and restores the picker path; it does not reset Vue state. Click Open
+again to reload. A null picker path simulates cancellation.
 
-Fixtures cover `get_commit_graph`, `list_branches`, `get_repository_status`, and
-`plugin:dialog|open`. Every other command rejects with an IpcError naming the
-missing fixture. Mutations have no simulated success or filesystem effects.
+For a `dev:qa` smoke check, start with cleared localStorage and click Open.
+Run this assertion in the browser console. It waits for the asynchronous
+change-token check to reach a final refresh state:
+
+```js
+const timeoutMs = 10_000
+const pollMs = 50
+const deadline = performance.now() + timeoutMs
+let workspace
+while (performance.now() < deadline) {
+  workspace = document.querySelector('[data-ui="repo.workspace"]')
+  if (workspace?.dataset.refreshState === 'ready' || workspace?.dataset.refreshState === 'error') break
+  await new Promise(resolve => setTimeout(resolve, pollMs))
+}
+if (!workspace) throw new Error('Repository did not open')
+if (workspace.dataset.refreshState !== 'ready') throw new Error(`Refresh did not settle successfully: ${workspace.dataset.refreshState}`)
+if (document.querySelector('[data-ui="repo.refresh-retry"]')) throw new Error('Retry refresh appeared after open')
+```
+
+Every command registered in `src-tauri/src/lib.rs`'s `collect_commands!` has a
+literal fixture; `src/tests/qaIpcMock.spec.ts` proves the two sets match.
+`get_commit_graph`, `list_branches` and
+`get_repository_status` carry realistic graph/branch/status data; the rest
+resolve minimal valid values. A command with no fixture rejects with an
+IpcError naming it; mutations have no simulated filesystem effects.
 
 The Vite plugin exists only for `command === 'serve' && mode === 'qa'`.
 It inserts the mock module before the app module. Builds, including QA-mode

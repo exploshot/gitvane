@@ -1,0 +1,299 @@
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+use crate::views;
+use clap::Subcommand;
+use shared_errors::Error;
+use shared_types::{WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
+use std::path::Path;
+use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const LIST_ABOUT: &str = "List worktrees";
+const ADD_ABOUT: &str = "Add a linked worktree";
+const REMOVE_ABOUT: &str = "Remove a linked worktree";
+const PRUNE_ABOUT: &str = "Prune administrative files for missing worktrees";
+const LOCK_ABOUT: &str = "Lock a worktree against removal";
+const UNLOCK_ABOUT: &str = "Unlock a worktree";
+
+const LIST_COMMAND: &str = "worktree.list";
+const ADD_COMMAND: &str = "worktree.add";
+const REMOVE_COMMAND: &str = "worktree.remove";
+const PRUNE_COMMAND: &str = "worktree.prune";
+const LOCK_COMMAND: &str = "worktree.lock";
+const UNLOCK_COMMAND: &str = "worktree.unlock";
+
+const PATH_HAS_NO_NAME: &str = "worktree path has no final path component to derive a name from";
+const NO_BRANCH_TO_REMOVE: &str = "worktree has no branch recorded to remove alongside it";
+const DEFAULT_START: &str = "HEAD";
+const UNEXPECTED_START: &str = "a worktree start point requires a new branch";
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum WorktreeCommand {
+    #[command(about = LIST_ABOUT)]
+    List,
+    #[command(about = ADD_ABOUT)]
+    Add {
+        #[arg(help = "Directory for the new worktree", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Existing branch to check out", long, value_parser = crate::parse_text)]
+        branch: Option<String>,
+        #[arg(help = "Create and check out a new branch", short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
+        new_branch: Option<String>,
+        #[arg(help = "Check out revision without -b, or start a new branch with -b", value_parser = crate::parse_text)]
+        start: Option<String>,
+        #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
+        name: Option<String>,
+    },
+    #[command(about = REMOVE_ABOUT)]
+    Remove {
+        #[arg(help = "Worktree directory to remove", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Also delete the worktree branch", long)]
+        with_branch: bool,
+        #[arg(help = "Force removal; repeat for a locked worktree", short = 'f', long, action = clap::ArgAction::Count)]
+        force: u8,
+    },
+    #[command(about = PRUNE_ABOUT)]
+    Prune,
+    #[command(about = LOCK_ABOUT)]
+    Lock {
+        #[arg(help = "Worktree directory to lock", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Reason for the lock", long, value_parser = crate::parse_text)]
+        reason: Option<String>,
+    },
+    #[command(about = UNLOCK_ABOUT)]
+    Unlock {
+        #[arg(help = "Worktree directory to unlock", value_parser = crate::parse_text)]
+        path: String,
+    },
+}
+
+pub async fn run(
+    command: WorktreeCommand,
+    target: &Target,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
+    match command {
+        WorktreeCommand::List => list(target).await,
+        WorktreeCommand::Add { path, branch, new_branch, start, name } => {
+            add(target, path, branch, new_branch, start, name, placement).await
+        }
+        WorktreeCommand::Remove { path, with_branch, force } => {
+            remove(target, path, with_branch, force).await
+        }
+        WorktreeCommand::Prune => prune(target).await,
+        WorktreeCommand::Lock { path, reason } => lock(target, path, reason).await,
+        WorktreeCommand::Unlock { path } => unlock(target, path).await,
+    }
+}
+
+async fn list(target: &Target) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::Worktrees {}).await?;
+    let ReadResult::Worktrees(worktrees) = &result else {
+        return Err(result_mismatch(LIST_COMMAND));
+    };
+    Output::new(LIST_COMMAND, &result, views::worktrees(worktrees))
+}
+
+async fn add(
+    target: &Target,
+    path: String,
+    branch: Option<String>,
+    new_branch: Option<String>,
+    start: Option<String>,
+    name: Option<String>,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
+    let name = match name {
+        Some(name) => name,
+        None => derive_name(&path)?,
+    };
+    if new_branch.is_none() && branch.is_some() && start.is_some() {
+        return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
+    }
+    let at_revision = new_branch.is_none() && branch.is_none() && start.is_some();
+    let start = match start {
+        Some(start) => start,
+        None => DEFAULT_START.to_owned(),
+    };
+    let branch_name = match branch.or_else(|| new_branch.clone()) {
+        Some(branch) => branch,
+        None => name.clone(),
+    };
+    let path = match placement {
+        git_engine::WorktreePlacement::UserChosenPath
+        | git_engine::WorktreePlacement::OutsideRepository => {
+            target.worktree_path_argument(&path)?
+        }
+        git_engine::WorktreePlacement::ContainedInRepository => path,
+    };
+    let result = match target {
+        Target::Local(local) => {
+            local
+                .stack_mutation(MutationInterruption::Unsupported, move |canonical, _context| {
+                    let repo_path = canonical.to_str().ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                    })?;
+                    if new_branch.is_some() {
+                        git_engine::add_worktree_from_start_with_placement(
+                            repo_path,
+                            &name,
+                            &path,
+                            &branch_name,
+                            &start,
+                            placement,
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                        )
+                        .map(MutationResult::AddWorktreeFromStart)
+                    } else if at_revision {
+                        git_engine::add_worktree_at_revision_with_placement(
+                            repo_path,
+                            &name,
+                            &path,
+                            &start,
+                            placement,
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                        )
+                        .map(MutationResult::AddWorktreeAtRevision)
+                    } else {
+                        git_engine::add_worktree_with_placement(
+                            repo_path,
+                            &name,
+                            &path,
+                            &branch_name,
+                            placement,
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                        )
+                        .map(MutationResult::AddWorktree)
+                    }
+                })
+                .await?
+        }
+        Target::Remote(_) => {
+            let operation = if new_branch.is_some() {
+                MutationOperation::AddWorktreeFromStart {
+                    name,
+                    worktree_path: path,
+                    branch_name,
+                    start_point: start,
+                    placement,
+                }
+            } else if at_revision {
+                MutationOperation::AddWorktreeAtRevision {
+                    name,
+                    worktree_path: path,
+                    start_point: start,
+                    placement,
+                }
+            } else {
+                MutationOperation::AddWorktree { name, worktree_path: path, branch_name, placement }
+            };
+            target.mutate(operation).await?
+        }
+    };
+    let state = match &result {
+        MutationResult::AddWorktree(state)
+        | MutationResult::AddWorktreeFromStart(state)
+        | MutationResult::AddWorktreeAtRevision(state) => state,
+        _ => return Err(result_mismatch(ADD_COMMAND)),
+    };
+    Output::new(ADD_COMMAND, &result, views::worktree_state(state))
+}
+
+async fn remove(
+    target: &Target,
+    path: String,
+    with_branch: bool,
+    force: u8,
+) -> Result<Output, Failure> {
+    let worktree_path = target.worktree_path_argument(&path)?;
+    if !with_branch {
+        let result = target
+            .mutate(MutationOperation::RemoveWorktree { worktree_path, force })
+            .await
+            .map_err(|err| echo_worktree_argument(err, &path))?;
+        let MutationResult::RemoveWorktree(state) = &result else {
+            return Err(result_mismatch(REMOVE_COMMAND));
+        };
+        let human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        return Output::new(REMOVE_COMMAND, &result, human);
+    }
+
+    let branch_name = branch_name_at(target, &worktree_path).await?;
+    let request =
+        WorktreeRemoveWithBranchRequest { worktree_path, branch_name: branch_name.clone() };
+    let result = target
+        .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
+        .await
+        .map_err(|err| echo_worktree_argument(err, &path))?;
+    let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
+        return Err(result_mismatch(REMOVE_COMMAND));
+    };
+    let human = format!(
+        "Removed worktree {} and branch {}\n",
+        views::sanitize(&state.worktree.path),
+        views::sanitize(&branch_name)
+    );
+    Output::new(REMOVE_COMMAND, &result, human)
+}
+
+fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
+    match failure {
+        Failure::Local(Error::WorktreeNotAWorkingTree { .. }) => {
+            Failure::Local(Error::WorktreeNotAWorkingTree { worktree_path: argument.to_owned() })
+        }
+        other => other,
+    }
+}
+
+async fn prune(target: &Target) -> Result<Output, Failure> {
+    let result = target.mutate(MutationOperation::PruneWorktrees {}).await?;
+    let MutationResult::PruneWorktrees(worktrees) = &result else {
+        return Err(result_mismatch(PRUNE_COMMAND));
+    };
+    Output::new(PRUNE_COMMAND, &result, views::worktrees(worktrees))
+}
+
+async fn lock(target: &Target, path: String, reason: Option<String>) -> Result<Output, Failure> {
+    let worktree_path = target.worktree_path_argument(&path)?;
+    let request = WorktreeLockRequest { worktree_path, locked: true, reason };
+    let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
+    let MutationResult::WorktreeLock(state) = &result else {
+        return Err(result_mismatch(LOCK_COMMAND));
+    };
+    Output::new(LOCK_COMMAND, &result, views::worktree_state(state))
+}
+
+async fn unlock(target: &Target, path: String) -> Result<Output, Failure> {
+    let worktree_path = target.worktree_path_argument(&path)?;
+    let request = WorktreeLockRequest { worktree_path, locked: false, reason: None };
+    let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
+    let MutationResult::WorktreeLock(state) = &result else {
+        return Err(result_mismatch(UNLOCK_COMMAND));
+    };
+    Output::new(UNLOCK_COMMAND, &result, views::worktree_state(state))
+}
+
+fn derive_name(path: &str) -> Result<String, Failure> {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: PATH_HAS_NO_NAME.to_owned() }.into())
+}
+
+async fn branch_name_at(target: &Target, path: &str) -> Result<String, Failure> {
+    let result =
+        target.read(ReadOperation::WorktreeState { worktree_path: path.to_owned() }).await?;
+    let ReadResult::WorktreeState(state) = &result else {
+        return Err(result_mismatch(REMOVE_COMMAND));
+    };
+    state
+        .worktree
+        .branch_name
+        .clone()
+        .ok_or_else(|| Error::Validation { reason: NO_BRANCH_TO_REMOVE.to_owned() }.into())
+}

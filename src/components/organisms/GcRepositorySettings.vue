@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { storeToRefs } from 'pinia'
+import { ref } from 'vue'
+
+import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
+import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
+import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
+import type { SubmoduleLoadState } from '@/composables/useSubmodules'
+import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
+import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
+import { useRepositoryStore } from '@/stores/repository'
+import type {
+  IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
+} from '@/types/generated/bindings'
+
+const props = defineProps<{
+  submodules: SubmoduleEntry[]
+  submoduleState: SubmoduleLoadState
+  submoduleError: IpcError | null
+  submoduleIssues: SubmoduleIssue[]
+  submoduleTruncation: SubmoduleTruncation | null
+  selectedSubmodule: string | null
+  submoduleEntry: SubmoduleEntry | null
+  submoduleInspection: SubmoduleInspection | null
+  submoduleInspectState: SubmoduleLoadState
+  submoduleInspectError: IpcError | null
+  submoduleIssuesFor: (path: string) => SubmoduleIssue[]
+  submoduleOpenable: boolean
+  submoduleActionPending: boolean
+  submoduleActionError: IpcError | null
+  subtrees: SubtreeEntry[]
+  subtreeState: SubmoduleLoadState
+  subtreeError: IpcError | null
+  isSubtreePullPending: (prefix: string) => boolean
+  isAddSubtreePending: boolean
+}>()
+const emit = defineEmits<{
+  back: []
+  selectSubmodule: [path: string]
+  closeSubmodule: []
+  retrySubmodule: []
+  openSubmodule: [workdirPath: string]
+  initSubmodule: []
+  syncSubmoduleUrl: []
+  updateSubmodule: []
+  removeSubmodule: []
+  pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
+  addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
+  reloadSubmodules: []
+}>()
+const { repoPath, displayRepositoryPath, repositoryName, currentBranch, remoteNames } = storeToRefs(useRepositoryStore())
+const tab = ref<RepoSettingsTab>('general')
+</script>
+
+<template>
+  <section class="repo-settings" data-ui="repo.settings">
+    <nav :aria-label="copy.settings">
+      <button data-ui="repo.settings.back" @click="emit('back')">← {{ copy.back }}</button>
+      <h1>{{ copy.settings }}</h1><p>{{ repositoryName }}</p>
+      <button v-for="destination in REPO_SETTINGS_TABS" :key="destination" :aria-pressed="tab === destination" @click="tab = destination">{{ copy[destination] }}</button>
+    </nav>
+    <div class="settings-content">
+      <h2>{{ copy[tab] }}</h2>
+      <GcRepositoryGrantsPanel v-if="tab === 'access'" />
+      <p v-else-if="repoPath === null">{{ copy.noRepository }}</p>
+      <dl v-else-if="tab === 'general'">
+        <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
+        <dt>{{ copy.branch }}</dt><dd>{{ currentBranch?.name ?? copy.detached }}</dd>
+        <dt>{{ copy.remotes }}</dt><dd>{{ remoteNames.length ? remoteNames.join(', ') : copy.noRemotes }}</dd>
+      </dl>
+      <template v-else-if="tab === 'integrations'">
+        <dl v-if="remoteNames.length"><template v-for="remote in remoteNames" :key="remote"><dt>{{ remote }}</dt><dd>{{ copy.providerUnknown }}</dd></template></dl>
+        <GcIssueTrackerSettings />
+      </template>
+      <p v-else-if="tab === 'agents'">{{ copy.agentUnavailable }}</p>
+      <GcRepositorySubmoduleSettings
+        v-else-if="tab === 'submodules'"
+        :submodules="props.submodules" :submodule-state="submoduleState" :submodule-error="submoduleError"
+        :submodule-issues="submoduleIssues" :submodule-truncation="submoduleTruncation"
+        :selected-submodule="selectedSubmodule" :submodule-entry="submoduleEntry" :submodule-inspection="submoduleInspection"
+        :submodule-inspect-state="submoduleInspectState" :submodule-inspect-error="submoduleInspectError"
+        :submodule-issues-for="submoduleIssuesFor" :submodule-openable="submoduleOpenable"
+        :submodule-action-pending="submoduleActionPending" :submodule-action-error="submoduleActionError"
+        :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
+        :is-subtree-pull-pending="isSubtreePullPending" :is-add-subtree-pending="isAddSubtreePending"
+        @select-submodule="path => emit('selectSubmodule', path)" @close-submodule="emit('closeSubmodule')"
+        @retry-submodule="emit('retrySubmodule')" @open-submodule="path => emit('openSubmodule', path)"
+        @init-submodule="emit('initSubmodule')" @sync-submodule-url="emit('syncSubmoduleUrl')"
+        @update-submodule="emit('updateSubmodule')" @remove-submodule="emit('removeSubmodule')"
+        @pull-subtree="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"
+        @add-subtree="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)"
+        @reload-submodules="emit('reloadSubmodules')"
+      />
+      <p v-else>{{ copy.rulesUnavailable }}</p>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.repo-settings { display: flex; min-height: 0; flex: 1; overflow: auto; background: var(--gc-bg); font-size: var(--gc-size-13); }
+nav { width: var(--gc-size-230); flex: none; padding: var(--gc-size-16); border-right: var(--gc-size-1) solid var(--gc-bd); }
+nav button { width: 100%; text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); }
+nav button:first-child { margin-bottom: var(--gc-size-18); }
+nav button:hover, nav button[aria-pressed=true] { background: var(--gc-acbg); }
+h1 { margin: 0 var(--gc-size-8) var(--gc-size-4); font-size: var(--gc-size-14); }
+nav p { margin: 0 var(--gc-size-8) var(--gc-size-22); color: var(--gc-tx2); }
+.settings-content { padding: var(--gc-size-28); min-width: 0; max-width: var(--gc-size-850); }
+h2 { font-size: var(--gc-size-19); margin-bottom: var(--gc-size-22); }
+dl { display: grid; grid-template-columns: var(--gc-size-150) minmax(0,1fr); gap: var(--gc-size-18); margin-bottom: var(--gc-size-28); }
+dt { color: var(--gc-tx2); } dd { overflow-wrap: anywhere; }
+p { line-height: 1.7; color: var(--gc-tx2); }
+@media(max-width:700px) { nav { width: var(--gc-size-180); } .settings-content { padding: var(--gc-size-16); } dl { grid-template-columns: 1fr; gap: var(--gc-size-10); } }
+</style>

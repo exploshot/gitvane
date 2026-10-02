@@ -1,0 +1,114 @@
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
+import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import type { TabId } from '@/stores/workspace'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useToastStore } from '@/stores/toasts'
+import { commands } from '@/types/generated/bindings'
+import type { IpcError } from '@/types/generated/bindings'
+
+export function useRepositoryNavigation() {
+  const repository = useRepositoryStore()
+  const shell = useShellStore()
+  const workspace = useWorkspaceStore()
+  const connections = useRemoteConnectionsStore()
+
+  // see NGG-298: a linked worktree earns its own admission only as a
+  // side effect of a WorktreeState read of its already-admitted parent.
+  // Remote parent resolves the exact target endpoint from the session catalog.
+  async function openWorktree(parentRepoPath: string, worktreePath: string, parent: TabId | null = null): Promise<IpcError | null> {
+    if (isRemoteRepository(parentRepoPath)) {
+      const endpoint = connections.resolveSessionCatalog(parentRepoPath, worktreePath)
+      if (endpoint === null) {
+        return { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      }
+      await openPath(endpoint, parent)
+      return null
+    }
+    let grant: Awaited<ReturnType<typeof commands.getWorktreeState>>
+    try {
+      grant = await commands.getWorktreeState(parentRepoPath, worktreePath)
+    } catch (reason: unknown) {
+      return worktreeError(reason)
+    }
+    if (grant.status === 'error') return grant.error
+    if (!isWorktreeState(grant.data)) return { code: 'validation', message: WORKTREE_COPY.invalid }
+    await openPath(worktreePath, parent)
+    return null
+  }
+
+  // see NGG-298: guarded submodule navigation resolving remote parents to
+  // exact session catalog endpoints while preserving local submodule openPath.
+  async function openSubmodule(parentRepoPath: string, workdirPath: string, parent: TabId | null = null): Promise<IpcError | null> {
+    if (isRemoteRepository(parentRepoPath)) {
+      const endpoint = connections.resolveSessionCatalog(parentRepoPath, workdirPath)
+      if (endpoint === null) {
+        return { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      }
+      await openPath(endpoint, parent)
+      return null
+    }
+    await openPath(workdirPath, parent)
+    return null
+  }
+
+  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean } = {}): Promise<void> {
+    const repoPath = canonicalRepositoryPath(path)
+    const origin = parent !== null && workspace.activeTabId === parent ? parent : null
+    const tabId = workspace.openRepositoryTab(repoPath)
+    if (origin !== null) workspace.linkParentTab(tabId, origin)
+    const target = repository.resolveTab(tabId)
+    if (target === null) return
+    const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready'
+    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending
+    const resuming = opened || busy
+    if (!options.deferNavigation) shell.navigate({
+      view: 'repository',
+      surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
+    })
+    if (resuming) return
+    shell.managingWorktrees = false
+    await repository.loadRepository(repoPath, tabId)
+  }
+
+  function hydrateRestoredTab(tabId: TabId): void {
+    const tab = workspace.tabFor(tabId)
+    if (tab?.kind !== 'repository') return
+    const target = repository.resolveTab(tabId)
+    if (target === null || target.state.loadState !== 'idle' || target.state.branchCheckoutPending) return
+    void repository.loadRepository(tab.repoPath, tabId)
+  }
+
+  function activateTab(tabId: TabId): boolean {
+    if (!workspace.activateTab(tabId)) return false
+    shell.navigate({ view: workspace.tabFor(tabId)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
+    hydrateRestoredTab(tabId)
+    return true
+  }
+
+  function closeTab(tabId: TabId): TabId | null {
+    const closingActiveTab = workspace.activeTabId === tabId
+    const closingPath = workspace.tabFor(tabId)?.repoPath
+    const successor = workspace.closeTab(tabId)
+    if (closingPath !== undefined && closingPath !== null) {
+      const toasts = useToastStore()
+      toasts.remove(`worktree-open:${closingPath}`)
+      toasts.remove(`submodule-open:${closingPath}`)
+      toasts.remove(`history-pages:${closingPath}`)
+      toasts.remove(`history-index:${closingPath}`)
+    }
+    if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    else if (workspace.activeTabId === successor && (shell.activeView === 'repository' || shell.activeView === 'review')) {
+      shell.navigate({ view: workspace.tabFor(successor)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
+      if (closingActiveTab) hydrateRestoredTab(successor)
+    }
+    return successor
+  }
+
+  return { openPath, openWorktree, openSubmodule, activateTab, closeTab }
+}

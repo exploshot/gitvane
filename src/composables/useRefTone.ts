@@ -1,5 +1,5 @@
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { REMOTE_NAME_SEPARATOR } from '@/constants/repositoryView'
+import { branchShortName } from '@/composables/useBranchTargets'
 import type { RefTone } from '@/constants/repositoryView'
 import type { BranchRef } from '@/types/generated/bindings'
 
@@ -15,6 +15,6 @@ export function refLabel(branch: BranchRef): string {
 }
 
 export function remoteNameOf(branch: BranchRef): string | null {
-  const [remote] = branch.name.split(REMOTE_NAME_SEPARATOR)
-  return remote === undefined || remote.length === 0 ? null : remote
+  return branch.kind === 'remoteBranch' && branchShortName(branch) !== null
+    ? branch.remoteName : null
 }

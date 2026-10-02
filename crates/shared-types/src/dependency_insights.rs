@@ -1,0 +1,747 @@
+use shared_errors::{DependencyInsightsRejection, Error, Result};
+use specta::Type;
+
+use crate::WorkspaceReview;
+
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 2;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
+pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
+pub const PACKAGE_SOURCE_COUNT: usize = 5;
+pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
+pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
+pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
+pub const MAX_ADVISORY_BUNDLE_BYTES: u64 = 2_147_483_648;
+pub const MAX_ADVISORY_ARCHIVE_ENTRY_BYTES: u64 = 4_194_304;
+pub const ADVISORY_FRESHNESS_HORIZON_HOURS: u32 = 168;
+pub const DEFAULT_ADVISORY_SYNC_CADENCE_HOURS: u32 = 24;
+pub const MIN_ADVISORY_SYNC_CADENCE_HOURS: u32 = 1;
+pub const MAX_ADVISORY_SYNC_CADENCE_HOURS: u32 = 720;
+pub const MAX_DEPENDENCY_INSIGHTS: usize = 20_000;
+pub const MAX_DEPENDENCY_SELECTION_ID_BYTES: usize = 128;
+const INVALID_SELECTION: &str = "invalid dependency selection identity or generation";
+const INVALID_SELECTOR: &str = "invalid dependency lookup selector";
+pub const MAX_DEPENDENCY_NAME_BYTES: usize = 512;
+pub const MAX_DEPENDENCY_VERSION_BYTES: usize = 256;
+pub const MAX_DEPENDENCY_PATH_BYTES: usize = 4_096;
+pub const MAX_ADVISORY_ALIASES: usize = 64;
+pub const MAX_ADVISORY_LINKS: usize = 32;
+pub const MAX_ADVISORY_SUMMARY_BYTES: usize = 4_096;
+pub const MAX_ADVISORY_FINDINGS: usize = 256;
+pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
+pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
+pub const DEPENDENCY_CLEAR_STATUS_COPY: &str = "No known vulnerabilities found";
+pub const OSV_BULK_EXPORT_SOURCE_NAME: &str = "osvBulkExport";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyRepositoryTarget {
+    pub repo_path: Option<String>,
+    pub review: Option<WorkspaceReview>,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum Ecosystem {
+    Npm,
+    CratesIo,
+}
+
+pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] =
+    [Ecosystem::Npm, Ecosystem::CratesIo];
+
+impl Ecosystem {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::CratesIo => "cratesIo",
+        }
+    }
+
+    pub fn enabled_by_default(self) -> bool {
+        match self {
+            Self::Npm | Self::CratesIo => true,
+        }
+    }
+
+    pub fn manifest_file_name(self) -> &'static str {
+        match self {
+            Self::Npm => "package.json",
+            Self::CratesIo => "Cargo.toml",
+        }
+    }
+}
+
+pub fn default_enabled_ecosystems() -> Vec<Ecosystem> {
+    DEPENDENCY_ECOSYSTEMS.into_iter().filter(|ecosystem| ecosystem.enabled_by_default()).collect()
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum PackageSource {
+    Registry,
+    Git,
+    Path,
+    PrivateRegistry,
+    Unsupported,
+}
+
+pub const PACKAGE_SOURCES: [PackageSource; PACKAGE_SOURCE_COUNT] = [
+    PackageSource::Registry,
+    PackageSource::Git,
+    PackageSource::Path,
+    PackageSource::PrivateRegistry,
+    PackageSource::Unsupported,
+];
+
+impl PackageSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Registry => "registry",
+            Self::Git => "git",
+            Self::Path => "path",
+            Self::PrivateRegistry => "privateRegistry",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    pub fn is_public_registry(self) -> bool {
+        matches!(self, Self::Registry)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[serde(transparent)]
+pub struct TransmittablePackageName(String);
+
+impl TransmittablePackageName {
+    pub fn try_from_identity(identity: &DependencyIdentity) -> Result<Self> {
+        if !identity.source.is_public_registry() {
+            return Err(rejected(DependencyInsightsRejection::PrivateSourceNotTransmittable {
+                package_source: identity.source.name().to_owned(),
+            }));
+        }
+        Ok(Self(identity.name.clone()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyIdentity {
+    pub ecosystem: Ecosystem,
+    pub name: String,
+    pub alias_of: Option<String>,
+    pub source: PackageSource,
+    pub manifest_path: String,
+    pub workspace_root: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourceSpan {
+    pub byte_start: u32,
+    pub byte_end: u32,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ConstraintKind {
+    Exact,
+    Caret,
+    Tilde,
+    Range,
+    Wildcard,
+    Workspace,
+    Inherited,
+    Unparsed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredConstraint {
+    pub raw: String,
+    pub span: Option<SourceSpan>,
+    pub kind: ConstraintKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolvedVersion {
+    pub version: String,
+    pub span: Option<SourceSpan>,
+    pub lockfile_path: String,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ResolutionState {
+    Resolved,
+    Unresolved,
+    UnsupportedSource,
+    LockfileMissing,
+    LockfileMalformed,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryIdentifier {
+    pub primary: String,
+    pub aliases: Vec<String>,
+}
+
+impl AdvisoryIdentifier {
+    pub fn canonical<I: IntoIterator<Item = String>>(primary: &str, aliases: I) -> Self {
+        let ordered: std::collections::BTreeSet<String> =
+            aliases.into_iter().filter(|alias| alias != primary).collect();
+        Self { primary: primary.to_owned(), aliases: ordered.into_iter().collect() }
+    }
+
+    pub fn matches(&self, identifier: &str) -> bool {
+        self.primary == identifier || self.aliases.iter().any(|alias| alias == identifier)
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisorySeverityScale {
+    Cvss3,
+    Cvss4,
+    EcosystemSpecific,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum AdvisorySeverity {
+    Known { scale: AdvisorySeverityScale, vector: String },
+    Unavailable,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisoryRangeKind {
+    Semver,
+    Ecosystem,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryVersionRange {
+    pub kind: AdvisoryRangeKind,
+    pub last_affected: Option<String>,
+    pub limit: Option<String>,
+    pub introduced: String,
+    pub fixed: Option<String>,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryFinding {
+    pub identifier: AdvisoryIdentifier,
+    pub affected_ranges: Vec<AdvisoryVersionRange>,
+    pub affected_versions: Vec<String>,
+    pub fixed_versions: Vec<String>,
+    pub severity: AdvisorySeverity,
+    pub summary: String,
+    pub links: Vec<String>,
+    pub source_licence: String,
+    pub withdrawn: bool,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ReleaseState {
+    Known,
+    Unknown,
+    Offline,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseAvailability {
+    pub latest_within_constraint: Option<String>,
+    pub latest_stable_overall: Option<String>,
+    pub major_upgrade: bool,
+    pub state: ReleaseState,
+}
+
+impl Default for ReleaseAvailability {
+    fn default() -> Self {
+        Self {
+            latest_within_constraint: None,
+            latest_stable_overall: None,
+            major_upgrade: false,
+            state: ReleaseState::Unknown,
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyInsightStatus {
+    Clear,
+    Vulnerable,
+    Unknown,
+    Unsupported,
+    Stale,
+    Offline,
+    Failed,
+}
+
+pub const DEPENDENCY_INSIGHT_STATUSES: [DependencyInsightStatus; DEPENDENCY_INSIGHT_STATUS_COUNT] = [
+    DependencyInsightStatus::Clear,
+    DependencyInsightStatus::Vulnerable,
+    DependencyInsightStatus::Unknown,
+    DependencyInsightStatus::Unsupported,
+    DependencyInsightStatus::Stale,
+    DependencyInsightStatus::Offline,
+    DependencyInsightStatus::Failed,
+];
+
+impl DependencyInsightStatus {
+    pub fn is_clear(self) -> bool {
+        matches!(self, Self::Clear)
+    }
+
+    pub fn headline(self) -> &'static str {
+        match self {
+            Self::Clear => DEPENDENCY_CLEAR_STATUS_COPY,
+            Self::Vulnerable => "Known vulnerabilities found",
+            Self::Unknown => "Vulnerability status unknown",
+            Self::Unsupported => "This dependency source cannot be analysed",
+            Self::Stale => "Advisory data is out of date",
+            Self::Offline => "Advisory data is unavailable offline",
+            Self::Failed => "Dependency analysis failed",
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisoryFreshness {
+    Fresh,
+    Stale,
+    Absent,
+    Invalid,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisorySourceKind {
+    OsvBulkExport,
+}
+
+impl AdvisorySourceKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OsvBulkExport => OSV_BULK_EXPORT_SOURCE_NAME,
+        }
+    }
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryProvenance {
+    pub source: AdvisorySourceKind,
+    pub bundle_revision_sha256: Option<String>,
+    pub fetched_at_millis: Option<i64>,
+    pub freshness: AdvisoryFreshness,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryBundleProvenance {
+    pub ecosystem: Ecosystem,
+    pub provenance: AdvisoryProvenance,
+}
+
+impl Default for AdvisoryProvenance {
+    fn default() -> Self {
+        Self {
+            source: AdvisorySourceKind::OsvBulkExport,
+            bundle_revision_sha256: None,
+            fetched_at_millis: None,
+            freshness: AdvisoryFreshness::Absent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInsight {
+    pub identity: DependencyIdentity,
+    pub declared: DeclaredConstraint,
+    pub resolved: Option<ResolvedVersion>,
+    pub resolution_state: ResolutionState,
+    pub unsupported_reason: Option<String>,
+    pub findings: Vec<AdvisoryFinding>,
+    pub releases: ReleaseAvailability,
+    pub provenance: AdvisoryProvenance,
+    pub status: DependencyInsightStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyComparison {
+    pub base_provenance: Vec<AdvisoryBundleProvenance>,
+    pub head_provenance: Vec<AdvisoryBundleProvenance>,
+    pub introduced: Vec<AdvisoryIdentifier>,
+    pub fixed: Vec<AdvisoryIdentifier>,
+    pub unchanged: Vec<AdvisoryIdentifier>,
+    pub added: Vec<DependencyIdentity>,
+    pub removed: Vec<DependencyIdentity>,
+    pub incomparable: Vec<DependencyIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyAnalysisScope {
+    pub selection_id: String,
+    pub generation: u32,
+    pub head_revision: String,
+    pub base_revision: Option<String>,
+    pub ecosystems: Vec<Ecosystem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInsightSelector {
+    pub identity: DependencyIdentity,
+    pub version: Option<String>,
+}
+
+impl DependencyInsightSelector {
+    pub fn validated(&self) -> Result<&Self> {
+        let identity = &self.identity;
+        let bounded = |value: &str, limit: usize| {
+            !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+        };
+        let relative = |value: &str, empty: bool| {
+            (empty && value.is_empty())
+                || (bounded(value, MAX_DEPENDENCY_PATH_BYTES)
+                    && !value.contains(['\\', ':'])
+                    && value.split('/').all(|part| !part.is_empty() && part != "." && part != ".."))
+        };
+        if !bounded(&identity.name, MAX_DEPENDENCY_NAME_BYTES)
+            || identity
+                .alias_of
+                .as_ref()
+                .is_some_and(|name| !bounded(name, MAX_DEPENDENCY_NAME_BYTES))
+            || !relative(&identity.manifest_path, false)
+            || !relative(&identity.workspace_root, true)
+            || self
+                .version
+                .as_ref()
+                .is_some_and(|version| !bounded(version, MAX_DEPENDENCY_VERSION_BYTES))
+        {
+            return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
+                identifier: INVALID_SELECTOR.to_owned(),
+                detail: INVALID_SELECTOR.to_owned(),
+            }));
+        }
+        Ok(self)
+    }
+
+    pub fn matches(&self, insight: &DependencyInsight) -> bool {
+        self.identity == insight.identity
+            && self.version.as_deref()
+                == insight.resolved.as_ref().map(|resolved| resolved.version.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInsightReport {
+    pub schema_version: u32,
+    pub scope: DependencyAnalysisScope,
+    pub insights: Vec<DependencyInsight>,
+    pub provenance: Vec<AdvisoryBundleProvenance>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EcosystemAdvisoryCount {
+    pub ecosystem: Ecosystem,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryCorpusStatus {
+    pub provenance: AdvisoryProvenance,
+    pub record_count: u64,
+    pub occupied_bytes: u64,
+    pub budget_bytes: u64,
+    pub counts_by_ecosystem: Vec<EcosystemAdvisoryCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncAdvisoryCorpusRequest {
+    pub ecosystems: Vec<Ecosystem>,
+    pub budget_bytes: u64,
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DependencyInsightSettings {
+    pub offline_only: bool,
+    pub enabled_ecosystems: Vec<Ecosystem>,
+    pub online_scan_enabled: bool,
+    pub sync_cadence_hours: u32,
+    pub corpus_budget_bytes: u64,
+}
+
+impl Default for DependencyInsightSettings {
+    fn default() -> Self {
+        Self {
+            offline_only: true,
+            enabled_ecosystems: default_enabled_ecosystems(),
+            online_scan_enabled: false,
+            sync_cadence_hours: DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
+            corpus_budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+        }
+    }
+}
+
+fn rejected(reason: DependencyInsightsRejection) -> Error {
+    Error::DependencyInsights { reason }
+}
+
+impl DependencyInsightSettings {
+    pub fn validated(&self) -> Result<&Self> {
+        let canonical = self
+            .enabled_ecosystems
+            .iter()
+            .zip(self.enabled_ecosystems.iter().skip(1))
+            .all(|(earlier, later)| earlier < later);
+        if !canonical {
+            return Err(rejected(DependencyInsightsRejection::EnabledEcosystemsNotCanonical));
+        }
+        if self.corpus_budget_bytes < MIN_ADVISORY_CORPUS_BYTES
+            || self.corpus_budget_bytes > MAX_ADVISORY_CORPUS_BYTES
+        {
+            return Err(rejected(DependencyInsightsRejection::CorpusBudgetOutOfRange {
+                bytes: self.corpus_budget_bytes,
+                minimum: MIN_ADVISORY_CORPUS_BYTES,
+                maximum: MAX_ADVISORY_CORPUS_BYTES,
+            }));
+        }
+        if self.sync_cadence_hours < MIN_ADVISORY_SYNC_CADENCE_HOURS
+            || self.sync_cadence_hours > MAX_ADVISORY_SYNC_CADENCE_HOURS
+        {
+            return Err(rejected(DependencyInsightsRejection::SyncCadenceOutOfRange {
+                hours: self.sync_cadence_hours,
+                minimum: MIN_ADVISORY_SYNC_CADENCE_HOURS,
+                maximum: MAX_ADVISORY_SYNC_CADENCE_HOURS,
+            }));
+        }
+        Ok(self)
+    }
+
+    pub fn ecosystem_enabled(&self, ecosystem: Ecosystem) -> Result<()> {
+        if self.enabled_ecosystems.contains(&ecosystem) {
+            return Ok(());
+        }
+        Err(rejected(DependencyInsightsRejection::EcosystemDisabled {
+            ecosystem: ecosystem.name().to_owned(),
+        }))
+    }
+}
+
+impl DependencyAnalysisScope {
+    pub fn validate_selection(&self) -> Result<()> {
+        if self.selection_id.is_empty()
+            || self.selection_id.len() > MAX_DEPENDENCY_SELECTION_ID_BYTES
+            || !self
+                .selection_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            || self.generation == 0
+        {
+            return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
+                identifier: INVALID_SELECTION.to_owned(),
+                detail: INVALID_SELECTION.to_owned(),
+            }));
+        }
+        Ok(())
+    }
+
+    pub fn validated(&self, schema_version: u32) -> Result<&Self> {
+        if schema_version != DEPENDENCY_INSIGHTS_SCHEMA_VERSION {
+            return Err(rejected(DependencyInsightsRejection::UnsupportedSchemaVersion {
+                version: schema_version,
+            }));
+        }
+        self.validate_selection()?;
+        let canonical = self
+            .ecosystems
+            .iter()
+            .zip(self.ecosystems.iter().skip(1))
+            .all(|(earlier, later)| earlier < later);
+        if !canonical {
+            return Err(rejected(DependencyInsightsRejection::EnabledEcosystemsNotCanonical));
+        }
+        Ok(self)
+    }
+}
+
+impl AdvisoryProvenance {
+    pub fn freshness_at(&self, now_millis: i64, horizon_hours: u32) -> AdvisoryFreshness {
+        let Some(fetched_at_millis) = self.fetched_at_millis else {
+            return AdvisoryFreshness::Absent;
+        };
+        if fetched_at_millis > now_millis {
+            return AdvisoryFreshness::Invalid;
+        }
+        let elapsed_millis = now_millis.saturating_sub(fetched_at_millis);
+        let horizon_millis = i64::from(horizon_hours).saturating_mul(MILLIS_PER_HOUR);
+        if elapsed_millis > horizon_millis {
+            AdvisoryFreshness::Stale
+        } else {
+            AdvisoryFreshness::Fresh
+        }
+    }
+}
+
+const MILLIS_PER_HOUR: i64 = 3_600_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryPackage {
+    pub name: String,
+    pub finding: AdvisoryFinding,
+}

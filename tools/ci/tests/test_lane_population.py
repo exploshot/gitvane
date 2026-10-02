@@ -1,0 +1,150 @@
+import importlib.util
+import hashlib
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / 'lane_population.py'
+SPEC = importlib.util.spec_from_file_location('lane_population', MODULE_PATH)
+assert SPEC is not None
+assert SPEC.loader is not None
+module = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(module)
+
+
+class LanePopulationTests(unittest.TestCase):
+    def test_issue_source_tests_have_counted_targets(self):
+        self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1889))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1888)
+        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 19))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 643))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '61cef571950ee303621f4dadd52d1bbca967b81b68d57e82bcc8416e140b6738')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 642))
+        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
+        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 19)
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 412))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 692))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '8322cefb331845ffb235b9bdc0797efd7bd2a775c3a31d98b63eebc5c1964d72')
+
+    def test_consolidated_population_uses_only_the_approved_targets(self):
+        with mock.patch.object(module, 'assert_discovered') as discovered:
+            module.consolidated()
+        self.assertEqual(discovered.call_count, 11)
+        self.assertEqual(
+            discovered.call_args_list[0].args,
+            ('git-engine', 'git_engine_integration', 1889),
+        )
+        code = module.assert_discovered.__code__
+        self.assertEqual(
+            code.co_varnames[:code.co_argcount],
+            ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
+        )
+
+    def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
+            module.assert_restored_commit_row_tests([])
+
+    def test_restored_inventory_requires_every_original_test(self):
+        names = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]
+        self.assertEqual(len(names), 15)
+        module.assert_restored_commit_row_tests(names)
+        with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
+            module.assert_restored_commit_row_tests(names[1:])
+
+    def test_new_workspace_runtime_test_name_changes_the_inventory_digest(self):
+        name = 'branch_hygiene::cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches'
+        listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
+        empty_digest = hashlib.sha256(b'').hexdigest()
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
+                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                    module.assert_discovered(
+                        'workspace-runtime', 'workspace_runtime_integration', 1,
+                    )
+
+    def test_renamed_push_test_is_approved_by_the_inventory_digest(self):
+        name = 'help::push_help_describes_source_and_destination'
+        listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
+        digest = hashlib.sha256(name.rsplit('::', 1)[-1].encode()).hexdigest()
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
+                module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+
+    def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
+        graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
+        restored = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]
+        required = list(module.REQUIRED_TEST_NAMES['git-engine'])
+        names = [*restored, *required, graph_name]
+        approved = sorted(name.rsplit('::', 1)[-1] for name in [*required, graph_name])
+        digest = hashlib.sha256('\n'.join(approved).encode()).hexdigest()
+        listing = '\n'.join(f'{name}: test' for name in names)
+        listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
+                module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+        names[-1] = 'graph_pages::first_page_parent_does_not_scan_a_resolved_unrelated_branch'
+        listing = '\n'.join(f'{name}: test' for name in names)
+        listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
+                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                    module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+
+    def test_store_inventory_matches_the_merged_modules(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/store/tests/store/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
+        names = []
+        for relative in modules:
+            source = (main.parent / relative).read_text()
+            for attributes, name in declarations.findall(source):
+                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    continue
+                if 'target_os = "macos"' not in attributes:
+                    names.append(name)
+        self.assertGreaterEqual(len(names), 598)
+        self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['store'],
+        )
+
+    def test_workspace_runtime_digest_covers_renamed_cleanup_and_new_specs(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        declarations = re.compile(
+            r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)'
+        )
+        names = []
+        feature_names = []
+        for relative in modules:
+            source = (main.parent / relative).read_text()
+            for match in declarations.finditer(source):
+                attributes, name = match.groups()
+                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    continue
+                if 'target_os = "macos"' in attributes:
+                    continue
+                feature_names.append(name)
+                if 'feature = "lease-test-support"' not in attributes:
+                    names.append(name)
+        self.assertIn('merge_cleanup_verifies_recovery_contents_after_rename_before_deletion', names)
+        self.assertIn('merge_cleanup_removes_recovery_before_branch_and_registration', names)
+        self.assertIn('production_watcher_comment_lines_are_ticket_pointers', names)
+        self.assertIn('poisoned_ref_change_lock_emits_terminal_error_and_retires_subscription', names)
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
+        self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['workspace-runtime'],
+        )
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
+        )

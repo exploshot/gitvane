@@ -1,0 +1,76 @@
+use shared_errors::Result;
+use shared_types::{
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisorySeverity, MAX_ADVISORY_AFFECTED_VERSIONS,
+    MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+};
+
+use super::invalid;
+
+pub const MAX_CORPUS_PACKAGES: usize = 1_000_000;
+pub const MAX_PACKAGE_RANGES: usize = 256;
+pub(super) const MAX_METADATA_BYTES: usize = 4_194_304;
+const MAX_LINK_BYTES: usize = 2_048;
+const MAX_LICENCE_BYTES: usize = 4_096;
+const MAX_IDENTIFIER_BYTES: usize = 256;
+const MAX_SEVERITY_BYTES: usize = 1_024;
+pub(super) const COUNT_EXCEEDED: &str = "advisory collection exceeds its count bound";
+pub(super) const EMPTY_CORPUS: &str = "an empty replacement cannot establish corpus coverage";
+const TEXT_INVALID: &str = "advisory field is empty, oversized, or contains control characters";
+const DIGEST_INVALID: &str = "bundle revision must be a lowercase SHA-256 digest";
+
+pub use shared_types::dependency_insights::AdvisoryPackage;
+
+pub(super) fn text(value: &str, maximum: usize) -> Result<()> {
+    if value.is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
+        return Err(invalid(TEXT_INVALID));
+    }
+    Ok(())
+}
+
+pub(super) fn revision(value: &str) -> Result<()> {
+    if value.len() != ADVISORY_BUNDLE_DIGEST_HEX_LENGTH
+        || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(invalid(DIGEST_INVALID));
+    }
+    Ok(())
+}
+
+pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
+    text(&package.name, MAX_DEPENDENCY_NAME_BYTES)?;
+    let finding = &package.finding;
+    text(&finding.identifier.primary, MAX_IDENTIFIER_BYTES)?;
+    text(&finding.source_licence, MAX_LICENCE_BYTES)?;
+    if finding.summary.len() > MAX_ADVISORY_SUMMARY_BYTES
+        || finding.identifier.aliases.len() > MAX_ADVISORY_ALIASES
+        || finding.links.len() > MAX_ADVISORY_LINKS
+        || finding.affected_ranges.len() > MAX_PACKAGE_RANGES
+        || finding.affected_versions.len() > MAX_ADVISORY_AFFECTED_VERSIONS
+        || finding.fixed_versions.len() > MAX_PACKAGE_RANGES
+    {
+        return Err(invalid(COUNT_EXCEEDED));
+    }
+    for alias in &finding.identifier.aliases {
+        text(alias, MAX_IDENTIFIER_BYTES)?;
+    }
+    for link in &finding.links {
+        text(link, MAX_LINK_BYTES)?;
+    }
+    for version in finding.fixed_versions.iter().chain(&finding.affected_versions) {
+        text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
+    }
+    for range in &finding.affected_ranges {
+        text(&range.introduced, MAX_DEPENDENCY_VERSION_BYTES)?;
+        if range.fixed.is_some() && range.last_affected.is_some() {
+            return Err(invalid(TEXT_INVALID));
+        }
+        for endpoint in [&range.fixed, &range.last_affected, &range.limit].into_iter().flatten() {
+            text(endpoint, MAX_DEPENDENCY_VERSION_BYTES)?;
+        }
+    }
+    if let AdvisorySeverity::Known { vector, .. } = &finding.severity {
+        text(vector, MAX_SEVERITY_BYTES)?;
+    }
+    Ok(())
+}

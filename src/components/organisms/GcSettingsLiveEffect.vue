@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { storeToRefs } from 'pinia'
+import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY } from '@/constants/settings'
+import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
+import { PROVIDER_COPY } from '@/constants/providers'
+import type { SettingsSection } from '@/constants/settings'
+import { useProvidersStore } from '@/stores/providers'
+import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+
+defineProps<{ section: SettingsSection }>()
+const { density, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
+const repository = useRepositoryStore()
+const providers = useProvidersStore()
+const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
+const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
+const sessionEffect = computed(() => {
+  if (!restoreSessionOnLaunch.value) return SETTINGS_DETAIL_COPY.sessionOffEffect
+  if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffectUnavailable
+  return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
+})
+</script>
+
+<template>
+  <aside class="gc-settings-effect" :aria-label="SETTINGS_DETAIL_COPY.liveEffect" data-settings-live-effect>
+    <h2 class="gc-settings-effect-heading">{{ SETTINGS_DETAIL_COPY.liveEffect }}</h2>
+    <div class="gc-settings-effect-body">
+      <section v-if="!loaded && (section.id === 'general' || section.id === 'appearance')" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_COPY.unavailableTitle }}</h3>
+        <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.settingsUnavailable }}</p>
+      </section>
+      <section v-else-if="section.id === 'general'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_DETAIL_COPY.session }}</h3>
+        <p class="gc-settings-effect-value">{{ restoreSessionOnLaunch ? SETTINGS_DETAIL_COPY.enabled : SETTINGS_DETAIL_COPY.disabled }}</p>
+        <p class="gc-settings-description">{{ sessionEffect }}</p>
+      </section>
+      <section v-else-if="section.id === 'appearance'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_DETAIL_COPY.density }}</h3>
+        <p class="gc-settings-effect-value">{{ densityLabel }}</p>
+        <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.densityEffect }}</p>
+      </section>
+      <section v-else-if="section.id === 'engine'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_ENGINE_COPY.repositoryGroup }}</h3>
+        <template v-if="repository.repositoryName !== null">
+          <p class="gc-settings-effect-value">{{ repository.repositoryName }}</p>
+          <p class="font-mono text-tx2">{{ branchLabel }}</p>
+          <p class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveScope }}</p>
+        </template>
+        <p v-else class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveNoRepository }}</p>
+      </section>
+      <section v-else-if="section.id === 'accounts'" class="gc-settings-effect-card">
+        <h3>{{ PROVIDER_COPY.title }}</h3>
+        <p class="gc-settings-effect-value">{{ providers.accounts.length }}</p>
+        <p class="gc-settings-description">{{ providers.accounts.length ? PROVIDER_COPY.account : PROVIDER_COPY.noAccounts }}</p>
+      </section>
+      <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>
+        <p class="gc-settings-effect-value">{{ KEYBOARD_SHORTCUTS.length }}</p>
+        <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.keyboardEffect }}</p>
+      </section>
+      <template v-else-if="section.id === 'storage'">
+        <section class="gc-settings-effect-card">
+          <h3>{{ SETTINGS_DETAIL_COPY.storeRecords }}</h3>
+          <dl v-if="store">
+            <dt>{{ SETTINGS_COPY.storeGraphRows }}</dt><dd>{{ store.commitGraphCacheRows }}</dd>
+            <dt>{{ SETTINGS_COPY.storeViewRows }}</dt><dd>{{ store.worktreeViewStateRows }}</dd>
+            <dt>{{ SETTINGS_COPY.storeSettingsRows }}</dt><dd>{{ store.appSettingsRows }}</dd>
+            <dt>{{ SETTINGS_COPY.storeSessionRows }}</dt><dd>{{ store.workspaceSessionRows }}</dd>
+          </dl>
+          <p v-else class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.identityUnavailable }}</p>
+          <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.storeSnapshot }}</p>
+        </section>
+        <section class="gc-settings-effect-card">
+          <h3>{{ SETTINGS_DETAIL_COPY.disk }}</h3>
+          <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.diskReason }}</p>
+        </section>
+      </template>
+      <section v-else-if="section.id === 'about'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_DETAIL_COPY.application }}</h3>
+        <template v-if="application">
+          <p class="gc-settings-effect-value">{{ application.name }}</p>
+          <p class="font-mono text-tx2">{{ application.version }}</p>
+        </template>
+        <p v-else class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.applicationUnavailable }}</p>
+      </section>
+      <section v-else class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_DETAIL_COPY.telemetry }}</h3>
+        <p class="gc-settings-description">{{ section.label }}: {{ SETTINGS_DETAIL_COPY.telemetryReason }}</p>
+        <p v-if="section.comingSoon" class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }}</p>
+      </section>
+    </div>
+  </aside>
+</template>

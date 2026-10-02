@@ -1,28 +1,84 @@
-export type ShellView = 'home' | 'repository' | 'pullRequests' | 'agents'
-export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron'
-export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
-export type AgentTone = 'feature' | 'reviewer' | 'conflict'
+import { isTauri } from '@tauri-apps/api/core'
 
-export const RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
+export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
+export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical'
+export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
+
+declare global {
+  interface Window {
+    __GITVANE_E2E_PROFILE__?: boolean
+  }
+}
+
+const E2E_RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.e2e.v1'
+const DEVELOPMENT_RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.dev.v1'
+const RELEASE_RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
+
+export function recentRepositoriesKey(development: boolean, e2eProfile: boolean | undefined, tauri: boolean): string | null {
+  if (tauri && e2eProfile === undefined) return null
+  if (development) return e2eProfile === true ? E2E_RECENT_REPOSITORIES_KEY : DEVELOPMENT_RECENT_REPOSITORIES_KEY
+  return e2eProfile === true ? E2E_RECENT_REPOSITORIES_KEY : RELEASE_RECENT_REPOSITORIES_KEY
+}
+
+export function currentRecentRepositoriesKey(): string | null {
+  return recentRepositoriesKey(import.meta.env.DEV,
+    typeof window === 'undefined' ? undefined : window.__GITVANE_E2E_PROFILE__, isTauri())
+}
+
+export type RecentRepositoryProfile = 'release' | 'development' | 'e2e'
+
+export function currentRecentRepositoriesProfile(): RecentRepositoryProfile | null {
+  const key = currentRecentRepositoriesKey()
+  if (key === null) return null
+  if (key === E2E_RECENT_REPOSITORIES_KEY) return 'e2e'
+  return key === DEVELOPMENT_RECENT_REPOSITORIES_KEY ? 'development' : 'release'
+}
+
 export const RECENT_REPOSITORIES_LIMIT = 9
-export const RECENT_REPOSITORIES_PREVIEW = 3
-export const FIRST_REPOSITORY_INDEX = 0
+export const RECENT_REPOSITORY_PENDING_LIMIT = RECENT_REPOSITORIES_LIMIT * 2
+export const RECENT_REPOSITORY_PATH_MAX_BYTES = 4096
+export const RECENT_REPOSITORIES_PREVIEW = RECENT_REPOSITORIES_LIMIT
 export const MORNING_END_HOUR = 12
 export const AFTERNOON_END_HOUR = 18
 export const CLOCK_REFRESH_MS = 60_000
 export const DATE_FORMAT = { weekday: 'long', day: 'numeric', month: 'long' } as const
 export const OPENED_DATE_FORMAT = { day: 'numeric', month: 'short' } as const
-export const HOUR_LOCALE = 'en'
 export const HOUR_FORMAT = { hour: 'numeric', hourCycle: 'h23' } as const
+
+export interface RailDestination {
+  view: ShellView
+  icon: IconName
+}
 
 export const RAIL_DESTINATIONS = [
   { view: 'home', icon: 'home' },
   { view: 'repository', icon: 'repository' },
   { view: 'pullRequests', icon: 'pullRequests' },
-  { view: 'agents', icon: 'agents' },
-] as const satisfies readonly { view: ShellView; icon: IconName }[]
+] as const satisfies readonly RailDestination[]
+
+export const NAVIGATION_HISTORY_LIMIT = 50
+
+export const NAVIGATION_RAIL_TOP_INSET_CLASS = 'pt-gc-34'
+export const NAVIGATION_RAIL_BASE_TOP_INSET_CLASS = 'pt-gc-10'
+
+export const MACOS_PLATFORM_TOKENS: readonly string[] = ['darwin', 'macos']
+export const UNKNOWN_HOST_RESERVES_CHROME_INSET = true
+
+export const TOPBAR_DRAG_REGION_CLASSES = 'grow shrink-0 self-stretch min-w-gc-56'
+
+export const NAVIGATION_COPY = {
+  back: 'Go back',
+  forward: 'Go forward',
+} as const
+
+export const NAVIGATION_HISTORY_BUTTON_CLASSES = 'flex h-gc-32 w-gc-32 items-center justify-center rounded-gc-7 text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed'
 
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
+
+export const BUTTON_SIZES = {
+  default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13',
+  row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5',
+} as const
 
 export const BUTTON_VARIANTS = {
   primary: 'border-transparent bg-ac text-on-accent',
@@ -36,17 +92,6 @@ export const STATUS_TONES = {
   failed: 'bg-failed text-red',
   draft: 'bg-elev2 text-tx3',
   neutral: 'bg-elev2 text-tx2',
-} as const
-
-export const AGENT_TONES = {
-  feature: 'bg-agent-feature',
-  reviewer: 'bg-agent-reviewer',
-  conflict: 'bg-agent-conflict',
-} as const
-
-export const IDENTITY_SIZES = {
-  small: 'h-gc-24 w-gc-24 rounded-gc-7 text-gc-9',
-  large: 'h-gc-38 w-gc-38 rounded-gc-10 text-gc-13',
 } as const
 
 export const ICON_SIZES = {

@@ -1,0 +1,1771 @@
+pub mod backoff;
+pub mod bounded;
+pub mod conditional;
+pub mod diagnostics;
+pub mod headers;
+pub mod jitter;
+pub mod origin;
+pub mod pagination;
+pub mod rate_limit;
+pub mod refresh;
+
+use std::collections::BTreeSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::{
+    Method, Request, StatusCode, Url,
+    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, USER_AGENT},
+};
+use serde_json::Value;
+use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
+
+use crate::contract::{
+    auth::BoundCredential,
+    dto::{UNCERTAIN_WRITE, WriteOutcome},
+    identity::{AccountScope, ProviderKind, RemoteRepositoryId},
+    inbox::checked_inbox_cursor,
+    time::{Clock, Sleeper, SystemClock, TokioSleeper},
+};
+use crate::wire::invalid;
+use backoff::{
+    BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
+    RetrySchedule, RetryStop,
+};
+use conditional::{
+    ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache, ValidatorCapture,
+    quoted_fingerprint,
+};
+use diagnostics::{
+    ConnectionFailure, ErrorSignature, WriteDelivery, classify_conditional_response,
+    classify_response, classify_status, classify_transport, is_body_secondary_rate_limit,
+    status_delivery,
+};
+use headers::poll_interval as read_poll_interval;
+use jitter::{Jitter, SystemJitter};
+use pagination::{MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page};
+use rate_limit::{
+    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
+    retry_advice,
+};
+
+pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+pub const MAX_CERTIFICATE_BYTES: usize = 1024 * 1024;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_TIMEOUT: Duration = Duration::from_secs(120);
+const USER_AGENT_VALUE: &str = "GitVane/0.1";
+const JSON_CONTENT_TYPE: &str = "application/json";
+const GITHUB_ACCEPT: &str = "application/vnd.github+json";
+const GITHUB_VERSION: &str = "2022-11-28";
+const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
+const TRANSPORT_PROVIDER: &str = "transport";
+const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
+const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
+const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
+const READ_POST_COMMIT_FAULT: &str =
+    "the response was received but the rate-limit ledger could not record it";
+const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
+const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
+pub const REPEATED_PROVIDER_PAGE: &str = "pagination cursor repeated the provider page";
+const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
+const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
+const MALFORMED_REDIRECT_LOCATION: &str =
+    "provider job log redirect location is missing or malformed";
+const NON_TEXT_REDIRECT_LOCATION: &str = "provider job log redirect location is not valid text";
+const UNTRUSTED_REDIRECT_HOST: &str =
+    "provider job log redirect targets a host outside the trusted allowlist";
+const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
+pub const CLOUD_GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
+const MALFORMED_GRAPHQL_ENVELOPE: &str = "the provider GraphQL response envelope is malformed";
+const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the query";
+const GRAPHQL_ERROR_DIAGNOSTICS_LIMIT: usize = 3;
+const GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT: usize = 5;
+const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
+const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
+const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
+const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
+const GRAPHQL_ERROR_INVALID: &str = "invalid";
+const GRAPHQL_ERROR_INSUFFICIENT_SCOPES: &str = "insufficient_scopes";
+const GRAPHQL_ERROR_RESOURCE_ACCESS: &str = "resource_access";
+const GRAPHQL_ERROR_COMPLEXITY: &str = "complexity";
+const GRAPHQL_ERROR_INTERNAL: &str = "internal";
+const GRAPHQL_ERROR_BAD_CREDENTIALS_MESSAGE: &str = "bad credentials";
+const GRAPHQL_ERROR_REQUIRED_SCOPES_MESSAGE: &str = "required scopes";
+const GRAPHQL_ERROR_REQUIRES_AUTHENTICATION_MESSAGE: &str = "requires authentication";
+const GRAPHQL_ERROR_MUST_BE_AUTHENTICATED_MESSAGE: &str = "must be authenticated";
+const GRAPHQL_ERROR_NOT_AUTHORIZED_MESSAGE: &str = "not authorized";
+const GRAPHQL_ERROR_RESOURCE_ACCESS_MESSAGE: &str = "resource not accessible";
+const GRAPHQL_ERROR_VALIDATION_MESSAGE: &str = "validation";
+const GRAPHQL_ERROR_UNDEFINED_FIELD_MESSAGE: &str = "cannot query field";
+const GRAPHQL_ERROR_COMPLEXITY_MESSAGE: &str = "complexity";
+const GRAPHQL_ERROR_NODE_LIMIT_MESSAGE: &str = "node limit";
+const GRAPHQL_ERROR_RESOURCE_LIMIT_MESSAGE: &str = "resource limit";
+const GRAPHQL_ERROR_RATE_LIMIT_MESSAGE: &str = "rate limit";
+const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
+const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
+const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
+const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
+const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
+const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
+const GRAPHQL_INBOX_AUTHOR_PATH: &str = "search.nodes.author";
+const GRAPHQL_INBOX_REPOSITORY_PATH: &str = "search.nodes.repository";
+const GRAPHQL_INBOX_LABELS_PATH: &str = "search.nodes.labels";
+const GRAPHQL_INBOX_REVIEW_REQUESTS_PATH: &str = "search.nodes.reviewRequests";
+const GRAPHQL_INBOX_LATEST_REVIEWS_PATH: &str = "search.nodes.latestReviews";
+const GRAPHQL_SYNC_REPOSITORY_PATH: &str = "repository";
+const GRAPHQL_SYNC_AUTHOR_PATH: &str = "repository.pullRequests.nodes.author";
+const GRAPHQL_SYNC_LABELS_PATH: &str = "repository.pullRequests.nodes.labels";
+const GRAPHQL_SYNC_REVIEW_REQUESTS_PATH: &str = "repository.pullRequests.nodes.reviewRequests";
+const GRAPHQL_SYNC_LATEST_REVIEWS_PATH: &str = "repository.pullRequests.nodes.latestReviews";
+const STALE_NOT_MODIFIED: &str =
+    "the provider answered not-modified for a validator that is no longer cached";
+const AUTHORED_INBOX_SEARCH: &str = "is:pr is:open archived:false author:@me sort:created-desc";
+const REVIEW_REQUESTED_INBOX_SEARCH: &str =
+    "is:pr is:open archived:false review-requested:@me sort:created-desc";
+const INVALID_OWNER: &str = "invalid repository owner";
+const INVALID_NAME: &str = "invalid repository name";
+const INVALID_SYNC_CURSOR: &str = "invalid sync cursor";
+
+pub fn is_cloud_github_api(origin: &crate::transport::origin::InstanceOrigin) -> bool {
+    origin.canonical() == CLOUD_GITHUB_API_ORIGIN
+}
+
+// see NGG-226: unforgeable parameters for fixed GraphQL PR sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubSyncRequest {
+    owner: String,
+    name: String,
+    cursor: Option<String>,
+}
+
+impl GitHubSyncRequest {
+    pub(crate) fn new(owner: &str, name: &str, cursor: Option<&str>) -> Result<Self> {
+        let max_segment = crate::contract::identity::MAX_LOCATOR_SEGMENT_BYTES;
+        if owner.is_empty() || owner.len() > max_segment || owner.chars().any(char::is_control) {
+            return Err(invalid(INVALID_OWNER));
+        }
+        if name.is_empty() || name.len() > max_segment || name.chars().any(char::is_control) {
+            return Err(invalid(INVALID_NAME));
+        }
+        let cursor = match cursor {
+            Some(c) => {
+                if c.is_empty()
+                    || c.len() > crate::contract::sync::MAX_SYNC_CURSOR_BYTES
+                    || !c.is_ascii()
+                    || c.chars().any(char::is_control)
+                {
+                    return Err(invalid(INVALID_SYNC_CURSOR));
+                }
+                Some(c.to_owned())
+            }
+            None => None,
+        };
+        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor })
+    }
+
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+}
+
+// see NGG-329: fixed GraphQL search for one inbox bucket; no caller text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubInboxRequest {
+    bucket: PrInboxBucket,
+    cursor: Option<String>,
+}
+
+impl GitHubInboxRequest {
+    pub fn new(bucket: PrInboxBucket, cursor: Option<&str>) -> Result<Self> {
+        let cursor = match cursor {
+            Some(raw) => Some(checked_inbox_cursor(raw)?.to_owned()),
+            None => None,
+        };
+        Ok(Self { bucket, cursor })
+    }
+
+    pub fn bucket(&self) -> PrInboxBucket {
+        self.bucket
+    }
+
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+
+    pub fn search(&self) -> &'static str {
+        match self.bucket {
+            PrInboxBucket::Authored => AUTHORED_INBOX_SEARCH,
+            PrInboxBucket::ReviewRequested => REVIEW_REQUESTED_INBOX_SEARCH,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitHubGraphQlRequest {
+    Sync(GitHubSyncRequest),
+    Inbox(GitHubInboxRequest),
+}
+
+impl GitHubGraphQlRequest {
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Sync(_) => GRAPHQL_SYNC_OPERATION,
+            Self::Inbox(_) => GRAPHQL_INBOX_OPERATION,
+        }
+    }
+
+    fn payload(&self) -> Value {
+        let page_size = crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE;
+        let label_size = crate::contract::sync::MAX_SYNC_LABELS;
+        let reviewer_size = crate::contract::sync::MAX_SYNC_REVIEWERS;
+        match self {
+            Self::Sync(request) => serde_json::json!({
+                "query": SYNC_QUERY,
+                "variables": {
+                    "owner": request.owner(),
+                    "name": request.name(),
+                    "cursor": request.cursor(),
+                    "pageSize": page_size,
+                    "labelSize": label_size,
+                    "reviewerSize": reviewer_size,
+                }
+            }),
+            Self::Inbox(request) => serde_json::json!({
+                "query": INBOX_QUERY,
+                "variables": {
+                    "search": request.search(),
+                    "cursor": request.cursor(),
+                    "pageSize": INBOX_GRAPHQL_PAGE_SIZE,
+                    "labelSize": label_size,
+                    "reviewerSize": reviewer_size,
+                }
+            }),
+        }
+    }
+}
+
+const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
+
+const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+  viewer { databaseId login }
+  search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
+    nodes {
+      __typename
+      ... on PullRequest {
+        fullDatabaseId
+        number
+        title
+        state
+        isDraft
+        headRefOid
+        baseRefOid
+        headRefName
+        baseRefName
+        author { login }
+        assignees(first: $reviewerSize) {
+          nodes { login }
+          pageInfo { hasNextPage }
+        }
+        additions
+        deletions
+        mergeable
+        statusCheckRollup { state }
+        stackEntry { __typename }
+        reviewDecision
+        updatedAt
+        repository { databaseId nameWithOwner isArchived }
+        labels(first: $labelSize) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+        reviewRequests(first: $reviewerSize) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team {
+                slug
+                members(first: $reviewerSize) {
+                  nodes { login }
+                  pageInfo { hasNextPage }
+                }
+              }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+        latestReviews(first: $reviewerSize) {
+          nodes {
+            state
+            author { login }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"#;
+
+const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequests(first: $pageSize, states: [OPEN, MERGED, CLOSED], after: $cursor) {
+      nodes {
+        fullDatabaseId
+        number
+        title
+        state
+        headRefOid
+        baseRefOid
+        headRefName
+        baseRefName
+        author { login }
+        assignees(first: $reviewerSize) {
+          nodes { login }
+          pageInfo { hasNextPage }
+        }
+        additions
+        deletions
+        mergeable
+        statusCheckRollup { state }
+        stackEntry { __typename }
+        reviewDecision
+        updatedAt
+        labels(first: $labelSize) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+        reviewRequests(first: $reviewerSize) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team { slug }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+        latestReviews(first: $reviewerSize) {
+          nodes {
+            state
+            author { login }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"#;
+
+const GITLAB_REVIEWERS_QUERY: &str = r#"query GitLabMergeRequestReviewerStates($projectPath: ID!, $iids: [String!]!, $pageSize: Int!, $reviewerSize: Int!) {
+  project(fullPath: $projectPath) {
+    fullPath
+    mergeRequests(iids: $iids, first: $pageSize) {
+      nodes {
+        iid
+        reviewers(first: $reviewerSize) {
+          nodes {
+            username
+            mergeRequestInteraction { reviewState }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+      pageInfo { hasNextPage }
+    }
+  }
+}
+"#;
+
+pub struct TransportConfig {
+    pub timeout: Duration,
+    pub proxy: Option<String>,
+    pub trusted_root_pem: Vec<Vec<u8>>,
+}
+
+impl Default for TransportConfig {
+    fn default() -> Self {
+        Self { timeout: DEFAULT_TIMEOUT, proxy: None, trusted_root_pem: Vec::new() }
+    }
+}
+
+pub struct HttpResponse {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub struct TransportFault {
+    pub failure: ConnectionFailure,
+    pub error: Error,
+    pub delivery: WriteDelivery,
+}
+
+impl TransportFault {
+    pub fn new(failure: ConnectionFailure) -> Self {
+        Self::with_delivery(failure, WriteDelivery::Unconfirmed)
+    }
+
+    pub fn with_delivery(failure: ConnectionFailure, delivery: WriteDelivery) -> Self {
+        Self { failure, error: provider_error(failure), delivery }
+    }
+
+    pub fn with_error(failure: ConnectionFailure, error: Error) -> Self {
+        Self { failure, error, delivery: WriteDelivery::Unconfirmed }
+    }
+}
+
+pub type TransportResult = std::result::Result<HttpResponse, TransportFault>;
+
+struct Attempted {
+    response: HttpResponse,
+    post_commit_fault: Option<Error>,
+    delivery: WriteDelivery,
+}
+
+impl Attempted {
+    fn clean(response: HttpResponse, delivery: WriteDelivery) -> Self {
+        Self { response, post_commit_fault: None, delivery }
+    }
+}
+
+pub struct GraphQlResponse {
+    pub value: Value,
+    pub rate_limit: RateLimit,
+    pub headers: HeaderMap,
+}
+
+pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
+
+pub trait HttpTransport: Send + Sync {
+    fn send(&self, request: Request) -> ResponseFuture<'_>;
+}
+
+pub struct ReqwestTransport {
+    client: reqwest::Client,
+}
+
+impl ReqwestTransport {
+    pub fn new(config: TransportConfig) -> Result<Self> {
+        if config.timeout.is_zero() || config.timeout > MAX_TIMEOUT {
+            return Err(invalid("provider timeout is outside the supported range"));
+        }
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .https_only(true)
+            .timeout(config.timeout)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .no_proxy();
+        if let Some(proxy) = config.proxy {
+            let url = Url::parse(&proxy).map_err(|_| invalid("invalid provider proxy origin"))?;
+            if !matches!(url.scheme(), "https" | "http")
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || url.path() != "/"
+            {
+                return Err(invalid(
+                    "provider proxy must be an HTTP(S) origin without credentials",
+                ));
+            }
+            builder = builder.proxy(
+                reqwest::Proxy::all(url.as_str())
+                    .map_err(|_| invalid("invalid provider proxy origin"))?,
+            );
+        }
+        let certificate_bytes: usize = config.trusted_root_pem.iter().map(Vec::len).sum();
+        if certificate_bytes > MAX_CERTIFICATE_BYTES {
+            return Err(invalid("provider CA bundle exceeds its size limit"));
+        }
+        for certificate in config.trusted_root_pem {
+            let certificate = reqwest::Certificate::from_pem(&certificate)
+                .map_err(|_| invalid("invalid provider CA certificate"))?;
+            builder = builder.tls_certs_merge([certificate]);
+        }
+        let client = builder.build().map_err(|error| transport_error(&error))?;
+        Ok(Self { client })
+    }
+}
+
+impl HttpTransport for ReqwestTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let mut response = self
+                .client
+                .execute(request)
+                .await
+                .map_err(|error| transport_fault(&error, false))?;
+            if response.content_length().is_some_and(|size| size > MAX_RESPONSE_BYTES as u64) {
+                return Err(oversized_response());
+            }
+            let status = response.status();
+            let headers = response.headers().clone();
+            let mut body = Vec::new();
+            while let Some(chunk) =
+                response.chunk().await.map_err(|error| transport_fault(&error, true))?
+            {
+                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                    return Err(oversized_response());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(HttpResponse { status, headers, body })
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum GuardedPage {
+    Available(Page<Value>),
+    EndpointUnavailable,
+    Unauthorized,
+}
+
+pub struct ApiClient {
+    credential: BoundCredential,
+    transport: Arc<dyn HttpTransport>,
+    session: Option<Arc<crate::oauth::session::OAuthSession>>,
+    rate_limits: Arc<RateLimitLedger>,
+    clock: Arc<dyn Clock>,
+    sleeper: Arc<dyn Sleeper>,
+    jitter: Arc<dyn Jitter>,
+    validators: Arc<ValidatorCache>,
+}
+
+impl ApiClient {
+    pub fn new(credential: BoundCredential, transport: Arc<dyn HttpTransport>) -> Result<Self> {
+        Ok(Self {
+            credential,
+            transport,
+            session: None,
+            rate_limits: Arc::new(RateLimitLedger::new()?),
+            clock: Arc::new(SystemClock),
+            sleeper: Arc::new(TokioSleeper),
+            jitter: Arc::new(SystemJitter),
+            validators: Arc::new(ValidatorCache::new()?),
+        })
+    }
+
+    // see NGG-336: seed from store records; persist `validator_records`.
+    pub fn with_validators(self, records: &[ConditionalValidatorRecord]) -> Result<Self> {
+        self.validators.seed(&self.scope().id(), records)?;
+        Ok(self)
+    }
+
+    pub fn validator_records(&self) -> Result<Vec<ConditionalValidatorRecord>> {
+        self.validators.records(&self.scope().id())
+    }
+
+    // see NGG-336: commit a signal's pending captures after its sweep succeeds.
+    pub fn commit_validators(&self, pending: &[ValidatorCapture]) -> Result<()> {
+        self.validators.commit(&self.scope().id(), pending)
+    }
+
+    pub async fn conditional_get(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<ConditionalOutcome> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        let key = RequestKey::for_url(&url)?;
+        let sent = self.validators.lookup(&key)?;
+        let conditional_headers = match &sent {
+            Some(validator) => validator.request_headers()?,
+            None => HeaderMap::new(),
+        };
+        let Some(response) = self.probe_response(url, &conditional_headers, sent.is_some()).await?
+        else {
+            return Ok(ConditionalOutcome::Unavailable);
+        };
+        let poll_interval = read_poll_interval(&response.headers)?;
+        if let (StatusCode::NOT_MODIFIED, Some(validator)) = (response.status, &sent) {
+            if !self.validators.holds(&key, validator)? {
+                return Err(invalid(STALE_NOT_MODIFIED));
+            }
+            return Ok(ConditionalOutcome::NotModified { poll_interval });
+        }
+        let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
+        let value = decode_response(&response)?;
+        let validator = ValidatorCache::capture(
+            &self.scope().id(),
+            &key,
+            &response.headers,
+            self.clock.unix_seconds()?,
+        )?;
+        Ok(ConditionalOutcome::Modified { value, poll_interval, rate_limit, validator })
+    }
+
+    // see NGG-336: an unconditional probe compared by a caller fingerprint.
+    pub async fn fingerprint_get(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        fingerprint: ProbeFingerprint,
+    ) -> Result<ConditionalOutcome> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        let key = RequestKey::for_url(&url)?;
+        let Some(response) = self.probe_response(url, &HeaderMap::new(), false).await? else {
+            return Ok(ConditionalOutcome::Unavailable);
+        };
+        let poll_interval = read_poll_interval(&response.headers)?;
+        let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
+        let value = decode_response(&response)?;
+        let observed = fingerprint(&value, &response.headers)?;
+        if let Some(current) = &observed
+            && self.validators.holds_fingerprint(&key, &quoted_fingerprint(current))?
+        {
+            return Ok(ConditionalOutcome::NotModified { poll_interval });
+        }
+        let validator = ValidatorCache::capture_fingerprint(
+            &self.scope().id(),
+            &key,
+            observed,
+            self.clock.unix_seconds()?,
+        )?;
+        Ok(ConditionalOutcome::Modified { value, poll_interval, rate_limit, validator })
+    }
+
+    async fn probe_response(
+        &self,
+        url: Url,
+        conditional_headers: &HeaderMap,
+        validator_sent: bool,
+    ) -> Result<Option<HttpResponse>> {
+        let attempted = self
+            .attempt_classified(Method::GET, Method::GET, url, None, conditional_headers)
+            .await
+            .map_err(|refused| refused.error)?;
+        if let Some(fault) = attempted.post_commit_fault {
+            return Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault));
+        }
+        let response = attempted.response;
+        match classify_conditional_response(
+            response.status,
+            &response.headers,
+            &response.body,
+            validator_sent,
+        ) {
+            None => Ok(Some(response)),
+            Some(ConnectionFailure::Authorization) => Ok(None),
+            Some(_)
+                if matches!(
+                    response.status,
+                    StatusCode::NOT_FOUND
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::NOT_IMPLEMENTED
+                ) =>
+            {
+                Ok(None)
+            }
+            Some(failure) => Err(failure_error(
+                self.scope().instance().kind().label(),
+                response.status.as_u16(),
+                failure,
+            )),
+        }
+    }
+
+    pub fn with_retry_environment(
+        mut self,
+        rate_limits: Arc<RateLimitLedger>,
+        clock: Arc<dyn Clock>,
+        sleeper: Arc<dyn Sleeper>,
+        jitter: Arc<dyn Jitter>,
+    ) -> Self {
+        self.rate_limits = rate_limits;
+        self.clock = clock;
+        self.sleeper = sleeper;
+        self.jitter = jitter;
+        self
+    }
+
+    pub async fn wait_for_retry_backoff(&self, retry: u32) -> Result<()> {
+        let ceiling = BackoffPolicy::bounded().ceiling_for(retry);
+        let ceiling_millis = u64::try_from(ceiling.as_millis())
+            .map_err(|_| Error::Validation { reason: RETRY_DELAY_OUT_OF_RANGE.to_owned() })?;
+        let delay_millis = self.jitter.millis_upto(ceiling_millis)?;
+        if delay_millis > ceiling_millis {
+            return Err(Error::Validation { reason: RETRY_JITTER_OUT_OF_RANGE.to_owned() });
+        }
+        self.sleeper.sleep(Duration::from_millis(delay_millis)).await;
+        Ok(())
+    }
+
+    pub fn with_session(
+        mut self,
+        session: Arc<crate::oauth::session::OAuthSession>,
+    ) -> Result<Self> {
+        if session.scope() != self.credential.scope() {
+            return Err(invalid("OAuth session does not belong to this provider account"));
+        }
+        self.session = Some(session);
+        Ok(self)
+    }
+
+    pub fn session(&self) -> Option<&Arc<crate::oauth::session::OAuthSession>> {
+        self.session.as_ref()
+    }
+
+    pub async fn authenticate(mut self) -> Result<(Self, String)> {
+        let value = self.get(&["user"]).await?;
+        let id = crate::contract::identity::AccountId::new(
+            &crate::wire::count(&value, "id")?.to_string(),
+        )?;
+        let login = crate::wire::text(
+            &value,
+            match self.scope().instance().kind() {
+                ProviderKind::GitHub => "login",
+                ProviderKind::GitLab => "username",
+            },
+        )?;
+        self.credential.bind_account(id);
+        Ok((self, login))
+    }
+
+    pub fn save_credential(
+        &self,
+        store: &dyn crate::contract::auth::ApiCredentialStore,
+    ) -> Result<()> {
+        self.credential.save(store)
+    }
+
+    pub async fn review_repository_credentials(
+        &self,
+        identity: &crate::review_repository::ReviewRepositoryIdentity,
+        login: &str,
+    ) -> Result<crate::review_repository::ReviewRepositoryCredentialSource> {
+        use shared_errors::ReviewRepositoryRejection;
+
+        if identity.scope() != self.scope() {
+            return Err(Error::ReviewRepository {
+                reason: ReviewRepositoryRejection::IdentityMismatch,
+            });
+        }
+        let token = match &self.session {
+            Some(session) => session.access_token().await,
+            None => self.credential.review_token(),
+        }
+        .map_err(|_| Error::ReviewRepository {
+            reason: ReviewRepositoryRejection::CredentialUnavailable,
+        })?;
+        crate::review_repository::ReviewRepositoryCredentialSource::new(
+            identity,
+            login,
+            self.session.is_some()
+                || self.credential.scheme() == crate::contract::auth::AuthScheme::Bearer,
+            token,
+        )
+    }
+
+    pub fn scope(&self) -> &AccountScope {
+        self.credential.scope()
+    }
+
+    pub async fn get(&self, segments: &[&str]) -> Result<Value> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        self.check_status(&response)?;
+        decode_response(&response)
+    }
+
+    pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let now = self.clock.now()?;
+        let verdict = self.rate_limits.verdict(self.scope(), &now)?;
+        if let RateLimitStatus::Limited { retry_in_seconds, .. } = verdict.status {
+            return Err(rate_limited(
+                self.scope().instance().kind().label(),
+                retry_in_seconds,
+                &verdict.header_faults,
+            ));
+        }
+        let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
+        let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
+        self.observe_delivery(&response)?;
+        if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
+            return Err(Error::ProviderResponse {
+                provider: self.scope().instance().kind().label().to_string(),
+                status_code: response.status.as_u16(),
+                detail: MISSING_NATIVE_STACK.to_string(),
+            });
+        }
+        self.check_status(&response)?;
+        decode_response(&response)
+    }
+
+    pub(crate) async fn get_with_query(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Value> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        let response = self.request(Method::GET, url, None).await?;
+        self.check_status(&response)?;
+        decode_response(&response)
+    }
+
+    pub async fn get_capability(
+        &self,
+        segments: &[&str],
+        capability: crate::contract::capability::Capability,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Value>> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+        ) {
+            return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
+        }
+        self.check_status(&response)?;
+        Ok(crate::contract::capability::CapabilityOutcome::Available(decode_response(&response)?))
+    }
+
+    pub async fn job_log(
+        &self,
+        segments: &[&str],
+        capability: crate::contract::capability::Capability,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Vec<u8>>> {
+        use crate::contract::capability::CapabilityOutcome;
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+        ) {
+            return Ok(CapabilityOutcome::unavailable(capability));
+        }
+        let provider = self.scope().instance().kind().label();
+        // see NGG-202: GitHub job logs 302 to a signed, non-origin-fixed URL.
+        if classify_status(response.status, &response.headers) == Some(ConnectionFailure::Redirect)
+        {
+            let target = redirect_target(self.scope().instance(), &response.headers)?;
+            let redirected = self
+                .transport
+                .send(unauthenticated_get(&target))
+                .await
+                .map_err(|fault| fault.error)?;
+            if matches!(
+                redirected.status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+            ) {
+                return Ok(CapabilityOutcome::unavailable(capability));
+            }
+            status_error(provider, &redirected)?;
+            return Ok(CapabilityOutcome::Available(redirected.body));
+        }
+        status_error(provider, &response)?;
+        Ok(CapabilityOutcome::Available(response.body))
+    }
+
+    pub async fn page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<Page<Value>> {
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+    }
+
+    // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
+    pub async fn guarded_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<GuardedPage> {
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+        ) {
+            return Ok(GuardedPage::EndpointUnavailable);
+        }
+        if classify_response(response.status, &response.headers, &response.body)
+            == Some(ConnectionFailure::Authorization)
+        {
+            return Ok(GuardedPage::Unauthorized);
+        }
+        Ok(GuardedPage::Available(self.page_from_response(
+            &endpoint,
+            &url,
+            &response,
+            None,
+            visited_pages,
+        )?))
+    }
+
+    fn page_url(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+        alternate_path: Option<&str>,
+    ) -> Result<(Url, Url, BTreeSet<u32>)> {
+        let endpoint = self.credential.origin().resolve(segments, query)?;
+        let (url, visited_pages) = match cursor {
+            PageCursor::First => (endpoint.clone(), BTreeSet::new()),
+            PageCursor::Next(url) => {
+                self.credential.origin().accept(&url)?;
+                validate_page_url(&endpoint, &url, alternate_path)?;
+                (url, BTreeSet::new())
+            }
+            PageCursor::Walk { url, visited_pages } => {
+                self.credential.origin().accept(&url)?;
+                validate_page_url(&endpoint, &url, alternate_path)?;
+                if visited_pages.contains(&page_number(&url)?) {
+                    return Err(invalid("pagination cursor repeated a provider page"));
+                }
+                (url, visited_pages)
+            }
+        };
+        Ok((endpoint, url, visited_pages))
+    }
+
+    fn page_from_response(
+        &self,
+        endpoint: &Url,
+        url: &Url,
+        response: &HttpResponse,
+        alternate_path: Option<&str>,
+        mut visited_pages: BTreeSet<u32>,
+    ) -> Result<Page<Value>> {
+        self.check_status(response)?;
+        let current_page = page_number(url)?;
+        visited_pages.insert(current_page);
+        let next = next_page(&response.headers, self.credential.origin())?;
+        if let Some(next) = &next {
+            validate_page_url(endpoint, next, alternate_path)?;
+            let next_page = page_number(next)?;
+            if next_page <= current_page || visited_pages.contains(&next_page) {
+                return Err(invalid(REPEATED_PROVIDER_PAGE));
+            }
+            if next_page != current_page + 1 {
+                return Err(invalid(NON_SEQUENTIAL_PROVIDER_PAGE));
+            }
+        }
+        let value = decode_response(response)?;
+        let items = match self.scope().instance().kind() {
+            ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
+                crate::wire::list(&value, "check_runs")?.clone()
+            }
+            _ => crate::wire::root_list(&value, "items")?.clone(),
+        };
+        Ok(Page {
+            items,
+            next,
+            rate_limit: RateLimit::from_headers(&response.headers, || self.clock.now())?,
+            visited_pages,
+        })
+    }
+
+    pub async fn post(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
+        self.write(Method::POST, segments, payload).await
+    }
+
+    // see NGG-377: base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
+    pub async fn patch(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
+        self.write(Method::PATCH, segments, payload).await
+    }
+
+    pub async fn put(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
+        self.write(Method::PUT, segments, payload).await
+    }
+
+    async fn write(
+        &self,
+        method: Method,
+        segments: &[&str],
+        payload: Value,
+    ) -> Result<WriteOutcome<Value>> {
+        let url = self
+            .credential
+            .origin()
+            .resolve(segments, &[])
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|_| invalid("provider request could not be encoded"))
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        if bytes.len() > MAX_REQUEST_BYTES {
+            return Err(invalid("provider request exceeds its size limit")
+                .with_dispatch_phase(DispatchPhase::PreSend));
+        }
+        let attempted = match self.attempt(method, url, Some(bytes)).await {
+            Ok(attempted) => attempted,
+            Err(refused) => return write_outcome_for(refused),
+        };
+        let response = attempted.response;
+        if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
+            return Ok(WriteOutcome::uncertain());
+        }
+        self.check_status(&response)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
+        match decode_response(&response) {
+            Ok(value) => Ok(confirmed_outcome(value, attempted.post_commit_fault)),
+            Err(error) => Ok(WriteOutcome::Uncertain {
+                detail: uncertain_decode_detail(&error, attempted.post_commit_fault.as_ref()),
+            }),
+        }
+    }
+
+    // see NGG-377, NGG-390
+    pub async fn get_stack_capability(
+        &self,
+        segments: &[&str],
+        capability: crate::contract::capability::Capability,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Value>> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
+            return Err(Error::ProviderResponse {
+                provider: self.scope().instance().kind().label().to_string(),
+                status_code: response.status.as_u16(),
+                detail: MISSING_NATIVE_STACK.to_string(),
+            });
+        }
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND
+                | StatusCode::METHOD_NOT_ALLOWED
+                | StatusCode::NOT_IMPLEMENTED
+                | StatusCode::UNPROCESSABLE_ENTITY
+        ) {
+            return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
+        }
+        self.check_status(&response)?;
+        Ok(crate::contract::capability::CapabilityOutcome::Available(decode_response(&response)?))
+    }
+
+    // see NGG-377: paginated stacks list with the same 404/422 probe rule.
+    pub async fn stacks_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+        capability: crate::contract::capability::Capability,
+        repository_id: &RemoteRepositoryId,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Page<Value>>> {
+        let alternate = self
+            .credential
+            .origin()
+            .resolve(&["repositories", repository_id.as_str(), "stacks"], query)?;
+        let (endpoint, url, visited_pages) =
+            self.page_url(segments, query, cursor, Some(alternate.path()))?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND
+                | StatusCode::METHOD_NOT_ALLOWED
+                | StatusCode::NOT_IMPLEMENTED
+                | StatusCode::UNPROCESSABLE_ENTITY
+        ) {
+            return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
+        }
+        Ok(crate::contract::capability::CapabilityOutcome::Available(self.page_from_response(
+            &endpoint,
+            &url,
+            &response,
+            Some(alternate.path()),
+            visited_pages,
+        )?))
+    }
+
+    // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.
+    pub(crate) async fn execute_github_sync(
+        &self,
+        request: &GitHubSyncRequest,
+    ) -> Result<GraphQlResponse> {
+        self.execute_github_graphql(&GitHubGraphQlRequest::Sync(request.clone())).await
+    }
+
+    // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
+    pub async fn execute_github_graphql(
+        &self,
+        request: &GitHubGraphQlRequest,
+    ) -> Result<GraphQlResponse> {
+        let url = self.credential.origin().resolve(&["graphql"], &[])?;
+        self.execute_graphql(url, request.payload(), request.operation()).await
+    }
+
+    pub(crate) async fn execute_gitlab_reviewer_states(
+        &self,
+        project_path: &str,
+        iids: &[u32],
+    ) -> Result<GraphQlResponse> {
+        if self.scope().instance().kind() != ProviderKind::GitLab
+            || iids.is_empty()
+            || iids.len() > crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE
+        {
+            return Err(invalid("GitLab reviewer query is invalid"));
+        }
+        let url = self.credential.origin().gitlab_graphql_url()?;
+        let iids: Vec<String> = iids.iter().map(u32::to_string).collect();
+        let payload = serde_json::json!({
+            "query": GITLAB_REVIEWERS_QUERY,
+            "variables": {
+                "projectPath": project_path,
+                "iids": iids,
+                "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
+                "reviewerSize": crate::contract::sync::MAX_SYNC_REVIEWERS,
+            }
+        });
+        self.execute_graphql(url, payload, GITLAB_REVIEWERS_OPERATION).await
+    }
+
+    async fn execute_graphql(
+        &self,
+        url: Url,
+        payload: Value,
+        operation: &'static str,
+    ) -> Result<GraphQlResponse> {
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|_| invalid("provider request could not be encoded"))?;
+        if bytes.len() > MAX_REQUEST_BYTES {
+            return Err(invalid("provider request exceeds its size limit"));
+        }
+        let attempted = self
+            .attempt_classified(Method::POST, Method::GET, url, Some(bytes), &HeaderMap::new())
+            .await
+            .map_err(|refused| refused.error)?;
+        match attempted.post_commit_fault {
+            Some(fault) => {
+                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
+            }
+            None => {
+                self.check_status(&attempted.response)?;
+                let rate_limit =
+                    RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
+                let value = decode_response(&attempted.response)?;
+                validate_graphql_envelope(&value, operation, self.scope().instance().kind())?;
+                Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
+            }
+        }
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+    ) -> Result<HttpResponse> {
+        let attempted = self.attempt(method, url, body).await.map_err(|refused| refused.error)?;
+        match attempted.post_commit_fault {
+            Some(fault) => {
+                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
+            }
+            None => Ok(attempted.response),
+        }
+    }
+
+    async fn attempt(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+    ) -> std::result::Result<Attempted, RefusedCall> {
+        let classify = method.clone();
+        self.attempt_classified(method, classify, url, body, &HeaderMap::new()).await
+    }
+
+    // see NGG-226: classify drives retry safety (backoff::idempotent_method);
+    // wire method stays POST while read queries retry like GET.
+    async fn attempt_classified(
+        &self,
+        method: Method,
+        classify: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+        conditional: &HeaderMap,
+    ) -> std::result::Result<Attempted, RefusedCall> {
+        let validator_sent = !conditional.is_empty();
+        let mut schedule =
+            RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
+        let provider = self.scope().instance().kind().label().to_string();
+        let mut delivery = WriteDelivery::NeverSent;
+        let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
+        let mut elapsed_watermark: u64 = 0;
+        let mut rate_limited_active = false;
+        loop {
+            let now = self.clock.now().map_err(|error| refused(error, delivery))?;
+            let sample = now.seconds_since(&call_started).max(0).unsigned_abs();
+            elapsed_watermark = elapsed_watermark.max(sample);
+            if elapsed_watermark >= MAX_CALL_DEADLINE_SECONDS {
+                let detail = RetryStop::DeadlineExhausted.detail().to_string();
+                let error = if rate_limited_active {
+                    rate_limited_refusal(&provider, detail)
+                } else {
+                    Error::Provider { provider: provider.clone(), detail }
+                };
+                return Err(refused(error, delivery));
+            }
+            let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed_watermark));
+            let pre_flight = self
+                .rate_limits
+                .verdict(self.scope(), &now)
+                .map_err(|error| refused(error, delivery))?;
+            if let RateLimitStatus::Limited { retry_in_seconds, .. } = pre_flight.status {
+                let error = rate_limited(&provider, retry_in_seconds, &pre_flight.header_faults);
+                return Err(refused(error, delivery));
+            }
+            let request = self
+                .signed_request(&method, &url, body.as_ref(), conditional)
+                .await
+                .map_err(|error| refused(error, delivery))?;
+            let response = match self.transport.send(request).await {
+                Ok(response) => response,
+                Err(fault) => {
+                    rate_limited_active = false;
+                    let attempt_delivery = fault.delivery;
+                    delivery = delivery.across(attempt_delivery);
+                    let context = RetryContext {
+                        method: &classify,
+                        failure: fault.failure,
+                        delivery: attempt_delivery,
+                        advice: RetryAdvice::Absent,
+                        budget,
+                    };
+                    match schedule.wait_for_retry(context).await {
+                        Err(error) => return Err(refused(error, delivery)),
+                        Ok(RetryDecision::Retry { .. }) => continue,
+                        Ok(RetryDecision::GiveUp { .. }) => {
+                            return Err(refused(fault.error, delivery));
+                        }
+                    }
+                }
+            };
+            let attempt_delivery = status_delivery(response.status);
+            delivery = delivery.across(attempt_delivery);
+            let Some(failure) = classify_conditional_response(
+                response.status,
+                &response.headers,
+                &response.body,
+                validator_sent,
+            ) else {
+                let post_commit_fault = self.observe_delivery(&response).err();
+                return Ok(Attempted { response, post_commit_fault, delivery });
+            };
+            let verdict =
+                self.observe_delivery(&response).map_err(|error| refused(error, delivery))?;
+            rate_limited_active = failure == ConnectionFailure::RateLimited
+                || matches!(verdict.status, RateLimitStatus::Limited { .. });
+            if !failure.retryable() {
+                return Ok(Attempted::clean(response, delivery));
+            }
+            let advice = match verdict.status {
+                RateLimitStatus::Limited { retry_in_seconds, clamped, .. } => {
+                    RetryAdvice::Wait { seconds: retry_in_seconds, clamped }
+                }
+                RateLimitStatus::Available { .. }
+                    if failure == ConnectionFailure::ServerUnavailable =>
+                {
+                    retry_advice(&response.headers, &now)
+                        .map_err(|error| refused(error, delivery))?
+                }
+                RateLimitStatus::Available { .. } => RetryAdvice::Absent,
+            };
+            let context = RetryContext {
+                method: &classify,
+                failure,
+                delivery: attempt_delivery,
+                advice,
+                budget,
+            };
+            match schedule.wait_for_retry(context).await {
+                Err(error) => return Err(refused(error, delivery)),
+                Ok(RetryDecision::Retry { .. }) => continue,
+                Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat }) => {
+                    return Ok(Attempted::clean(response, delivery));
+                }
+                Ok(RetryDecision::GiveUp { reason }) => {
+                    let mut detail = reason.detail().to_string();
+                    append_header_faults(&mut detail, &verdict.header_faults);
+                    let error = if rate_limited_active {
+                        rate_limited_refusal(&provider, detail)
+                    } else {
+                        Error::Provider { provider: provider.clone(), detail }
+                    };
+                    return Err(refused(error, delivery));
+                }
+            }
+        }
+    }
+
+    fn observe_delivery(&self, response: &HttpResponse) -> Result<RateLimitVerdict> {
+        let observed_at = self.clock.now()?;
+        if is_body_secondary_rate_limit(response.status, &response.headers, &response.body) {
+            return self.rate_limits.observe_secondary_limit(
+                self.scope(),
+                &response.headers,
+                &observed_at,
+            );
+        }
+        self.rate_limits.observe(self.scope(), response.status, &response.headers, &observed_at)
+    }
+
+    async fn signed_request(
+        &self,
+        method: &Method,
+        url: &Url,
+        body: Option<&Vec<u8>>,
+        conditional: &HeaderMap,
+    ) -> Result<Request> {
+        let (name, value) = match &self.session {
+            None => self.credential.authorize(url)?,
+            Some(session) => {
+                let token = session.access_token().await?;
+                self.credential.authorize_with(url, &token)?
+            }
+        };
+        let mut request = Request::new(method.clone(), url.clone());
+        let headers = request.headers_mut();
+        headers.insert(name, value);
+        headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+        match self.scope().instance().kind() {
+            ProviderKind::GitHub => {
+                headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
+                headers.insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
+            }
+            ProviderKind::GitLab => {
+                headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
+            }
+        }
+        headers.extend(conditional.clone());
+        if let Some(body) = body {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
+            *request.body_mut() = Some(body.clone().into());
+        }
+        Ok(request)
+    }
+
+    fn check_status(&self, response: &HttpResponse) -> Result<()> {
+        status_error(self.scope().instance().kind().label(), response)
+    }
+}
+
+fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
+    match classify_response(response.status, &response.headers, &response.body) {
+        Some(failure) => Err(failure_error(provider, response.status.as_u16(), failure)),
+        None => Ok(()),
+    }
+}
+
+const GITHUB_STACK_GET_DOCUMENTATION_URL: &str =
+    "https://docs.github.com/rest/pulls/stacks#get-a-pull-request-stack";
+pub(crate) const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
+
+fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
+    if response.body.is_empty() {
+        return Ok(false);
+    }
+    if response.body.len() > MAX_RESPONSE_BYTES {
+        return Err(invalid("provider response exceeds its size limit"));
+    }
+    Ok(serde_json::from_slice::<Value>(&response.body).is_ok_and(|value| {
+        value.get("message").and_then(Value::as_str) == Some("Not Found")
+            && value.get("documentation_url").and_then(Value::as_str)
+                == Some(GITHUB_STACK_GET_DOCUMENTATION_URL)
+            && value.get("status").and_then(Value::as_str) == Some("404")
+    }))
+}
+
+fn failure_error(provider: &str, status_code: u16, failure: ConnectionFailure) -> Error {
+    match failure {
+        ConnectionFailure::RateLimited => {
+            rate_limited_refusal(provider, ConnectionFailure::RateLimited.detail().to_string())
+        }
+        failure => Error::ProviderResponse {
+            provider: provider.to_string(),
+            status_code,
+            detail: failure.detail().to_string(),
+        },
+    }
+}
+
+fn redirect_target(
+    instance: &crate::contract::identity::ProviderInstance,
+    headers: &HeaderMap,
+) -> Result<Url> {
+    let location = headers.get(LOCATION).ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    let location = location.to_str().map_err(|_| invalid(NON_TEXT_REDIRECT_LOCATION))?;
+    if location.is_empty() || location.len() > origin::MAX_REQUEST_URL_BYTES {
+        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+    }
+    let url = Url::parse(location).map_err(|_| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    if url.scheme() != origin::HTTPS_SCHEME
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+    }
+    let Some(host) = url.host_str() else {
+        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+    };
+    if instance.kind() != ProviderKind::GitHub
+        || instance.deployment() != crate::contract::identity::Deployment::Cloud
+        || !host.to_ascii_lowercase().ends_with(GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX)
+    {
+        return Err(invalid(UNTRUSTED_REDIRECT_HOST));
+    }
+    Ok(url)
+}
+
+fn unauthenticated_get(url: &Url) -> Request {
+    let mut request = Request::new(Method::GET, url.clone());
+    request.headers_mut().insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+    request
+}
+
+fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+    if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
+        return Err(invalid("pagination cursor changed the provider endpoint"));
+    }
+    let mut fixed: Vec<_> = endpoint.query_pairs().collect();
+    fixed.sort();
+    let mut actual = Vec::new();
+    page_number(candidate)?;
+    for (key, value) in candidate.query_pairs() {
+        if key != "page" {
+            actual.push((key, value));
+        }
+    }
+    actual.sort();
+    if actual != fixed {
+        return Err(invalid("pagination cursor changed the provider query filters"));
+    }
+    Ok(())
+}
+
+fn page_number(url: &Url) -> Result<u32> {
+    let mut page = None;
+    for (key, value) in url.query_pairs() {
+        if key == "page" {
+            if page.is_some() {
+                return Err(invalid("pagination cursor has an invalid page"));
+            }
+            let parsed = value
+                .parse::<u32>()
+                .map_err(|_| invalid("pagination cursor has an invalid page"))?;
+            if parsed == 0 || parsed > MAX_PROVIDER_PAGE_NUMBER {
+                return Err(invalid("pagination cursor has an invalid page"));
+            }
+            page = Some(parsed);
+        }
+    }
+    match page {
+        Some(page) => Ok(page),
+        None => Ok(1),
+    }
+}
+
+fn decode_response(response: &HttpResponse) -> Result<Value> {
+    if response.body.len() > MAX_RESPONSE_BYTES {
+        return Err(invalid("provider response exceeds its size limit"));
+    }
+    serde_json::from_slice(&response.body)
+        .map_err(|_| invalid("provider response is not valid JSON"))
+}
+
+struct RefusedCall {
+    error: Error,
+    delivery: WriteDelivery,
+}
+
+fn refused(error: Error, delivery: WriteDelivery) -> RefusedCall {
+    RefusedCall { error, delivery }
+}
+
+fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
+    match refused.delivery {
+        WriteDelivery::Unconfirmed => {
+            Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {}", refused.error) })
+        }
+        WriteDelivery::NeverSent => Err(refused.error.with_dispatch_phase(DispatchPhase::PreSend)),
+        WriteDelivery::Rejected | WriteDelivery::Answered => {
+            Err(refused.error.with_dispatch_phase(DispatchPhase::PostSend))
+        }
+    }
+}
+
+fn confirmed_outcome(value: Value, post_commit_fault: Option<Error>) -> WriteOutcome<Value> {
+    match post_commit_fault {
+        Some(error) => WriteOutcome::ConfirmedWithFault { value, fault: error.to_string() },
+        None => WriteOutcome::Confirmed(value),
+    }
+}
+
+fn read_post_commit_fault(provider: &str, fault: &Error) -> Error {
+    Error::Provider {
+        provider: provider.to_string(),
+        detail: format!("{READ_POST_COMMIT_FAULT}: {fault}"),
+    }
+}
+
+fn uncertain_decode_detail(decode_error: &Error, post_commit_fault: Option<&Error>) -> String {
+    let mut detail = format!("{UNCERTAIN_WRITE}: {decode_error}");
+    if let Some(fault) = post_commit_fault {
+        detail.push_str(POST_COMMIT_FAULT_PREFIX);
+        detail.push_str(&fault.to_string());
+    }
+    detail
+}
+
+fn provider_error(failure: ConnectionFailure) -> Error {
+    if failure == ConnectionFailure::RateLimited {
+        rate_limited_refusal(TRANSPORT_PROVIDER, failure.detail().to_string())
+    } else {
+        Error::Provider {
+            provider: TRANSPORT_PROVIDER.to_string(),
+            detail: failure.detail().to_string(),
+        }
+    }
+}
+
+fn oversized_response() -> TransportFault {
+    TransportFault::with_error(ConnectionFailure::Protocol, invalid(OVERSIZED_RESPONSE))
+}
+
+fn transport_fault(error: &reqwest::Error, response_received: bool) -> TransportFault {
+    let signature = ErrorSignature::from_transport_error(error);
+    let failure = classify_transport(&signature);
+    TransportFault::with_delivery(failure, signature.delivery(response_received))
+}
+
+fn transport_error(error: &reqwest::Error) -> Error {
+    provider_error(classify_transport(&ErrorSignature::from_transport_error(error)))
+}
+
+fn rate_limited(provider: &str, retry_in_seconds: u64, faults: &[RateLimitHeaderFault]) -> Error {
+    let mut detail = format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
+    append_header_faults(&mut detail, faults);
+    Error::RateLimited { provider: provider.to_string(), detail }
+}
+
+fn rate_limited_refusal(provider: &str, detail: String) -> Error {
+    Error::RateLimited { provider: provider.to_string(), detail }
+}
+
+fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
+    if faults.is_empty() {
+        return;
+    }
+    detail.push_str(HEADER_DIAGNOSTICS_PREFIX);
+    for (index, fault) in faults.iter().enumerate() {
+        if index > 0 {
+            detail.push_str(HEADER_DIAGNOSTICS_JOIN);
+        }
+        detail.push_str(fault.label());
+    }
+}
+
+fn validate_graphql_envelope(
+    value: &Value,
+    operation: &'static str,
+    provider: ProviderKind,
+) -> Result<()> {
+    if !value.is_object() {
+        return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
+    }
+    if let Some(errors) = value.get("errors") {
+        let errors_array = errors.as_array().ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
+        if !errors_array.is_empty() {
+            return Err(Error::Provider {
+                provider: provider.label().to_string(),
+                detail: graphql_error_detail(operation, errors_array),
+            });
+        }
+    }
+    let data = value.get("data").ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
+    if !data.is_object() {
+        return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
+    }
+    Ok(())
+}
+
+fn graphql_error_detail(operation: &'static str, errors: &[Value]) -> String {
+    let count = errors.len().min(GRAPHQL_ERROR_DIAGNOSTICS_LIMIT);
+    let suffix = if errors.len() > GRAPHQL_ERROR_DIAGNOSTICS_LIMIT { "+" } else { "" };
+    let mut categories = Vec::new();
+    let mut paths = Vec::new();
+    let mut signals = Vec::new();
+    for error in errors.iter().take(GRAPHQL_ERROR_DIAGNOSTICS_LIMIT) {
+        let category = graphql_error_category(error);
+        let path = graphql_error_path(operation, error);
+        insert_graphql_diagnostic(&mut categories, category);
+        insert_graphql_diagnostic(&mut paths, path);
+        if category == GRAPHQL_ERROR_UNKNOWN || path == GRAPHQL_ERROR_UNKNOWN {
+            insert_graphql_signal(&mut signals, graphql_error_signals(error));
+        }
+    }
+    format!(
+        "{GRAPHQL_ERRORS}; operation={operation}; errors={count}{suffix}; categories={}; paths={}; signals={}",
+        categories.join("|"),
+        paths.join("|"),
+        if signals.is_empty() { "none".to_owned() } else { signals.join("|") }
+    )
+}
+
+fn insert_graphql_diagnostic(values: &mut Vec<&'static str>, value: &'static str) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn insert_graphql_signal(values: &mut Vec<String>, value: String) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn graphql_error_category(error: &Value) -> &'static str {
+    let error_type = error.get("type").and_then(Value::as_str);
+    let error_code = error
+        .get("extensions")
+        .and_then(Value::as_object)
+        .and_then(|extensions| extensions.get("code"))
+        .and_then(Value::as_str);
+    for value in [error_type, error_code].into_iter().flatten() {
+        match value {
+            "FORBIDDEN" => return GRAPHQL_ERROR_FORBIDDEN,
+            "NOT_FOUND" => return GRAPHQL_ERROR_NOT_FOUND,
+            "RATE_LIMITED" => return GRAPHQL_ERROR_RATE_LIMITED,
+            "INVALID" => return GRAPHQL_ERROR_INVALID,
+            "RESOURCE_NOT_ACCESSIBLE" => return GRAPHQL_ERROR_RESOURCE_ACCESS,
+            "MAX_COMPLEXITY" | "MAX_NODE_LIMIT_EXCEEDED" => return GRAPHQL_ERROR_COMPLEXITY,
+            "INTERNAL" | "INTERNAL_SERVER_ERROR" => return GRAPHQL_ERROR_INTERNAL,
+            _ => {}
+        }
+    }
+    let Some(message) = error.get("message").and_then(Value::as_str) else {
+        return GRAPHQL_ERROR_UNKNOWN;
+    };
+    let message = message.to_ascii_lowercase();
+    if message.contains(GRAPHQL_ERROR_REQUIRED_SCOPES_MESSAGE) {
+        return GRAPHQL_ERROR_INSUFFICIENT_SCOPES;
+    }
+    if message.contains(GRAPHQL_ERROR_BAD_CREDENTIALS_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_REQUIRES_AUTHENTICATION_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_MUST_BE_AUTHENTICATED_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_NOT_AUTHORIZED_MESSAGE)
+    {
+        return GRAPHQL_ERROR_FORBIDDEN;
+    }
+    if message.contains(GRAPHQL_ERROR_RESOURCE_ACCESS_MESSAGE) {
+        return GRAPHQL_ERROR_RESOURCE_ACCESS;
+    }
+    if message.contains(GRAPHQL_ERROR_VALIDATION_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_UNDEFINED_FIELD_MESSAGE)
+    {
+        return GRAPHQL_ERROR_INVALID;
+    }
+    if message.contains(GRAPHQL_ERROR_RATE_LIMIT_MESSAGE) {
+        return GRAPHQL_ERROR_RATE_LIMITED;
+    }
+    if message.contains(GRAPHQL_ERROR_COMPLEXITY_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_NODE_LIMIT_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_RESOURCE_LIMIT_MESSAGE)
+    {
+        return GRAPHQL_ERROR_COMPLEXITY;
+    }
+    if message.contains(GRAPHQL_ERROR_INTERNAL_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_EXECUTION_MESSAGE)
+    {
+        return GRAPHQL_ERROR_INTERNAL;
+    }
+    GRAPHQL_ERROR_UNKNOWN
+}
+
+fn graphql_error_signals(error: &Value) -> String {
+    let type_present = error.get("type").is_some_and(Value::is_string);
+    let code_present = error
+        .get("extensions")
+        .and_then(Value::as_object)
+        .and_then(|extensions| extensions.get("code"))
+        .is_some_and(Value::is_string);
+    let path_present = error.get("path").is_some_and(Value::is_array);
+    let message_present = error.get("message").is_some_and(Value::is_string);
+    format!(
+        "type:{};code:{};path:{};message:{}",
+        if type_present { "present" } else { "absent" },
+        if code_present { "present" } else { "absent" },
+        if path_present { "present" } else { "absent" },
+        if message_present { "present" } else { "absent" }
+    )
+}
+
+fn graphql_error_path(operation: &'static str, error: &Value) -> &'static str {
+    let Some(path) = error.get("path").and_then(Value::as_array) else {
+        return GRAPHQL_ERROR_UNKNOWN;
+    };
+    let fields: Vec<_> =
+        path.iter().take(GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT).filter_map(Value::as_str).collect();
+    if operation == GRAPHQL_INBOX_OPERATION {
+        if fields.starts_with(&["search", "nodes", "author"]) {
+            return GRAPHQL_INBOX_AUTHOR_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "repository"]) {
+            return GRAPHQL_INBOX_REPOSITORY_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "labels"]) {
+            return GRAPHQL_INBOX_LABELS_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "reviewRequests"]) {
+            return GRAPHQL_INBOX_REVIEW_REQUESTS_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "latestReviews"]) {
+            return GRAPHQL_INBOX_LATEST_REVIEWS_PATH;
+        }
+        if fields.starts_with(&["search"]) {
+            return GRAPHQL_INBOX_SEARCH_PATH;
+        }
+        return GRAPHQL_ERROR_UNKNOWN;
+    }
+    if operation == GRAPHQL_SYNC_OPERATION {
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "author"]) {
+            return GRAPHQL_SYNC_AUTHOR_PATH;
+        }
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "labels"]) {
+            return GRAPHQL_SYNC_LABELS_PATH;
+        }
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "reviewRequests"]) {
+            return GRAPHQL_SYNC_REVIEW_REQUESTS_PATH;
+        }
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "latestReviews"]) {
+            return GRAPHQL_SYNC_LATEST_REVIEWS_PATH;
+        }
+        if fields.starts_with(&["repository"]) {
+            return GRAPHQL_SYNC_REPOSITORY_PATH;
+        }
+        return GRAPHQL_ERROR_UNKNOWN;
+    }
+    GRAPHQL_ERROR_UNKNOWN
+}

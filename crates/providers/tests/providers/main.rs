@@ -1,0 +1,90 @@
+#[path = "../advisory_sync.rs"]
+mod advisory_sync;
+#[path = "../comment_hygiene.rs"]
+mod comment_hygiene;
+#[path = "../contract_time.rs"]
+mod contract_time;
+#[path = "../credential_owner.rs"]
+mod credential_owner;
+#[path = "../credentials.rs"]
+mod credentials;
+#[path = "../feedback.rs"]
+mod feedback;
+#[path = "../git_config_credentials.rs"]
+mod git_config_credentials;
+#[path = "../gitlab_self_managed.rs"]
+mod gitlab_self_managed;
+#[path = "../issue_preview_cache.rs"]
+mod issue_preview_cache;
+#[path = "../issue_retry_after.rs"]
+mod issue_retry_after;
+#[path = "../issue_tracker.rs"]
+mod issue_tracker;
+#[path = "../issue_tracker_https.rs"]
+mod issue_tracker_https;
+#[path = "../issue_tracker_test_support.rs"]
+mod issue_tracker_test_support;
+#[path = "../oauth_sessions.rs"]
+mod oauth_sessions;
+#[path = "../oauth_sign_in.rs"]
+mod oauth_sign_in;
+#[path = "../oauth_units.rs"]
+mod oauth_units;
+#[path = "../os_keychain.rs"]
+mod os_keychain;
+#[path = "../provider_connectivity.rs"]
+mod provider_connectivity;
+#[path = "../provider_contracts.rs"]
+mod provider_contracts;
+#[path = "../provider_identity_structure.rs"]
+mod provider_identity_structure;
+#[path = "../provider_inbox_contract.rs"]
+mod provider_inbox_contract;
+#[path = "../provider_issues.rs"]
+mod provider_issues;
+#[path = "../provider_link.rs"]
+mod provider_link;
+#[path = "../providers_inbox_signal.rs"]
+mod providers_inbox_signal;
+#[path = "../providers_pr_inbox_github.rs"]
+mod providers_pr_inbox_github;
+#[path = "../providers_pr_inbox_gitlab.rs"]
+mod providers_pr_inbox_gitlab;
+#[path = "../providers_pr_sync.rs"]
+mod providers_pr_sync;
+#[path = "../providers_stack_navigation.rs"]
+mod providers_stack_navigation;
+#[path = "../providers_stack_retarget.rs"]
+mod providers_stack_retarget;
+#[path = "../providers_viewer_teams.rs"]
+mod providers_viewer_teams;
+#[path = "../pull_request_start.rs"]
+mod pull_request_start;
+#[path = "../release_backoff.rs"]
+mod release_backoff;
+#[path = "../release_metadata.rs"]
+mod release_metadata;
+#[path = "../review_capture.rs"]
+mod review_capture;
+#[path = "../review_repository.rs"]
+mod review_repository;
+#[path = "../token_credentials.rs"]
+mod token_credentials;
+#[path = "../transport_backoff.rs"]
+mod transport_backoff;
+#[path = "../transport_conditional.rs"]
+mod transport_conditional;
+#[path = "../transport_origin_identity.rs"]
+mod transport_origin_identity;
+#[path = "../transport_rate_limit.rs"]
+mod transport_rate_limit;
+#[path = "../transport_redirect.rs"]
+mod transport_redirect;
+#[path = "../transport_refresh.rs"]
+mod transport_refresh;
+#[path = "../unused_public_api.rs"]
+mod unused_public_api;
+#[path = "../write_outcome.rs"]
+mod write_outcome;
+#[path = "../youtrack.rs"]
+mod youtrack;

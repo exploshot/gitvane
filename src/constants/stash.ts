@@ -1,0 +1,27 @@
+export const STASH_COPY = {
+  heading: 'Stashes',
+  preview: 'Stash changes',
+  trackedChanges: 'Tracked files',
+  untrackedChanges: 'Untracked files',
+  countUnknown: '—',
+  loading: 'Loading stashes…',
+  empty: 'No stashes',
+  stashChanges: 'Stash changes',
+  messageLabel: 'Message (optional)',
+  includeUntrackedLabel: 'Include untracked files',
+  submit: 'Stash changes',
+  apply: 'Apply',
+  pop: 'Pop',
+  drop: 'Drop',
+  dropConfirm: 'Drop this stash?',
+  dropConfirmYes: 'Yes, drop it',
+  dropConfirmCancel: 'Cancel',
+  noBranch: 'detached',
+  noMessage: '(no message)',
+  entryMoved: 'This stash changed since it was listed. The list has been refreshed — try again.',
+  repoStateInsertMissing: 'Stash repo state was not readable immediately after insertion.',
+} as const
+
+export const STASH_LIST_JOB_PREFIX = 'stash-list-'
+
+// see NGG-296: identity refusals are handled in the stash store.

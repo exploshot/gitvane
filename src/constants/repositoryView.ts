@@ -1,11 +1,12 @@
 import { CONFLICT_COPY } from '@/constants/conflict'
+import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 import { REBASE_COPY } from '@/constants/rebase'
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import type { IconName } from '@/constants/shell'
-import type { DiffFileStatus, DiffLineOrigin } from '@/types/generated/bindings'
+import { STACK_COPY } from '@/constants/stacks'
+import type { DiffLineOrigin } from '@/types/generated/bindings'
 
 export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
-export type WorkspaceTone = 'muted' | 'current' | 'accent' | 'tag'
-export type WorkspaceRowState = 'default' | 'active' | 'current'
 
 export const REF_TONES = {
   head: 'border-ref-teal-edge bg-ref-teal text-teal',
@@ -25,19 +26,6 @@ export const REF_ICONS = {
   pending: 'plus',
 } as const satisfies Record<RefTone, IconName>
 
-export const WORKSPACE_ICON_TONES = {
-  muted: 'text-tx3',
-  current: 'text-teal',
-  accent: 'text-ac',
-  tag: 'text-amber',
-} as const satisfies Record<WorkspaceTone, string>
-
-export const WORKSPACE_ROW_STATES = {
-  default: 'text-tx2',
-  active: 'bg-acbg text-tx',
-  current: 'bg-branch-current text-tx',
-} as const satisfies Record<WorkspaceRowState, string>
-
 export const GRAPH_COLUMNS = {
   rail: 'w-gc-150 shrink-0',
   commit: 'min-w-0 flex-1',
@@ -52,33 +40,11 @@ export const AVATAR_SIZES = {
   rail: 'h-gc-30 w-gc-30 text-gc-11',
 } as const
 
-export const DIFF_STATUS_LETTERS = {
-  added: 'A', modified: 'M', deleted: 'D', renamed: 'R', copied: 'C',
-} as const satisfies Record<DiffFileStatus, string>
-
-export const DIFF_STATUS_TONES = {
-  added: 'text-green', modified: 'text-amber', deleted: 'text-red', renamed: 'text-blue', copied: 'text-ac2',
-} as const satisfies Record<DiffFileStatus, string>
-
-export const DIFF_ORIGIN_TONES = {
-  context: 'text-tx2',
-  addition: 'bg-diff-addition-bg text-diff-addition',
-  deletion: 'bg-diff-deletion-bg text-diff-deletion',
-} as const satisfies Record<DiffLineOrigin, string>
-
-export const DIFF_GUTTER_TONES = {
-  context: 'text-tx3',
-  addition: 'text-green',
-  deletion: 'text-red',
-} as const satisfies Record<DiffLineOrigin, string>
-
 export const DIFF_STAT_BAR_TONES = {
   context: 'bg-elev2',
   addition: 'bg-green',
   deletion: 'bg-red',
 } as const satisfies Record<DiffLineOrigin, string>
-
-export const NO_STASHES: readonly string[] = []
 
 export const DIFF_STAT_BAR_SEGMENTS = 5
 export const MILLISECONDS_PER_SECOND = 1000
@@ -110,11 +76,15 @@ export const REPOSITORY_SURFACES = [
   { id: 'graph', label: 'Commit graph', icon: 'repository' },
   { id: 'rebase', label: REBASE_COPY.heading, icon: 'branch' },
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
+  { id: 'compare', label: 'Compare revisions', icon: 'file' },
+  { id: 'pullRequests', label: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, icon: 'pullRequests' },
+  { id: 'issues', label: REPOSITORY_ISSUES_COPY.navigation, icon: 'pullRequests' },
+  { id: 'stacks', label: STACK_COPY.heading, icon: 'branch' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']
+export const DEFAULT_REPOSITORY_SURFACE: RepositorySurface = 'graph'
 export const REPOSITORY_SURFACE_COPY = {
-  navigation: 'Repository tools',
   manageWorktrees: 'Manage worktrees',
   hideWorktrees: 'Back to worktree list',
   preview: 'Result preview',

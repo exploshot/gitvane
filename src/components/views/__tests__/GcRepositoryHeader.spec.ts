@@ -1,0 +1,264 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
+import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import { REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
+import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
+import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
+import { useRebaseStore } from '@/stores/rebase'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import type { StatusEntry } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
+  listSubmodules: vi.fn(), cancelJob: vi.fn(), listAgentWorktreeLeases: vi.fn(), listDiffFiles: vi.fn(), buildRebasePlan: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const HEAD_SHA = childCommit.sha
+const E2E_WINDOW_WORKSPACE_PX = 1188
+const E2E_COMPACT_MARGIN_PX = 64
+const unmerged: StatusEntry = { path: 'story.txt', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
+const observed: { callback: ResizeObserverCallback; target: Element | null }[] = []
+
+class RecordingResizeObserver {
+  private readonly entry: { callback: ResizeObserverCallback; target: Element | null }
+  constructor(callback: ResizeObserverCallback) { this.entry = { callback, target: null }; observed.push(this.entry) }
+  observe(target: Element): void { this.entry.target = target }
+  unobserve(): void { this.entry.target = null }
+  disconnect(): void { this.entry.target = null }
+}
+
+function resizeWorkspace(width: number): void {
+  const workspace = document.querySelector('[data-ui="repo.workspace"]')
+  const matches = observed.filter(entry => entry.target === workspace)
+  expect(matches.length).toBeGreaterThan(0)
+  for (const entry of matches) {
+    entry.callback([{ target: workspace, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+  }
+}
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  observed.length = 0
+  vi.stubGlobal('ResizeObserver', RecordingResizeObserver)
+  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listSubmodules.mockResolvedValue({ status: 'ok', data: { entries: [], truncation: null, issues: [] } })
+  commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
+  commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+function mountView(entries: StatusEntry[] = []) {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({
+    repoPath: '/repo', commitGraph: [childCommit, rootCommit],
+    status: { head: 'main', headSha: HEAD_SHA, detached: false, entries },
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0 }],
+  })
+  const wrapper = mount(GcRepositoryView, {
+    attachTo: document.body,
+    global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: true } },
+  })
+  return { wrapper, repository, shell: useShellStore(pinia), rebase: useRebaseStore(pinia) }
+}
+
+async function openBranchMenu(wrapper: ReturnType<typeof mountView>['wrapper']): Promise<void> {
+  await wrapper.get('[data-ui="repo.command.branch-menu"] button').trigger('click')
+  await flushPromises()
+}
+
+function clickMenuItem(dataUi: string): void {
+  const item = document.querySelector<HTMLButtonElement>(`[data-ui="menu-button.panel"] [data-ui="${dataUi}"]`)
+  if (item === null) throw new Error(`menu item ${dataUi} missing`)
+  item.click()
+}
+
+describe('merged repository header', () => {
+  it('replaces the tool tab row with a view switcher inside the header', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    const toolbar = wrapper.get('[data-ui="workspace.toolbar"]')
+    const switcher = toolbar.get('[data-ui="repo.view-switcher"]')
+    expect(switcher.findAll('[role="tab"]')).toHaveLength(REPOSITORY_VIEW_TABS.length)
+    expect(wrapper.find('nav.repo-surfaces').exists()).toBe(false)
+    for (const surface of ['rebase', 'conflicts', 'compare']) expect(wrapper.find(`[data-repository-surface="${surface}"]`).exists()).toBe(false)
+    await switcher.get('[data-repository-surface="stacks"]').trigger('click')
+    expect(useShellStore().repositorySurface).toBe('stacks')
+  })
+
+  it('shows the conflict banner and the Conflicts segment only while paths are unmerged', async () => {
+    const { wrapper, repository, shell } = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.operation"]').exists()).toBe(false)
+    repository.status = { head: 'main', headSha: HEAD_SHA, detached: false, entries: [unmerged] }
+    await nextTick()
+    const banner = wrapper.get('[data-ui="repo.operation"]')
+    expect(banner.get('[data-ui="repo.operation.label"]').text()).toBe(REPOSITORY_HEADER_COPY.workingTree)
+    expect(banner.get('[data-ui="repo.operation.count"]').text()).toBe(REPOSITORY_HEADER_COPY.conflictCount(1))
+    expect(banner.find('[data-ui="repo.operation.continue"]').exists()).toBe(false)
+    expect(wrapper.get('[data-repository-surface="conflicts"] [data-ui="repo.view-switcher.count"]').text()).toBe('1')
+    await banner.get('[data-ui="repo.operation.resolve"]').trigger('click')
+    await flushPromises()
+    expect(shell.repositorySurface).toBe('conflicts')
+    expect(wrapper.get('[data-repository-surface="conflicts"]').attributes('aria-selected')).toBe('true')
+    repository.status = { head: 'main', headSha: HEAD_SHA, detached: false, entries: [] }
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.operation"]').exists()).toBe(false)
+  })
+
+  it('replaces the switcher with the rebase mode bar and returns on Cancel', async () => {
+    const { wrapper, shell, rebase } = mountView()
+    await flushPromises()
+    await openBranchMenu(wrapper)
+    clickMenuItem('repo.branch-menu.rebase')
+    await flushPromises()
+    expect(shell.repositorySurface).toBe('rebase')
+    expect(wrapper.find('[data-ui="repo.view-switcher"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="repo.mode"]').attributes('aria-label')).toBe(REPOSITORY_HEADER_COPY.rebaseMode)
+    expect(wrapper.getComponent(GcRebasePanel).isVisible()).toBe(true)
+    expect(rebase.sessionFor('/repo').headOid).toBe(HEAD_SHA)
+    expect(wrapper.get('[data-ui="repo.mode.apply"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="repo.command.branch-menu"] button').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="repo.pickers"]').attributes('inert')).toBeDefined()
+    rebase.sessionFor('/repo').plan = { upstreamOid: rootCommit.sha, headOid: HEAD_SHA, steps: [{ action: 'pick', commitOid: HEAD_SHA, message: null }] }
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+    await wrapper.get('[data-ui="repo.mode.cancel"]').trigger('click')
+    expect(shell.repositorySurface).toBe('graph')
+    expect(rebase.sessionFor('/repo').plan).toBeNull()
+    expect(wrapper.find('[data-ui="repo.view-switcher"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.mode"]').exists()).toBe(false)
+  })
+
+  it('enters rebase mode from the commit context menu with a prepared plan', async () => {
+    const plan = { upstreamOid: rootCommit.sha, headOid: HEAD_SHA, steps: [{ action: 'pick', commitOid: HEAD_SHA, message: null }] }
+    commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: plan })
+    const { wrapper, repository, shell, rebase } = mountView()
+    await flushPromises()
+    wrapper.getComponent(GcIndexedCommitGraph).vm.$emit('commitAction', {
+      repositoryKey: '/repo', contextKey: JSON.stringify([repository.activeTabId, '/repo', repository.loadGeneration]),
+      sha: rootCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.rebaseInteractive,
+    })
+    await flushPromises()
+    expect(shell.repositorySurface).toBe('rebase')
+    expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
+    expect(rebase.sessionFor('/repo').plan).toEqual(plan)
+    expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+  })
+
+  it('asks before a commit context menu request replaces a draft onto another base', async () => {
+    const replacement = { upstreamOid: rootCommit.sha, headOid: HEAD_SHA, steps: [] }
+    commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: replacement })
+    const { wrapper, repository, rebase } = mountView()
+    await flushPromises()
+    const draft = { upstreamOid: 'f'.repeat(40), headOid: HEAD_SHA, steps: [{ action: 'pick' as const, commitOid: HEAD_SHA, message: null }] }
+    rebase.sessionFor('/repo').plan = draft
+    wrapper.getComponent(GcIndexedCommitGraph).vm.$emit('commitAction', {
+      repositoryKey: '/repo', contextKey: JSON.stringify([repository.activeTabId, '/repo', repository.loadGeneration]),
+      sha: rootCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.rebaseInteractive,
+    })
+    await flushPromises()
+    expect(commands.buildRebasePlan).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="repo.mode.replace-prompt"]').text()).toBe(REPOSITORY_HEADER_COPY.replaceDraft(rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+    expect(wrapper.find('[data-ui="repo.mode.apply"]').exists()).toBe(false)
+    wrapper.get<HTMLButtonElement>('[data-ui="repo.mode.replace-draft"]').element.focus()
+    await wrapper.get('[data-ui="repo.mode.replace-draft"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
+    expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
+    expect(rebase.sessionFor('/repo').plan).toEqual(replacement)
+    expect(wrapper.find('[data-ui="repo.mode.replace-prompt"]').exists()).toBe(false)
+  })
+
+  it('keeps the draft and focus in the mode bar when the user keeps it', async () => {
+    const { wrapper, repository, rebase } = mountView()
+    await flushPromises()
+    const draft = { upstreamOid: 'f'.repeat(40), headOid: HEAD_SHA, steps: [{ action: 'pick' as const, commitOid: HEAD_SHA, message: null }] }
+    rebase.sessionFor('/repo').plan = draft
+    wrapper.getComponent(GcIndexedCommitGraph).vm.$emit('commitAction', {
+      repositoryKey: '/repo', contextKey: JSON.stringify([repository.activeTabId, '/repo', repository.loadGeneration]),
+      sha: rootCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.rebaseInteractive,
+    })
+    await flushPromises()
+    const keep = wrapper.get<HTMLButtonElement>('[data-ui="repo.mode.keep-draft"]')
+    keep.element.focus()
+    await keep.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.mode.keep-draft"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
+    expect(rebase.sessionFor('/repo').plan).toEqual(draft)
+    expect(commands.buildRebasePlan).not.toHaveBeenCalled()
+  })
+
+  it('moves focus to the mode bar when the focused tab disappears into rebase mode', async () => {
+    const { wrapper, shell } = mountView()
+    await flushPromises()
+    wrapper.get<HTMLButtonElement>('[data-repository-surface="graph"]').element.focus()
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
+  })
+
+  it('opens Compare with current from the Branch menu against HEAD', async () => {
+    const { wrapper, repository, shell } = mountView()
+    await flushPromises()
+    await openBranchMenu(wrapper)
+    clickMenuItem('repo.branch-menu.compare')
+    await flushPromises()
+    expect(shell.repositorySurface).toBe('compare')
+    expect(repository.diffTarget).toEqual({ kind: 'treeToTree', oldSha: HEAD_SHA, newSha: '' })
+    expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
+  })
+
+  it('offers Compare once a second commit is added to the History selection', async () => {
+    const { wrapper, repository, shell } = mountView()
+    await flushPromises()
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await nextTick()
+    expect(repository.selectedSha).toBe(HEAD_SHA)
+    const compare = wrapper.get('[data-ui="repo.history.compare"]')
+    expect(compare.text()).toBe(REPOSITORY_HEADER_COPY.compareSelected)
+    await compare.trigger('click')
+    await flushPromises()
+    expect(shell.repositorySurface).toBe('compare')
+    expect(repository.diffTarget).toEqual({ kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA })
+  })
+
+  it('collapses the actions into an overflow menu below the compact width', async () => {
+    expect(E2E_WINDOW_WORKSPACE_PX - REPOSITORY_HEADER_COMPACT_BELOW_PX).toBeGreaterThanOrEqual(E2E_COMPACT_MARGIN_PX)
+    const { wrapper } = mountView()
+    await flushPromises()
+    resizeWorkspace(E2E_WINDOW_WORKSPACE_PX)
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.command.overflow"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.command.fetch"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="repo.refresh"]').text()).toContain(WORKBENCH_COPY.refresh)
+    resizeWorkspace(REPOSITORY_HEADER_COMPACT_BELOW_PX - 1)
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.command.overflow"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.command.fetch"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="repo.refresh"]').text()).not.toContain(WORKBENCH_COPY.refresh)
+    expect(wrapper.get('[data-ui="repo.refresh"]').attributes('aria-label')).toBe(WORKBENCH_COPY.refresh)
+    expect(wrapper.find('[data-ui="repo.view-switcher"]').exists()).toBe(true)
+  })
+})

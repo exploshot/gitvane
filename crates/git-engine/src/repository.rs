@@ -1,15 +1,284 @@
-use git2::Repository;
-use shared_errors::Error;
-
 use crate::validation::canonical_input_path;
+use git2::{ErrorCode, Repository, Worktree};
+use shared_errors::Error;
+use std::cell::RefCell;
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+const DISCOVER_OPERATION: &str = "discover";
+const GIT_DIR_ENV: &str = "GIT_DIR";
+const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const GIT_INDEX_FILE_ENV: &str = "GIT_INDEX_FILE";
+const GIT_CEILING_DIRECTORIES_ENV: &str = "GIT_CEILING_DIRECTORIES";
+const GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
+const INVALID_DISCOVERY_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM must contain UTF-8";
+const ENABLED_ENV_VALUES: [&str; 4] = ["1", "true", "yes", "on"];
+const WORKDIR_REQUIRED: &str = "repository must have a working directory";
+const SELECTION_CONFLICT: &str = "repository selection changed during this operation";
+const SELECT_OPERATION: &str = "select_repository";
+const INDEX_OPERATION: &str = "open_index";
+const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
+const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
+const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
+const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
+
+#[derive(PartialEq, Eq)]
+struct RepositorySelection {
+    root: PathBuf,
+    git_dir: Option<PathBuf>,
+    index_file: Option<PathBuf>,
+}
+
+static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
+
+#[derive(Clone)]
+struct RepositoryBinding {
+    workdir: PathBuf,
+    metadata: RepositoryMetadata,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RepositoryFileIdentity {
+    device: u64,
+    inode: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryMetadata {
+    gitdir: PathBuf,
+    common: PathBuf,
+    gitdir_identity: RepositoryFileIdentity,
+    common_identity: RepositoryFileIdentity,
+}
+
+impl RepositoryMetadata {
+    pub fn gitdir(&self) -> &Path {
+        &self.gitdir
+    }
+
+    pub fn common(&self) -> &Path {
+        &self.common
+    }
+}
+
+thread_local! {
+    static REPOSITORY_BINDING: RefCell<Option<RepositoryBinding>> = const { RefCell::new(None) };
+}
+
+pub fn with_repository_binding<T>(
+    workdir: &Path,
+    metadata: &RepositoryMetadata,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    struct Restore(Option<RepositoryBinding>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REPOSITORY_BINDING.with(|binding| {
+                binding.replace(self.0.take());
+            });
+        }
+    }
+    let current = RepositoryBinding { workdir: workdir.to_path_buf(), metadata: metadata.clone() };
+    let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
+    let result = operation();
+    drop(restore);
+    result
+}
+
+pub fn repository_metadata(repo_path: &str) -> Result<RepositoryMetadata, Error> {
+    let repository = open_repository(repo_path)?;
+    repository_directories(&repository)
+}
+
+fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata, Error> {
+    let directory = |path: &Path| {
+        path.canonicalize().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        })
+    };
+    let gitdir = directory(repository.path())?;
+    let common = directory(repository.commondir())?;
+    Ok(RepositoryMetadata {
+        gitdir_identity: directory_identity(&gitdir)?,
+        common_identity: directory_identity(&common)?,
+        gitdir,
+        common,
+    })
+}
+
+#[cfg(unix)]
+fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
+    let metadata = std::fs::metadata(path).map_err(|error| Error::Repo {
+        operation: REPOSITORY_METADATA_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    if !metadata.is_dir() {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(RepositoryFileIdentity { device: metadata.dev(), inode: metadata.ino() })
+}
+
+#[cfg(not(unix))]
+fn directory_identity(_path: &Path) -> Result<RepositoryFileIdentity, Error> {
+    Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })
+}
+
+pub fn discover_repository_root(
+    start: &Path,
+    honor_repository_environment: bool,
+) -> Result<PathBuf, Error> {
+    let repository = discover_repository(start, honor_repository_environment)?;
+    let root = match repository.workdir() {
+        Some(workdir) => workdir,
+        None if repository.is_bare() => repository.path(),
+        None => return Err(Error::Validation { reason: WORKDIR_REQUIRED.to_owned() }),
+    };
+    root.canonicalize().map_err(|error| Error::Repo {
+        operation: DISCOVER_OPERATION,
+        path: Some(root.to_path_buf()),
+        detail: error.to_string(),
+    })
+}
+
+fn discover_repository(
+    start: &Path,
+    honor_repository_environment: bool,
+) -> Result<Repository, Error> {
+    if honor_repository_environment && std::env::var_os(GIT_DIR_ENV).is_some() {
+        let repository =
+            Repository::open_from_env().map_err(|error| discovery_git_error(start, error))?;
+        if std::env::var_os(GIT_WORK_TREE_ENV).is_none() && !repository.is_bare() {
+            repository
+                .set_workdir(start, false)
+                .map_err(|error| discovery_git_error(start, error))?;
+        }
+        return Ok(repository);
+    }
+    let ceilings = match std::env::var_os(GIT_CEILING_DIRECTORIES_ENV) {
+        Some(paths) => std::env::split_paths(&paths).collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    let ceilings = ceilings.iter().map(|path| path.as_os_str()).collect::<Vec<&OsStr>>();
+    let flags = match std::env::var_os(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV) {
+        Some(value) => {
+            let value = value
+                .into_string()
+                .map_err(|_| Error::Validation { reason: INVALID_DISCOVERY_ENV.to_owned() })?;
+            if across_filesystem_enabled(&value) {
+                git2::RepositoryOpenFlags::CROSS_FS
+            } else {
+                git2::RepositoryOpenFlags::empty()
+            }
+        }
+        None => git2::RepositoryOpenFlags::empty(),
+    };
+    Repository::open_ext(start, flags, ceilings).map_err(|error| discovery_git_error(start, error))
+}
+
+fn discovery_git_error(start: &Path, error: git2::Error) -> Error {
+    if error.code() == ErrorCode::NotFound {
+        Error::RepositoryNotFound { path: start.to_path_buf() }
+    } else {
+        Error::Repo {
+            operation: DISCOVER_OPERATION,
+            path: Some(start.to_path_buf()),
+            detail: error.message().to_string(),
+        }
+    }
+}
+
+fn across_filesystem_enabled(value: &str) -> bool {
+    ENABLED_ENV_VALUES.iter().any(|enabled| value.eq_ignore_ascii_case(enabled))
+}
+
+pub fn configure_repository_selection(
+    root: &Path,
+    honor_repository_environment: bool,
+) -> Result<(), Error> {
+    let environment_git_dir = std::env::var_os(GIT_DIR_ENV).is_some();
+    let git_dir = if honor_repository_environment && environment_git_dir {
+        let repository =
+            Repository::open_from_env().map_err(|error| git_err(SELECT_OPERATION, error))?;
+        Some(repository.path().canonicalize().map_err(|error| Error::Repo {
+            operation: SELECT_OPERATION,
+            path: Some(repository.path().to_path_buf()),
+            detail: error.to_string(),
+        })?)
+    } else {
+        None
+    };
+    let environment_index_file = if environment_git_dir && git_dir.is_none() {
+        None
+    } else {
+        std::env::var_os(GIT_INDEX_FILE_ENV)
+    };
+    let index_file = match environment_index_file {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if path.is_absolute() {
+                Some(path)
+            } else {
+                let current = std::env::current_dir().map_err(|error| Error::Repo {
+                    operation: SELECT_OPERATION,
+                    path: None,
+                    detail: error.to_string(),
+                })?;
+                Some(current.join(path))
+            }
+        }
+        None => None,
+    };
+    if git_dir.is_none() && index_file.is_none() {
+        return Ok(());
+    }
+    let selection = RepositorySelection { root: root.to_path_buf(), git_dir, index_file };
+    match REPOSITORY_SELECTION.set(selection) {
+        Ok(()) => Ok(()),
+        Err(selection) if REPOSITORY_SELECTION.get() == Some(&selection) => Ok(()),
+        Err(_) => Err(Error::Validation { reason: SELECTION_CONFLICT.to_owned() }),
+    }
+}
 
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
-    let repository = Repository::open(&path).map_err(|err| Error::Repo {
+    let selection = REPOSITORY_SELECTION.get().filter(|selection| selection.root == path);
+    let open_path = match selection.and_then(|selection| selection.git_dir.as_ref()) {
+        Some(git_dir) => git_dir,
+        None => &path,
+    };
+    let repository = Repository::open(open_path).map_err(|err| Error::Repo {
         operation: "open",
-        path: Some(path.clone()),
+        path: Some(open_path.to_path_buf()),
         detail: err.message().to_string(),
     })?;
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref().filter(|binding| binding.workdir == path) {
+            let metadata = repository_directories(&repository)?;
+            if metadata != binding.metadata {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+        }
+        Ok(())
+    })?;
+    if selection.is_some_and(|selection| selection.git_dir.is_some()) {
+        repository.set_workdir(&path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
+    }
+    if let Some(index_file) = selection.and_then(|selection| selection.index_file.as_ref()) {
+        let mut index = git2::Index::open(index_file).map_err(|error| Error::Repo {
+            operation: INDEX_OPERATION,
+            path: Some(index_file.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        repository.set_index(&mut index).map_err(|error| git_err(INDEX_OPERATION, error))?;
+    }
     if let Some(workdir) = repository.workdir() {
         let workdir = workdir.canonicalize().map_err(|err| Error::Validation {
             reason: format!("repository root cannot be canonicalized: {err}"),
@@ -23,6 +292,180 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     Ok(repository)
 }
 
+pub(crate) fn open_repository_directory(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref()
+            && (path == binding.metadata.gitdir || path == binding.metadata.common)
+        {
+            let actual = directory_identity(path)?;
+            let expected = if path == binding.metadata.gitdir {
+                binding.metadata.gitdir_identity
+            } else {
+                binding.metadata.common_identity
+            };
+            if actual != expected {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+        }
+        Ok(())
+    })?;
+    Ok(repository)
+}
+
+pub(crate) fn open_captured_repository(
+    repository_id: &str,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    open_repository_directory(Path::new(repository_id), operation)
+}
+
+pub(crate) fn open_repository_worktree(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    verify_worktree_binding(path, &repository)?;
+    Ok(repository)
+}
+
+pub(crate) fn open_repository_from_worktree(
+    worktree: &Worktree,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository =
+        Repository::open_from_worktree(worktree).map_err(|error| git_err(operation, error))?;
+    verify_worktree_binding(worktree.path(), &repository)?;
+    Ok(repository)
+}
+
+fn verify_worktree_binding(path: &Path, repository: &Repository) -> Result<(), Error> {
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref() {
+            let requested = path.canonicalize().map_err(|error| Error::Repo {
+                operation: REPOSITORY_METADATA_OPERATION,
+                path: Some(path.to_path_buf()),
+                detail: error.to_string(),
+            })?;
+            if requested == binding.workdir
+                && repository_directories(repository)? != binding.metadata
+            {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn status_relative_paths(repo_path: &str) -> Result<bool, Error> {
+    let repository = open_repository(repo_path)?;
+    let config = repository.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
+    match config.get_bool(STATUS_RELATIVE_PATHS) {
+        Ok(enabled) => Ok(enabled),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        Err(error) => Err(git_err(STATUS_CONFIG_OPERATION, error)),
+    }
+}
+
+pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {
+    if let Some(selection) = REPOSITORY_SELECTION.get()
+        && let Some(index_file) = &selection.index_file
+    {
+        command.env(GIT_INDEX_FILE_ENV, index_file);
+    }
+}
+
+pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBuf, Error> {
+    let bound = REPOSITORY_BINDING.with(|binding| {
+        let binding = binding.borrow();
+        binding.as_ref().and_then(|binding| {
+            repository
+                .workdir()
+                .filter(|workdir| *workdir == binding.workdir.as_path())
+                .map(|_| binding.metadata.clone())
+        })
+    });
+    match bound {
+        Some(metadata) => {
+            if repository_directories(repository)? != metadata {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+            Ok(metadata.gitdir)
+        }
+        None => repository.path().canonicalize().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(repository.path().to_path_buf()),
+            detail: error.to_string(),
+        }),
+    }
+}
+
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Git { operation, detail: err.message().to_string() }
+}
+
+pub(crate) fn observed_ref_target(
+    repository: &Repository,
+    name: &str,
+    operation: &'static str,
+) -> Result<Option<String>, Error> {
+    match repository.find_reference(name) {
+        Ok(reference) => Ok(reference.target().map(|oid| oid.to_string())),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(operation, error)),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/repository.rs"]
+mod tests;
+
+pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error> {
+    const OPERATION: &str = "repository_identity";
+    let repository = open_repository(repo_path)?;
+    let directory = repository.path().canonicalize().map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: Some(repository.path().to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    if !repository.is_worktree() {
+        return Ok(directory);
+    }
+    let common =
+        std::fs::read_to_string(directory.join("commondir")).map_err(|error| Error::Repo {
+            operation: OPERATION,
+            path: Some(directory.clone()),
+            detail: error.to_string(),
+        })?;
+    let common = common.trim_end_matches(['\r', '\n']);
+    if common.is_empty() {
+        return Err(Error::Validation { reason: "worktree common directory is empty".to_string() });
+    }
+    let common = directory.join(common).canonicalize().map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: Some(directory),
+        detail: error.to_string(),
+    })?;
+    open_repository_directory(&common, OPERATION)?;
+    Ok(common)
+}
+
+pub fn worktree_metadata_directory(repo_path: &str) -> Result<PathBuf, Error> {
+    const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+    let metadata = repository_metadata(repo_path)?;
+    let directory = metadata.gitdir();
+    let common = metadata.common();
+    let linked = directory != common;
+    if linked && directory.parent() != Some(common.join(WORKTREE_ADMIN_DIRECTORY).as_path()) {
+        return Err(Error::Validation {
+            reason: "worktree metadata directory is outside the common worktrees directory"
+                .to_owned(),
+        });
+    }
+    Ok(directory.to_path_buf())
 }

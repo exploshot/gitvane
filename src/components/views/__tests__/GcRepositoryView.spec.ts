@@ -1,0 +1,1719 @@
+import { graphData } from '@/tests/support/graphData'
+import { TOAST_COPY, useToastStore } from '@/stores/toasts'
+import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick } from 'vue'
+
+import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
+import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
+import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
+import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
+import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
+import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
+import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
+import { SUBMODULE_COPY } from '@/constants/submodules'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useGlobalSearch } from '@/composables/useGlobalSearch'
+import { DIFF_COPY } from '@/constants/diff'
+import { INDEX_COPY } from '@/constants/indexedHistory'
+import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
+import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_COPY } from '@/constants/copy'
+import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
+import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
+import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitIndexStatus: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
+  listBranchIntegrationSessions: vi.fn(),
+  openRepository: vi.fn(),
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
+  getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
+  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
+
+const { useRepositoryStore } = await import('@/stores/repository')
+
+afterEach(async () => { await flushPromises() })
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
+  commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
+  localStorage.clear()
+  commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
+  commands.patchWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
+  commands.listSubmodules.mockResolvedValue({ status: 'ok', data: submoduleListing() })
+  commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection() })
+  commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
+  commands.listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
+})
+
+function mountView(attach = false) {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  const wrapper = mount(GcRepositoryView, {
+    attachTo: attach ? document.body : undefined,
+    global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
+  })
+  return { store, wrapper, pinia }
+}
+
+describe('GcRepositoryView', () => {
+  it('exposes staging mutation completion independently of repository refresh', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', stagingPending: { 'hunk:sample': true } })
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-staging-state')).toBe('pending')
+    delete store.stagingPending['hunk:sample']
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-staging-state')).toBe('idle')
+  })
+
+  it.each([{ key: '+', verb: 'stage' }, { key: '-', verb: 'unstage' }] as const)('dispatches $verb only for the focused row when another file is selected', async ({ key, verb }) => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, diffLoadState: 'ready', workingDiffPath: 'selected.ts',
+      diffFileSummaries: [
+        { oldPath: 'selected.ts', newPath: 'selected.ts', status: 'modified' },
+        { oldPath: 'focused.ts', newPath: 'focused.ts', status: 'modified' },
+      ] })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await nextTick()
+    const inspector = wrapper.get('.repo-inspector')
+    expect(inspector.findAll('[data-comparison="workdirToIndex"] [data-commit-file-row]')).toHaveLength(2)
+    await inspector.get('[data-commit-file-path="focused.ts"]').trigger('keydown', { key })
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('focused.ts', verb)
+    expect(store.workingDiffPath).toBe('selected.ts')
+  })
+
+  it('keeps the selected-file shortcut fallback when no focused row handles it', async () => {
+    const { store } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, workingDiffPath: 'selected.ts' })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await nextTick()
+    const event = new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })
+    window.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('selected.ts', 'stage')
+  })
+
+  it('does not stage the selected file from repository settings controls', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, workingDiffPath: 'selected.ts' })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await nextTick()
+    await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
+    const back = wrapper.get('[data-ui="repo.settings.back"]')
+    await back.trigger('keydown', { key: '+' })
+
+    expect(mutate).not.toHaveBeenCalled()
+  })
+
+  it('opens history purge for the selected file', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedPath: '.env' })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.history.purge"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.history.actions"] [data-ui="menu-button.trigger"]').trigger('click')
+    await nextTick()
+    const action = document.querySelector<HTMLButtonElement>('[data-ui="repo.history.purge"]')
+    expect(action).not.toBeNull()
+    action!.click()
+    await nextTick()
+    const purge = useHistoryPurgeStore(pinia)
+    expect(purge.repoPath).toBe('/repo')
+    expect(purge.pathsText).toBe('.env')
+  })
+
+  it('offers a session grant without showing conflict recovery for an ungranted repository', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain('not open in this session')
+    expect(wrapper.findComponent(GcConflictResolutionPanel).exists()).toBe(false)
+    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalledWith('/ungranted')
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the blocked tab visible when the grant picker selects another repository', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab('/ungranted')
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/different' } })
+    await flushPromises()
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(workspace.repositoryTabFor('/different')).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain(REPOSITORY_COPY.grantPathMismatch)
+  })
+
+  it('reloads the blocked tab after its path is granted', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab('/ungranted')
+    store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/ungranted/' } })
+    await flushPromises()
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(workspace.tabCount).toBe(1)
+    expect(load).toHaveBeenCalledWith('/ungranted', tabId)
+  })
+
+  it('clears a refused history index toast when a successful grant remounts the graph', async () => {
+    const path = '/ungranted'
+    const key = `history-index:${path}`
+    const refusal = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: refusal })
+      .mockReturnValue(new Promise(() => {}))
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const toasts = useToastStore()
+    const tabId = workspace.openRepositoryTab(path)
+    store.$patch({ repoPath: path, loadState: 'ready' })
+    await flushPromises()
+
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
+    expect(toasts.items.find(toast => toast.key === key)?.message).toBe(INDEX_COPY.historyLoadFailed)
+    expect(toasts.items.find(toast => toast.key === key)?.details).toBe(refusal.message)
+
+    store.$patch({ loadState: 'error', error: refusal })
+    await flushPromises()
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
+    const load = vi.spyOn(store, 'loadRepository').mockImplementation(async () => {
+      store.$patch({ loadState: 'ready', error: null })
+    })
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledWith(path, tabId)
+    expect(workspace.activeTabId).toBe(tabId)
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
+    expect(toasts.items.some(toast => toast.key === key)).toBe(false)
+  })
+
+  it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
+    const { store, wrapper } = mountView()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Branch scan failed' },
+      branchLoadError: { code: 'git', message: 'Branch scan failed' } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="explorer-branches-error"]').text()).toContain('Branch scan failed')
+    expect(wrapper.text()).not.toContain('No local branches')
+    expect(wrapper.text()).not.toContain('No remote branches')
+    expect(wrapper.text()).not.toContain('Detached HEAD')
+    await wrapper.get('[data-ui="explorer-branches-retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledWith('/repo')
+  })
+
+  it('shows a graph failure in the history viewport and retries it', async () => {
+    const { store, wrapper } = mountView()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Graph scan failed' },
+      graphLoadError: { code: 'git', message: 'Graph scan failed' }, commitGraph: [childCommit],
+      commitGraphLayout: graphData([childCommit]).layout })
+    await flushPromises()
+    const panel = wrapper.getComponent(GcCommitGraphPanel)
+    expect(panel.get('[role="alert"]').text()).toContain('Graph scan failed')
+    expect(panel.find('[data-index-row]').exists()).toBe(false)
+    await panel.get('[data-ui="graph.retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledWith('/repo')
+  })
+
+  it('shows a refresh failure reason and associates it with Retry refresh', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ refreshState: 'error', refreshError: { code: 'validation', message: REFRESH_COPY.invalid } })
+    await nextTick()
+
+    const alert = wrapper.get('[data-ui="repo.refresh-error"]')
+    const retry = wrapper.get('[data-ui="repo.refresh-retry"]')
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('error')
+    expect(alert.isVisible()).toBe(true)
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toBe(REFRESH_COPY.invalid)
+    expect(alert.attributes('id')).toBeTruthy()
+    expect(retry.attributes('aria-describedby')).toBe(alert.attributes('id'))
+
+    store.$patch({ refreshState: 'ready', refreshError: null })
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('ready')
+    expect(wrapper.find('[data-ui="repo.refresh-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.refresh-retry"]').exists()).toBe(false)
+  })
+
+  it.each(['repo.changes', 'repo.command.commit'])('restores the historical selection after %s without exposing hidden history search', async (entry) => {
+    const { store, wrapper } = mountView()
+    const retained = { ...diffFile, oldPath: 'retained.ts', newPath: 'retained.ts' }
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retained] })
+    store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit],
+      commitGraphLayout: graphData([childCommit]).layout })
+    await store.selectCommit(childCommit.sha)
+    await store.selectPath('retained.ts')
+    await flushPromises()
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('retained history query')
+    await wrapper.get(`[data-ui="${entry}"]`).trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('.repo-viewbar input[type="search"]').exists()).toBe(false)
+    expect(wrapper.find('.repo-inspector [data-file-search]').exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.history"]').trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('retained.ts')
+    expect((wrapper.get('.repo-viewbar input[type="search"]').element as HTMLInputElement).value).toBe('retained history query')
+  })
+
+  it('routes a visible historical diff retry through the selected commit action', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
+      commitDiffLoadState: 'error', commitDiffError: { code: 'git', message: 'History unavailable' } })
+    const retry = vi.spyOn(store, 'retryCommitDiff').mockResolvedValue()
+    await nextTick()
+    await wrapper.get('[data-ui="repo.diff.retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens working changes from the tab and selects a file diff', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+    await flushPromises()
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)
+    expect(wrapper.getComponent(GcCommitGraphPanel).isVisible()).toBe(false)
+    expect(store.selectedSha).toBeNull()
+    wrapper.getComponent(GcRepositoryStatusPanel).vm.$emit('select', diffFile.newPath, 'unstaged')
+    await flushPromises()
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('file')).toEqual(diffFile)
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('selectable')).toBe(true)
+    await wrapper.get('[data-ui="repo.history"]').trigger('click')
+    expect(wrapper.getComponent(GcCommitGraphPanel).isVisible()).toBe(true)
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(false)
+  })
+
+  it('renders the staged hunk action while obsolete unstaged hydration is pending', async () => {
+    let settle!: (result: { status: 'ok'; data: DiffFile }) => void
+    const pending = new Promise<{ status: 'ok'; data: DiffFile }>(resolve => { settle = resolve })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    commands.getDiffFile.mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ status: 'ok', data: diffFile })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null })
+    const unstaged = store.loadDiff(false, null, diffFile.newPath)
+    await flushPromises()
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    wrapper.getComponent(GcRepositoryStatusPanel).vm.$emit('select', diffFile.newPath, 'staged')
+    await flushPromises()
+    expect(store.diffLoadState).toBe('ready')
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('file')).toEqual(diffFile)
+    expect(wrapper.find('[data-ui="repo.diff"] [data-staging-verb="unstage"]').exists()).toBe(true)
+    settle({ status: 'ok', data: diffFile })
+    await unstaged
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.diff"] [data-staging-verb="unstage"]').exists()).toBe(true)
+  })
+
+  it('selecting a stash requests a treeToTree diff against its parent commit', async () => {
+    const STASH_SHA = 'a'.repeat(40)
+    const PARENT_SHA = 'f'.repeat(40)
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', STASH_SHA, PARENT_SHA, null)
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: PARENT_SHA, newSha: STASH_SHA })
+    expect(wrapper.find('[data-stash-preview="untracked"]').exists()).toBe(false)
+  })
+
+  it('defaults an untracked-only stash to its actual third-parent files', async () => {
+    const oid = 'a'.repeat(40)
+    const parentOid = 'f'.repeat(40)
+    const untrackedParentOid = 'c'.repeat(40)
+    const untracked = { ...diffFile, oldPath: null, newPath: 'untracked.txt', status: 'added' as const }
+    commands.listDiffFiles.mockImplementation(async (_path: string, target: DiffTarget) => ({
+      status: 'ok', data: target.kind === 'emptyTreeToTree' ? [untracked] : [],
+    }))
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'emptyTreeToTree', newSha: untrackedParentOid })
+    expect(wrapper.get('[data-stash-preview="untracked"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('untracked.txt')
+    expect(wrapper.getComponent(GcDiffViewer).find('form').exists()).toBe(false)
+    await wrapper.get('[data-stash-preview="tracked"]').trigger('click')
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(wrapper.getComponent(GcDiffViewer).find('[data-diff-empty]').exists()).toBe(true)
+    expect(wrapper.get('[data-stash-preview="tracked"]').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('keeps mixed stash tracked changes selected and switches to untracked files on demand', async () => {
+    const oid = 'a'.repeat(40)
+    const parentOid = 'f'.repeat(40)
+    const untrackedParentOid = 'c'.repeat(40)
+    const untracked = { ...diffFile, oldPath: null, newPath: 'untracked.txt', status: 'added' as const }
+    commands.listDiffFiles.mockImplementation(async (_path: string, target: DiffTarget) => ({
+      status: 'ok', data: target.kind === 'emptyTreeToTree' ? [untracked] : [diffFile],
+    }))
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('after.ts')
+    await wrapper.get('[data-stash-preview="untracked"]').trigger('click')
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'emptyTreeToTree', newSha: untrackedParentOid })
+    expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('untracked.txt')
+    store.setDiffTarget({ kind: 'indexToHead' })
+    await nextTick()
+    expect(wrapper.find('[data-stash-preview]').exists()).toBe(false)
+    expect(wrapper.getComponent(GcDiffViewer).find('form').exists()).toBe(true)
+  })
+
+  it('retains a tracked preview error rather than hiding it behind the untracked part', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }]])
+    commands.listDiffFiles.mockClear()
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'tracked tree missing' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'a'.repeat(40), 'f'.repeat(40), 'c'.repeat(40))
+    await flushPromises()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(store.diffTarget.kind).toBe('treeToTree')
+    expect(store.diffError?.message).toBe('tracked tree missing')
+    expect(wrapper.getComponent(GcDiffViewer).text()).toContain('tracked tree missing')
+  })
+
+  it.each(['stash', 'repository', 'target'] as const)('does not switch to stale untracked files after selecting another %s', async change => {
+    const oid = 'a'.repeat(40)
+    const parentOid = 'f'.repeat(40)
+    const untrackedParentOid = 'c'.repeat(40)
+    let resolve: ((value: unknown) => void) | undefined
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }]])
+    commands.listDiffFiles.mockClear()
+    commands.listDiffFiles.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+      .mockResolvedValue({ status: 'ok', data: [diffFile] })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
+    await nextTick()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(store.diffLoadState).toBe('loading')
+    if (change === 'stash') {
+      await wrapper.get('[data-repository-surface="graph"]').trigger('click')
+      expect(store.diffLoadState).toBe('loading')
+      expect(wrapper.getComponent(GcWorkspaceSidebar).isVisible()).toBe(true)
+      wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'b'.repeat(40), parentOid, null)
+    } else if (change === 'repository') store.$patch({ repoPath: '/other', loadGeneration: store.loadGeneration + 1 })
+    else store.setDiffTarget({ kind: 'indexToHead' })
+    await nextTick()
+    resolve?.({ status: 'ok', data: [] })
+    await flushPromises()
+    expect(commands.listDiffFiles.mock.calls.length).toBeGreaterThan(0)
+    expect(commands.listDiffFiles.mock.calls.some(call => (call[1] as DiffTarget).kind === 'emptyTreeToTree')).toBe(false)
+    if (change === 'stash') expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: 'b'.repeat(40) })
+    else expect(wrapper.find('[data-stash-preview]').exists()).toBe(false)
+  })
+
+  it('labels an empty-tree comparison and keeps its diff read-only', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', diffTarget: { kind: 'emptyTreeToTree', newSha: rootCommit.sha },
+      diffFileSummaries: summaries([diffFile]), diffFiles: [diffFile], workingDiffPath: 'after.ts', diffLoadState: 'ready' })
+    await nextTick()
+    const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+    expect(panel.props('comparison')).toBe(DIFF_COPY.emptyTreeToTree)
+    expect(panel.props('target')).toEqual({ kind: 'emptyTreeToTree', newSha: rootCommit.sha })
+    expect(panel.props('editable')).toBe(false)
+    expect(panel.props('selectable')).toBe(false)
+    expect(panel.find('[data-ui="repo.diff.edit"]').exists()).toBe(false)
+  })
+
+  it('refreshes the selected submodule after repository revision changes and yields to explicit graph selection', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    expect(wrapper.get('.repo-inspector > header').text()).toContain(SUBMODULE_COPY.inspector)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(commands.inspectSubmodule).toHaveBeenCalledTimes(1)
+    commands.inspectSubmodule.mockResolvedValueOnce({ status: 'ok', data: submoduleInspection({
+      checkout: submoduleCheckout({ dirty: { kind: 'dirty', staged: 1, modified: 2, untracked: 0, truncated: false } }),
+    }) })
+    store.refreshRevision += 1
+    await flushPromises()
+    expect(commands.inspectSubmodule).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="submodule-inspector.dirty-counts"]').text()).toContain(SUBMODULE_COPY.modified(2))
+    expect(wrapper.get('[data-ui="submodule-inspector.dirty-counts"]').text()).toContain(SUBMODULE_COPY.staged(1))
+    wrapper.getComponent(GcCommitGraphPanel).vm.$emit('select', childCommit.sha)
+    await nextTick()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
+  })
+
+  it('closes submodule inspection when the current working tree is explicitly selected', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/repo')
+    await flushPromises()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
+    expect(store.selectedSha).toBeNull()
+  })
+
+  it('routes the current worktree to editable changes without offering to open it again', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    await nextTick()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/repo/')
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(store.diffFileSummaries).toHaveLength(1)
+    expect(wrapper.find('.inspection-summary').exists()).toBe(false)
+    expect(wrapper.get('.repo-inspector').text()).not.toContain('Open worktree')
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' })
+  })
+
+  it('fuzzy-filters changed files without unloading the selected diff and clears on Escape', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', diffFileSummaries: [
+      { oldPath: 'src/OldCard.vue', newPath: 'src/GcCard.vue', status: 'renamed' },
+      { oldPath: 'Cargo.lock', newPath: 'Cargo.lock', status: 'modified' },
+    ], diffFiles: [diffFile], workingDiffPath: 'after.ts', diffLoadState: 'ready' })
+    await nextTick()
+    const search = wrapper.get('.repo-inspector [data-file-search]')
+    expect(wrapper.findAll('.repo-inspector [data-commit-file-row]')).toHaveLength(2)
+    await search.setValue('gccrd')
+    expect(wrapper.findAll('.repo-inspector [data-commit-file-row]')).toHaveLength(1)
+    expect(wrapper.get('.repo-inspector [data-commit-file-row]').text()).toContain('GcCard.vue')
+    expect(store.workingDiffPath).toBe('after.ts')
+    expect(store.diffFiles).toHaveLength(1)
+    expect(wrapper.get('.repo-inspector .file-search-count').text()).toBe('1 of 2 files')
+    await search.setValue('missing-file')
+    expect(wrapper.findAll('.repo-inspector [data-commit-file-row]')).toHaveLength(0)
+    expect(wrapper.get('.repo-inspector').text()).toContain('No files match this filter.')
+    await search.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.findAll('.repo-inspector [data-commit-file-row]')).toHaveLength(2)
+  })
+
+  it('updates the staged peer after staging without requiring a full repository refresh', async () => {
+    let staged = false
+    commands.listDiffFiles.mockImplementation(async (_repo: string, target: DiffTarget) => ({ status: 'ok',
+      data: target.kind === 'indexToHead' ? staged ? [diffFile] : [] : staged ? [] : [diffFile] }))
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: {
+      head: 'main', headSha: childCommit.sha, detached: false, entries: [],
+    } })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', diffLoadState: 'ready', diffFileSummaries: summaries([diffFile]),
+      workingDiffPath: diffFile.newPath, diffFiles: [diffFile] })
+    await flushPromises()
+    const unstagedRows = () => wrapper.findAll('[data-working-changes-lists] [data-comparison="workdirToIndex"] [data-commit-file-row]')
+    const stagedRows = () => wrapper.findAll('[data-working-changes-lists] [data-comparison="indexToHead"] [data-commit-file-row]')
+    expect(unstagedRows()).toHaveLength(1)
+    expect(stagedRows()).toHaveLength(0)
+    const revision = store.refreshRevision
+    await store.mutateStaging('file:after.ts', async () => {
+      staged = true
+      return { status: 'ok', data: null }
+    })
+    await flushPromises()
+    expect(store.refreshRevision).toBe(revision)
+    expect(store.stagingError).toBeNull()
+    expect(unstagedRows()).toHaveLength(0)
+    expect(stagedRows()).toHaveLength(1)
+    expect(stagedRows()[0].attributes('data-commit-file-path')).toBe('after.ts')
+  })
+
+  it.each(['history', 'changes'] as const)('global ref search reveals its commit from a mounted filtered %s view', async (surface) => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, branches: [makeBranch('topic', childCommit.sha)], selectedSha: childCommit.sha })
+    await flushPromises()
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('hides the target')
+    if (surface === 'changes') await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    const search = useGlobalSearch()
+    search.query.value = 'topic'
+    expect(search.flatResults.value).toHaveLength(1)
+    expect(search.activateCurrent()).toBe(true)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.history"]').attributes('aria-pressed')).toBe('true')
+    const graph = wrapper.getComponent(GcCommitGraphPanel)
+    expect(graph.isVisible()).toBe(true)
+    expect(graph.props('query')).toBe('')
+    expect(graph.props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
+    const first = graph.props('revealTarget')
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('hide it again')
+    expect(search.activateCurrent()).toBe(true)
+    await flushPromises()
+    expect(graph.props('query')).toBe('')
+    expect(graph.props('revealTarget')).toEqual(first)
+    expect(graph.props('revealTarget')).not.toBe(first)
+    expect(useWorkspaceStore().commitRevealRequest).toBeNull()
+  })
+
+  it('wraps global search navigation from the clamped index after results shrink', async () => {
+    const { store } = mountView()
+    const branches = Array.from({ length: 5 }, (_, index) => makeBranch(`branch-search-shrink-${index}`, childCommit.sha))
+    store.$patch({ repoPath: '/repo', branches })
+    const search = useGlobalSearch()
+    search.query.value = 'branch-search-shrink'
+    expect(search.flatResults.value).toHaveLength(5)
+
+    search.moveActive(4)
+    expect(search.activeIndex.value).toBe(4)
+    store.$patch({ branches: branches.slice(0, 2) })
+    await nextTick()
+    expect(search.flatResults.value).toHaveLength(2)
+
+    search.moveActive(1)
+    expect(search.activeIndex.value).toBe(0)
+  })
+
+  it('issues a fresh reveal on every sidebar click and clears a hiding history filter', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('no matching commit')
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
+    await nextTick()
+    const graph = wrapper.getComponent(GcCommitGraphPanel)
+    const first = graph.props('revealTarget')
+    expect(first).toEqual({ kind: 'commit', sha: childCommit.sha })
+    expect(graph.props('query')).toBe('')
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
+    await nextTick()
+    expect(graph.props('revealTarget')).toEqual(first)
+    expect(graph.props('revealTarget')).not.toBe(first)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await nextTick()
+    expect(graph.props('revealTarget')).toEqual({ kind: 'worktree', path: '/linked' })
+    graph.vm.$emit('select', childCommit.sha)
+    await nextTick()
+    expect(graph.props('revealTarget')).toBeNull()
+  })
+
+  it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
+      worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false },
+      isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
+    } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const readsBeforeOpen = commands.getWorktreeState.mock.calls.length
+    await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeOpen + 1)
+    expect(commands.getWorktreeState).toHaveBeenLastCalledWith('/repo', '/linked')
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', '/linked')
+    const opened = workspace.repositoryTabFor('/linked')
+    expect(opened).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/linked', opened?.id)
+  })
+
+  it('surfaces the admission refusal and never opens a tab for a refused inspected worktree', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const failure = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
+    const load = vi.spyOn(store, 'loadRepository')
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    const readsBeforeOpen = commands.getWorktreeState.mock.calls.length
+    await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeOpen + 1)
+    expect(commands.getWorktreeState).toHaveBeenLastCalledWith('/repo', '/linked')
+    expect(load).not.toHaveBeenCalled()
+    expect(workspace.repositoryTabFor('/linked')).toBeNull()
+    const alert = wrapper.get('[data-ui="inspection.open-worktree-error"]')
+    expect(alert.text()).toContain(failure.message)
+  })
+
+  it('reveals the current hash without discarding its diff and navigates to a parent', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha,
+      commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
+    await nextTick()
+    const select = vi.spyOn(store, 'selectCommit')
+    await wrapper.get('[data-commit-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
+    expect(store.selectedPath).toBe('after.ts')
+    expect(select).not.toHaveBeenCalled()
+    await wrapper.get('[data-parent-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(select).toHaveBeenCalledWith(rootCommit.sha)
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: rootCommit.sha })
+  })
+
+  it('keeps an unloaded parent pending and permits selecting a loaded commit again', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
+      commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await nextTick()
+    await wrapper.get('[data-parent-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(store.commitDiffLoadState).toBe('idle')
+    expect(store.commitDiffError).toBeNull()
+    expect(store.selectedSha).toBe(childCommit.parents[0])
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.parents[0] })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
+    await flushPromises()
+    expect(commands.listDiffFiles).toHaveBeenCalledOnce()
+    expect(store.commitDiffLoadState).toBe('ready')
+  })
+
+  it('lays the workspace, graph and working-tree columns side by side', () => {
+    const { wrapper } = mountView()
+    expect(wrapper.findComponent(GcWorkspaceSidebar).exists()).toBe(true)
+    expect(wrapper.findComponent(GcCommitGraphPanel).exists()).toBe(true)
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
+    expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(false)
+  })
+
+  it('swaps the third column to the commit detail once a commit is selected', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha })
+    await nextTick()
+
+    expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(true)
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).isVisible()).toBe(false)
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
+
+    store.selectUncommitted()
+    await nextTick()
+
+    expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(false)
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
+  })
+
+  it('gives both time-aware panels the same clock', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha })
+    await nextTick()
+
+    const graphNow = wrapper.getComponent(GcCommitGraphPanel).props('now')
+    expect(typeof graphNow).toBe('number')
+    expect(wrapper.getComponent(GcCommitDetailPanel).props('now')).toBe(graphNow)
+  })
+
+  it('opens no repository of its own', () => {
+    mountView()
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(commands.listBranches).not.toHaveBeenCalled()
+    expect(commands.listWorktrees).not.toHaveBeenCalled()
+  })
+  it('returns keyboard focus to pane toggles when their content is collapsed', async () => {
+    const { wrapper, store } = mountView(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+    await flushPromises()
+    const explorerInput = wrapper.get<HTMLInputElement>('.explorer-column input')
+    explorerInput.element.focus()
+    expect(document.activeElement).toBe(explorerInput.element)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('toggleCollapsed')
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="explorer-toggle-collapse"]').element)
+    const inspectorInput = wrapper.get<HTMLButtonElement>('.repo-inspector [data-commit-file-row]')
+    inspectorInput.element.focus()
+    expect(document.activeElement).toBe(inspectorInput.element)
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.inspector.toggle"]').element)
+  })
+
+  it('restores requested pane widths and collapse choices after expanded diff', async () => {
+    const { wrapper, store } = mountView(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, commitDiffFileSummaries: summaries([diffFile]),
+      commitDiffFiles: [diffFile], selectedPath: diffFile.newPath, commitDiffLoadState: 'ready' })
+    await flushPromises()
+    const paneHandles = () => wrapper.findAllComponents(GcResizeHandle)
+      .filter(handle => handle.element.matches('.repo-columns > .gc-resize-handle, .repo-center > .gc-resize-handle'))
+    const resize = paneHandles()
+    expect(resize).toHaveLength(3)
+    resize[0].vm.$emit('update:modelValue', 280)
+    resize[1].vm.$emit('update:modelValue', 240)
+    resize[2].vm.$emit('update:modelValue', 410)
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('focused')).toBe(true)
+    expect(wrapper.get('.explorer-column').isVisible()).toBe(false)
+    expect(wrapper.get('.repo-inspector').isVisible()).toBe(false)
+    expect(paneHandles()).toHaveLength(0)
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    expect(wrapper.get('.explorer-column').isVisible()).toBe(true)
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('focused')).toBe(false)
+    expect(wrapper.get('.explorer-column').attributes('style')).toContain('280px')
+    expect(wrapper.get('.repo-inspector').isVisible()).toBe(true)
+    expect(wrapper.get('[data-ui="repo.inspector.toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('.repo-diff-slot').attributes('style')).toContain('240px')
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('410px')
+  })
+
+  it('returns focus to the selected historical file when closing its expanded diff', async () => {
+    const { wrapper, store } = mountView(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, commitDiffFileSummaries: summaries([diffFile]),
+      commitDiffFiles: [diffFile], selectedPath: diffFile.newPath, commitDiffLoadState: 'ready' })
+    await flushPromises()
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    const close = wrapper.get<HTMLButtonElement>('[data-ui="repo.diff.close"]')
+    close.element.focus()
+    expect(document.activeElement).toBe(close.element)
+    await close.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.diff"]').exists()).toBe(false)
+    expect(wrapper.get('.repo-inspector').isVisible()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('.repo-inspector [data-commit-file-row][data-selected="true"]').element)
+  })
+
+  it('keeps both pane expand buttons inside their collapsed columns', async () => {
+    const { wrapper } = mountView()
+    await wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('toggleCollapsed')
+    await nextTick()
+    expect(wrapper.get('.explorer-column').attributes('style')).toContain('44px')
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('collapsed')).toBe(true)
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('44px')
+    expect(wrapper.get('[data-ui="repo.inspector.toggle"]').attributes('aria-label')).toBe('Expand inspector')
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`${REPO_LAYOUT.inspector}px`)
+  })
+
+  it('reloads a tab whose refresh settled while it was parked', async () => {
+    const { store } = mountView()
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', diffLoadState: 'ready', diffFileSummaries: summaries([diffFile]), workingDiffPath: diffFile.newPath, diffFiles: [diffFile] })
+    store.registerTab('tab-b')
+    const parkedB = store.tabStates['tab-b']
+    if (parkedB === undefined) throw new Error('Missing parked tab-b state')
+    parkedB.repoPath = '/other'
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await flushPromises()
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    const parkedA = store.tabStates['tab-a']
+    if (parkedA === undefined) throw new Error('Missing parked tab-a state')
+    const before = parkedA.refreshRevision
+    parkedA.refreshRevision = before + 1
+    expect(parkedA.refreshRevision).toBeGreaterThan(before)
+
+    const loadDiff = vi.spyOn(store, 'loadDiff')
+    store.activateTab('tab-a')
+    await flushPromises()
+    expect(loadDiff).toHaveBeenCalledWith(true)
+  })
+
+  it('does not reload the diff when a switch alone moves refreshRevision', async () => {
+    const { store } = mountView()
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', diffLoadState: 'ready', diffFileSummaries: summaries([diffFile]), workingDiffPath: diffFile.newPath, diffFiles: [diffFile] })
+    store.registerTab('tab-b')
+    const parkedB = store.tabStates['tab-b']
+    if (parkedB === undefined) throw new Error('Missing parked tab-b state')
+    parkedB.repoPath = '/other'
+    parkedB.diffLoadState = 'ready'
+    parkedB.refreshRevision = store.refreshRevision + 2
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await flushPromises()
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    store.activateTab('tab-a')
+    await flushPromises()
+
+    const parked = store.tabStates['tab-b']
+    if (parked === undefined) throw new Error('Missing parked tab-b state')
+    expect(parked.refreshRevision).not.toBe(store.refreshRevision)
+    const settled = commands.listDiffFiles.mock.calls.length
+    const settledBodies = commands.getDiffFile.mock.calls.length
+    const loadDiff = vi.spyOn(store, 'loadDiff')
+    expect(settled).toBeGreaterThan(0)
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    expect(loadDiff).not.toHaveBeenCalled()
+    expect(commands.getDiffFile.mock.calls.length).toBe(settledBodies)
+    const peerRequests = commands.listDiffFiles.mock.calls.slice(settled)
+    expect(peerRequests.length).toBeGreaterThan(0)
+    for (const request of peerRequests) expect(request).toEqual(['/other', { kind: 'indexToHead' }])
+  })
+
+  it('removes closed tabs from revision tracking', async () => {
+    const { pinia } = mountView()
+    const workspace = useWorkspaceStore(pinia)
+    const retain = vi.spyOn(worktreeLoadCache, 'retainOpenWorktreeTabs')
+    const firstTab = workspace.openRepositoryTab('/repo-a')
+    const closedTab = workspace.openRepositoryTab('/repo-b')
+    await nextTick()
+    workspace.activateTab(firstTab)
+    await nextTick()
+    workspace.activateTab(closedTab)
+    await nextTick()
+    workspace.activateTab(firstTab)
+    await nextTick()
+    const tracked = retain.mock.calls.at(-1)?.[0]
+    expect(tracked).toBeDefined()
+    expect(tracked?.size).toBeGreaterThan(1)
+    expect(tracked?.has(closedTab)).toBe(true)
+
+    workspace.closeTab(closedTab)
+    await nextTick()
+
+    expect(tracked?.has(closedTab)).toBe(false)
+  })
+
+  it('preserves selected commit, file and graph search when returning from settings', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha, commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
+    await nextTick()
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('credential')
+    expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)
+    await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
+    expect(wrapper.get('[data-ui="repo.settings"]').isVisible()).toBe(true)
+    expect(wrapper.get('.repo-body').attributes('style')).toContain('display: none')
+    await wrapper.get('[data-ui="repo.settings.back"]').trigger('click')
+    expect(wrapper.get('.repo-body').attributes('style') ?? '').not.toContain('display: none')
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('after.ts')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('credential')
+  })
+
+  it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {
+    const { wrapper } = mountView()
+    expect(wrapper.getComponent(GcWorkspaceToolbar).classes()).toContain('gc-island')
+    const islands = wrapper.findAllComponents(GcIsland)
+    expect(islands).toHaveLength(4)
+    const paneHooks = ['explorer-column', 'repo-center', 'repo-inspector']
+    const panes = islands.filter(island => island.classes().some(className => paneHooks.includes(className)))
+    expect(panes).toHaveLength(3)
+    expect(panes.map(pane => pane.classes()).flat()).toEqual(expect.arrayContaining(paneHooks))
+  })
+
+})
+
+it('retains a locate request when refresh removes the selected commit from the loaded window', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha })
+  await nextTick()
+  store.commitGraph = [rootCommit]
+  store.commitGraphLayout = graphData([rootCommit]).layout
+  store.selectedSha = null
+  await nextTick()
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
+})
+
+const STUB_DIFF_VIEWPORT_HEIGHT = 200
+const retainedFile = { ...diffFile, oldPath: 'retained.ts', newPath: 'retained.ts' }
+const tabViewStubs = {
+  GcWorkspaceSidebar: { props: ['query', 'collapsed'], emits: ['update:query', 'toggleCollapsed', 'inspectWorktree'], template: '<aside />' },
+  GcCommitGraphPanel: { props: ['query', 'revealTarget', 'selectedWorktree'], template: '<div data-ui="history-scroll" />' },
+  GcRepositoryDiffPanel: defineComponent({
+    props: ['file', 'path', 'focused', 'error'], emits: ['close', 'focus'],
+    template: '<section data-ui="repo.diff"><div class="diff-viewport" /></section>',
+    mounted() {
+      const viewport = (this.$el as HTMLElement).querySelector('.diff-viewport')
+      if (viewport === null) throw new Error('Missing stub diff viewport')
+      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: STUB_DIFF_VIEWPORT_HEIGHT })
+    },
+  }),
+  GcCommitDetailPanel: true,
+  GcRepositoryStatusPanel: true,
+  GcWorkingChangesLists: true,
+}
+
+async function tabbedView(realSidebar = false) {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  const first = workspace.openRepositoryTab('/repo-a')
+  const store = useRepositoryStore(pinia)
+  store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready',
+    commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha, selectedPath: 'retained.ts',
+    commitDiffFileSummaries: summaries([diffFile, retainedFile]), commitDiffFiles: [retainedFile], commitDiffLoadState: 'ready' })
+  const second = workspace.openRepositoryTab('/repo-b')
+  store.$patch({ repoPath: '/repo-b', loadState: 'ready', worktreeLoadState: 'ready',
+    commitGraph: [rootCommit], commitGraphLayout: graphData([rootCommit]).layout, selectedSha: rootCommit.sha, selectedPath: 'after.ts',
+    commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
+  workspace.activateTab(first)
+  const stubs = realSidebar ? { ...tabViewStubs, GcWorkspaceSidebar: false } : tabViewStubs
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs } })
+  await flushPromises()
+  return { wrapper, workspace, store, first, second }
+}
+
+async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapper'], graphTop: number, diffTop: number, diffLeft: number, graphHook = 'history-scroll') {
+  const graph = wrapper.get<HTMLElement>(`[data-ui="${graphHook}"]`)
+  const diff = wrapper.get<HTMLElement>('.diff-viewport')
+  Object.defineProperty(graph.element, 'clientHeight', { configurable: true, value: 200 })
+  Object.defineProperty(diff.element, 'clientHeight', { configurable: true, value: 200 })
+  graph.element.scrollTop = graphTop
+  diff.element.scrollTop = diffTop
+  diff.element.scrollLeft = diffLeft
+  await graph.trigger('scroll')
+  await diff.trigger('scroll')
+}
+
+describe('repository view tab round trips', () => {
+  it('merges a real stash collapse with saved tags while the view read is pending', async () => {
+    let resolve!: (value: unknown) => void
+    commands.getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const { wrapper, workspace, first } = await tabbedView(true)
+    workspace.setExplorerExpansion(first, 'section:stashes', true)
+    await nextTick()
+    await wrapper.get('[data-ui="explorer-stashes.toggle"]').trigger('click')
+    expect(workspace.explorerExpansionFor(first)['section:stashes']).toBe(false)
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: null,
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: { 'section:tags': false, 'section:stashes': true },
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    resolve({ status: 'ok', data: { state: saved, recovery: null } })
+    await flushPromises()
+    expect(workspace.explorerExpansionFor(first)).toEqual({ 'section:tags': false, 'section:stashes': false })
+    wrapper.unmount()
+    await flushPromises()
+    expect(commands.patchWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      changes: expect.objectContaining({ explorerSections: { 'section:stashes': false } }),
+    }))
+  })
+
+  it.each([[0, 'history-scroll'], [448, 'history-scroll'], [0, 'indexed-history-scroll'], [448, 'indexed-history-scroll']] as const)('restores history scroll %s from %s without a competing commit reveal', async (scrollTop, graphHook) => {
+    const { wrapper, store } = await tabbedView()
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    const graph = wrapper.get<HTMLElement>('[data-ui="history-scroll"]')
+    graph.element.setAttribute('data-ui', graphHook)
+    await scrollView(wrapper, scrollTop, 140, 36, graphHook)
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
+    expect(store.historySelection?.graphScrollTop).toBe(scrollTop)
+    graph.element.scrollTop = 900
+    await wrapper.get('[data-ui="repo.history"]').trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('retained.ts')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
+    expect(graph.element.scrollTop).toBe(scrollTop)
+    expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollTop).toBe(140)
+    expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
+  })
+
+  it.each([
+    { label: 'the first file', savedPath: 'after.ts', expectedPath: 'after.ts', target: 'workdirToIndex', missing: false, failed: false },
+    { label: 'a later staged file', savedPath: 'retained.ts', expectedPath: 'retained.ts', target: 'indexToHead', missing: false, failed: false },
+    { label: 'a missing file', savedPath: 'missing.ts', expectedPath: 'after.ts', target: 'workdirToIndex', missing: true, failed: false },
+    { label: 'a file whose hydration fails', savedPath: 'retained.ts', expectedPath: 'retained.ts', target: 'workdirToIndex', missing: false, failed: true },
+  ] as const)('hydrates only once when restoring $label', async ({ savedPath, expectedPath, target, missing, failed }) => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'changes', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: savedPath, workingRowKey: null,
+      workingComparison: target, inspection: null,
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: { 'section:tags': false, 'remote:origin': true },
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
+    if (failed) commands.getDiffFile.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Hydration failed' } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+
+    expect(commands.getWorktreeViewState).toHaveBeenCalledWith('/repo-a')
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo-a', { kind: target })
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo-a', { kind: target }, expectedPath)
+    expect(store.workingDiffPath).toBe(expectedPath)
+    expect(store.diffLoadState).toBe(failed ? 'error' : 'ready')
+    if (failed) expect(store.diffError?.message).toContain('Hydration failed')
+    else {
+      expect(store.diffError).toBeNull()
+      expect(store.diffFiles).toHaveLength(1)
+      expect(store.diffFiles[0]?.newPath).toBe(expectedPath)
+    }
+    const expectedNotice = failed ? VIEW_STATE_COPY.comparisonUnavailable : missing ? VIEW_STATE_COPY.fileUnavailable(savedPath) : null
+    if (expectedNotice === null) expect(toasts.items).toHaveLength(0)
+    else {
+      expect(toasts.items).toHaveLength(1)
+      expect(toasts.items[0]?.message).toBe(expectedNotice)
+    }
+    const workspace = useWorkspaceStore(pinia)
+    const owner = workspace.activeTabId
+    expect(owner).not.toBeNull()
+    expect(workspace.explorerExpansionFor(owner!)).toEqual(saved.explorerSections)
+    workspace.setExplorerExpansion(owner!, 'section:stashes', true)
+    wrapper.unmount()
+    await flushPromises()
+    expect(commands.patchWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      changes: expect.objectContaining({ explorerSections: { 'section:stashes': true } }),
+    }))
+  })
+
+  it('silently drops saved inspection and reveal for a pruned worktree', async () => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: { kind: 'worktree', path: '/pruned' }, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/pruned', comparison: 'workdirToIndex', selectedPath: null },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: { 'section:tags': false, 'remote:origin': true },
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeViewState).toHaveBeenCalledWith('/repo-a')
+    expect(commands.getWorktreeState).not.toHaveBeenCalledWith('/repo-a', '/pruned')
+    expect(useWorkspaceStore(pinia).explorerExpansionFor(useWorkspaceStore(pinia).activeTabId!)).toEqual({ 'section:tags': false, 'remote:origin': true })
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo-a')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it.each(['failed listing', 'errored row'])('retains a saved reveal and warns after a %s', async failure => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: failure === 'failed listing' ? 'error' : 'ready',
+      worktreeRows: failure === 'failed listing' ? [] : [{ worktree: tree, state: null, error: { code: 'worktree', message: 'Unavailable' } }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: null,
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual(saved.graphReveal)
+    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/linked')])
+  })
+
+  it('warns when inspection fails for a listed worktree', async () => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready',
+      worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code: 'worktree', message: 'Inspection failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+        status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(toasts.items.map(toast => toast.message)).toEqual([
+      `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
+    ])
+    await wrapper.get('.inspection-note button').trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(2)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('uses the same worktree listing through an asynchronous inspection restore', async () => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready',
+      worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    let resolveState: (value: unknown) => void = () => { throw new Error('worktree state not requested') }
+    commands.getWorktreeState.mockImplementationOnce(() => new Promise<unknown>(resolve => { resolveState = resolve }))
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    store.$patch({ worktreeLoadState: 'error' })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    resolveState({ status: 'ok', data: { worktree: tree, isCurrent: false,
+      status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
+    await flushPromises()
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual(saved.graphReveal)
+    expect(toasts.items.some(toast => toast.message === VIEW_STATE_COPY.missing)).toBe(false)
+  })
+
+  it('restores A search, selected file, scroll positions and pane choices without leaking B state', async () => {
+    const { wrapper, workspace, store, first, second } = await tabbedView()
+    expect(workspace.tabCount).toBe(2)
+    await wrapper.get('.repo-viewbar input').setValue('author:alice')
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('update:query', 'feature-a')
+    const resize = wrapper.findAllComponents(GcResizeHandle)
+    expect(resize).toHaveLength(3)
+    resize[0].vm.$emit('update:modelValue', 280)
+    resize[1].vm.$emit('update:modelValue', 240)
+    resize[2].vm.$emit('update:modelValue', 380)
+    await nextTick()
+    await scrollView(wrapper, 480, 140, 36)
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    workspace.activateTab(second)
+    await flushPromises()
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('')
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('after.ts')
+    await wrapper.get('.repo-viewbar input').setValue('author:bob')
+    await scrollView(wrapper, 90, 20, 5)
+    workspace.activateTab(first)
+    await flushPromises()
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('retained.ts')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('author:alice')
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('query')).toBe('feature-a')
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('retained.ts')
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('focused')).toBe(true)
+    expect(wrapper.get('.explorer-column').attributes('style')).toContain('280px')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`${REPO_LAYOUT.rail}px`)
+    expect(wrapper.get<HTMLElement>('[data-ui="history-scroll"]').element.scrollTop).toBe(480)
+    expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollTop).toBe(140)
+    expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
+    expect(workspace.repositoryViewFor(second)?.search).toBe('author:bob')
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('380px')
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    expect(wrapper.get('.repo-diff-slot').attributes('style')).toContain('240px')
+  })
+
+  it('restores the Changes surface after switching repository tabs', async () => {
+    const { wrapper, workspace, first, second } = await tabbedView()
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)
+    workspace.activateTab(second)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.history"]').attributes('aria-pressed')).toBe('true')
+    workspace.activateTab(first)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)
+  })
+
+  it('keeps an explicitly closed diff closed after visiting another selected commit', async () => {
+    const { wrapper, workspace, first, second } = await tabbedView()
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+    workspace.activateTab(second)
+    await flushPromises()
+    expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)
+    workspace.activateTab(first)
+    await flushPromises()
+    expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+    expect(workspace.repositoryViewFor(first)?.diffClosed).toBe(true)
+  })
+
+  it('does not reset the current view when a rapid A to B to A switch is batched in one tick', async () => {
+    const { wrapper, workspace, first, second } = await tabbedView()
+    await wrapper.get('.repo-viewbar input').setValue('keep this search')
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('close')
+    await nextTick()
+    workspace.activateTab(second)
+    workspace.activateTab(first)
+    await flushPromises()
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('keep this search')
+    expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+  })
+
+  it('hydrates a lazy worktree while restoring its durable staged comparison and selected file', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    workspace.openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: 'saved query', explorerQuery: 'linked',
+      graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'retained.ts' },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+      status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: retainedFile })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' })
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, 'retained.ts')
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('retained.ts')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('saved query')
+    expect(wrapper.text()).not.toContain(VIEW_STATE_COPY.missing)
+    expect(store.worktreeRows[0].state).not.toBeNull()
+  })
+
+  it.each([
+    { code: 'repository_path_unavailable', dropsSelection: true },
+    { code: 'git', dropsSelection: false },
+    { code: 'ipc', dropsSelection: false },
+  ])('restores a worktree inspection after a $code error', async ({ code, dropsSelection }) => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const toasts = useToastStore(pinia)
+    workspace.openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'lost.ts' },
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code, message: 'inspection failed' } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(toasts.items.map(item => item.message)).toEqual([
+      `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
+    ])
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe(dropsSelection ? '/repo-a' : '/linked')
+    if (dropsSelection) expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+    else {
+      expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('lost.ts')
+      expect(wrapper.getComponent(GcRepositoryDiffPanel).props('error')).toEqual({ code, message: 'inspection failed' })
+    }
+  })
+})
+
+
+it('routes view restoration failure to a retry toast and reports explicit recovery without a banner', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const toasts = useToastStore(pinia)
+  repository.$patch({ repoPath: '/toast-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage offline' } })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.kind).toBe('error')
+  expect(toasts.items[0]?.message).toContain('Storage offline')
+  expect(wrapper.find('[data-ui="repo.view-state.retry"]').exists()).toBe(false)
+  const failure = toasts.items[0]
+  if (failure === undefined) throw new Error('Missing persistence toast')
+  await toasts.act(failure.id)
+  await flushPromises()
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(2)
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.kind).toBe('success')
+  expect(toasts.items[0]?.message).toBe(TOAST_COPY.recovered)
+  wrapper.unmount()
+  expect(toasts.items).toHaveLength(0)
+})
+
+
+function pendingFile() {
+  let resolve!: (value: { status: 'ok'; data: DiffFile } | { status: 'error'; error: { code: 'git'; message: string } }) => void
+  const promise = new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through file loads, stale replies, errors and close', async kind => {
+  const first = diffFile
+  const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
+  const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts', binary: true, hunks: [] }
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+    selectedSha: kind === 'commit' ? childCommit.sha : null,
+    selectedPath: kind === 'commit' ? first.newPath : null,
+    commitDiffFiles: kind === 'commit' ? [first] : [],
+    commitDiffFileSummaries: summaries([first, second, third]), commitDiffLoadState: 'ready',
+    workingDiffPath: kind === 'working' ? first.newPath : null,
+    diffFiles: kind === 'working' ? [first] : [],
+    diffFileSummaries: summaries([first, second, third]), diffLoadState: 'ready' })
+  await flushPromises()
+  const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+  const element = panel.element
+  const slot = wrapper.get('.repo-diff-slot').element
+  const height = wrapper.get('.repo-diff-slot').attributes('style')
+  const secondLoad = pendingFile()
+  const thirdLoad = pendingFile()
+  commands.getDiffFile.mockImplementation((_repo: string, _target: DiffTarget, path: string) => path === second.newPath ? secondLoad.promise : thirdLoad.promise)
+  const select = (path: string) => kind === 'commit' ? store.selectPath(path) : store.selectDiffPath(path)
+  const secondRequest = select(second.newPath)
+  await nextTick()
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).element).toBe(element)
+  expect(wrapper.get('.repo-diff-slot').element).toBe(slot)
+  expect(wrapper.get('.repo-diff-slot').attributes('style')).toBe(height)
+  expect(panel.props('path')).toBe(second.newPath)
+  expect(panel.get('[data-ui="repo.diff.loading"]').text()).toBe(DIFF_COPY.loading)
+  expect(panel.findComponent({ name: 'GcVirtualDiff' }).exists()).toBe(false)
+  const thirdRequest = select(third.newPath)
+  await nextTick()
+  expect(commands.getDiffFile.mock.calls.filter(call => call[2] === third.newPath)).toHaveLength(0)
+  expect(commands.getDiffFile.mock.calls.filter(call => call[2] === second.newPath)).toHaveLength(1)
+  thirdLoad.resolve({ status: 'ok', data: third })
+  secondLoad.resolve({ status: 'ok', data: second })
+  await Promise.all([secondRequest, thirdRequest])
+  await flushPromises()
+  expect(panel.props('path')).toBe(third.newPath)
+  expect(panel.props('file')).toEqual(third)
+  expect(panel.element).toBe(element)
+  const failed = pendingFile()
+  commands.getDiffFile.mockReturnValue(failed.promise)
+  const failedRequest = select(second.newPath)
+  await nextTick()
+  failed.resolve({ status: 'error', error: { code: 'git', message: 'selected file unavailable' } })
+  await failedRequest
+  await flushPromises()
+  expect(panel.props('path')).toBe(second.newPath)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
+  expect(panel.get('[data-ui="repo.diff.error"]').text()).toContain('selected file unavailable')
+  expect(panel.props('file')).toBeUndefined()
+  expect(wrapper.get('.repo-diff-slot').element).toBe(slot)
+  const retry = pendingFile()
+  commands.getDiffFile.mockReturnValue(retry.promise)
+  const retryRequest = select(second.newPath)
+  await nextTick()
+  await panel.get('[data-ui="repo.diff.close"]').trigger('click')
+  retry.resolve({ status: 'ok', data: second })
+  await retryRequest
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+})
+
+it('retains diff geometry while another revision lists files, and removes it for an empty comparison', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha,
+    selectedPath: diffFile.newPath, commitDiffFiles: [diffFile],
+    commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+  await flushPromises()
+  const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+  const element = panel.element
+  let finish!: (value: { status: 'ok'; data: [] }) => void
+  commands.listDiffFiles.mockReturnValue(new Promise(done => { finish = done }))
+  const request = store.selectCommit(rootCommit.sha)
+  await nextTick()
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).element).toBe(element)
+  expect(panel.props('path')).toBe(DIFF_COPY.heading)
+  expect(panel.props('comparison')).toContain(rootCommit.sha)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(panel.props('file')).toBeUndefined()
+  finish({ status: 'ok', data: [] })
+  await request
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+  store.$patch({ repoPath: null })
+  await nextTick()
+  expect(wrapper.find('.repo-diff-slot').exists()).toBe(false)
+})
+
+
+it('does not reopen an intentionally closed pane when a revision listing completes', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha,
+    selectedPath: diffFile.newPath, commitDiffFiles: [diffFile],
+    commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+  await flushPromises()
+  let finish!: (value: { status: 'ok'; data: ReturnType<typeof summaries> }) => void
+  commands.listDiffFiles.mockReturnValue(new Promise(done => { finish = done }))
+  commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+  const request = store.selectCommit(rootCommit.sha)
+  await nextTick()
+  await wrapper.get('[data-ui="repo.diff.close"]').trigger('click')
+  finish({ status: 'ok', data: summaries([diffFile]) })
+  await request
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+  wrapper.getComponent(GcCommitDetailPanel).vm.$emit('selectFile', diffFile.newPath)
+  await nextTick()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)
+})
+
+it('shows the requested working file while the status selection is still listing its comparison', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', workingDiffPath: diffFile.newPath, diffFiles: [diffFile],
+    diffFileSummaries: summaries([diffFile]), diffLoadState: 'ready' })
+  await flushPromises()
+  const element = wrapper.getComponent(GcRepositoryDiffPanel).element
+  let finish!: (value: { status: 'ok'; data: ReturnType<typeof summaries> }) => void
+  commands.listDiffFiles.mockReturnValue(new Promise(done => { finish = done }))
+  wrapper.getComponent(GcRepositoryStatusPanel).vm.$emit('select', 'pending.ts', 'staged')
+  await nextTick()
+  const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+  expect(panel.element).toBe(element)
+  expect(panel.props('path')).toBe('pending.ts')
+  expect(panel.props('comparison')).toBe(DIFF_COPY.indexToHead)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(panel.props('file')).toBeUndefined()
+  finish({ status: 'ok', data: [] })
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+})
+
+describe('remote worktree inspection and submodule coherence', () => {
+  const PARENT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+  const CHILD_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_child'
+  const REMOTE_WT_PATH = '/remote/worktree'
+
+  it('escapes bidi controls in the inspection path while opening the original path', async () => {
+    const path = '/linked/\u202Eevil'
+    const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    const state = { worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: state })
+    commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path, state, error: null }] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)
+    await flushPromises()
+    expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith('/repo', [path])
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything())
+  })
+
+  it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {
+    const { store, wrapper } = mountView()
+    const connections = useRemoteConnectionsStore()
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+        [CHILD_ENDPOINT]: {
+          endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
+          label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, lockReason: null, prunable: false }
+    store.$patch({
+      repoPath: PARENT_ENDPOINT,
+      worktreeRows: [{
+        worktree: remoteTree,
+        state: { worktree: remoteTree, isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
+        error: null,
+      }],
+    })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', REMOTE_WT_PATH)
+    await flushPromises()
+
+    expect(wrapper.get('.inspection-summary p').text()).toBe(REMOTE_WT_PATH)
+    expect(wrapper.get('.inspection-summary b').text()).toBe('feature-remote')
+
+    const diffPanel = wrapper.findComponent(GcRepositoryDiffPanel)
+    expect(diffPanel.exists()).toBe(true)
+    expect(diffPanel.props('repoPath')).toBe(CHILD_ENDPOINT)
+    expect(diffPanel.props('repoPath')).not.toBe(REMOTE_WT_PATH)
+
+    const changesList = wrapper.findComponent(GcWorkingChangesLists)
+    expect(changesList.exists()).toBe(true)
+    expect(changesList.props('repoPath')).toBe(CHILD_ENDPOINT)
+    expect(changesList.props('repoPath')).not.toBe(REMOTE_WT_PATH)
+  })
+
+  it('supplies null/disabled downstream props when remote worktree is ungranted', async () => {
+    const { store, wrapper } = mountView()
+    const connections = useRemoteConnectionsStore()
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    const ungrantedTree = { path: '/remote/ungranted', branchName: 'ungranted', headOid: 'sha-un', locked: false, lockReason: null, prunable: false }
+    store.$patch({
+      repoPath: PARENT_ENDPOINT,
+      worktreeRows: [{
+        worktree: ungrantedTree,
+        state: { worktree: ungrantedTree, isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
+        error: null,
+      }],
+    })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/remote/ungranted')
+    await flushPromises()
+
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(false)
+    const diffPanel = wrapper.findComponent(GcRepositoryDiffPanel)
+    expect(diffPanel.exists()).toBe(true)
+    expect(diffPanel.props('repoPath')).toBeNull()
+    expect(wrapper.get('.repo-inspector').text()).toContain(WORKTREE_COPY.remoteMissing)
+  })
+
+  it('refuses remote submodule open when ungranted and displays a toast error', async () => {
+    const { store, wrapper } = mountView()
+    const connections = useRemoteConnectionsStore()
+    const toasts = useToastStore()
+    const workspace = useWorkspaceStore()
+    workspace.openRepositoryTab(PARENT_ENDPOINT)
+    commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection({
+      checkout: submoduleCheckout({ workdirPath: '/remote/repo/vendor/child' }),
+    }) })
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    store.$patch({ repoPath: PARENT_ENDPOINT })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/remote/repo/vendor/child')
+    await flushPromises()
+
+    expect(workspace.tabCount).toBe(1)
+    expect(toasts.items.some(t => t.kind === 'error' && t.message === WORKTREE_COPY.remoteMissing)).toBe(true)
+  })
+
+  it('preserves local submodule open via openPath', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    workspace.openRepositoryTab('/repo')
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/repo/vendor/child')
+    await flushPromises()
+
+    expect(workspace.tabCount).toBe(2)
+    const child = workspace.repositoryTabFor('/repo/vendor/child')
+    expect(child).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/repo/vendor/child', child?.id)
+  })
+})

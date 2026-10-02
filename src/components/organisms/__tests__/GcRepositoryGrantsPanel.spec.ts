@@ -1,0 +1,153 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
+import { REPOSITORY_GRANTS_COPY } from '@/constants/repositoryGrants'
+import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
+
+const { listRepositoryGrants, revokeRepositoryGrant, openRepository } = vi.hoisted(() => ({
+  listRepositoryGrants: vi.fn(), revokeRepositoryGrant: vi.fn(), openRepository: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants, revokeRepositoryGrant, openRepository } }))
+
+enableAutoUnmount(afterEach)
+beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset(); openRepository.mockReset() })
+afterEach(() => { document.body.innerHTML = '' })
+
+const GRANT_A: RepositoryGrantView = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true }
+const GRANT_B: RepositoryGrantView = { identity: 'b', canonicalPath: '/repos/b', grantedAtUnixSeconds: 1_700_000_500, active: false }
+const EXPECTED_GRANT_COUNT = 2
+const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
+
+function mountPanel() {
+  return mount(GcRepositoryGrantsPanel, { global: { stubs: { teleport: true } } })
+}
+
+describe('GcRepositoryGrantsPanel', () => {
+  it('shows unreadable-record recovery alongside usable grants without granting access', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 2 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.grants.recovery"]').text()).toContain('2 saved repository access records')
+    const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(EXPECTED_GRANT_COUNT)
+    expect(rows[1]!.text()).toContain('Needs authorization')
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(revokeRepositoryGrant).not.toHaveBeenCalled()
+    openRepository.mockResolvedValue({ status: 'ok', data: null })
+    await wrapper.get('[data-ui="repo.grants.authorize"]').trigger('click')
+    await flushPromises()
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="repo.grants.recovery"]').exists()).toBe(true)
+  })
+
+  it('renders every row the backend returned, with a runtime population assertion', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(EXPECTED_GRANT_COUNT)
+    expect(wrapper.text()).toContain('/repos/a')
+    expect(wrapper.text()).toContain('/repos/b')
+  })
+
+  it('renders the empty state and no rows when the backend returns nothing', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="repo.grants.row"]')).toHaveLength(0)
+    expect(wrapper.find('[data-ui="repo.grants.empty"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain(REPOSITORY_GRANTS_COPY.empty)
+  })
+
+  it('surfaces a listRepositoryGrants IpcError instead of swallowing it', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    const wrapper = mountPanel()
+    await flushPromises()
+    const error = wrapper.find('[data-ui="repo.grants.error"]')
+    expect(error.exists()).toBe(true)
+    expect(error.text()).toContain(IPC_ERROR.message)
+  })
+
+  it('does not revoke until the confirmation dialog is confirmed', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    await flushPromises()
+    expect(revokeRepositoryGrant).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').exists()).toBe(true)
+
+    revokeRepositoryGrant.mockResolvedValue({ status: 'ok', data: true })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+    await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
+    await flushPromises()
+    expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
+    expect(revokeRepositoryGrant).toHaveBeenCalledWith('a')
+  })
+
+  it('cancelling the confirmation never calls revoke', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.confirm.cancel"]').trigger('click')
+    await flushPromises()
+    expect(revokeRepositoryGrant).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').exists()).toBe(false)
+  })
+
+  it('surfaces a false revoke result as staleness rather than reporting success', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
+    revokeRepositoryGrant.mockResolvedValue({ status: 'ok', data: false })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.grants.stale-notice"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').exists()).toBe(true)
+  })
+
+  it('blocks selecting another grant while a revocation is pending', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
+    let resolveRevoke!: (value: { status: 'ok', data: boolean }) => void
+    revokeRepositoryGrant.mockImplementation(() => new Promise(resolve => { resolveRevoke = resolve }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(EXPECTED_GRANT_COUNT)
+    await rows[0]!.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
+    expect(revokeRepositoryGrant).toHaveBeenCalledWith(GRANT_A.identity)
+    expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').attributes('disabled')).toBeDefined()
+    await rows[1]!.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain(GRANT_A.canonicalPath)
+    resolveRevoke({ status: 'ok', data: true })
+    await flushPromises()
+    expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+  })
+
+  it('surfaces a revokeRepositoryGrant IpcError instead of swallowing it', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
+    revokeRepositoryGrant.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
+    await flushPromises()
+    const error = wrapper.find('[data-ui="repo.grants.error"]')
+    expect(error.exists()).toBe(true)
+    expect(error.text()).toContain(IPC_ERROR.message)
+  })
+})

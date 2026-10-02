@@ -1,0 +1,322 @@
+#![cfg(target_os = "linux")]
+use providers_remote::{
+    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
+    VerifiedDaemonArtifact, daemon_deployment_consent_request, deliver_owned, discover_ssh_host,
+    prepare_and_launch, stage_daemon, verify_daemon_artifact_bundle,
+};
+use shared_errors::{RemoteConnectError, RemoteConnectPhase};
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+#[path = "support/bootstrap.rs"]
+mod support;
+use support::Fixture;
+const HELPER: &str = "bootstrap_process_helper";
+const PREVIOUS_PREPARATION_LIMIT: Duration = Duration::from_secs(30);
+const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
+const PIPE_LIBRARY: &str = "minimum-pipe.so";
+const PIPE_TEST_CHILD: &str = "GITVANE_MINIMUM_PIPE_TEST_CHILD";
+const F_GETPIPE_SZ: i32 = 1032;
+
+unsafe extern "C" {
+    fn fcntl(fd: i32, operation: i32, ...) -> i32;
+}
+
+fn default_pipe_capacity() -> i32 {
+    let mut child =
+        Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let input = child.stdin.take().unwrap();
+    let capacity = unsafe { fcntl(input.as_raw_fd(), F_GETPIPE_SZ) };
+    assert!(capacity > 0);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    capacity
+}
+
+fn with_minimum_pipe(test_name: &str) -> bool {
+    if std::env::var_os(PIPE_TEST_CHILD).is_some() {
+        return false;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join(PIPE_LIBRARY);
+    let compiled = Command::new("cc")
+        .args(["-shared", "-fPIC", PIPE_SOURCE, "-o"])
+        .arg(&library)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let mut preload = library.into_os_string();
+    if let Some(existing) = std::env::var_os("LD_PRELOAD") {
+        preload.push(":");
+        preload.push(existing);
+    }
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture"])
+        .env(PIPE_TEST_CHILD, "1")
+        .env("LD_PRELOAD", preload)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    true
+}
+
+#[test]
+#[ignore]
+fn bootstrap_process_helper() {
+    support::helper();
+}
+
+#[tokio::test]
+async fn actual_frame_bound_receipt_launch_and_eof_preserve_installed_artifact() {
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    let runtime = fixture.runtime();
+    assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
+    let token = fs::read(runtime.join("token")).unwrap();
+    assert_eq!(token.len(), 32);
+    let secret: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(owner.expected_version(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(owner.socket_path(), runtime.join("gitvane.sock").to_str().unwrap());
+    let commands = fs::read_to_string(fixture.root.path().join("commands")).unwrap();
+    assert!(commands.lines().count() > 3);
+    assert!(!commands.contains(&secret));
+    assert!(owner.is_running());
+    let installed = fs::read_dir(fixture.root.path().join("home/.gitvane/bin"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("gitvane-daemon"))
+        .collect::<Vec<_>>();
+    assert_eq!(installed.len(), 1);
+    let bytes = fs::read(&installed[0]).unwrap();
+    assert!(!bytes.is_empty());
+    assert_eq!(owner.shutdown().await.unwrap().code, Some(0));
+    assert!(!runtime.exists());
+    assert_eq!(fs::read(&installed[0]).unwrap(), bytes);
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn progressing_bootstrap_frame_completes_through_ssh_after_thirty_seconds() {
+    let fixture = Fixture::new("slow", HELPER);
+    let staged = fixture.staged().await;
+    let started = Instant::now();
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    assert!(started.elapsed() > PREVIOUS_PREPARATION_LIMIT);
+    fixture.marker("serving").await;
+    assert!(fixture.runtime().join("token").exists());
+    assert_eq!(owner.shutdown().await.unwrap().code, Some(0));
+    fixture.no_stage().await;
+}
+
+#[tokio::test]
+async fn lost_unbound_and_nonzero_receipts_preserve_unconfirmed_runtime() {
+    let mut outcomes = Vec::new();
+    for mode in ["lost", "wrong", "nonzero"] {
+        let fixture = Fixture::new(mode, HELPER);
+        let staged = fixture.staged().await;
+        let error = match prepare_and_launch(staged, fixture.config.intent.clone()).await {
+            Ok(_) => panic!("unconfirmed receipt cannot launch"),
+            Err(error) => error,
+        };
+        let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+        assert_ne!(
+            public.code(),
+            shared_types::remote_connect::RemoteConnectFailureCode::CleanupFailed
+        );
+        assert_eq!(
+            public.cleanup_code(),
+            Some(shared_types::remote_connect::RemoteConnectFailureCode::IoFailed)
+        );
+        assert!(uncertain(&error));
+        assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 2);
+        assert!(!fixture.root.path().join("serving").exists());
+        assert!(fixture.stages().is_empty());
+        if mode == "nonzero" {
+            assert!(exited(&error));
+        }
+        outcomes.push(mode);
+    }
+    assert_eq!(outcomes.len(), 3);
+}
+fn uncertain(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Io { operation: "unconfirmed_preparation_runtime", .. } => true,
+        RemoteConnectError::CleanupFailed { primary, cleanup } => {
+            uncertain(primary) || uncertain(cleanup)
+        }
+        RemoteConnectError::StagingCleanup { source, .. } => uncertain(source),
+        _ => false,
+    }
+}
+fn exited(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Exited { code: Some(42), .. } => true,
+        RemoteConnectError::CleanupFailed { primary, cleanup } => {
+            exited(primary) || exited(cleanup)
+        }
+        RemoteConnectError::StagingCleanup { source, .. } => exited(source),
+        _ => false,
+    }
+}
+fn incomplete_writer(error: &RemoteConnectError) -> bool {
+    match error {
+        RemoteConnectError::Io {
+            phase: RemoteConnectPhase::Preparation,
+            operation: "frame_incomplete",
+            source,
+        } => source.kind() == std::io::ErrorKind::UnexpectedEof,
+        RemoteConnectError::Io {
+            phase: RemoteConnectPhase::Preparation,
+            operation: "upload_stdin",
+            source,
+        } => source.kind() == std::io::ErrorKind::BrokenPipe,
+        RemoteConnectError::CleanupFailed { primary, .. } => incomplete_writer(primary),
+        RemoteConnectError::StagingCleanup { source, .. } => incomplete_writer(source),
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn cancelled_before_complete_receipt_never_deletes_unconfirmed_runtime() {
+    let fixture = Fixture::new("held", HELPER);
+    let staged = fixture.staged().await;
+    let intent = fixture.config.intent.clone();
+    let task = tokio::spawn(prepare_and_launch(staged, intent));
+    fixture.marker("prepared").await;
+    assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 2);
+    task.abort();
+    assert!(task.await.err().unwrap().is_cancelled());
+    fixture.no_stage().await;
+    assert!(fixture.runtime().join("token").exists());
+    assert!(!fixture.root.path().join("serving").exists());
+}
+
+#[tokio::test]
+async fn cancelled_after_confirmed_launch_joins_owned_eof_rollback() {
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("shim-cleanup-gate"), b"armed").unwrap();
+    let intent = fixture.config.intent.clone();
+    let task = tokio::spawn(prepare_and_launch(staged, intent));
+    fixture.marker("cleanup-ready").await;
+    fixture.marker("serving").await;
+    assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 2);
+    task.abort();
+    assert!(task.await.err().unwrap().is_cancelled());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    fixture.marker("stopped").await;
+    fixture.no_stage().await;
+    assert!(!fixture.runtime().exists());
+}
+
+#[tokio::test]
+async fn undelivered_success_joins_actual_owned_child_cleanup() {
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("serve-cleanup-gate"), b"armed").unwrap();
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    assert!(fixture.runtime().join("token").exists());
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    let delivery = tokio::spawn(deliver_owned(sender, Ok(owner)));
+    fixture.marker("cleanup-ready").await;
+    assert!(!delivery.is_finished());
+    assert!(fixture.runtime().join("token").exists());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    delivery.await.unwrap().unwrap();
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn undelivered_failure_retains_original_error() {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    assert!(matches!(
+        deliver_owned(sender, Err(RemoteConnectError::Cancelled)).await,
+        Err(RemoteConnectError::Cancelled)
+    ));
+}
+
+#[tokio::test]
+async fn generated_frames_bind_one_repository_and_independent_session_and_secret() {
+    let fixture = Fixture::new("normal", HELPER);
+    let mut sessions = std::collections::HashSet::new();
+    let mut secrets = std::collections::HashSet::new();
+    for _ in 0..2 {
+        let staged = fixture.staged().await;
+        let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+        let runtime_name = std::path::Path::new(owner.socket_path())
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let serving = format!("serving-{runtime_name}");
+        fixture.marker(&serving).await;
+        let session = fs::read_to_string(fixture.root.path().join("session-id")).unwrap();
+        let secret = fs::read(fixture.runtime().join("token")).unwrap();
+        assert_eq!(session.len(), 32);
+        assert_eq!(secret.len(), 32);
+        assert!(sessions.insert(session));
+        assert!(secrets.insert(secret));
+        owner.shutdown().await.unwrap();
+    }
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(secrets.len(), 2);
+}
+
+#[tokio::test]
+async fn incomplete_frame_is_rejected_and_missing_receipt_cannot_launch() {
+    use shared_types::daemon_bootstrap::decode_bootstrap_frame;
+    let frame = b"{\"schemaVersion\":1,\"sessionId\":";
+    assert!(decode_bootstrap_frame(frame, env!("CARGO_PKG_VERSION")).is_err());
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    fs::write(fixture.root.path().join("shim-short-upload"), b"armed").unwrap();
+    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
+    assert!(result.is_err());
+    fixture.no_stage().await;
+    assert!(!fixture.root.path().join("prepared").exists());
+    assert!(!fixture.root.path().join("serving").exists());
+}
+
+#[tokio::test]
+async fn bootstrap_uses_kernel_default_pipe_capacity() {
+    let expected = default_pipe_capacity();
+    let fixture = Fixture::new("pipe-default", HELPER);
+    let staged = fixture.staged().await;
+    let owner = prepare_and_launch(staged, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("bootstrap-pipe-capacity").await;
+    let actual: i32 = fs::read_to_string(fixture.root.path().join("bootstrap-pipe-capacity"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(actual, expected);
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn early_receipt_arrives_while_production_bootstrap_writer_is_incomplete() {
+    if with_minimum_pipe("early_receipt_arrives_while_production_bootstrap_writer_is_incomplete") {
+        return;
+    }
+    let fixture = Fixture::new("early", HELPER);
+    let staged = fixture.staged().await;
+    let result = prepare_and_launch(staged, fixture.config.intent.clone()).await;
+    fixture.marker("early-receipt").await;
+    let error = match result {
+        Ok(_) => panic!("early receipt launched before the bootstrap writer completed"),
+        Err(error) => error,
+    };
+    assert!(incomplete_writer(&error), "{error:?}");
+    fixture.no_stage().await;
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(fixture.runtime().join("token").exists());
+}

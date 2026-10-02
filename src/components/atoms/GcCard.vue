@@ -1,5 +1,7 @@
+<script setup lang="ts">
+import GcIsland from '@/components/atoms/GcIsland.vue'
+</script>
+
 <template>
-  <div class="rounded-gc-13 border border-bd bg-panel">
-    <slot />
-  </div>
+  <GcIsland><slot /></GcIsland>
 </template>

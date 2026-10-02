@@ -1,0 +1,2749 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use providers::contract::{
+    auth::{
+        ApiToken, AuthScheme, AuthenticationMethod, BoundCredential, cloud_oauth_grant,
+        supported_authentication_methods,
+    },
+    capability::{Capability, CapabilityOutcome, ServerVersion},
+    dto::*,
+    identity::*,
+    time::{Clock, SleepFuture, Sleeper, Timestamp},
+};
+use providers::oauth::config::{OAuthClientConfig, availability};
+use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
+use providers::transport::diagnostics::{
+    ConnectionFailure, ErrorSignature, MAX_DIAGNOSTIC_CHAIN_BYTES, WriteDelivery,
+    build_diagnostic_chain, classify_status, classify_transport, status_delivery,
+};
+use providers::transport::jitter::Jitter;
+use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::{
+    DEFAULT_PAGE_SIZE, MAX_PROVIDER_PAGE_NUMBER, PageCursor, RateLimit, next_page,
+};
+use providers::transport::rate_limit::{
+    MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
+};
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ReqwestTransport, ResponseFuture,
+    TransportConfig, TransportFault, TransportResult,
+};
+use providers::{
+    github::{self, GithubAdapter, MAX_GITHUB_ISSUE_SCAN_PAGES},
+    gitlab::{self, GitlabAdapter},
+};
+use reqwest::{
+    Method, Request, StatusCode, Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
+use serde_json::{Value, json};
+use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::provider::ProviderOAuthGrant;
+
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECRET: &str = "fixture-token-never-live";
+const CREATED: &str = "2026-09-06T12:00:00Z";
+
+struct ScriptedTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl ScriptedTransport {
+    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+    fn assert_exhausted(&self, expected_requests: usize) {
+        let requests = self.requests.lock().unwrap();
+        assert!(!requests.is_empty());
+        assert_eq!(requests.len(), expected_requests);
+        assert!(self.replies.lock().unwrap().is_empty());
+    }
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+fn response(value: Value) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&value).unwrap(),
+    })
+}
+fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
+    let mut headers = HeaderMap::new();
+    for (name, value) in pairs {
+        headers.insert(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(value).unwrap(),
+        );
+    }
+    Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
+}
+const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
+const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
+const RETRY_AFTER_DATE_WAIT_SECONDS: u64 = 120;
+fn retry_now() -> Timestamp {
+    Timestamp::from_epoch_seconds(RETRY_NOW_SECONDS).unwrap()
+}
+struct RetryTestClock(AtomicI64);
+impl RetryTestClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(AtomicI64::new(RETRY_NOW_SECONDS)))
+    }
+}
+impl Clock for RetryTestClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+struct StillSleeper;
+impl Sleeper for StillSleeper {
+    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
+        Box::pin(async {})
+    }
+}
+struct AdvancingSleeper {
+    clock: Arc<RetryTestClock>,
+}
+impl Sleeper for AdvancingSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+struct ZeroJitter;
+impl Jitter for ZeroJitter {
+    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
+        Ok(0)
+    }
+}
+const STEPPING_CLOCK_EXHAUSTED: &str = "stepping clock has no more scripted readings";
+struct SteppingClock(Mutex<VecDeque<i64>>);
+impl SteppingClock {
+    fn new(steps: Vec<i64>) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(steps.into())))
+    }
+}
+impl Clock for SteppingClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        self.0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| Error::Validation { reason: STEPPING_CLOCK_EXHAUSTED.to_owned() })
+    }
+}
+struct RecordingSleeper(Mutex<Vec<Duration>>);
+impl RecordingSleeper {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Vec::new())))
+    }
+    fn waits(&self) -> Vec<Duration> {
+        self.0.lock().unwrap().clone()
+    }
+}
+impl Sleeper for RecordingSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        self.0.lock().unwrap().push(duration);
+        Box::pin(async {})
+    }
+}
+fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
+    let (api, web) = match (kind, deployment) {
+        (ProviderKind::GitHub, Deployment::Cloud) => {
+            ("https://api.github.com", "https://github.com")
+        }
+        (ProviderKind::GitHub, Deployment::SelfHosted) => {
+            ("https://enterprise.test:8443/api/v3", "https://enterprise.test:8443")
+        }
+        (ProviderKind::GitLab, Deployment::Cloud) => {
+            ("https://gitlab.com/api/v4", "https://gitlab.com")
+        }
+        (ProviderKind::GitLab, Deployment::SelfHosted) => {
+            ("https://gitlab.test:8443/forge/api/v4", "https://gitlab.test:8443/forge")
+        }
+    };
+    ProviderInstance::new(
+        kind,
+        deployment,
+        InstanceOrigin::parse(api).unwrap(),
+        InstanceOrigin::parse(web).unwrap(),
+    )
+}
+fn account_scope(kind: ProviderKind, deployment: Deployment, account: &str) -> AccountScope {
+    AccountScope::new(instance(kind, deployment), AccountId::new(account).unwrap())
+}
+fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::default_for(scope.instance().kind()),
+        ApiToken::new(SECRET).unwrap(),
+    )
+    .unwrap();
+    ApiClient::new(credential, transport).unwrap()
+}
+fn identity(scope: &AccountScope) -> RepositoryIdentity {
+    RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    )
+}
+fn github_repository(instance: &ProviderInstance) -> Value {
+    json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
+        "permissions":{"pull":true,"push":false,"admin":false},"html_url":format!("{}/group/project",instance.web_origin().canonical())})
+}
+
+#[tokio::test]
+async fn single_issue_endpoints_read_closed_issues_without_page_scans() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(json!({"number": 973, "state": "closed", "title": "Closed GitHub issue",
+            "user": {"login": "author"}, "assignee": {"login": "reviewer"},
+            "html_url": "https://github.com/group/project/issues/973"})),
+    ]);
+    let github =
+        GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
+    let github_issue = github.issue(&identity(&github_scope), 973).await.unwrap();
+    assert_eq!(github_issue.state, shared_types::provider::ProviderRequestState::Closed);
+    assert_eq!(github_issue.assignee.as_deref(), Some("reviewer"));
+    github_transport.assert_exhausted(2);
+    assert_eq!(
+        github_transport.requests.lock().unwrap()[1].url().path(),
+        "/repos/group/project/issues/973"
+    );
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let gitlab_transport = ScriptedTransport::new(vec![response(json!({
+        "iid": 973, "state": "closed", "title": "Closed GitLab issue",
+        "author": {"username": "author"}, "assignee": {"username": "reviewer"},
+        "web_url": "https://gitlab.com/group/project/-/issues/973"
+    }))]);
+    let gitlab =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
+    let gitlab_issue = gitlab.issue(&identity(&gitlab_scope), 973).await.unwrap();
+    assert_eq!(gitlab_issue.state, shared_types::provider::ProviderRequestState::Closed);
+    assert_eq!(gitlab_issue.assignee.as_deref(), Some("reviewer"));
+    gitlab_transport.assert_exhausted(1);
+    assert_eq!(
+        gitlab_transport.requests.lock().unwrap()[0].url().path(),
+        "/api/v4/projects/42/issues/973"
+    );
+}
+
+#[tokio::test]
+async fn github_single_issue_rejects_a_response_for_a_different_number() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!({
+            "number": 974,
+            "state": "open",
+            "title": "Different issue",
+            "user": { "login": "author" },
+            "html_url": "https://github.com/group/project/issues/974"
+        })),
+    ]);
+    let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let result = github.issue(&identity(&scope), 973).await;
+
+    assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_budget() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut replies = vec![response(github_repository(scope.instance()))];
+    let pull_requests = vec![json!({"pull_request": {}}); DEFAULT_PAGE_SIZE as usize];
+    for page_number in 1..=MAX_GITHUB_ISSUE_SCAN_PAGES {
+        let next = format!(
+            "https://api.github.com/repos/group/project/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&page={}",
+            page_number + 1
+        );
+        let mut reply = response(json!(pull_requests)).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        replies.push(Ok(reply));
+    }
+    replies.push(response(github_repository(scope.instance())));
+    replies.push(response(json!([{
+        "number": 973,
+        "title": "Issue after pull requests",
+        "state": "open",
+        "user": {"login": "author"},
+        "html_url": "https://github.com/group/project/issues/973"
+    }])));
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let first = adapter.list_issues(&identity(&scope), PageCursor::First).await.unwrap();
+    assert!(first.items.is_empty());
+    let next = first.next.as_ref().expect("scan budget must retain the next cursor");
+    assert!(next.as_str().ends_with(&format!("page={}", MAX_GITHUB_ISSUE_SCAN_PAGES + 1)));
+
+    let following = adapter
+        .list_issues(&identity(&scope), PageCursor::from_next(next.as_str()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(following.items.len(), 1);
+    assert_eq!(following.items[0].number, 973);
+    assert!(following.next.is_none());
+    transport.assert_exhausted(MAX_GITHUB_ISSUE_SCAN_PAGES + 3);
+}
+fn github_pull(instance: &ProviderInstance) -> Value {
+    json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":true,
+        "user":{"login":"author"},"head":{"repo":{"id":99,"full_name":"fork/project"},"ref":"topic","sha":HEAD},
+        "base":{"repo":{"id":42,"full_name":"group/project"},"ref":"main","sha":BASE},
+        "html_url":format!("{}/group/project/pull/7",instance.web_origin().canonical()),"created_at":CREATED,"updated_at":CREATED})
+}
+
+#[test]
+fn github_merged_at_requires_a_valid_timestamp() {
+    let instance = instance(ProviderKind::GitHub, Deployment::Cloud);
+    let repository_id = RemoteRepositoryId::from_number(42);
+    let mut pull = github_pull(&instance);
+    pull["state"] = json!("closed");
+    pull["merged"] = json!(true);
+    pull["merged_at"] = json!("bogus");
+    assert!(matches!(
+        github::parse_change_request(&pull, &instance, &repository_id),
+        Err(Error::Validation { reason }) if reason.contains("merged_at")
+    ));
+    pull["merged_at"] = json!(CREATED);
+    assert_eq!(
+        github::parse_change_request(&pull, &instance, &repository_id).unwrap().state,
+        ChangeRequestState::Merged
+    );
+}
+
+#[test]
+fn provider_web_urls_match_repository_and_change_request_identity() {
+    let mut rejected = 0;
+    for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
+        for kind in [ProviderKind::GitHub, ProviderKind::GitLab] {
+            let scope = account_scope(kind, deployment, "1");
+            let instance = scope.instance();
+            let repository = identity(&scope);
+            let web = instance.web_origin().canonical();
+            match kind {
+                ProviderKind::GitHub => {
+                    let mut repo = github_repository(instance);
+                    assert!(github::parse_repository(&repo, instance).is_ok());
+                    repo["html_url"] = json!(format!("{web}/group/other"));
+                    assert!(github::parse_repository(&repo, instance).is_err());
+                    rejected += 1;
+
+                    let mut pull = github_pull(instance);
+                    assert!(
+                        github::parse_change_request(&pull, instance, repository.remote_id())
+                            .is_ok()
+                    );
+                    pull["html_url"] = json!(format!("{web}/group/project/pull/8"));
+                    assert!(
+                        github::parse_change_request(&pull, instance, repository.remote_id())
+                            .is_err()
+                    );
+                    rejected += 1;
+                    pull["html_url"] = json!(format!("{web}/group/other/pull/7"));
+                    assert!(
+                        github::parse_change_request(&pull, instance, repository.remote_id())
+                            .is_err()
+                    );
+                    rejected += 1;
+                }
+                ProviderKind::GitLab => {
+                    let mut repo = json!({"id":42,"path_with_namespace":"group/project",
+                        "web_url":format!("{web}/group/project")});
+                    assert!(gitlab::parse_repository(&repo, instance).is_ok());
+                    repo["web_url"] = json!(format!("{web}/group/other"));
+                    assert!(gitlab::parse_repository(&repo, instance).is_err());
+                    rejected += 1;
+
+                    let mut merge = gitlab_merge(instance);
+                    assert!(gitlab::parse_change_request(&merge, instance, &repository).is_ok());
+                    merge["web_url"] = json!(format!("{web}/group/project/-/merge_requests/8"));
+                    assert!(gitlab::parse_change_request(&merge, instance, &repository).is_err());
+                    rejected += 1;
+                    merge["web_url"] = json!(format!("{web}/group/other/-/merge_requests/7"));
+                    assert!(gitlab::parse_change_request(&merge, instance, &repository).is_err());
+                    rejected += 1;
+                }
+            }
+        }
+    }
+    assert!(rejected >= 8);
+}
+fn gitlab_merge(instance: &ProviderInstance) -> Value {
+    json!({"id":900,"iid":7,"title":"Review","description":"body","state":"opened","draft":false,
+        "author":{"username":"author"},"source_project_id":99,"target_project_id":42,"source_branch":"topic","target_branch":"main","sha":HEAD,
+        "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":BASE},"web_url":format!("{}/group/project/-/merge_requests/7",instance.web_origin().canonical()),"created_at":CREATED,"updated_at":CREATED})
+}
+fn github_review() -> Value {
+    json!({"id":25,"user":{"login":"reviewer"},"state":"APPROVED","body":"looks good","commit_id":HEAD,"submitted_at":CREATED})
+}
+fn note() -> Value {
+    json!({"id":1,"author":{"username":"reviewer"},"body":"note","created_at":CREATED,"resolvable":true,"resolved":false,
+    "position":{"position_type":"text","head_sha":HEAD,"base_sha":BASE,"start_sha":BASE,"new_path":"src/main.rs","old_path":"src/main.rs","new_line":7,"old_line":null}})
+}
+fn text_response(status: StatusCode, body: &str) -> TransportResult {
+    Ok(HttpResponse { status, headers: HeaderMap::new(), body: body.as_bytes().to_vec() })
+}
+fn oversized_job_log_body() -> String {
+    "log line filler\n".repeat(MAX_JOB_LOG_BODY_BYTES / 8)
+}
+
+#[test]
+fn job_log_truncation_preserves_content_after_invalid_utf8() {
+    let mut raw_bytes = b"before \xff after\n".to_vec();
+    raw_bytes.resize(MAX_JOB_LOG_BODY_BYTES + 1, b'x');
+
+    let log = JobLog::build("check".to_owned(), raw_bytes, None).unwrap();
+
+    assert!(log.truncated);
+    assert!(log.lines.len() >= 2);
+    assert_eq!(log.lines[0].text, "before � after");
+    assert_eq!(log.lines[1].text.len(), MAX_JOB_LOG_BODY_BYTES - 15);
+}
+
+#[test]
+fn job_log_osc_string_terminated_by_st_preserves_following_lines() {
+    let log =
+        JobLog::build("check".to_owned(), b"before\x1b]0;title\x1b\\after\nlater\n".to_vec(), None)
+            .unwrap();
+
+    assert!(log.lines.len() >= 2);
+    assert_eq!(log.lines[0].text, "beforeafter");
+    assert_eq!(log.lines[1].text, "later");
+    assert!(log.ansi_stripped);
+}
+
+fn needle_heavy_job_log_body(lines: usize) -> String {
+    (0..lines).map(|index| format!("needle occurs on line {index}\n")).collect()
+}
+
+#[test]
+fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
+    let scopes: Vec<_> = [ProviderKind::GitHub, ProviderKind::GitLab]
+        .into_iter()
+        .flat_map(|kind| {
+            [Deployment::Cloud, Deployment::SelfHosted].into_iter().flat_map(move |deployment| {
+                ["1", "2"].into_iter().map(move |account| account_scope(kind, deployment, account))
+            })
+        })
+        .collect();
+    assert_eq!(scopes.len(), 8);
+    for (index, left) in scopes.iter().enumerate() {
+        let repository = identity(left);
+        let renamed = repository.renamed_to(RepositoryLocator::parse("renamed/project").unwrap());
+        assert!(repository.is_same_repository(&renamed));
+        for (other, right) in scopes.iter().enumerate() {
+            assert_eq!(left.isolates(right), index != other);
+            assert_eq!(repository.is_same_repository(&identity(right)), index == other);
+        }
+    }
+}
+
+#[test]
+fn authentication_methods_are_bound_to_provider_and_deployment() {
+    let cases = [
+        (
+            ProviderKind::GitHub,
+            Deployment::Cloud,
+            &[AuthenticationMethod::PersonalAccessToken, AuthenticationMethod::OAuthDeviceCode][..],
+        ),
+        (
+            ProviderKind::GitLab,
+            Deployment::Cloud,
+            &[
+                AuthenticationMethod::PersonalAccessToken,
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+            ][..],
+        ),
+        (
+            ProviderKind::GitHub,
+            Deployment::SelfHosted,
+            &[AuthenticationMethod::PersonalAccessToken][..],
+        ),
+        (
+            ProviderKind::GitLab,
+            Deployment::SelfHosted,
+            &[AuthenticationMethod::PersonalAccessToken][..],
+        ),
+    ];
+    assert_eq!(cases.len(), 4);
+    for (kind, deployment, expected) in cases {
+        let actual = supported_authentication_methods(kind, deployment);
+        assert!(!actual.is_empty());
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn cloud_oauth_grants_follow_authentication_policy() {
+    let providers = availability().providers;
+    assert_eq!(providers.len(), 2);
+    for provider in providers {
+        let kind = provider.kind;
+        let (method, grant) = match kind {
+            ProviderKind::GitHub => {
+                (AuthenticationMethod::OAuthDeviceCode, ProviderOAuthGrant::DeviceCode)
+            }
+            ProviderKind::GitLab => (
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+                ProviderOAuthGrant::AuthorizationCodePkce,
+            ),
+        };
+        let methods = supported_authentication_methods(kind, Deployment::Cloud);
+        assert!(!methods.is_empty());
+        assert!(methods.contains(&method));
+        assert_eq!(provider.grant, grant);
+        assert_eq!(cloud_oauth_grant(kind), grant);
+        assert_eq!(OAuthClientConfig::new(kind, "fixture-client").unwrap().grant(), grant);
+        assert!(!supported_authentication_methods(kind, Deployment::SelfHosted).contains(&method));
+    }
+}
+
+#[test]
+fn cloud_capability_sets_match_supported_adapter_operations() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let github = GithubAdapter::new(client(github_scope, ScriptedTransport::new(vec![]))).unwrap();
+    let gitlab = GitlabAdapter::new(client(gitlab_scope, ScriptedTransport::new(vec![]))).unwrap();
+    let cases = [
+        (
+            github.capabilities(),
+            &[
+                Capability::RepositoryDiscovery,
+                Capability::ChangeRequestList,
+                Capability::ChangeRequestSync,
+                Capability::ChangeRequestDetail,
+                Capability::ChangeRequestDiff,
+                Capability::ForkRelationship,
+                Capability::DraftChangeRequest,
+                Capability::ReviewSummaries,
+                Capability::ReviewSubmission,
+                Capability::InlineComment,
+                Capability::CheckRuns,
+                Capability::CommitStatuses,
+                Capability::ServerVersionReport,
+                Capability::JobLogs,
+                Capability::TeamMembership,
+                Capability::NativeStacks,
+            ][..],
+        ),
+        (
+            gitlab.capabilities(),
+            &[
+                Capability::RepositoryDiscovery,
+                Capability::ChangeRequestList,
+                Capability::ChangeRequestSync,
+                Capability::ChangeRequestDetail,
+                Capability::ChangeRequestDiff,
+                Capability::ForkRelationship,
+                Capability::DraftChangeRequest,
+                Capability::ReviewThreads,
+                Capability::ReviewSubmission,
+                Capability::InlineComment,
+                Capability::Approvals,
+                Capability::Pipelines,
+                Capability::CommitStatuses,
+                Capability::ServerVersionReport,
+                Capability::JobLogs,
+            ][..],
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (actual, expected) in cases {
+        assert!(!actual.is_empty());
+        assert_eq!(actual.len(), expected.len());
+        for capability in expected {
+            assert!(actual.supports(*capability));
+            assert!(actual.require(*capability).is_ok());
+        }
+    }
+    assert!(!github.capabilities().supports(Capability::Approvals));
+    assert!(!gitlab.capabilities().supports(Capability::CheckRuns));
+}
+
+#[tokio::test]
+async fn cloud_repository_rename_keeps_remote_identity_across_adapter_resolutions() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(json!({
+            "id": 42,
+            "full_name": "renamed/project",
+            "fork": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/renamed/project"
+        })),
+    ]);
+    let github =
+        GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
+    let before =
+        github.repository(&RepositoryLocator::parse("group/project").unwrap()).await.unwrap();
+    let after =
+        github.repository(&RepositoryLocator::parse("renamed/project").unwrap()).await.unwrap();
+    let github_before = RepositoryIdentity::new(
+        github_scope.clone(),
+        before.remote_id,
+        RepositoryLocator::parse(&before.full_path).unwrap(),
+    );
+    let github_after = RepositoryIdentity::new(
+        github_scope,
+        after.remote_id,
+        RepositoryLocator::parse(&after.full_path).unwrap(),
+    );
+    assert!(github_before.is_same_repository(&github_after));
+    assert_ne!(github_before.locator(), github_after.locator());
+    github_transport.assert_exhausted(2);
+    {
+        let github_requests = github_transport.requests.lock().unwrap();
+        assert_eq!(github_requests.len(), 2);
+        assert!(github_requests[0].url().path().ends_with("/repos/group/project"));
+        assert!(github_requests[1].url().path().ends_with("/repos/renamed/project"));
+    }
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let gitlab_transport = ScriptedTransport::new(vec![
+        response(json!({
+            "id": 42,
+            "path_with_namespace": "group/subgroup/project",
+            "web_url": "https://gitlab.com/group/subgroup/project"
+        })),
+        response(json!({
+            "id": 42,
+            "path_with_namespace": "group/subgroup/renamed",
+            "web_url": "https://gitlab.com/group/subgroup/renamed"
+        })),
+    ]);
+    let gitlab =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
+    let before = gitlab
+        .repository(&RepositoryLocator::parse("group/subgroup/project").unwrap())
+        .await
+        .unwrap();
+    let after = gitlab
+        .repository(&RepositoryLocator::parse("group/subgroup/renamed").unwrap())
+        .await
+        .unwrap();
+    let gitlab_before = RepositoryIdentity::new(
+        gitlab_scope.clone(),
+        before.remote_id,
+        RepositoryLocator::parse(&before.full_path).unwrap(),
+    );
+    let gitlab_after = RepositoryIdentity::new(
+        gitlab_scope,
+        after.remote_id,
+        RepositoryLocator::parse(&after.full_path).unwrap(),
+    );
+    assert!(gitlab_before.is_same_repository(&gitlab_after));
+    assert_ne!(gitlab_before.locator(), gitlab_after.locator());
+    gitlab_transport.assert_exhausted(2);
+    let gitlab_requests = gitlab_transport.requests.lock().unwrap();
+    assert_eq!(gitlab_requests.len(), 2);
+    assert!(gitlab_requests[0].url().path().ends_with("/projects/group%2Fsubgroup%2Fproject"));
+    assert!(gitlab_requests[1].url().path().ends_with("/projects/group%2Fsubgroup%2Frenamed"));
+}
+
+#[tokio::test]
+async fn ghes_repository_rename_preserves_id_and_fork_parent() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let web = scope.instance().web_origin().canonical();
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"id":42,"full_name":"group/project","fork":true,
+            "parent":{"id":11,"full_name":"upstream/project"},
+            "html_url":format!("{web}/group/project")})),
+        response(json!({"id":42,"full_name":"renamed/project","fork":true,
+            "parent":{"id":11,"full_name":"upstream/project"},
+            "html_url":format!("{web}/renamed/project")})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let before =
+        adapter.repository(&RepositoryLocator::parse("group/project").unwrap()).await.unwrap();
+    let after =
+        adapter.repository(&RepositoryLocator::parse("renamed/project").unwrap()).await.unwrap();
+    assert_eq!(before.remote_id, after.remote_id);
+    assert!(before.is_fork && after.is_fork);
+    assert_eq!(before.upstream, after.upstream);
+    let old_identity = RepositoryIdentity::new(
+        scope.clone(),
+        before.remote_id,
+        RepositoryLocator::parse(&before.full_path).unwrap(),
+    );
+    let new_identity = RepositoryIdentity::new(
+        scope,
+        after.remote_id,
+        RepositoryLocator::parse(&after.full_path).unwrap(),
+    );
+    assert!(old_identity.is_same_repository(&new_identity));
+    assert_ne!(old_identity.locator(), new_identity.locator());
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].url().path(), "/api/v3/repos/group/project");
+    assert_eq!(requests[1].url().path(), "/api/v3/repos/renamed/project");
+}
+
+#[test]
+fn credential_debug_and_authorization_never_cross_instance_boundaries() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let token = ApiToken::new(SECRET).unwrap();
+    assert!(!format!("{token:?} {token}").contains(SECRET));
+    let bound = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::GitLabPrivateToken,
+        token,
+    )
+    .unwrap();
+    assert!(!format!("{bound:?}").contains(SECRET));
+    let accepted = Url::parse("https://gitlab.test:8443/forge/api/v4/projects/42").unwrap();
+    let (_, value) = bound.authorize(&accepted).unwrap();
+    assert!(value.is_sensitive());
+    let rejected = [
+        "https://other.test:8443/forge/api/v4/projects/42",
+        "http://gitlab.test:8443/forge/api/v4/projects/42",
+        "https://gitlab.test/forge/api/v4/projects/42",
+        "https://gitlab.test:8443/another/projects/42",
+    ];
+    assert!(rejected.len() > 1);
+    for url in rejected {
+        assert!(bound.authorize(&Url::parse(url).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn encoded_nested_namespaces_preserve_api_prefix_and_reject_traversal() {
+    let origin = InstanceOrigin::parse("https://gitlab.test:8443/forge/api/v4/").unwrap();
+    let url = origin.resolve(&["projects", "group/subgroup/project"], &[]).unwrap();
+    assert_eq!(url.path(), "/forge/api/v4/projects/group%2Fsubgroup%2Fproject");
+    let invalid = [
+        "http://gitlab.test",
+        "https://user:token@gitlab.test",
+        "https://gitlab.test/api?secret=x",
+        "https://gitlab.test/api#anchor",
+    ];
+    assert!(invalid.len() > 1);
+    for origin in invalid {
+        assert!(InstanceOrigin::parse(origin).is_err());
+    }
+    assert!(origin.resolve(&["..", "outside"], &[]).is_err());
+    assert!(origin.resolve(&["project\\outside"], &[]).is_err());
+}
+
+#[test]
+fn pagination_rejects_cross_origin_duplicate_and_malformed_next_links() {
+    let origin = InstanceOrigin::parse("https://gitlab.test/api/v4").unwrap();
+    let cases = [
+        "<https://evil.test/api/v4/projects?page=2>; rel=\"next\"",
+        "not-a-link; rel=\"next\"",
+        "<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\", <https://gitlab.test/api/v4/projects?page=3>; rel=\"next\"",
+    ];
+    assert!(cases.len() > 1);
+    for value in cases {
+        let mut headers = HeaderMap::new();
+        headers.insert("link", HeaderValue::from_str(value).unwrap());
+        assert!(next_page(&headers, &origin).is_err());
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "link",
+        HeaderValue::from_static("<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\""),
+    );
+    assert_eq!(next_page(&headers, &origin).unwrap().unwrap().query(), Some("page=2"));
+}
+
+#[test]
+fn pagination_rejects_duplicate_relation_parameters() {
+    let origin = InstanceOrigin::parse("https://gitlab.test/api/v4").unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\"; rel=\"prev\"",
+        ),
+    );
+
+    assert!(next_page(&headers, &origin).is_err());
+}
+
+#[test]
+fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
+    let cases = [
+        (401, ConnectionFailure::Authentication),
+        (403, ConnectionFailure::Authorization),
+        (407, ConnectionFailure::ProxyAuthentication),
+        (429, ConnectionFailure::RateLimited),
+        (502, ConnectionFailure::ServerUnavailable),
+        (302, ConnectionFailure::Redirect),
+    ];
+    assert!(cases.len() > 1);
+    for (status, expected) in cases {
+        assert_eq!(
+            classify_status(StatusCode::from_u16(status).unwrap(), &HeaderMap::new()),
+            Some(expected)
+        );
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+    headers.insert("retry-after", HeaderValue::from_static("30"));
+    assert_eq!(
+        classify_status(StatusCode::FORBIDDEN, &headers),
+        Some(ConnectionFailure::RateLimited)
+    );
+    let rate = RateLimit::from_headers(&headers, || Ok(retry_now())).unwrap();
+    assert!(rate.exhausted());
+    assert_eq!(rate.retry_after_seconds, Some(30));
+    headers.insert("retry-after", HeaderValue::from_static("invalid"));
+    assert!(RateLimit::from_headers(&headers, || Ok(retry_now())).is_err());
+    let mut malformed = HeaderMap::new();
+    malformed.insert("x-ratelimit-remaining", HeaderValue::from_static("not-a-number"));
+    assert_eq!(
+        classify_status(StatusCode::FORBIDDEN, &malformed),
+        Some(ConnectionFailure::Authorization),
+        "a malformed budget header must not be read as an exhausted budget"
+    );
+    let cases = [
+        ("certificate has expired", ConnectionFailure::Trust),
+        ("dns lookup failed", ConnectionFailure::Dns),
+        ("proxy tunnel refused", ConnectionFailure::Proxy),
+        ("timeout", ConnectionFailure::Timeout),
+        ("connection closed before message completed", ConnectionFailure::Unclassified),
+    ];
+    assert!(cases.len() > 1);
+    for (chain, expected) in cases {
+        assert_eq!(
+            classify_transport(&ErrorSignature { chain: chain.into(), ..Default::default() }),
+            expected
+        );
+    }
+}
+
+#[test]
+fn rate_limit_metadata_accepts_an_http_date_retry_after() {
+    let mut headers = HeaderMap::new();
+    headers.insert("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
+    let rate = RateLimit::from_headers(&headers, || Ok(retry_now())).unwrap();
+    assert_eq!(rate.retry_after_seconds, Some(RETRY_AFTER_DATE_WAIT_SECONDS));
+}
+
+#[test]
+fn malformed_rate_limit_headers_preserve_numeric_header_errors() {
+    let cases = ["x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"];
+    assert!(cases.len() >= 4);
+    for name in cases {
+        let mut headers = HeaderMap::new();
+        headers.insert(name, HeaderValue::from_static("invalid"));
+        match RateLimit::from_headers(&headers, || Ok(retry_now())) {
+            Err(Error::Validation { reason }) => {
+                let expected = if name == "retry-after" {
+                    "provider retry-after date is malformed"
+                } else {
+                    "provider numeric header is malformed"
+                };
+                assert_eq!(reason, expected, "{name}");
+            }
+            result => panic!("unexpected result for {name}: {result:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_structural_timeout_outranks_a_text_marker_carried_by_the_request_url() {
+    let signature = ErrorSignature {
+        timeout: true,
+        chain: "error sending request for url (https://tls-host.example.com/repos/42)"
+            .to_ascii_lowercase(),
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_transport(&signature),
+        ConnectionFailure::Timeout,
+        "a timed-out send must classify as Timeout even when the URL contains a trust marker"
+    );
+}
+
+#[test]
+fn text_markers_never_prove_a_request_was_not_sent() {
+    let markers = [
+        ("tlsv1 alert internal error", ConnectionFailure::Trust),
+        ("certificate verify failed", ConnectionFailure::Trust),
+        ("proxy tunnel", ConnectionFailure::Proxy),
+        ("dns lookup", ConnectionFailure::Dns),
+    ];
+    let mut checked = 0;
+    for (chain, expected_failure) in markers {
+        let signature = ErrorSignature { chain: chain.to_string(), ..Default::default() };
+        assert_eq!(classify_transport(&signature), expected_failure);
+        assert_eq!(signature.delivery(false), WriteDelivery::Unconfirmed);
+        assert_eq!(signature.delivery(true), WriteDelivery::Unconfirmed);
+        checked += 1;
+    }
+    assert!(checked > 0);
+    let connect = ErrorSignature { connect: true, ..Default::default() };
+    assert_eq!(connect.delivery(false), WriteDelivery::NeverSent);
+    assert_eq!(connect.delivery(true), WriteDelivery::Unconfirmed);
+}
+
+#[tokio::test]
+async fn a_mid_flight_failure_is_not_classified_from_the_request_url() {
+    use std::io::Read;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut request_bytes = [0u8; 1024];
+            let _ = stream.read(&mut request_bytes);
+            drop(stream);
+        }
+    });
+    let url = format!("http://{addr}/repos/acme/dns-tls-tools/issues");
+    let error = reqwest::Client::new()
+        .get(&url)
+        .send()
+        .await
+        .expect_err("a socket closed before any response must fail the request");
+    let signature = ErrorSignature::from_transport_error(&error);
+    assert!(!signature.timeout, "no timeout occurred: {signature:?}");
+    assert!(!signature.connect, "the connection was already established: {signature:?}");
+    assert!(!signature.decode, "no response body was ever read: {signature:?}");
+    assert!(!signature.redirect, "no redirect was issued: {signature:?}");
+    assert!(
+        !signature.chain.contains("dns") && !signature.chain.contains("tls"),
+        "the classifier chain must never carry request-url text: {}",
+        signature.chain
+    );
+    assert_eq!(
+        classify_transport(&signature),
+        ConnectionFailure::Unclassified,
+        "a mid-flight failure must not be classified from marker text embedded in the request url"
+    );
+}
+
+#[test]
+fn an_oversized_diagnostic_segment_is_truncated_not_dropped() {
+    const MARKER: &str = "connect_proxy tunnel refused";
+    let filler = "x".repeat(MAX_DIAGNOSTIC_CHAIN_BYTES);
+    let oversized = format!("{MARKER} {filler}");
+    let chain = build_diagnostic_chain(std::iter::once(oversized.as_str()));
+    assert!(
+        chain.len() <= MAX_DIAGNOSTIC_CHAIN_BYTES,
+        "a truncated chain must still respect the byte cap, got {} bytes",
+        chain.len()
+    );
+    assert!(
+        chain.starts_with(MARKER),
+        "an oversized segment must be truncated, not dropped: {chain}"
+    );
+    assert_eq!(
+        classify_transport(&ErrorSignature { chain: chain.clone(), ..Default::default() }),
+        ConnectionFailure::Proxy,
+        "the surviving prefix must still carry its classification marker"
+    );
+}
+
+#[test]
+fn timestamps_reject_impossible_calendar_dates() {
+    assert_eq!(
+        Timestamp::parse("2024-02-29T00:00:00Z", "fixture").unwrap().epoch_seconds(),
+        1709164800
+    );
+    let invalid = ["2025-02-29T00:00:00Z", "2026-04-31T00:00:00Z", "2026-01-01T24:00:00Z"];
+    assert!(invalid.len() > 1);
+    for date in invalid {
+        assert!(Timestamp::parse(date, "fixture").is_err());
+    }
+}
+
+#[tokio::test]
+async fn github_cloud_and_enterprise_mapping_preserve_forks_heads_and_permissions() {
+    for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
+        let scope = account_scope(ProviderKind::GitHub, deployment, "1");
+        let instance = scope.instance();
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(instance)),
+            response(json!([github_pull(instance)])),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let page =
+            adapter.list_change_requests(&identity(&scope), PageCursor::First).await.unwrap();
+        assert_eq!(page.items.len(), 1);
+        let pull = &page.items[0];
+        assert!(pull.from_fork);
+        assert!(pull.draft);
+        assert_eq!(pull.head_oid, HEAD);
+        assert_eq!(pull.number, 7);
+        let repository = github::parse_repository(&github_repository(instance), instance).unwrap();
+        assert!(repository.permissions.read);
+        assert!(!repository.permissions.write);
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        assert!(requests.iter().all(|request| instance.origin().contains(request.url())));
+        assert!(matches!(
+            adapter.review_threads(),
+            CapabilityOutcome::Unavailable { capability: Capability::ReviewThreads, .. }
+        ));
+    }
+}
+
+#[tokio::test]
+async fn github_files_follow_canonical_repository_id_links_without_relaxing_scope() {
+    let mut checked = 0;
+    for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
+        for linked_id in [42, 43] {
+            checked += 1;
+            let scope = account_scope(ProviderKind::GitHub, deployment, "1");
+            let file =
+                |path| json!({"filename":path,"status":"modified","additions":1,"deletions":0});
+            let mut first = response(json!([file("first.rs")])).unwrap();
+            let linked_path = match deployment {
+                Deployment::Cloud => format!("/repositories/{linked_id}/pulls/7/files"),
+                Deployment::SelfHosted if linked_id == 42 => {
+                    "/repos/group/project/pulls/7/files".to_owned()
+                }
+                Deployment::SelfHosted => "/repos/group/other/pulls/7/files".to_owned(),
+            };
+            first.headers.insert(
+                "link",
+                HeaderValue::from_str(&format!(
+                    "<{}{linked_path}?per_page=100&page=2>; rel=\"next\"",
+                    scope.instance().origin().canonical(),
+                ))
+                .unwrap(),
+            );
+            let mut replies = vec![response(github_repository(scope.instance())), Ok(first)];
+            if linked_id == 42 {
+                replies.extend([
+                    response(github_repository(scope.instance())),
+                    response(json!([file("second.rs")])),
+                ]);
+            }
+            let transport = ScriptedTransport::new(replies);
+            let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+            let first = adapter.changed_files(&identity(&scope), 7, PageCursor::First).await;
+            if linked_id == 43 {
+                assert!(first.is_err());
+                transport.assert_exhausted(2);
+                continue;
+            }
+            let first = first.unwrap();
+            assert_eq!(first.items.len(), 1);
+            let second =
+                adapter.changed_files(&identity(&scope), 7, first.cursor().unwrap()).await.unwrap();
+            assert_eq!(second.items.len(), 1);
+            assert!(second.next.is_none());
+            let paths: Vec<_> =
+                first.items.iter().chain(&second.items).map(|file| file.path.as_str()).collect();
+            assert_eq!(paths, ["first.rs", "second.rs"]);
+            transport.assert_exhausted(4);
+            let requests = transport.requests.lock().unwrap();
+            for index in [1, 3] {
+                assert!(requests[index].url().path().ends_with(&linked_path));
+            }
+            assert!(
+                requests[3].url().query_pairs().any(|(key, value)| key == "page" && value == "2")
+            );
+        }
+    }
+    assert_eq!(checked, 4);
+}
+
+#[tokio::test]
+async fn github_changed_locator_identity_is_rejected_before_id_scoped_requests() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut changed = github_repository(scope.instance());
+    changed["id"] = json!(43);
+    let transport = ScriptedTransport::new(vec![response(changed)]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.is_err());
+    transport.assert_exhausted(1);
+    assert!(transport.requests.lock().unwrap()[0].url().path().ends_with("/repos/group/project"));
+}
+
+#[tokio::test]
+async fn gitlab_cloud_and_self_managed_use_project_id_and_local_mr_iid() {
+    for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
+        let scope = account_scope(ProviderKind::GitLab, deployment, "1");
+        let transport = ScriptedTransport::new(vec![response(gitlab_merge(scope.instance()))]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let merge = adapter.change_request(&identity(&scope), 7).await.unwrap();
+        assert_eq!(merge.id, "900");
+        assert_eq!(merge.number, 7);
+        assert!(merge.from_fork);
+        assert_eq!(merge.base_oid.as_deref(), Some(BASE));
+        transport.assert_exhausted(1);
+        let requests = transport.requests.lock().unwrap();
+        assert!(requests[0].url().path().ends_with("/projects/42/merge_requests/7"));
+    }
+}
+
+#[tokio::test]
+async fn foreign_account_repository_is_rejected_before_transport_is_called() {
+    let transport = ScriptedTransport::new(Vec::new());
+    let own = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let foreign = account_scope(ProviderKind::GitLab, Deployment::Cloud, "2");
+    assert_ne!(own, foreign);
+    let adapter = GitlabAdapter::new(client(own, transport.clone())).unwrap();
+    assert!(adapter.change_request(&identity(&foreign), 7).await.is_err());
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn github_review_head_changes_prevent_submission() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance())),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let draft = ReviewDraft {
+        body: "review".into(),
+        verdict: ReviewVerdict::Approved,
+        commit_oid: Some(BASE.into()),
+        comments: Vec::new(),
+    };
+    assert!(adapter.submit_review(&identity(&scope), 7, BASE, draft).await.is_err());
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests.iter().all(|request| request.method() == Method::GET));
+}
+
+#[tokio::test]
+async fn github_review_submission_is_pinned_to_the_inspected_head() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance())),
+        response(github_repository(scope.instance())),
+        response(github_review()),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let draft = ReviewDraft {
+        body: "review".into(),
+        verdict: ReviewVerdict::Approved,
+        commit_oid: Some(HEAD.into()),
+        comments: vec![DraftComment {
+            path: "src/main.rs".into(),
+            side: DiffSide::Modified,
+            line: 7,
+            body: "note".into(),
+        }],
+    };
+    let result = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap();
+    assert!(matches!(result, WriteOutcome::Confirmed(_)));
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    let request = &requests[3];
+    assert_eq!(request.method(), Method::POST);
+    assert_eq!(request.url().path(), "/repositories/42/pulls/7/reviews");
+    let payload: Value =
+        serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["commit_id"], HEAD);
+    assert_eq!(payload["comments"][0]["line"], 7);
+    assert_eq!(payload["comments"][0]["side"], "RIGHT");
+}
+
+#[tokio::test]
+async fn ghes_fork_pr_diff_review_checks_and_submission_use_documented_paths() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let repository = github_repository(scope.instance());
+    let pull = github_pull(scope.instance());
+    let transport = ScriptedTransport::new(vec![
+        response(repository.clone()),
+        response(json!([pull.clone()])),
+        response(repository.clone()),
+        response(pull.clone()),
+        response(repository.clone()),
+        response(
+            json!([{"filename":"src/main.rs","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-old\n+new"}]),
+        ),
+        response(repository.clone()),
+        response(json!([github_review()])),
+        response(repository.clone()),
+        response(
+            json!({"total_count":1,"check_runs":[{"id":51,"name":"build","head_sha":HEAD,"status":"completed","conclusion":"success"}]}),
+        ),
+        response(repository.clone()),
+        response(pull),
+        response(repository),
+        response(github_review()),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let identity = identity(&scope);
+    let listed = adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+    assert_eq!(listed.items.len(), 1);
+    assert!(listed.items[0].from_fork);
+    assert!(listed.items[0].draft);
+    assert_eq!(adapter.change_request(&identity, 7).await.unwrap().head_oid, HEAD);
+    assert_eq!(
+        adapter.changed_files(&identity, 7, PageCursor::First).await.unwrap().items.len(),
+        1
+    );
+    assert_eq!(adapter.reviews(&identity, 7, PageCursor::First).await.unwrap().items.len(), 1);
+    let checks = adapter.check_runs(&identity, HEAD, PageCursor::First).await.unwrap();
+    assert_eq!(checks.items.len(), 1);
+    assert_eq!(checks.items[0].head_oid, HEAD);
+    let draft = ReviewDraft {
+        body: "review".into(),
+        verdict: ReviewVerdict::Approved,
+        commit_oid: Some(HEAD.into()),
+        comments: vec![DraftComment {
+            path: "src/main.rs".into(),
+            side: DiffSide::Modified,
+            line: 1,
+            body: "note".into(),
+        }],
+    };
+    assert!(matches!(
+        adapter.submit_review(&identity, 7, HEAD, draft).await.unwrap(),
+        WriteOutcome::Confirmed(_)
+    ));
+    transport.assert_exhausted(14);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 14);
+    for index in [1, 3, 5, 7, 11, 13] {
+        assert!(
+            requests[index].url().path().starts_with("/api/v3/repos/group/project/pulls/7")
+                || requests[index].url().path() == "/api/v3/repos/group/project/pulls"
+        );
+    }
+    assert_eq!(
+        requests[9].url().path(),
+        format!("/api/v3/repos/group/project/commits/{HEAD}/check-runs")
+    );
+    assert_eq!(requests[13].method(), Method::POST);
+    assert_eq!(requests[13].url().path(), "/api/v3/repos/group/project/pulls/7/reviews");
+    let payload: Value =
+        serde_json::from_slice(requests[13].body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["commit_id"], HEAD);
+}
+
+#[tokio::test]
+async fn ghes_rejects_mismatched_origins_and_unavailable_native_stacks_before_io() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let mismatched = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::SelfHosted,
+        InstanceOrigin::parse("https://enterprise.test:8443/other/api/v3").unwrap(),
+        scope.instance().web_origin().clone(),
+    );
+    let transport = ScriptedTransport::new(vec![]);
+    let mismatched_scope = AccountScope::new(mismatched, AccountId::new("1").unwrap());
+    assert!(GithubAdapter::new(client(mismatched_scope, transport.clone())).is_err());
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(
+        adapter
+            .capabilities_for_version(&ServerVersion::SelfHosted { release: "3.20.0".into() })
+            .is_err()
+    );
+    assert!(
+        adapter
+            .capabilities_for_version(&ServerVersion::SelfHosted { release: "3.22.0".into() })
+            .is_err()
+    );
+    assert!(
+        adapter
+            .capabilities_for_version(&ServerVersion::SelfHosted { release: "3.21.1".into() })
+            .is_ok()
+    );
+    assert!(!adapter.capabilities().supports(Capability::NativeStacks));
+    assert!(matches!(
+        adapter.list_stacks(&identity(&scope), PageCursor::First).await.unwrap(),
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    assert!(adapter.create_stack(&identity(&scope), &[7]).await.is_err());
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn ghes_and_cloud_accounts_keep_credentials_bound_to_their_own_api_origins() {
+    let cloud = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let private = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    assert!(cloud.isolates(&private));
+    let cloud_credential = BoundCredential::new(
+        cloud.clone(),
+        cloud.instance().origin().clone(),
+        AuthScheme::Bearer,
+        ApiToken::new("cloud-fixture-token").unwrap(),
+    )
+    .unwrap();
+    let private_credential = BoundCredential::new(
+        private.clone(),
+        private.instance().origin().clone(),
+        AuthScheme::Bearer,
+        ApiToken::new("private-fixture-token").unwrap(),
+    )
+    .unwrap();
+    let cloud_url = cloud.instance().origin().resolve(&["user"], &[]).unwrap();
+    let private_url = private.instance().origin().resolve(&["user"], &[]).unwrap();
+    assert!(cloud_credential.authorize(&cloud_url).is_ok());
+    assert!(private_credential.authorize(&private_url).is_ok());
+    assert!(cloud_credential.authorize(&private_url).is_err());
+    assert!(private_credential.authorize(&cloud_url).is_err());
+}
+
+#[tokio::test]
+async fn ghes_refuses_a_next_link_that_changes_fixed_query_before_following_it() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response_with(
+            StatusCode::OK,
+            &[(
+                "link",
+                "<https://enterprise.test:8443/api/v3/repos/group/project/pulls?per_page=1&page=2>; rel=\"next\"",
+            )],
+        ),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter.list_change_requests(&identity(&scope), PageCursor::First).await.is_err());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
+    let transport = ScriptedTransport::new(vec![Err(TransportFault::with_delivery(
+        ConnectionFailure::Trust,
+        WriteDelivery::NeverSent,
+    ))]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    assert!(matches!(
+        client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await,
+        Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn answered_write_errors_carry_post_send_phase() {
+    let statuses = [StatusCode::BAD_REQUEST, StatusCode::REQUEST_TIMEOUT];
+    let mut checked = 0;
+    for status in statuses {
+        let transport = ScriptedTransport::new(vec![response_with(status, &[])]);
+        let client =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let outcome = client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await;
+        assert!(matches!(outcome, Err(Error::Dispatch { phase: DispatchPhase::PostSend, .. })));
+        transport.assert_exhausted(1);
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[tokio::test]
+async fn a_rate_limited_write_is_retried_then_surfaces_a_definite_error() {
+    let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;
+    assert!(sends > 1, "a 429 that the server refused before processing must be retried");
+    let replies: Vec<TransportResult> = (0..sends)
+        .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "5")]))
+        .collect();
+    assert_eq!(replies.len(), sends);
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                clock.clone(),
+                Arc::new(AdvancingSleeper { clock: clock.clone() }),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await;
+    assert!(outcome.is_err(), "a refused write must be definite, never uncertain");
+    transport.assert_exhausted(sends);
+}
+
+#[tokio::test]
+async fn a_write_refused_before_it_left_the_client_is_retried() {
+    let transport = ScriptedTransport::new(vec![
+        Err(TransportFault::with_delivery(ConnectionFailure::Routing, WriteDelivery::NeverSent)),
+        response(json!({"id": 1})),
+    ]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                RetryTestClock::new(),
+                Arc::new(StillSleeper),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_timeout_before_connect_failures_keeps_the_write_uncertain() {
+    let replies: Vec<TransportResult> =
+        std::iter::once(Err(TransportFault::new(ConnectionFailure::Timeout)))
+            .chain((1..MAX_RETRY_ATTEMPTS).map(|_| {
+                Err(TransportFault::with_delivery(
+                    ConnectionFailure::Routing,
+                    WriteDelivery::NeverSent,
+                ))
+            }))
+            .collect();
+    assert!(replies.len() > 1);
+    let transport = ScriptedTransport::new(replies);
+    let client = client(
+        account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-delivery"),
+        transport.clone(),
+    )
+    .with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = client
+        .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
+        .await;
+    assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
+    transport.assert_exhausted(MAX_RETRY_ATTEMPTS as usize);
+}
+
+#[tokio::test]
+async fn a_timeout_before_a_provider_refusal_keeps_the_write_uncertain() {
+    let statuses = [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS];
+    let mut checked = 0;
+    for status in statuses {
+        let transport = ScriptedTransport::new(vec![
+            Err(TransportFault::new(ConnectionFailure::Timeout)),
+            response_with(status, &[]),
+        ]);
+        let client = client(
+            account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-refusal"),
+            transport.clone(),
+        )
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            RetryTestClock::new(),
+            Arc::new(StillSleeper),
+            Arc::new(ZeroJitter),
+        );
+        let outcome = client
+            .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
+            .await;
+        assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
+        transport.assert_exhausted(2);
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[tokio::test]
+async fn a_write_that_was_sent_without_a_conclusive_answer_is_uncertain_and_never_repeated() {
+    let cases: Vec<(&str, TransportResult)> = vec![
+        (
+            "timed out after the request was sent",
+            Err(TransportFault::new(ConnectionFailure::Timeout)),
+        ),
+        ("answered with an inconclusive server error", response_with(StatusCode::BAD_GATEWAY, &[])),
+        (
+            "failed with an unclassified transport error",
+            Err(TransportFault::new(ConnectionFailure::Unclassified)),
+        ),
+        (
+            "was answered 503 with a Retry-After the caller cannot safely repeat",
+            response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "30")]),
+        ),
+    ];
+    let mut labels: Vec<&str> = cases.iter().map(|(label, _)| *label).collect();
+    labels.sort_unstable();
+    labels.dedup();
+    assert_eq!(labels.len(), cases.len(), "the uncertain-write table repeats a case");
+    assert!(!cases.is_empty(), "the uncertain-write table is empty");
+    for (label, reply) in cases {
+        let transport = ScriptedTransport::new(vec![reply]);
+        let client =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+                .with_retry_environment(
+                    Arc::new(RateLimitLedger::new().unwrap()),
+                    RetryTestClock::new(),
+                    Arc::new(StillSleeper),
+                    Arc::new(ZeroJitter),
+                );
+        let outcome = client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await;
+        assert!(
+            matches!(outcome, Ok(WriteOutcome::Uncertain { .. })),
+            "a write that {label} must be uncertain, got {outcome:?}"
+        );
+        transport.assert_exhausted(1);
+    }
+}
+
+#[tokio::test]
+async fn malformed_successful_write_response_is_uncertain() {
+    let transport = ScriptedTransport::new(vec![Ok(HttpResponse {
+        status: StatusCode::CREATED,
+        headers: HeaderMap::new(),
+        body: b"not JSON".to_vec(),
+    })]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    assert!(matches!(
+        client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await
+            .unwrap(),
+        WriteOutcome::Uncertain { .. }
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_successful_write_surfaces_a_post_commit_ledger_fault_without_becoming_uncertain() {
+    let transport = ScriptedTransport::new(vec![response_with(StatusCode::CREATED, &[])]);
+    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS, RETRY_NOW_SECONDS]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                clock,
+                Arc::new(StillSleeper),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await
+        .unwrap();
+    match outcome {
+        WriteOutcome::ConfirmedWithFault { fault, .. } => {
+            assert!(
+                fault.contains(STEPPING_CLOCK_EXHAUSTED),
+                "the fault must name the failed lookup, got {fault}"
+            );
+        }
+        other => panic!("a delivered write must still surface as successful, got {other:?}"),
+    }
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_successful_read_surfaces_a_post_commit_ledger_fault_as_an_error() {
+    let transport = ScriptedTransport::new(vec![response_with(StatusCode::OK, &[])]);
+    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS, RETRY_NOW_SECONDS]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                clock,
+                Arc::new(StillSleeper),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client.get(&["projects", "42"]).await;
+    match outcome {
+        Err(Error::Provider { provider, detail }) => {
+            assert_eq!(provider, ProviderKind::GitLab.label());
+            assert!(
+                detail.contains(STEPPING_CLOCK_EXHAUSTED),
+                "the read error must carry the ledger fault, got {detail}"
+            );
+        }
+        other => panic!(
+            "a 200 read with an unrecordable ledger fault must surface as an error \
+             instead of being swallowed, got {other:?}"
+        ),
+    }
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn next_page_cannot_change_endpoints_or_exfiltrate_credentials() {
+    let mut first = response(json!([])).unwrap();
+    first.headers.insert(
+        "link",
+        HeaderValue::from_static("<https://evil.test/projects?page=2>; rel=\"next\""),
+    );
+    let transport = ScriptedTransport::new(vec![Ok(first)]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    assert!(client.page(&["projects"], &[], PageCursor::First).await.is_err());
+    assert!(
+        client
+            .page(
+                &["projects"],
+                &[],
+                PageCursor::Next(Url::parse("https://gitlab.com/api/v4/user").unwrap())
+            )
+            .await
+            .is_err()
+    );
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn unavailable_approval_endpoint_is_an_explicit_capability_outcome() {
+    let transport = ScriptedTransport::new(vec![Ok(HttpResponse {
+        status: StatusCode::NOT_FOUND,
+        headers: HeaderMap::new(),
+        body: Vec::new(),
+    })]);
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.approvals(&identity(&scope), 7).await.unwrap(),
+        CapabilityOutcome::Unavailable { capability: Capability::Approvals, .. }
+    ));
+    transport.assert_exhausted(1);
+}
+
+fn gitlab_ce_approval() -> Value {
+    serde_json::from_str(include_str!("fixtures/gitlab/approval_ce.json")).unwrap()
+}
+
+#[test]
+fn gitlab_ce_approval_omits_enterprise_requirement_count() {
+    let approval = gitlab::parse_approvals(&gitlab_ce_approval()).unwrap();
+    assert_eq!(approval.required, None);
+    assert_eq!(approval.granted, 1);
+    assert_eq!(approval.approvers, vec!["root".to_owned()]);
+    assert!(approval.approved);
+
+    let mut enterprise = gitlab_ce_approval();
+    enterprise["approvals_required"] = json!(2);
+    assert_eq!(gitlab::parse_approvals(&enterprise).unwrap().required, Some(2));
+    enterprise["approvals_required"] = json!("invalid");
+    assert!(gitlab::parse_approvals(&enterprise).is_err());
+}
+
+#[tokio::test]
+async fn gitlab_ce_approval_submission_confirms_without_enterprise_fields() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let mut approval = gitlab_ce_approval();
+    approval.as_object_mut().unwrap().remove("approved");
+    let transport = ScriptedTransport::new(vec![response(approval)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),
+        WriteOutcome::Confirmed(_)
+    ));
+    transport.assert_exhausted(1);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[0].method(), Method::POST);
+    assert_eq!(requests[0].url().path(), "/forge/api/v4/projects/42/merge_requests/7/approve");
+}
+
+#[tokio::test]
+async fn gitlab_approval_requires_the_authenticated_approver_in_response() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let mut approval = gitlab_ce_approval();
+    approval["approved_by"][0]["user"]["id"] = json!(2);
+    let transport = ScriptedTransport::new(vec![response(approval)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),
+        WriteOutcome::Uncertain { .. }
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[test]
+fn gitlab_discussions_preserve_diff_version_and_resolution() {
+    let value = json!({"id":"discussion","notes":[note()]});
+    let thread = gitlab::parse_discussion(&value).unwrap();
+    assert_eq!(thread.comments.len(), 1);
+    assert!(!thread.resolved);
+    assert_eq!(thread.anchor.unwrap().commit_oid.as_deref(), Some(HEAD));
+    let mut resolved = value;
+    resolved["notes"][0]["resolved"] = json!(true);
+    assert!(gitlab::parse_discussion(&resolved).unwrap().resolved);
+    assert!(gitlab::parse_discussion(&json!({"id":"empty","notes":[]})).is_err());
+}
+
+#[test]
+fn provider_checks_reject_stale_heads_and_preserve_native_states() {
+    let github =
+        json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success"});
+    let check = github::parse_check(&github, HEAD).unwrap();
+    assert!(check.is_fresh_for(HEAD));
+    assert_eq!(check.conclusion, Some(CheckConclusion::Success));
+    assert!(github::parse_check(&github, BASE).is_err());
+    let pipeline = json!({"id":5,"sha":HEAD,"status":"manual"});
+    let check = gitlab::parse_pipeline(&pipeline, HEAD).unwrap();
+    assert_eq!(check.status, CheckStatus::Manual);
+    assert!(gitlab::parse_pipeline(&pipeline, BASE).is_err());
+}
+
+#[tokio::test]
+async fn gitlab_pipeline_history_keeps_current_head_across_pages() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let next =
+        "https://gitlab.com/api/v4/projects/42/merge_requests/7/pipelines?page=2&per_page=100";
+    let mut first = response(json!([
+        {"id":5,"sha":BASE,"status":"success"},
+        {"id":6,"sha":HEAD,"status":"running"}
+    ]))
+    .unwrap();
+    first
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![
+        Ok(first),
+        response(json!([{"id":4,"sha":BASE,"status":"failed"}])),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let first_page = adapter
+        .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
+        .await
+        .unwrap();
+    assert_eq!(first_page.items.len(), 1);
+    assert_eq!(first_page.items[0].id, "6");
+    assert_eq!(first_page.items[0].head_oid, HEAD);
+    let second_page = adapter
+        .merge_request_pipelines(&identity(&scope), 7, HEAD, first_page.cursor().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(second_page.items.len(), 0);
+    assert!(second_page.next.is_none());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_pipeline_history_rejects_invalid_sha_and_head_before_transport() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response(json!([
+        {"id":5,"sha":"invalid","status":"success"}
+    ]))]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(
+        adapter
+            .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
+            .await
+            .is_err()
+    );
+    transport.assert_exhausted(1);
+
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(
+        adapter
+            .merge_request_pipelines(&identity(&scope), 7, "invalid", PageCursor::First)
+            .await
+            .is_err()
+    );
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn diff_metadata_does_not_invent_binary_flags_or_missing_line_counts() {
+    let github = github::parse_changed_file(
+        &json!({"filename":"image.png","status":"added","additions":0,"deletions":0}),
+    )
+    .unwrap();
+    assert_eq!(github.binary, None);
+    assert_eq!(github.patch, None);
+    let gitlab=gitlab::parse_changed_file(&json!({"new_path":"src/main.rs","old_path":"src/main.rs","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1 +1 @@\n-old\n+new\n"})).unwrap();
+    assert_eq!(gitlab.additions, Some(1));
+    assert_eq!(gitlab.deletions, Some(1));
+    assert_eq!(gitlab.binary, None);
+    assert!(
+        github::parse_changed_file(
+            &json!({"filename":"../../etc/passwd","status":"added","additions":0,"deletions":0})
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn bounded_response_and_invalid_tls_or_proxy_configuration_fail_explicitly() {
+    let transport = ScriptedTransport::new(vec![Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: vec![b' '; MAX_RESPONSE_BYTES + 1],
+    })]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    assert!(client.get(&["user"]).await.is_err());
+    transport.assert_exhausted(1);
+    assert!(
+        ReqwestTransport::new(TransportConfig { timeout: Duration::ZERO, ..Default::default() })
+            .is_err()
+    );
+    assert!(
+        ReqwestTransport::new(TransportConfig {
+            trusted_root_pem: vec![b"invalid CA".to_vec()],
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert!(
+        ReqwestTransport::new(TransportConfig {
+            proxy: Some("http://user:password@proxy.test".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn account_verification_and_server_version_policy_are_fail_visible() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"id":1})),
+        response(json!({"installed_version":"3.21.0"})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
+    assert!(matches!(adapter.verify_connection().await.unwrap(), ServerVersion::SelfHosted { .. }));
+    transport.assert_exhausted(2);
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let transport = ScriptedTransport::new(vec![response(json!({"id":2}))]);
+    let adapter = GitlabAdapter::new(client(scope, transport.clone())).unwrap();
+    assert!(adapter.verify_connection().await.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn self_hosted_version_failure_has_a_distinct_secret_free_diagnostic() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(json!({"id":1})),
+        response(json!({"installed_version":"3.20.0"})),
+    ]);
+    let github = GithubAdapter::new(client(github_scope, github_transport.clone())).unwrap();
+    let github_error = github.verify_connection().await.unwrap_err();
+    assert!(!github_error.to_string().contains(SECRET));
+    assert!(matches!(github_error, Error::Provider { provider, detail }
+        if provider == "github" && detail == ConnectionFailure::UnsupportedVersion.detail()));
+    github_transport.assert_exhausted(2);
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "2");
+    let gitlab_transport = ScriptedTransport::new(vec![
+        response(json!({"id":2})),
+        response(json!({"version":"17.0.0"})),
+    ]);
+    let gitlab = GitlabAdapter::new(client(gitlab_scope, gitlab_transport.clone())).unwrap();
+    let gitlab_error = gitlab.verify_connection().await.unwrap_err();
+    assert!(!gitlab_error.to_string().contains(SECRET));
+    assert!(matches!(gitlab_error, Error::Provider { provider, detail }
+        if provider == "gitlab" && detail == ConnectionFailure::UnsupportedVersion.detail()));
+    gitlab_transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn expired_or_scope_denied_credentials_do_not_expose_response_bodies() {
+    for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+        let transport = ScriptedTransport::new(vec![Ok(HttpResponse {
+            status,
+            headers: HeaderMap::new(),
+            body: SECRET.as_bytes().to_vec(),
+        })]);
+        let client =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let error = client.get(&["user"]).await.unwrap_err();
+        assert!(!error.to_string().contains(SECRET));
+        let Error::ProviderResponse { provider, status_code, detail } = error else {
+            panic!("expected a typed provider response error, got {error:?}");
+        };
+        assert_eq!(provider, "gitlab");
+        assert_eq!(status_code, status.as_u16());
+        let expected_failure = if status == StatusCode::UNAUTHORIZED {
+            ConnectionFailure::Authentication
+        } else {
+            ConnectionFailure::Authorization
+        };
+        assert_eq!(detail, expected_failure.detail());
+        transport.assert_exhausted(1);
+    }
+}
+
+#[tokio::test]
+async fn pagination_fetches_each_page_with_bound_credentials() {
+    let mut first = response(json!([{"id":1}])).unwrap();
+    first.headers.insert(
+        "link",
+        HeaderValue::from_static("<https://gitlab.com/api/v4/projects?page=2>; rel=\"next\""),
+    );
+    let transport = ScriptedTransport::new(vec![Ok(first), response(json!([{"id":2}]))]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let first = client.page(&["projects"], &[], PageCursor::First).await.unwrap();
+    assert_eq!(first.items.len(), 1);
+    let second = client.page(&["projects"], &[], first.cursor().unwrap()).await.unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert!(second.next.is_none());
+    assert_ne!(first.items[0]["id"], second.items[0]["id"]);
+    transport.assert_exhausted(2);
+    for request in transport.requests.lock().unwrap().iter() {
+        assert_eq!(request.headers().get("private-token").unwrap(), SECRET);
+        assert!(request.headers().get("private-token").unwrap().is_sensitive());
+    }
+}
+
+#[tokio::test]
+async fn pagination_keeps_a_successful_page_with_an_http_date_retry_after() {
+    let mut reply = response(json!([{"id": 1}])).unwrap();
+    reply.headers.insert("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let page = client.page(&["projects"], &[], PageCursor::First).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0]["id"], 1);
+    assert!(page.rate_limit.retry_after_seconds.is_some());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_inline_discussion_keeps_the_diff_version_and_renamed_paths() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(gitlab_merge(scope.instance())),
+        response(json!({"id":"discussion","notes":[note()]})),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let version = DiffVersion {
+        head_oid: HEAD.into(),
+        base_oid: Some(BASE.into()),
+        start_oid: Some(BASE.into()),
+    };
+    let comment = DraftComment {
+        path: "src/new.rs".into(),
+        side: DiffSide::Modified,
+        line: 7,
+        body: "note".into(),
+    };
+    assert!(matches!(
+        adapter
+            .submit_discussion(&identity(&scope), 7, &version, comment, Some("src/old.rs"))
+            .await
+            .unwrap(),
+        WriteOutcome::Confirmed(_)
+    ));
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    let payload: Value =
+        serde_json::from_slice(requests[1].body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["position"]["head_sha"], HEAD);
+    assert_eq!(payload["position"]["base_sha"], BASE);
+    assert_eq!(payload["position"]["new_path"], "src/new.rs");
+    assert_eq!(payload["position"]["old_path"], "src/old.rs");
+}
+
+#[test]
+fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
+    let instance = instance(ProviderKind::GitHub, Deployment::Cloud);
+    let pull = github_pull(&instance);
+    assert!(
+        github::parse_change_request(&pull, &instance, &RemoteRepositoryId::from_number(999))
+            .is_err()
+    );
+    let check = json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success","html_url":"javascript:alert(1)"});
+    assert!(github::parse_check(&check, HEAD).is_err());
+    assert!(
+        ServerVersion::SelfHosted { release: "garbage3.21".into() }.at_least(&[3, 21]).is_err()
+    );
+}
+
+#[test]
+fn server_version_prereleases_sort_below_the_matching_stable_minimum() {
+    let version = ServerVersion::SelfHosted { release: "18.0.0-rc1".into() };
+    assert!(!version.at_least(&[18, 0]).unwrap());
+    assert!(ServerVersion::SelfHosted { release: "18.0.0-ee".into() }.at_least(&[18, 0]).unwrap());
+    assert!(
+        ServerVersion::SelfHosted { release: "18.0.1-rc1".into() }.at_least(&[18, 0, 0]).unwrap()
+    );
+}
+
+#[test]
+fn malformed_server_version_components_return_validation_errors() {
+    let malformed = ["", "18..0", "18.x.0", "18.0.4294967296"];
+    for release in malformed {
+        let version = ServerVersion::SelfHosted { release: release.into() };
+        assert!(version.numeric().is_err());
+        assert!(version.at_least(&[18, 0, 0]).is_err());
+    }
+}
+
+#[tokio::test]
+async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance())),
+        response(github_repository(scope.instance())),
+        response(github_review()),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let draft = ReviewDraft {
+        body: String::new(),
+        verdict: ReviewVerdict::Approved,
+        commit_oid: Some(HEAD.into()),
+        comments: Vec::new(),
+    };
+    assert!(matches!(
+        adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap(),
+        WriteOutcome::Confirmed(_)
+    ));
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    let payload: Value =
+        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["event"], "APPROVE");
+    assert_eq!(payload["commit_id"], HEAD);
+    assert_eq!(payload["body"], "");
+}
+
+#[tokio::test]
+async fn pagination_rejects_changed_or_missing_fixed_filters_in_cursors_and_links() {
+    let mut checked = 0;
+    for (key, value) in [("membership", "true"), ("state", "opened"), ("sha", HEAD)] {
+        let query = [(key, value.to_owned()), ("per_page", "100".into())];
+        for changed_query in
+            [format!("{key}=changed&per_page=100&page=2"), "per_page=100&page=2".to_owned()]
+        {
+            let url =
+                Url::parse(&format!("https://gitlab.com/api/v4/projects?{changed_query}")).unwrap();
+            let transport = ScriptedTransport::new(Vec::new());
+            let api = client(
+                account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"),
+                transport.clone(),
+            );
+            assert!(api.page(&["projects"], &query, PageCursor::Next(url.clone())).await.is_err());
+            assert_eq!(transport.requests.lock().unwrap().len(), 0);
+            let mut reply = response(json!([{"id":1}])).unwrap();
+            reply
+                .headers
+                .insert("link", HeaderValue::from_str(&format!("<{url}>; rel=\"next\"")).unwrap());
+            let transport = ScriptedTransport::new(vec![Ok(reply)]);
+            let api = client(
+                account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"),
+                transport.clone(),
+            );
+            assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err());
+            transport.assert_exhausted(1);
+            checked += 2;
+        }
+    }
+    assert_eq!(checked, 12);
+}
+
+#[tokio::test]
+async fn pagination_preserves_filters_and_page_size_when_advancing() {
+    let mut reply = response(json!([{"id":1}])).unwrap();
+    reply.headers.insert("link", HeaderValue::from_static("<https://gitlab.com/api/v4/projects?page=2&per_page=100&membership=true>; rel=\"next\""));
+    let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([{"id":2}]))]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("membership", "true".into()), ("per_page", "100".into())];
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    let second = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(second.items.len(), 1);
+    assert_ne!(first.items[0]["id"], second.items[0]["id"]);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
+    let first_url = "https://gitlab.com/api/v4/projects?per_page=100";
+    let second_url = format!("{first_url}&page=2");
+    let earlier_url = format!("{first_url}&page=1");
+    let mut first_reply = response(json!([])).unwrap();
+    first_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{second_url}>; rel=\"next\"")).unwrap());
+    let mut second_reply = response(json!([])).unwrap();
+    second_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{earlier_url}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(first_reply), Ok(second_reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    let error = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap_err();
+
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
+    );
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn pagination_rejects_a_link_that_skips_a_page() {
+    let skipped_url = "https://gitlab.com/api/v4/projects?per_page=100&page=3";
+    let mut reply = response(json!([])).unwrap();
+    reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{skipped_url}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+    let result = api.page(&["projects"], &query, PageCursor::First).await;
+
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn pagination_rejects_a_cycle_after_reconstructing_the_review_cursor() {
+    let first_url = "https://gitlab.com/api/v4/projects?per_page=100";
+    let second_url = format!("{first_url}&page=2");
+    let earlier_url = format!("{first_url}&page=1");
+    let mut first_reply = response(json!([])).unwrap();
+    first_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{second_url}>; rel=\"next\"")).unwrap());
+    let mut second_reply = response(json!([])).unwrap();
+    second_reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{earlier_url}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(first_reply), Ok(second_reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    let serialized = first.next.as_ref().unwrap().as_str();
+    let cursor = PageCursor::from_next(serialized).unwrap();
+    let error = api.page(&["projects"], &query, cursor).await.unwrap_err();
+
+    assert!(
+        matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
+    );
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn pagination_accepts_gitlab_sync_pages_through_the_provider_cap() {
+    const HIGH_SYNC_PAGE: u32 = 2_001;
+    let query = [("per_page", "100".to_owned())];
+    let accepted_pages = [HIGH_SYNC_PAGE, MAX_PROVIDER_PAGE_NUMBER];
+
+    for page_number in accepted_pages {
+        let previous =
+            format!("https://gitlab.com/api/v4/projects?per_page=100&page={}", page_number - 1);
+        let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={page_number}");
+        let mut reply = response(json!([])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([]))]);
+        let api =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+
+        let first = api
+            .page(&["projects"], &query, PageCursor::Next(Url::parse(&previous).unwrap()))
+            .await
+            .unwrap();
+        let second = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
+
+        assert!(second.next.is_none());
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].url().as_str(), previous.as_str());
+        assert_eq!(requests[1].url().as_str(), next.as_str());
+        drop(requests);
+        transport.assert_exhausted(2);
+    }
+
+    let beyond = MAX_PROVIDER_PAGE_NUMBER + 1;
+    let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={beyond}");
+    let mut reply = response(json!([])).unwrap();
+    reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+
+    assert!(matches!(
+        api.page(&["projects"], &query, PageCursor::First).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn pagination_rejects_a_page_number_above_the_transport_cap() {
+    let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={}", u32::MAX);
+    let mut reply = response(json!([])).unwrap();
+    reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+
+    assert!(matches!(
+        api.page(&["projects"], &query, PageCursor::First).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_sustained_429_stops_at_the_call_deadline_because_every_cool_off_is_floored() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
+    let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;
+    let replies: Vec<TransportResult> = (0..sends)
+        .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "2")]))
+        .collect();
+    assert!(sends > 1, "the floored cool-off must allow more than one send per deadline");
+    assert_eq!(replies.len(), sends);
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    assert!(outcome.is_err(), "a sustained 429 must surface a typed error, not a value");
+    let Err(error) = outcome else { unreachable!() };
+    let detail = error.to_string();
+    assert!(
+        detail.contains(RetryStop::DeadlineExhausted.detail()),
+        "expected a deadline-exhausted detail, got: {detail}"
+    );
+    transport.assert_exhausted(sends);
+    assert_eq!(
+        clock.unix_seconds().unwrap() - RETRY_NOW_SECONDS,
+        MAX_CALL_DEADLINE_SECONDS as i64,
+        "the waits must fill the deadline exactly, never overrun it"
+    );
+}
+
+#[tokio::test]
+async fn a_retryable_failure_without_a_wait_stops_at_the_attempt_ceiling() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-attempts");
+    let replies: Vec<TransportResult> = (0..MAX_RETRY_ATTEMPTS)
+        .map(|_| response_with(StatusCode::SERVICE_UNAVAILABLE, &[]))
+        .collect();
+    assert_eq!(replies.len(), MAX_RETRY_ATTEMPTS as usize);
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    let Err(error) = outcome else { panic!("an exhausted attempt budget must surface an error") };
+    let detail = error.to_string();
+    assert!(
+        detail.contains(RetryStop::AttemptsExhausted.detail()),
+        "expected an attempts-exhausted detail, got: {detail}"
+    );
+    transport.assert_exhausted(MAX_RETRY_ATTEMPTS as usize);
+    assert_eq!(
+        clock.unix_seconds().unwrap(),
+        RETRY_NOW_SECONDS,
+        "an unadvised retry must not consume the deadline"
+    );
+}
+
+#[tokio::test]
+async fn a_retry_after_of_zero_is_floored_to_the_minimum_cooloff() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-floor");
+    let transport = ScriptedTransport::new(vec![response_with(
+        StatusCode::TOO_MANY_REQUESTS,
+        &[("retry-after", "0")],
+    )]);
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let api = client(scope.clone(), transport.clone()).with_retry_environment(
+        ledger.clone(),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_err());
+    transport.assert_exhausted(1);
+    let RateLimitStatus::Limited { until, retry_in_seconds, .. } =
+        ledger.verdict(&scope, &retry_now()).unwrap().status
+    else {
+        panic!("a Retry-After: 0 must still record a cool-off");
+    };
+    assert_eq!(
+        until.seconds_since_epoch() - retry_now().seconds_since_epoch(),
+        MIN_RATE_LIMIT_COOLOFF_SECONDS,
+        "a Retry-After: 0 cool-off must be floored, not treated as already expired"
+    );
+    assert_eq!(retry_in_seconds, MIN_RATE_LIMIT_COOLOFF_SECONDS);
+}
+
+#[tokio::test]
+async fn a_malformed_remaining_header_records_a_diagnostic_without_failing_the_response() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-malformed");
+    let transport = ScriptedTransport::new(vec![response_with(
+        StatusCode::OK,
+        &[("x-ratelimit-remaining", "not-a-number")],
+    )]);
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let api = client(scope.clone(), transport.clone()).with_retry_environment(
+        ledger.clone(),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    assert!(
+        api.get(&["user"]).await.is_ok(),
+        "a malformed remaining header must be a diagnostic, not a failed response"
+    );
+    transport.assert_exhausted(1);
+    let verdict = ledger.verdict(&scope, &retry_now()).unwrap();
+    assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+}
+
+#[tokio::test]
+async fn a_transport_level_timeout_is_retried_on_a_safe_method() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "transport-timeout");
+    let transport = ScriptedTransport::new(vec![
+        Err(TransportFault::new(ConnectionFailure::Timeout)),
+        response(json!({"id":1})),
+    ]);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_ok());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_call_exceeding_its_total_deadline_gives_up_before_the_wait_ceiling() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "call-deadline");
+    let wait_seconds = MAX_CALL_DEADLINE_SECONDS / 2 + 10;
+    let replies: Vec<TransportResult> = (0..2)
+        .map(|_| {
+            response_with(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &[("retry-after", &wait_seconds.to_string())],
+            )
+        })
+        .collect();
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    assert!(outcome.is_err(), "a call exceeding its deadline must give up, not keep waiting");
+    let Err(error) = outcome else { unreachable!() };
+    assert!(error.to_string().contains(RetryStop::DeadlineExhausted.detail()));
+    transport.assert_exhausted(2);
+    assert_eq!(
+        clock.unix_seconds().unwrap() - RETRY_NOW_SECONDS,
+        MAX_CALL_DEADLINE_SECONDS as i64,
+        "a single wait must be clamped to the remaining deadline"
+    );
+}
+
+#[tokio::test]
+async fn a_service_unavailable_retry_after_is_honoured_like_a_rate_limit() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "service-unavailable");
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "45")]),
+        response(json!({"id":1})),
+    ]);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_ok());
+    transport.assert_exhausted(2);
+    assert_eq!(clock.unix_seconds().unwrap(), RETRY_NOW_SECONDS + 45);
+}
+
+#[tokio::test]
+async fn a_live_cooloff_is_consulted_before_any_request_is_sent() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-preblocked");
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let mut seed_headers = HeaderMap::new();
+    seed_headers.insert("retry-after", HeaderValue::from_static("120"));
+    ledger.observe(&scope, StatusCode::TOO_MANY_REQUESTS, &seed_headers, &retry_now()).unwrap();
+    let transport = ScriptedTransport::new(Vec::new());
+    let api = client(scope, transport.clone()).with_retry_environment(
+        ledger,
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_err());
+    assert!(
+        transport.requests.lock().unwrap().is_empty(),
+        "a pre-existing cool-off must block the send, not merely react to a failed one"
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limit_cooloff_reports_which_header_was_malformed() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "malformed-limit-header");
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let mut seed_headers = HeaderMap::new();
+    seed_headers.insert("retry-after", HeaderValue::from_static("30"));
+    seed_headers.insert("x-ratelimit-limit", HeaderValue::from_static("not-a-number"));
+    let seeded =
+        ledger.observe(&scope, StatusCode::TOO_MANY_REQUESTS, &seed_headers, &retry_now()).unwrap();
+    assert_eq!(seeded.header_faults, vec![RateLimitHeaderFault::Limit]);
+    let transport = ScriptedTransport::new(Vec::new());
+    let api = client(scope, transport.clone()).with_retry_environment(
+        ledger,
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let Err(error) = api.get(&["user"]).await else {
+        panic!("an active cool-off must refuse the call before it is sent");
+    };
+    assert!(
+        error.to_string().contains(RateLimitHeaderFault::Limit.label()),
+        "the refusal must surface which rate-limit header was malformed, got: {error}"
+    );
+    assert!(transport.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_backward_clock_step_never_extends_the_retry_budget() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "clock-step");
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "250")]),
+        response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "250")]),
+        response(json!({"id": 1})),
+    ]);
+    let clock = SteppingClock::new(vec![0, 170, 170, 20, 20, 20, 20]);
+    let sleeper = RecordingSleeper::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock,
+        sleeper.clone(),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_ok());
+    let waits = sleeper.waits();
+    assert_eq!(waits.len(), 2, "expected exactly two retry waits, got {waits:?}");
+    assert_eq!(waits[0], Duration::from_secs(10));
+    assert_eq!(
+        waits[1],
+        Duration::from_secs(10),
+        "a backward clock step must not restore retry budget the elapsed watermark already spent"
+    );
+    transport.assert_exhausted(3);
+}
+
+#[test]
+fn a_response_status_classifies_whether_the_provider_could_have_processed_the_write() {
+    let cases: Vec<(StatusCode, WriteDelivery)> = vec![
+        (StatusCode::TOO_MANY_REQUESTS, WriteDelivery::Rejected),
+        (StatusCode::SERVICE_UNAVAILABLE, WriteDelivery::Unconfirmed),
+        (StatusCode::INTERNAL_SERVER_ERROR, WriteDelivery::Unconfirmed),
+        (StatusCode::BAD_GATEWAY, WriteDelivery::Unconfirmed),
+        (StatusCode::CREATED, WriteDelivery::Answered),
+        (StatusCode::CONFLICT, WriteDelivery::Answered),
+        (StatusCode::UNAUTHORIZED, WriteDelivery::Answered),
+    ];
+    for class in [WriteDelivery::Unconfirmed, WriteDelivery::Answered, WriteDelivery::Rejected] {
+        assert!(
+            cases.iter().any(|(_, delivery)| *delivery == class),
+            "the status delivery table never exercises {class:?}"
+        );
+    }
+    for (status, expected) in &cases {
+        assert_eq!(status_delivery(*status), *expected, "status {status}");
+    }
+}
+
+#[tokio::test]
+async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let signed = "https://productionresultssa.blob.core.windows.net/logs/42.txt?sig=abc";
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        response_with(StatusCode::FOUND, &[("location", signed)]),
+        text_response(StatusCode::OK, "\x1b[31mline one\x1b[0m\nline two\n"),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert_eq!(log.lines.len(), 2);
+    assert_eq!(log.lines[0].text, "line one");
+    assert_eq!(log.lines[1].text, "line two");
+    assert!(log.ansi_stripped);
+    assert!(!log.truncated);
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[2].url().as_str(), signed);
+    assert!(requests[2].headers().get(reqwest::header::AUTHORIZATION).is_none());
+}
+
+#[tokio::test]
+async fn github_job_log_over_cap_body_is_truncated() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let oversized = oversized_job_log_body();
+    assert!(oversized.len() > MAX_JOB_LOG_BODY_BYTES);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        text_response(StatusCode::OK, &oversized),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert!(log.truncated);
+    assert_eq!(log.byte_length, oversized.len() as u64);
+    let rebuilt_bytes: usize = log.lines.iter().map(|line| line.text.len() + 1).sum();
+    assert!(rebuilt_bytes <= MAX_JOB_LOG_BODY_BYTES);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_job_log_auth_rejected_surfaces_provider_error() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        response_with(StatusCode::UNAUTHORIZED, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await;
+    assert!(outcome.is_err());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_job_log_search_hits_are_bounded() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let body = needle_heavy_job_log_body(MAX_JOB_LOG_SEARCH_HITS + 50);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        text_response(StatusCode::OK, &body),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", Some("needle")).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.search_hits.is_empty());
+    assert_eq!(log.search_hits.len(), MAX_JOB_LOG_SEARCH_HITS);
+    assert!(log.search_hits_truncated);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_success_reads_trace_and_strips_ansi_escapes() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![text_response(
+        StatusCode::OK,
+        "\x1b[31mline one\x1b[0m\nline two\n",
+    )]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert_eq!(log.lines.len(), 2);
+    assert_eq!(log.lines[0].text, "line one");
+    assert!(log.ansi_stripped);
+    assert!(!log.truncated);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_over_cap_body_is_truncated() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let oversized = oversized_job_log_body();
+    assert!(oversized.len() > MAX_JOB_LOG_BODY_BYTES);
+    let transport = ScriptedTransport::new(vec![text_response(StatusCode::OK, &oversized)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert!(log.truncated);
+    assert_eq!(log.byte_length, oversized.len() as u64);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_auth_rejected_surfaces_provider_error() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response_with(StatusCode::UNAUTHORIZED, &[])]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await;
+    assert!(outcome.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_search_hits_are_bounded() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let body = needle_heavy_job_log_body(MAX_JOB_LOG_SEARCH_HITS + 50);
+    let transport = ScriptedTransport::new(vec![text_response(StatusCode::OK, &body)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", Some("needle")).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.search_hits.is_empty());
+    assert_eq!(log.search_hits.len(), MAX_JOB_LOG_SEARCH_HITS);
+    assert!(log.search_hits_truncated);
+    transport.assert_exhausted(1);
+}
+
+fn gitlab_diff_response(path: &str, link: &str) -> TransportResult {
+    let mut reply = response(json!([{
+        "old_path":path,"new_path":path,"a_mode":"100644","b_mode":"100644",
+        "diff":"@@ -1 +1 @@\n-old\n+new\n","collapsed":false,"too_large":false,
+        "new_file":false,"renamed_file":false,"deleted_file":false,"generated_file":false
+    }]))?;
+    reply.headers.insert("link", HeaderValue::from_str(link).unwrap());
+    Ok(reply)
+}
+
+// NGG-57: GitLab repeats path identity and the unidiff default in Link headers.
+#[tokio::test]
+async fn gitlab_diff_pages_preserve_provider_identity_and_default_query() {
+    let deployments = [Deployment::Cloud, Deployment::SelfHosted];
+    let expected = deployments.len();
+    let mut checked = 0;
+    for deployment in deployments {
+        let scope = account_scope(ProviderKind::GitLab, deployment, "1");
+        let endpoint =
+            format!("{}/projects/42/merge_requests/7/diffs", scope.instance().origin().canonical());
+        let page = |number| {
+            format!("{endpoint}?id=42&merge_request_iid=7&page={number}&per_page=100&unidiff=false")
+        };
+        let transport = ScriptedTransport::new(vec![
+            gitlab_diff_response(
+                "first.rs",
+                &format!(
+                    "<{}>; rel=\"next\", <{}>; rel=\"first\", <{}>; rel=\"last\"",
+                    page(2),
+                    page(1),
+                    page(2)
+                ),
+            ),
+            gitlab_diff_response(
+                "second.rs",
+                &format!(
+                    "<{}>; rel=\"prev\", <{}>; rel=\"first\", <{}>; rel=\"last\"",
+                    page(1),
+                    page(1),
+                    page(2)
+                ),
+            ),
+        ]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let first = adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.unwrap();
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(first.items[0].path, "first.rs");
+        let second =
+            adapter.changed_files(&identity(&scope), 7, first.cursor().unwrap()).await.unwrap();
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].path, "second.rs");
+        assert!(second.next.is_none());
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        let first_query: std::collections::BTreeMap<_, _> =
+            requests[0].url().query_pairs().into_owned().collect();
+        let expected_query =
+            [("id", "42"), ("merge_request_iid", "7"), ("per_page", "100"), ("unidiff", "false")]
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+        assert_eq!(first_query, expected_query);
+        assert_eq!(requests[0].url().path(), Url::parse(&endpoint).unwrap().path());
+        assert_eq!(requests[1].url(), &Url::parse(&page(2)).unwrap());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, expected);
+}
+
+#[tokio::test]
+async fn gitlab_diff_pages_reject_changed_identity_defaults_and_endpoint() {
+    let endpoint = "https://gitlab.com/api/v4/projects/42/merge_requests/7/diffs";
+    let valid = format!("{endpoint}?id=42&merge_request_iid=7&page=2&per_page=100&unidiff=false");
+    let mutations = [
+        ("id=42", "id=43"),
+        ("merge_request_iid=7", "merge_request_iid=8"),
+        ("unidiff=false", "unidiff=true"),
+        ("per_page=100", "per_page=1"),
+        ("id=42&", ""),
+        ("merge_request_iid=7&", ""),
+        ("&unidiff=false", ""),
+        ("per_page=100&", ""),
+        ("/diffs?", "/versions?"),
+        ("gitlab.com", "foreign.test"),
+        ("id=42&", "id=42&id=42&"),
+    ];
+    let expected = mutations.len() * 2;
+    let mut checked = 0;
+    for (before, after) in mutations {
+        let changed = valid.replace(before, after);
+        assert_ne!(changed, valid);
+        let url = Url::parse(&changed).unwrap();
+        let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(Vec::new());
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::Next(url)).await.is_err());
+        assert_eq!(transport.requests.lock().unwrap().len(), 0);
+        assert!(transport.replies.lock().unwrap().is_empty());
+        checked += 1;
+        let transport = ScriptedTransport::new(vec![gitlab_diff_response(
+            "first.rs",
+            &format!("<{changed}>; rel=\"next\""),
+        )]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.is_err());
+        transport.assert_exhausted(1);
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, expected);
+}

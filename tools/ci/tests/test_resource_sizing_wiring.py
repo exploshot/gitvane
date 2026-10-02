@@ -1,0 +1,154 @@
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = ROOT / 'ci/src/index.ts'
+MAKEFILE = ROOT / 'Makefile'
+
+
+class ResourceSizingWiringTests(unittest.TestCase):
+    def method(self, source, name):
+        match = re.search(rf'^  (?:private )?(?:async )?{name}\(', source, re.MULTILINE)
+        self.assertIsNotNone(match, name)
+        end = source.find('\n  @func()', match.end())
+        self.assertGreater(end, match.end(), name)
+        return source[match.start():end]
+
+    def test_all_cargo_container_paths_receive_probed_jobs(self):
+        source = SOURCE.read_text()
+        for constructor in ['rustToolchainContainer', 'muslContainer']:
+            body = self.method(source, constructor)
+            self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
+        for constructor in ['rustToolchainContainer', 'muslContainer',
+                            'frontendContainer', 'rawGeneratedTypes']:
+            self.assertNotIn(f'this.{constructor}(source)', source)
+        for name in ['cliBuild', 'tauriMacosExperimentalBuild']:
+            body = self.method(source, name)
+            self.assertIn('await this.probedCargoJobs(source)', body)
+            self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
+        for name in ['cliBuildLinux', 'tauriBuild', 'daemonBundle', 'clippy', 'test']:
+            self.assertIn('await this.probedCargoJobs(source)', self.method(source, name))
+        for name in ['vitest', 'typecheck']:
+            self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
+
+    def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
+        source = SOURCE.read_text()
+        helper = self.method(source, 'withInstalledToolchain')
+        self.assertIn('source.file(TOOLCHAIN_FILE)', helper)
+        self.assertIn(".withExec(['cargo', '--version'])", helper)
+        constructors = ['rustToolchainContainer', 'muslContainer']
+        for constructor in constructors:
+            body = self.method(source, constructor)
+            installed = body.index('this.withInstalledToolchain(packaged, source)')
+            self.assertLess(installed, body.index("'/src'"), constructor)
+            self.assertLess(installed, body.index('CARGO_REGISTRY_PATH'), constructor)
+        probe = self.method(source, 'nativeLinuxTauriTarget')
+        installed = probe.index('this.withInstalledToolchain(dag.container().from(RUST_IMAGE), source)')
+        self.assertLess(installed, probe.index(".withExec(['rustc', '-vV'])"))
+        self.assertIn('this.requireLinuxTauriTarget(target)', probe)
+        self.assertIn('await this.nativeLinuxTauriTarget(source)', self.method(source, 'tauriWdio'))
+        self.assertEqual(source.count('this.withInstalledToolchain('), 3)
+
+    def test_each_capacity_probe_has_a_unique_cache_key(self):
+        source = SOURCE.read_text()
+        probe = self.method(source, 'engineCapacity')
+        self.assertIn('${Date.now()}-${Math.random()}', probe)
+        self.assertNotIn('capacityProbeSequence', source)
+        self.assertIn('.withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)', probe)
+        self.assertLess(probe.index('CAPACITY_PROBE_RUN_ID_VARIABLE'), probe.index("'--capacity'"))
+        self.assertEqual(source.count("'tools/ci/resource_observation.py'"), 1)
+        verify = self.method(source, 'verify')
+        self.assertIn('await this.engineCapacity(source, runId)', verify)
+        self.assertIn('? VERIFY_LANE_NAMES', verify)
+        self.assertIn('CARGO_LANE_NAMES', verify)
+        for name in ['muslClippy', 'repositoryLeaseTests', 'vitest', 'typecheck']:
+            self.assertIn('cargoJobs: number = -1', self.method(source, name))
+
+    def test_make_and_docs_expose_positive_shared_engine_overrides(self):
+        make = MAKEFILE.read_text()
+        self.assertIn('read_dagger_var.py', make)
+        self.assertIn('GATE_SIZING_ARGS', make)
+        self.assertIn('__INVALID_DAGGER_VAR__', make)
+        self.assertIn('GATE_CARGO_JOBS', make)
+        self.assertIn('GATE_LANES', make)
+
+    def test_lane_cache_bust_is_opt_in(self):
+        make = MAKEFILE.read_text()
+        self.assertIn('LANE_CACHE_BUST ?=', make)
+        self.assertIn("LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)", make)
+
+    def test_rust_lane_mounts_every_wiring_test_input(self):
+        source = SOURCE.read_text()
+        rust_source = re.search(r'^const RUST_SOURCE = \[(.*?)\]$', source, re.MULTILINE)
+        self.assertIsNotNone(rust_source)
+        mounted = set(re.findall(r"'([^']+)'", rust_source.group(1)))
+        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
+                  'tools/ci/tests/test_resource_sizing_wiring.py']
+        checked = 0
+        for path in inputs:
+            self.assertTrue(path in mounted or (path.startswith('tools/ci/') and 'tools/ci/**' in mounted), path)
+            checked += 1
+        self.assertGreater(checked, 0)
+        self.assertEqual(checked, len(inputs))
+
+    def test_lane_memory_reserve_is_independent_of_cpu_reservation(self):
+        source = (ROOT / 'ci/src/resource-sizing.ts').read_text()
+        self.assertIn('const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB', source)
+        self.assertNotIn('CPU_CORES_RESERVED_PER_LANE', source)
+
+    def test_cargo_feature_lanes_have_disjoint_target_volumes(self):
+        source = SOURCE.read_text()
+        volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
+        self.assertEqual(len(volumes), 4)
+        self.assertEqual(len({key for _, key in volumes}), 4)
+        self.assertIn("RUST_IMAGE.split('-')[0].replace(':', '-')", source)
+        self.assertEqual(source.count("'debug-mcp'"), 1)
+        self.assertEqual(source.count("'release-default'"), 1)
+        self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))
+        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME', self.method(source, 'repositoryLeaseTests'))
+        verify = self.method(source, 'verify')
+        self.assertIn(
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
+            verify,
+        )
+        self.assertIn('mcpRust = rust', verify)
+        self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", verify)
+        self.assertIn('CARGO_CLI_BUILD_VOLUME_PREFIX', self.method(source, 'cliBuildLinux'))
+        self.assertIn('this.linuxTauriBuilder(', self.method(source, 'tauriBuild'))
+        self.assertIn('CARGO_NATIVE_BUILD_VOLUME_PREFIX', self.method(source, 'linuxTauriBuilder'))
+        self.assertIn('CARGO_MACOS_BUILD_VOLUME_PREFIX', self.method(source, 'tauriMacosExperimentalBuild'))
+        self.assertNotIn('await this.generatedTypes(source, sizing.cargoJobs).sync()', verify)
+        self.assertIn('laneTiming(name, started)', verify)
+        self.assertEqual(source.count('ci_lane_time lane=${name} elapsed_s='), 1)
+
+    def test_tauri_mcp_rust_uses_its_isolated_volume(self):
+        source = SOURCE.read_text()
+        body = self.method(source, 'tauriMcpRust')
+        self.assertIn(
+            'this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)',
+            body,
+        )
+
+    def test_sizing_counts_distinct_cargo_artifact_lanes_in_schedule_order(self):
+        source = SOURCE.read_text()
+        lane_source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
+        names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
+        self.assertIsNotNone(names)
+        cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
+        self.assertEqual(len(cargo_lanes), 7)
+        self.assertEqual(
+            set(cargo_lanes),
+            {'rust', 'muslClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'},
+        )
+        for lane in ('typecheck', 'vitest'):
+            body = self.method(source, lane)
+            self.assertIn('this.frontendContainer(', body)
+        self.assertIn('return this.rawGeneratedTypes(source, cargoJobs)', self.method(source, 'checkedGeneratedTypes'))
+        self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))
+        sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
+        self.assertIn('concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)', sizing)
+        self.assertIn("const SHARED_TARGET_CARGO_LANE = 'gitCredentialAttributes'", sizing)
+        self.assertIn('.map(name => name === SHARED_TARGET_CARGO_LANE ? DEFAULT_LANE_NAME : name)', sizing)
+        credential = self.method(source, 'gitCredentialAttributes')
+        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))', credential)

@@ -1,0 +1,1064 @@
+#!/usr/bin/env python3
+"""vm — headless QEMU remote-host fixture for NGG-267 live SSH acceptance.
+
+    vm up                     boot a disposable VM with a fixture git repo
+    vm down                   stop the VM and remove its overlay
+    vm status                 print the env contract, ready to eval
+    vm ssh [-- cmd...]        ssh into the VM (interactive, or run cmd)
+    vm screenshot [--out P]   headless QMP screendump to a PPM file
+
+Host is auto-detected: Linux/x86_64 boots qemu-system-x86_64 with KVM; a
+macOS Apple Silicon host (Darwin/arm64) boots qemu-system-aarch64 with HVF
+and a matching Noble arm64 guest. Any other host/machine is a typed refusal.
+
+Guest image is a pinned Ubuntu 24.04 (Noble) cloud image for the selected
+host profile, downloaded once into $GITVANE_REMOTE_VM_STATE_DIR (default
+~/.local/state/gitvane-remote-vm) and verified against the profile's pinned
+sha256 on every `up`. Every `up` boots a fresh qcow2 overlay over that
+pristine base, so guest state never survives a `down`.
+
+`up --authorized-keys-file <path>` appends every validated OpenSSH public
+key line in that file to the guest's authorized_keys, next to the generated
+login key. `up --bind <addr>` changes the hostfwd listen address (default
+127.0.0.1) so another host can reach the guest when asked.
+
+Port selection: --port, else $GITVANE_REMOTE_VM_PORT, else 2222.
+"""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+STATE_DIR = Path(os.environ.get('GITVANE_REMOTE_VM_STATE_DIR')
+                  or os.path.expanduser('~/.local/state/gitvane-remote-vm'))
+BASE_DIR = STATE_DIR / 'base'
+SSH_DIR = STATE_DIR / 'ssh'
+SEED_DIR = STATE_DIR / 'seed'
+FIRMWARE_DIR = STATE_DIR / 'firmware'
+RUN_DIR_ROOT = STATE_DIR / 'run'
+
+SSH_USER = 'gitvane'
+DEFAULT_PORT = int(os.environ.get('GITVANE_REMOTE_VM_PORT', '2222'))
+DEFAULT_BIND_ADDR = '127.0.0.1'
+WILDCARD_BIND_ADDRS = ('0.0.0.0', '::')
+VM_HOSTNAME = 'gitvane-remote-vm'
+MEMORY_MB = '2048'
+CPU_COUNT = '2'
+OVERLAY_SIZE = '8G'
+
+FIXTURE_REPO_PATH = f'/home/{SSH_USER}/fixture-repo'
+FIXTURE_COMMIT_COUNT = 8
+FIXTURE_TRACKED_FILE_COUNT = 600
+FIXTURE_BRANCH = 'feature/fixture-branch'
+FIXTURE_TAG = 'v1.0.0'
+MIN_GIT_VERSION = (2, 40)
+
+BOOT_TIMEOUT_SECONDS = 90
+DOWN_TIMEOUT_SECONDS = 15
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DAEMON_BUNDLE_BINARY_NAME = 'gitvane-daemon'
+DAEMON_BUNDLE_MANIFEST_NAME = 'manifest.json'
+
+FIXTURE_CORPUS_FILE_COUNT = FIXTURE_TRACKED_FILE_COUNT - 1
+
+FIXTURE_PROVISION_SCRIPT = f'''set -eu
+rm -rf {FIXTURE_REPO_PATH}
+mkdir -p {FIXTURE_REPO_PATH}/corpus
+cd {FIXTURE_REPO_PATH}
+git init -q -b main
+git config user.email fixture@gitvane.test
+git config user.name "GitVane Fixture"
+for i in $(seq 1 {FIXTURE_COMMIT_COUNT}); do
+  echo "commit-$i" > f.txt
+  if [ "$i" -eq {FIXTURE_COMMIT_COUNT} ]; then
+    for j in $(seq 1 {FIXTURE_CORPUS_FILE_COUNT}); do
+      printf 'corpus file %d\\n' "$j" > "corpus/file-$j.txt"
+    done
+  fi
+  git add -A
+  git commit -q -m "fixture commit $i"
+done
+git branch {FIXTURE_BRANCH}
+git tag -a {FIXTURE_TAG} -m "fixture tag"
+git --version
+git -C {FIXTURE_REPO_PATH} rev-list --count HEAD
+git -C {FIXTURE_REPO_PATH} ls-files | wc -l
+git -C {FIXTURE_REPO_PATH} show-ref --verify --quiet refs/heads/{FIXTURE_BRANCH} && echo BRANCH_OK
+git -C {FIXTURE_REPO_PATH} show-ref --verify --quiet refs/tags/{FIXTURE_TAG} && echo TAG_OK
+'''
+
+
+def log(message):
+    print(f'vm: {message}', file=sys.stderr, flush=True)
+
+
+# see NGG-267
+PROFILE_LINUX_X86_64 = 'linux/x86_64'
+PROFILE_DARWIN_ARM64 = 'darwin/arm64'
+
+
+@dataclass(frozen=True)
+class HostProfile:
+    key: str
+    qemu_binary: str
+    daemon_target: str
+    image_url: str
+    image_filename: str
+    image_sha256: str
+    image_size_bytes: int
+
+
+PROFILES = {
+    PROFILE_LINUX_X86_64: HostProfile(
+        key=PROFILE_LINUX_X86_64,
+        qemu_binary='qemu-system-x86_64',
+        daemon_target='x86_64-unknown-linux-musl',
+        image_url='https://cloud-images.ubuntu.com/noble/20260826/noble-server-cloudimg-amd64.img',
+        image_filename='noble-server-cloudimg-amd64.img',
+        image_sha256='d0fe84bb5f80853425fa6be28e2c106f30104c3cfe8611933f2e65c9b63f0e30',
+        image_size_bytes=624829952,
+    ),
+    PROFILE_DARWIN_ARM64: HostProfile(
+        key=PROFILE_DARWIN_ARM64,
+        qemu_binary='qemu-system-aarch64',
+        daemon_target='aarch64-unknown-linux-musl',
+        image_url='https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img',
+        image_filename='noble-server-cloudimg-arm64.img',
+        image_sha256='7b682958a67ff5de068e36de6af8b75fa645d296af5a70d6500527f6a33781db',
+        image_size_bytes=619621888,
+    ),
+}
+
+
+def select_host_profile(system, machine):
+    if system == 'Linux' and machine == 'x86_64':
+        return PROFILES[PROFILE_LINUX_X86_64]
+    if system == 'Darwin' and machine in ('arm64', 'aarch64'):
+        return PROFILES[PROFILE_DARWIN_ARM64]
+    raise SystemExit(
+        f'vm: unsupported host platform {system}/{machine}; '
+        'supported: Linux/x86_64 (KVM), Darwin/arm64 (HVF)'
+    )
+
+
+HOST_SYSTEM = platform.system()
+HOST_MACHINE = platform.machine()
+HOST_PROFILE = select_host_profile(HOST_SYSTEM, HOST_MACHINE)
+DAEMON_BUNDLE_PATH = REPO_ROOT / 'dist' / 'daemon-bundles' / HOST_PROFILE.daemon_target
+
+FIRMWARE_PFLASH_SIZE_BYTES = 64 * 1024 * 1024
+FIRMWARE_CODE_FILENAME = 'edk2-aarch64-code.fd'
+FIRMWARE_VARS_FILENAME = 'edk2-arm-vars.fd'
+
+
+def run_dir_for(port):
+    return RUN_DIR_ROOT / str(port)
+
+
+def meta_path(port):
+    return run_dir_for(port) / 'meta.json'
+
+
+def read_meta(port):
+    path = meta_path(port)
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text())
+
+
+QEMU_COMM_MARKER = 'qemu'
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def read_proc_comm(pid):
+    try:
+        return Path(f'/proc/{pid}/comm').read_text().strip()
+    except OSError:
+        return None
+
+
+def read_proc_cmdline_text(pid):
+    try:
+        raw = Path(f'/proc/{pid}/cmdline').read_bytes()
+    except OSError:
+        return None
+    return raw.replace(b'\x00', b' ').decode('utf-8', errors='replace')
+
+
+def read_ps_identity(pid):
+    try:
+        result = subprocess.run(
+            ['ps', '-o', 'comm=,args=', '-p', str(pid)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    stripped = result.stdout.strip()
+    if not stripped:
+        return None
+    parts = stripped.split(None, 1)
+    comm = parts[0]
+    args = parts[1] if len(parts) > 1 else ''
+    return comm, args
+
+
+def read_identity(pid):
+    if HOST_SYSTEM == 'Darwin':
+        return read_ps_identity(pid)
+    comm = read_proc_comm(pid)
+    cmdline = read_proc_cmdline_text(pid)
+    if comm is None or cmdline is None:
+        return None
+    return comm, cmdline
+
+
+def qemu_identity_token(port):
+    return str(run_dir_for(port) / 'overlay.qcow2')
+
+
+def pid_matches_token(pid, token):
+    if not isinstance(pid, int) or pid <= 0 or not token:
+        return False
+    identity = read_identity(pid)
+    if identity is None:
+        return False
+    comm, args_text = identity
+    if QEMU_COMM_MARKER not in comm.lower():
+        return False
+    return token in args_text
+
+
+def pid_matches_vm(port, pid):
+    return pid_matches_token(pid, qemu_identity_token(port))
+
+
+def scan_ps_for_identity(token):
+    try:
+        result = subprocess.run(
+            ['ps', '-axo', 'pid=,args='],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        parts = stripped.split(None, 1)
+        if not parts[0].isdigit():
+            continue
+        pid = int(parts[0])
+        args = parts[1] if len(parts) > 1 else ''
+        if QEMU_COMM_MARKER in args.lower() and token in args:
+            return pid
+    return None
+
+
+def scan_proc_for_identity(token):
+    if HOST_SYSTEM == 'Darwin':
+        return scan_ps_for_identity(token)
+    try:
+        entries = os.listdir('/proc')
+    except OSError:
+        return None
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid_matches_token(pid, token):
+            return pid
+    return None
+
+
+def running_meta(port):
+    meta = read_meta(port)
+    if meta is None:
+        return None
+    if not pid_matches_vm(port, meta['pid']):
+        return None
+    return meta
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+IMAGE_STAMP_SUFFIX = '.sha256-stamp.json'
+
+
+def image_stamp_path(image_path):
+    return image_path.with_name(image_path.name + IMAGE_STAMP_SUFFIX)
+
+
+def image_stat_key(stat_result):
+    return {'size': stat_result.st_size, 'mtime_ns': stat_result.st_mtime_ns, 'ino': stat_result.st_ino}
+
+
+def clear_image_verification(image_path):
+    image_path.unlink(missing_ok=True)
+    image_stamp_path(image_path).unlink(missing_ok=True)
+
+
+def base_image_verified(image_path, expected_sha256):
+    stat_result = image_path.stat()
+    key = image_stat_key(stat_result)
+    stamp_path = image_stamp_path(image_path)
+    if stamp_path.is_file():
+        try:
+            stamp = json.loads(stamp_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            stamp = None
+        if isinstance(stamp, dict) and stamp.get('sha256') == expected_sha256 and stamp.get('stat') == key:
+            return True
+    actual = sha256_file(image_path)
+    if actual != expected_sha256:
+        return False
+    stamp_path.write_text(json.dumps({'sha256': actual, 'stat': key}))
+    return True
+
+
+def ensure_base_image():
+    profile = HOST_PROFILE
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
+    image_path = BASE_DIR / profile.image_filename
+    if image_path.is_file() and image_path.stat().st_size == profile.image_size_bytes:
+        if base_image_verified(image_path, profile.image_sha256):
+            return image_path
+        log(f'base image failed sha256 verification, re-downloading: {image_path}')
+        clear_image_verification(image_path)
+    elif image_path.is_file():
+        log(f'base image size mismatch, re-downloading: {image_path}')
+        clear_image_verification(image_path)
+    partial_path = image_path.with_name(f'{image_path.name}.{os.getpid()}.part')
+    log(f'downloading pinned base image from {profile.image_url}')
+    written = 0
+    last_report = time.monotonic()
+    try:
+        with urllib.request.urlopen(profile.image_url, timeout=60) as response, open(partial_path, 'wb') as handle:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                written += len(chunk)
+                now = time.monotonic()
+                if now - last_report >= 5:
+                    log(f'downloaded {written // (1024 * 1024)} MiB')
+                    last_report = now
+            handle.flush()
+            os.fsync(handle.fileno())
+        actual = sha256_file(partial_path)
+        if actual != profile.image_sha256:
+            raise SystemExit(f'vm: base image sha256 mismatch: expected {profile.image_sha256}, got {actual}')
+        partial_path.rename(image_path)
+    except BaseException:
+        partial_path.unlink(missing_ok=True)
+        raise
+    image_stamp_path(image_path).write_text(
+        json.dumps({'sha256': actual, 'stat': image_stat_key(image_path.stat())})
+    )
+    log(f'base image verified: sha256={actual}')
+    return image_path
+
+
+def ensure_ssh_dir():
+    SSH_DIR.mkdir(parents=True, exist_ok=True)
+    SSH_DIR.chmod(0o700)
+    return SSH_DIR
+
+
+def ensure_keypair():
+    ensure_ssh_dir()
+    key_path = SSH_DIR / 'id_ed25519'
+    pub_path = SSH_DIR / 'id_ed25519.pub'
+    if key_path.is_file() and pub_path.is_file():
+        return key_path, pub_path
+    log(f'generating ed25519 keypair at {key_path}')
+    subprocess.run(
+        ['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key_path), '-C', VM_HOSTNAME],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    key_path.chmod(0o600)
+    return key_path, pub_path
+
+
+def ensure_host_keypair():
+    ensure_ssh_dir()
+    key_path = SSH_DIR / 'host_ed25519'
+    pub_path = SSH_DIR / 'host_ed25519.pub'
+    if key_path.is_file() and pub_path.is_file():
+        return key_path, pub_path
+    log(f'generating guest host ed25519 keypair at {key_path}')
+    subprocess.run(
+        ['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key_path), '-C', f'{VM_HOSTNAME}-host'],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    key_path.chmod(0o600)
+    return key_path, pub_path
+
+
+AUTHORIZED_KEY_TYPES = (
+    'ssh-ed25519', 'ssh-rsa',
+    'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
+    'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com',
+)
+AUTHORIZED_KEY_LINE_RE = re.compile(
+    r'^(' + '|'.join(re.escape(t) for t in AUTHORIZED_KEY_TYPES) + r')'
+    r'\s+[A-Za-z0-9+/]+=*(\s+.*)?$'
+)
+
+
+def validate_authorized_key_line(line):
+    if not AUTHORIZED_KEY_LINE_RE.match(line):
+        raise SystemExit(f'vm: invalid OpenSSH public key line: {line!r}')
+    return line
+
+
+def load_authorized_keys_file(path):
+    keys = []
+    for raw_line in Path(path).read_text().splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        keys.append(validate_authorized_key_line(stripped))
+    return keys
+
+
+def ensure_seed(pub_path, host_key_path, host_pub_path, extra_keys):
+    SEED_DIR.mkdir(parents=True, exist_ok=True)
+    seed_iso = SEED_DIR / 'seed.iso'
+    all_keys = [pub_path.read_text().strip()] + list(extra_keys)
+    authorized_keys_block = '\n'.join(f'      - {key}' for key in all_keys)
+    host_private_block = '\n'.join(
+        f'    {line}' for line in host_key_path.read_text().rstrip('\n').splitlines()
+    )
+    host_public = host_pub_path.read_text().strip()
+    user_data = f'''#cloud-config
+hostname: {VM_HOSTNAME}
+manage_etc_hosts: true
+ssh_pwauth: false
+disable_root: true
+package_update: false
+ssh_genkeytypes: [ed25519]
+ssh_keys:
+  ed25519_private: |
+{host_private_block}
+  ed25519_public: {host_public}
+users:
+  - name: {SSH_USER}
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: ['ALL=(ALL) NOPASSWD:ALL']
+    lock_passwd: true
+    ssh_authorized_keys:
+{authorized_keys_block}
+final_message: "GITVANE-VM-READY after $UPTIME seconds"
+'''
+    meta_data = f'instance-id: {VM_HOSTNAME}\nlocal-hostname: {VM_HOSTNAME}\n'
+    inputs_digest = hashlib.sha256((user_data + meta_data).encode()).hexdigest()
+    digest_path = SEED_DIR / 'inputs.sha256'
+    if seed_iso.is_file() and digest_path.is_file() and digest_path.read_text().strip() == inputs_digest:
+        return seed_iso
+    log('building cloud-init seed ISO')
+    user_data_path = SEED_DIR / 'user-data'
+    meta_data_path = SEED_DIR / 'meta-data'
+    user_data_path.write_text(user_data)
+    meta_data_path.write_text(meta_data)
+    build_seed_iso(user_data_path, meta_data_path, seed_iso)
+    digest_path.write_text(inputs_digest)
+    return seed_iso
+
+
+def make_seed_iso_xorriso(user_data_path, meta_data_path, seed_iso):
+    subprocess.run(
+        ['xorriso', '-as', 'genisoimage', '-output', str(seed_iso), '-volid', 'cidata',
+         '-joliet', '-rock', str(user_data_path), str(meta_data_path)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def make_seed_iso_genisoimage(user_data_path, meta_data_path, seed_iso):
+    subprocess.run(
+        ['genisoimage', '-output', str(seed_iso), '-volid', 'cidata', '-joliet', '-rock',
+         str(user_data_path), str(meta_data_path)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def make_seed_iso_mkisofs(user_data_path, meta_data_path, seed_iso):
+    subprocess.run(
+        ['mkisofs', '-o', str(seed_iso), '-volid', 'cidata', '-joliet', '-rock',
+         str(user_data_path), str(meta_data_path)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def make_seed_iso_hdiutil(user_data_path, meta_data_path, seed_iso):
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp) / 'cidata'
+        staging.mkdir()
+        (staging / 'user-data').write_bytes(user_data_path.read_bytes())
+        (staging / 'meta-data').write_bytes(meta_data_path.read_bytes())
+        seed_iso.unlink(missing_ok=True)
+        subprocess.run(
+            ['hdiutil', 'makehybrid', '-iso', '-joliet', '-default-volume-name', 'cidata',
+             '-o', str(seed_iso), str(staging)],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        appended = seed_iso.with_name(seed_iso.name + '.iso')
+        if not seed_iso.is_file() and appended.is_file():
+            appended.rename(seed_iso)
+    if not seed_iso.is_file():
+        raise SystemExit(f'vm: hdiutil did not produce {seed_iso}')
+
+
+def build_seed_iso(user_data_path, meta_data_path, seed_iso):
+    if HOST_SYSTEM == 'Darwin':
+        if shutil.which('hdiutil') is not None:
+            return make_seed_iso_hdiutil(user_data_path, meta_data_path, seed_iso)
+        if shutil.which('mkisofs') is not None:
+            return make_seed_iso_mkisofs(user_data_path, meta_data_path, seed_iso)
+        raise SystemExit('vm: no seed ISO tool found (need hdiutil or mkisofs) on macOS')
+    if shutil.which('xorriso') is not None:
+        return make_seed_iso_xorriso(user_data_path, meta_data_path, seed_iso)
+    if shutil.which('genisoimage') is not None:
+        return make_seed_iso_genisoimage(user_data_path, meta_data_path, seed_iso)
+    if shutil.which('mkisofs') is not None:
+        return make_seed_iso_mkisofs(user_data_path, meta_data_path, seed_iso)
+    raise SystemExit('vm: no seed ISO tool found (need xorriso, genisoimage, or mkisofs) on Linux')
+
+
+def resolve_qemu_share_dir(qemu_binary):
+    resolved = shutil.which(qemu_binary)
+    if resolved is None:
+        raise SystemExit(f'vm: {qemu_binary} not found on PATH; install it before running `vm up`')
+    prefix = Path(resolved).resolve().parent.parent
+    share_dir = prefix / 'share' / 'qemu'
+    if not share_dir.is_dir():
+        raise SystemExit(
+            f'vm: expected qemu firmware directory at {share_dir} '
+            f'(resolved from {qemu_binary} at {resolved}); not found'
+        )
+    return share_dir
+
+
+def pad_firmware_to_size(data, size):
+    if len(data) > size:
+        raise SystemExit(f'vm: firmware file is {len(data)} bytes, larger than the {size} byte pflash size')
+    return data.ljust(size, b'\x00')
+
+
+def ensure_cached_firmware(source_path, cache_path):
+    FIRMWARE_DIR.mkdir(parents=True, exist_ok=True)
+    stamp_path = cache_path.with_name(cache_path.name + '.source-stamp.json')
+    key = image_stat_key(source_path.stat())
+    if cache_path.is_file() and stamp_path.is_file():
+        try:
+            recorded = json.loads(stamp_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            recorded = None
+        if recorded == key:
+            return cache_path
+    padded = pad_firmware_to_size(source_path.read_bytes(), FIRMWARE_PFLASH_SIZE_BYTES)
+    cache_path.write_bytes(padded)
+    stamp_path.write_text(json.dumps(key))
+    return cache_path
+
+
+def ensure_firmware_code(qemu_binary):
+    share_dir = resolve_qemu_share_dir(qemu_binary)
+    source = share_dir / FIRMWARE_CODE_FILENAME
+    if not source.is_file():
+        raise SystemExit(f'vm: aarch64 UEFI firmware not found at {source}')
+    return ensure_cached_firmware(source, FIRMWARE_DIR / FIRMWARE_CODE_FILENAME)
+
+
+def ensure_firmware_vars_template(qemu_binary):
+    share_dir = resolve_qemu_share_dir(qemu_binary)
+    source = share_dir / FIRMWARE_VARS_FILENAME
+    if not source.is_file():
+        raise SystemExit(f'vm: aarch64 UEFI vars template not found at {source}')
+    return ensure_cached_firmware(source, FIRMWARE_DIR / f'template-{FIRMWARE_VARS_FILENAME}')
+
+
+def prepare_run_vars_pflash(run_dir, qemu_binary):
+    template = ensure_firmware_vars_template(qemu_binary)
+    dest = run_dir / 'vars.fd'
+    dest.write_bytes(template.read_bytes())
+    return dest
+
+
+def build_machine_args(run_dir):
+    if HOST_PROFILE.key == PROFILE_LINUX_X86_64:
+        return ['-machine', 'q35,accel=kvm', '-cpu', 'host'], []
+    if HOST_PROFILE.key == PROFILE_DARWIN_ARM64:
+        code_path = ensure_firmware_code(HOST_PROFILE.qemu_binary)
+        vars_path = prepare_run_vars_pflash(run_dir, HOST_PROFILE.qemu_binary)
+        pflash_args = [
+            '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code_path}',
+            '-drive', f'if=pflash,format=raw,unit=1,file={vars_path}',
+        ]
+        return ['-machine', 'virt,accel=hvf,highmem=on', '-cpu', 'host'], pflash_args
+    raise SystemExit(f'vm: no qemu machine args defined for profile {HOST_PROFILE.key}')
+
+
+def port_available(host, port):
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        probe.bind((host, port))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
+
+
+def qmp_command(qmp_sock, command, arguments=None):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(10)
+        sock.connect(str(qmp_sock))
+        sock.recv(65536)
+        sock.sendall(json.dumps({'execute': 'qmp_capabilities'}).encode() + b'\n')
+        sock.recv(65536)
+        payload = {'execute': command}
+        if arguments is not None:
+            payload['arguments'] = arguments
+        sock.sendall(json.dumps(payload).encode() + b'\n')
+        return sock.recv(65536)
+
+
+def wait_for_tcp(host, port, deadline):
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=2):
+                return True
+        except OSError:
+            time.sleep(0.5)
+    return False
+
+
+def probe_host_for(host):
+    return DEFAULT_BIND_ADDR if host in WILDCARD_BIND_ADDRS else host
+
+
+def write_pinned_known_hosts(port, host_pub_path, known_hosts_path, hosts):
+    fields = host_pub_path.read_text().strip().split()
+    if len(fields) < 2:
+        raise SystemExit(f'vm: malformed host public key at {host_pub_path}')
+    key_type, key_data = fields[0], fields[1]
+    unique_hosts = list(dict.fromkeys(hosts))
+    lines = [f'[{host}]:{port} {key_type} {key_data}' for host in unique_hosts]
+    known_hosts_path.write_text('\n'.join(lines) + '\n')
+
+
+def ssh_base_args(port, key_path, known_hosts_path):
+    return [
+        'ssh', '-i', str(key_path), '-p', str(port),
+        '-o', f'UserKnownHostsFile={known_hosts_path}',
+        '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'BatchMode=yes',
+        '-o', 'ConnectTimeout=5',
+    ]
+
+
+def wait_for_ssh(port, key_path, known_hosts_path, deadline, host):
+    args = ssh_base_args(port, key_path, known_hosts_path) + [f'{SSH_USER}@{host}', 'true']
+    while time.monotonic() < deadline:
+        result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return True
+        time.sleep(1)
+    return False
+
+
+def run_ssh_script(port, key_path, known_hosts_path, script, host):
+    args = ssh_base_args(port, key_path, known_hosts_path) + [f'{SSH_USER}@{host}', 'bash', '-s']
+    result = subprocess.run(args, input=script, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return result.returncode, result.stdout
+
+
+def parse_git_version(output):
+    for line in output.splitlines():
+        if line.startswith('git version '):
+            parts = line.split()[2].split('.')
+            return int(parts[0]), int(parts[1])
+    raise SystemExit(f'vm: could not find git version in provisioning output:\n{output}')
+
+
+def teardown_run_dir(port):
+    directory = run_dir_for(port)
+    if not directory.exists():
+        return
+    meta = read_meta(port)
+    if meta is not None:
+        if pid_matches_vm(port, meta['pid']):
+            stop_vm(port, meta)
+        else:
+            log(f'meta.json pid {meta.get("pid")} on port {port} does not match a live qemu; not signalling it')
+    subprocess.run(['rm', '-rf', str(directory)], check=True)
+
+
+def stop_vm(port, meta):
+    pid = meta['pid']
+    if not pid_matches_vm(port, pid):
+        log(f'refusing to signal pid {pid} on port {port}: identity check failed against {qemu_identity_token(port)}')
+        return
+    qmp_sock = run_dir_for(port) / 'qmp.sock'
+    if qmp_sock.exists():
+        try:
+            qmp_command(qmp_sock, 'quit')
+        except OSError:
+            pass
+    deadline = time.monotonic() + DOWN_TIMEOUT_SECONDS
+    while pid_matches_vm(port, pid) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if pid_matches_vm(port, pid):
+        log(f'pid {pid} still alive after quit, sending SIGTERM')
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            pass
+        time.sleep(2)
+    if pid_matches_vm(port, pid):
+        log(f'pid {pid} still alive after SIGTERM, sending SIGKILL')
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+
+
+def cmd_up(args):
+    port = args.port
+    bind_addr = args.bind
+    probe_host = probe_host_for(bind_addr)
+    extra_keys = load_authorized_keys_file(args.authorized_keys_file) if args.authorized_keys_file else []
+
+    existing = running_meta(port)
+    if existing is not None:
+        if existing.get('host') != bind_addr:
+            log(f'already up on {existing.get("host")}:{port} (pid {existing["pid"]}); '
+                f'requested --bind {bind_addr} ignored for an already-running VM')
+        known_hosts = Path(existing['known_hosts'])
+        key_path = Path(existing['ssh_key'])
+        existing_probe = probe_host_for(existing.get('host', bind_addr))
+        if wait_for_ssh(port, key_path, known_hosts, time.monotonic() + 5, existing_probe):
+            log(f'already up on 127.0.0.1:{port} (pid {existing["pid"]}); idempotent no-op')
+            print_status(port, existing)
+            return
+        log(f'tracked VM on port {port} is not answering ssh, tearing it down before retry')
+        teardown_run_dir(port)
+
+    run_dir = run_dir_for(port)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = run_dir / '.starting'
+    try:
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(lock_fd)
+    except FileExistsError:
+        raise SystemExit(f'vm: another `up` is already starting on port {port}, refusing a second VM')
+
+    launched_pid = None
+    spawned_qemu = False
+    identity_token = qemu_identity_token(port)
+    try:
+        if not port_available(bind_addr, port):
+            raise SystemExit(f'vm: {bind_addr}:{port} is already in use (or not a local address), refusing to start')
+        if bind_addr not in (DEFAULT_BIND_ADDR,) and bind_addr not in WILDCARD_BIND_ADDRS:
+            log(f'binding guest SSH forward to {bind_addr}:{port} — reachable from any host that can route '
+                'to this address, not only localhost')
+        elif bind_addr in WILDCARD_BIND_ADDRS:
+            log(f'binding guest SSH forward to {bind_addr}:{port} — reachable from every interface on this host')
+
+        base_image = ensure_base_image()
+        key_path, pub_path = ensure_keypair()
+        host_key_path, host_pub_path = ensure_host_keypair()
+        seed_iso = ensure_seed(pub_path, host_key_path, host_pub_path, extra_keys)
+
+        overlay_path = run_dir / 'overlay.qcow2'
+        overlay_path.unlink(missing_ok=True)
+        subprocess.run(
+            ['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', str(base_image), str(overlay_path), OVERLAY_SIZE],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+
+        console_log = run_dir / 'console.log'
+        qmp_sock = run_dir / 'qmp.sock'
+        pid_file = run_dir / 'pid'
+        pid_file.unlink(missing_ok=True)
+
+        machine_args, pflash_args = build_machine_args(run_dir)
+
+        log(f'booting VM on {bind_addr}:{port}')
+        start = time.monotonic()
+        subprocess.run([
+            HOST_PROFILE.qemu_binary,
+            *machine_args,
+            '-smp', CPU_COUNT,
+            '-m', MEMORY_MB,
+            '-display', 'none',
+            '-chardev', f'file,id=char0,path={console_log}',
+            '-serial', 'chardev:char0',
+            *pflash_args,
+            '-drive', f'if=virtio,file={overlay_path},format=qcow2',
+            '-drive', f'if=virtio,file={seed_iso},format=raw,readonly=on',
+            '-netdev', f'user,id=net0,hostfwd=tcp:{bind_addr}:{port}-:22',
+            '-device', 'virtio-net-pci,netdev=net0',
+            '-qmp', f'unix:{qmp_sock},server,nowait',
+            '-pidfile', str(pid_file),
+            '-daemonize',
+        ], check=True)
+        spawned_qemu = True
+
+        pid_deadline = time.monotonic() + 5.0
+        pid = None
+        while time.monotonic() < pid_deadline:
+            if pid_file.is_file():
+                raw = pid_file.read_text().strip()
+                if raw.isdigit():
+                    pid = int(raw)
+                    break
+            time.sleep(0.2)
+        if pid is None:
+            pid = scan_proc_for_identity(identity_token)
+        if pid is None:
+            raise SystemExit(
+                'vm: qemu did not write a usable pidfile after --daemonize and no matching '
+                'process was found by identity'
+            )
+        launched_pid = pid
+
+        deadline = start + BOOT_TIMEOUT_SECONDS
+        log('waiting for guest network')
+        if not wait_for_tcp(probe_host, port, deadline):
+            raise SystemExit(f'vm: guest did not accept TCP on {probe_host}:{port} within {BOOT_TIMEOUT_SECONDS}s')
+
+        known_hosts = run_dir / 'known_hosts'
+        pin_hosts = [probe_host] if probe_host == bind_addr else [probe_host, bind_addr]
+        write_pinned_known_hosts(port, host_pub_path, known_hosts, pin_hosts)
+        log('pinned known_hosts from the host-generated key injected via cloud-init before boot')
+
+        log('waiting for ssh auth to be ready')
+        if not wait_for_ssh(port, key_path, known_hosts, deadline, probe_host):
+            raise SystemExit(f'vm: ssh auth not ready within {BOOT_TIMEOUT_SECONDS}s')
+        boot_seconds = round(time.monotonic() - start, 2)
+        log(f'ssh ready after {boot_seconds}s')
+
+        log('provisioning fixture repository')
+        status, output = run_ssh_script(port, key_path, known_hosts, FIXTURE_PROVISION_SCRIPT, probe_host)
+        if status != 0:
+            raise SystemExit(f'vm: fixture provisioning failed (exit {status}):\n{output}')
+        lines = output.strip().splitlines()
+        git_version = parse_git_version(output)
+        if git_version < MIN_GIT_VERSION:
+            raise SystemExit(f'vm: guest git {git_version} is older than required {MIN_GIT_VERSION}')
+        try:
+            actual_count = int(lines[1])
+            actual_tracked = int(lines[2])
+        except (IndexError, ValueError):
+            raise SystemExit(f'vm: could not parse commit/tracked-file counts from provisioning output:\n{output}')
+        if actual_count != FIXTURE_COMMIT_COUNT:
+            raise SystemExit(f'vm: fixture commit count mismatch: expected {FIXTURE_COMMIT_COUNT}, got {actual_count}')
+        if actual_tracked != FIXTURE_TRACKED_FILE_COUNT:
+            raise SystemExit(
+                f'vm: fixture tracked-file count mismatch: expected {FIXTURE_TRACKED_FILE_COUNT}, got {actual_tracked}'
+            )
+        if 'BRANCH_OK' not in output or 'TAG_OK' not in output:
+            raise SystemExit(f'vm: fixture branch/tag assertion failed:\n{output}')
+        log(f'fixture verified: {actual_count} commits (expected {FIXTURE_COMMIT_COUNT}), '
+            f'{actual_tracked} tracked files (expected {FIXTURE_TRACKED_FILE_COUNT}), '
+            f'branch {FIXTURE_BRANCH}, tag {FIXTURE_TAG}, git {".".join(map(str, git_version))}')
+
+        meta = {
+            'port': port,
+            'pid': pid,
+            'qemu_identity': identity_token,
+            'host': bind_addr,
+            'user': SSH_USER,
+            'ssh_key': str(key_path),
+            'known_hosts': str(known_hosts),
+            'repo_path': FIXTURE_REPO_PATH,
+            'commit_count': actual_count,
+            'tracked_file_count': actual_tracked,
+            'branch': FIXTURE_BRANCH,
+            'tag': FIXTURE_TAG,
+            'boot_seconds': boot_seconds,
+            'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'host_profile': HOST_PROFILE.key,
+            'extra_authorized_keys_count': len(extra_keys),
+        }
+        meta_path(port).write_text(json.dumps(meta, indent=2))
+        print_status(port, meta)
+    except BaseException:
+        if spawned_qemu:
+            candidate = launched_pid
+            if candidate is not None and not pid_matches_token(candidate, identity_token):
+                candidate = None
+            if candidate is None:
+                candidate = scan_proc_for_identity(identity_token)
+            if candidate is not None and pid_alive(candidate):
+                log(f'up failed, killing leaked qemu pid {candidate}')
+                try:
+                    os.kill(candidate, 9)
+                except ProcessLookupError:
+                    pass
+        subprocess.run(['rm', '-rf', str(run_dir)], check=False)
+        raise
+    lock_path.unlink(missing_ok=True)
+
+
+def cmd_down(args):
+    port = args.port
+    run_dir = run_dir_for(port)
+    meta = read_meta(port)
+    if meta is None:
+        if not run_dir.exists():
+            log(f'no tracked VM on port {port}')
+            return
+        live_pid = scan_proc_for_identity(qemu_identity_token(port))
+        if live_pid is not None:
+            raise SystemExit(
+                f'vm: no meta.json on port {port} but pid {live_pid} matches a live qemu for this '
+                'port; refusing to remove run state out from under it'
+            )
+        log(f'no meta.json on port {port}; clearing stale run state (including any start lock)')
+        subprocess.run(['rm', '-rf', str(run_dir)], check=True)
+        return
+    if pid_matches_vm(port, meta['pid']):
+        log(f'stopping VM on port {port} (pid {meta["pid"]})')
+        stop_vm(port, meta)
+    else:
+        log(f'meta.json pid {meta.get("pid")} on port {port} does not match a live qemu; skipping signal')
+    teardown_run_dir(port)
+    log(f'removed overlay and run state for port {port}')
+
+
+def print_status(port, meta):
+    print(f'export GITVANE_LIVE_SSH_HOST={shlex.quote(str(meta["host"]))}')
+    print(f'export GITVANE_LIVE_SSH_PORT={shlex.quote(str(meta["port"]))}')
+    print(f'export GITVANE_LIVE_SSH_USER={shlex.quote(str(meta["user"]))}')
+    print(f'export GITVANE_LIVE_SSH_KEY={shlex.quote(str(meta["ssh_key"]))}')
+    print(f'export GITVANE_LIVE_SSH_KNOWN_HOSTS={shlex.quote(str(meta["known_hosts"]))}')
+    print(f'export GITVANE_LIVE_REPO_PATH={shlex.quote(str(meta["repo_path"]))}')
+    print(f'export GITVANE_LIVE_DAEMON_BUNDLE={shlex.quote(str(DAEMON_BUNDLE_PATH))}')
+    print(f'# ssh -p {meta["port"]} -i {meta["ssh_key"]} {meta["user"]}@{meta["host"]}')
+    extra_count = meta.get('extra_authorized_keys_count', 0)
+    if extra_count:
+        print(f'# {extra_count} extra authorized key(s) installed; they log in with the same user/port')
+
+
+def cmd_status(args):
+    port = args.port
+    meta = running_meta(port)
+    if meta is None:
+        log(f'no VM running on port {port}; run `vm up` first')
+        raise SystemExit(1)
+    bundle_complete = (
+        DAEMON_BUNDLE_PATH.is_dir()
+        and (DAEMON_BUNDLE_PATH / DAEMON_BUNDLE_MANIFEST_NAME).is_file()
+        and (DAEMON_BUNDLE_PATH / DAEMON_BUNDLE_BINARY_NAME).is_file()
+    )
+    if not bundle_complete:
+        log(f'note: {DAEMON_BUNDLE_PATH} is missing or incomplete; run `make daemon-bundle` first')
+    print_status(port, meta)
+
+
+def cmd_ssh(args):
+    port = args.port
+    meta = running_meta(port)
+    if meta is None:
+        raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
+    command = ssh_base_args(port, Path(meta['ssh_key']), Path(meta['known_hosts'])) + \
+        [f'{meta["user"]}@{meta["host"]}'] + args.command
+    os.execvp('ssh', command)
+
+
+def cmd_screenshot(args):
+    port = args.port
+    meta = running_meta(port)
+    if meta is None:
+        raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
+    qmp_sock = run_dir_for(port) / 'qmp.sock'
+    out_path = Path(args.out) if args.out else run_dir_for(port) / 'screenshot.ppm'
+    reply = qmp_command(qmp_sock, 'screendump', {'filename': str(out_path)})
+    parsed = json.loads(reply.decode())
+    if 'error' in parsed:
+        raise SystemExit(f'vm: screendump failed: {parsed["error"]}')
+    deadline = time.monotonic() + 5
+    while not out_path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if not out_path.is_file() or out_path.stat().st_size == 0:
+        raise SystemExit(f'vm: screendump wrote no data to {out_path}')
+    print(f'{out_path} ({out_path.stat().st_size} bytes)')
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest='command', required=True)
+
+    up_parser = subparsers.add_parser('up')
+    up_parser.add_argument('--port', type=int, default=DEFAULT_PORT)
+    up_parser.add_argument('--bind', default=DEFAULT_BIND_ADDR)
+    up_parser.add_argument('--authorized-keys-file')
+    up_parser.set_defaults(handler=cmd_up)
+
+    for name, handler in (('down', cmd_down), ('status', cmd_status)):
+        sub = subparsers.add_parser(name)
+        sub.add_argument('--port', type=int, default=DEFAULT_PORT)
+        sub.set_defaults(handler=handler)
+
+    ssh_parser = subparsers.add_parser('ssh')
+    ssh_parser.add_argument('--port', type=int, default=DEFAULT_PORT)
+    ssh_parser.add_argument('command', nargs=argparse.REMAINDER)
+    ssh_parser.set_defaults(handler=cmd_ssh)
+
+    screenshot_parser = subparsers.add_parser('screenshot')
+    screenshot_parser.add_argument('--port', type=int, default=DEFAULT_PORT)
+    screenshot_parser.add_argument('--out')
+    screenshot_parser.set_defaults(handler=cmd_screenshot)
+
+    return parser
+
+
+def main(argv):
+    args = build_parser().parse_args(argv)
+    args.handler(args)
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except SystemExit:
+        raise
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, json.JSONDecodeError) as error:
+        raise SystemExit(f'vm: {error}')

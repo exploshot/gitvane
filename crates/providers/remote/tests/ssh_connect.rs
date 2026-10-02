@@ -1,0 +1,331 @@
+#![cfg(target_os = "linux")]
+use providers_remote::{
+    AuthSecret, Cancellation, DaemonDeploymentConsent, DeploymentConsentToken, ReadHandler,
+    RemoteServer, SshConnectConfig, SshStagingConfig, StagedDaemon, TransportLimits,
+    VerifiedDaemonArtifact, connect_owned_remote, daemon_deployment_consent_request,
+    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
+};
+use serde::{Deserialize, Serialize};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_protocol::*;
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+#[path = "support/bootstrap.rs"]
+mod bootstrap;
+const HELPER: &str = "connect_process_helper";
+const WAIT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(10);
+const GRANT: &str = "coordinator-fixture-grant";
+const HOST_GRANT: &str = "coordinator-fixture-host-grant";
+const CATALOG_HELD: &str = "catalog-held";
+const SUB_FLOOR_GRANT: &str = "short-grant";
+fn grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(GRANT.to_owned())
+}
+
+fn host_grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(HOST_GRANT.to_owned())
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Operation {
+    value: u32,
+}
+impl RpcOperation for Operation {
+    fn method(&self) -> RpcMethod {
+        RpcMethod::RepositoryRead
+    }
+}
+struct Handler {
+    root: PathBuf,
+    mode: String,
+}
+impl ReadHandler for Handler {
+    type Operation = Operation;
+    type Output = u32;
+    fn session_opened(&self, _: &ServerWelcome) -> Result<()> {
+        fs::write(self.root.join("authenticated"), b"authenticated").unwrap();
+        Ok(())
+    }
+    fn session_closed(&self, _: &RemoteSessionId) {
+        fs::write(self.root.join("client-closed"), b"closed").unwrap();
+    }
+    fn resolve_grant(&self, request: &RpcRequest<Operation>) -> Result<RemoteGrantId> {
+        if request.grant_id.as_str() != GRANT {
+            return Err(Error::RemoteTransport { reason: "fixture grant refused" });
+        }
+        Ok(request.grant_id.clone())
+    }
+    fn matches_result(&self, operation: &Operation, result: &u32) -> bool {
+        operation.value == *result
+    }
+    fn repository_grants(&self, welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {
+        if self.mode == "heldcatalog" {
+            fs::write(self.root.join("catalog-waiting"), b"held").unwrap();
+            let end = std::time::Instant::now() + WAIT;
+            while !self.root.join("release").exists() && std::time::Instant::now() < end {
+                std::thread::sleep(POLL);
+            }
+            assert!(self.root.join("release").exists());
+        }
+        let grant_id = grant()?;
+        fs::write(self.root.join(CATALOG_HELD), grant_id.as_str()).unwrap();
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: host_grant()?,
+            repositories: vec![GrantedRepository {
+                grant_id,
+                label: ProtocolText::try_from(
+                    if self.mode == "labelbad" { "wrong" } else { "Fixture" }.to_owned(),
+                )?,
+            }],
+        }))
+    }
+    async fn execute(&self, request: RpcRequest<Operation>, _: Cancellation) -> Result<u32> {
+        fs::write(self.root.join("read-value"), request.params.value.to_string()).unwrap();
+        Ok(request.params.value)
+    }
+}
+struct FixtureDeploymentConsent;
+impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
+    fn evaluate(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        Ok(())
+    }
+}
+fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
+    assert!(matches!(
+        RemoteGrantId::try_from(SUB_FLOOR_GRANT.to_owned()),
+        Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidIdentifier })
+    ));
+    grant().unwrap();
+    let target = match std::env::consts::ARCH {
+        "aarch64" => shared_types::daemon_artifact::DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+        "x86_64" => shared_types::daemon_artifact::DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        other => panic!("unsupported {other}"),
+    };
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            target,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    fs::write(
+        fixture.root.path().join("shim-executable"),
+        std::env::current_exe().unwrap().to_str().unwrap(),
+    )
+    .unwrap();
+    fs::write(fixture.root.path().join("shim-forward-helper"), HELPER).unwrap();
+    SshConnectConfig {
+        ssh_binary: fixture.config.ssh_binary.clone(),
+        known_hosts: fixture.config.known_hosts.clone(),
+        artifacts: vec![artifact],
+        client_version: ProtocolText::try_from("coordinator-test".to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+        consent: Arc::new(FixtureDeploymentConsent),
+    }
+}
+#[test]
+#[ignore]
+fn connect_process_helper() {
+    let action = std::env::var("FIXTURE_ACTION").unwrap();
+    if action == "tunnel" {
+        tunnel();
+    } else if action == "--serve-owned" {
+        serve();
+    } else {
+        bootstrap::helper();
+    }
+}
+fn tunnel() {
+    let root = PathBuf::from(std::env::var("FIXTURE_ROOT").unwrap());
+    let forward = std::env::var("FIXTURE_FORWARD").unwrap();
+    let (local, remote) = forward.split_once(':').unwrap();
+    fs::write(root.join("forward-target"), remote).unwrap();
+    fs::write(root.join("local-socket"), local).unwrap();
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        use rustix::fs::Mode;
+        rustix::process::umask(
+            Mode::XUSR
+                | Mode::RGRP
+                | Mode::WGRP
+                | Mode::XGRP
+                | Mode::ROTH
+                | Mode::WOTH
+                | Mode::XOTH,
+        );
+        let listener = tokio::net::UnixListener::bind(local).unwrap();
+        fs::set_permissions(local, fs::Permissions::from_mode(0o600)).unwrap();
+        let (mut incoming, _) = listener.accept().await.unwrap();
+        let mut outgoing = tokio::time::timeout(WAIT, async {
+            loop {
+                match tokio::net::UnixStream::connect(remote).await {
+                    Ok(stream) => break stream,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        tokio::time::sleep(POLL).await
+                    }
+                    Err(error) => panic!("forward refused {error}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let _copied = tokio::io::copy_bidirectional(&mut incoming, &mut outgoing).await;
+        std::future::pending::<()>().await;
+    });
+}
+fn serve() {
+    let root = PathBuf::from(std::env::var("FIXTURE_ROOT").unwrap());
+    let runtime = PathBuf::from(std::env::var("FIXTURE_RUNTIME").unwrap());
+    let mode = fs::read_to_string(root.join("test-mode")).unwrap();
+    assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
+    let mut token: [u8; 32] = fs::read(runtime.join("token")).unwrap().try_into().unwrap();
+    if mode == "authfail" {
+        token[0] ^= 1;
+    }
+    let stop = Cancellation::default();
+    let owner_stop = stop.clone();
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        std::io::stdin().read_to_end(&mut bytes).unwrap();
+        assert!(bytes.is_empty());
+        owner_stop.request();
+    });
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
+        let socket=runtime.join("gitvane.sock");let listener=tokio::net::UnixListener::bind(&socket).unwrap();fs::set_permissions(&socket,fs::Permissions::from_mode(0o600)).unwrap();fs::write(root.join("serving"),b"serving").unwrap();
+        let version=if mode=="versionbad"{"wrong"}else{env!("CARGO_PKG_VERSION")};
+        let server=RemoteServer::new(Handler{root:root.clone(),mode},AuthSecret::from_bytes(token),RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),ProtocolText::try_from(version.to_owned()).unwrap(),TransportLimits::default()).unwrap();
+        tokio::select!{_ = stop.cancelled()=>(),accepted=listener.accept()=>{let(stream,_)=accepted.unwrap();let _result=server.serve_private_stream(stream).await;}}
+        stop.cancelled().await;drop(listener);fs::remove_file(socket).unwrap();
+    });
+    reader.join().unwrap();
+    for name in ["token", "config.json"] {
+        fs::remove_file(runtime.join(name)).unwrap();
+    }
+    fs::remove_dir(&runtime).unwrap();
+    fs::write(root.join("stopped"), b"stopped").unwrap();
+}
+#[tokio::test]
+async fn common_attempt_forwards_prepared_socket_and_authenticates_its_generated_secret() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let control = fixture.staged().await;
+    control.cleanup().await.unwrap();
+    fixture.no_stage().await;
+    let owned =
+        connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+            .await
+            .unwrap();
+    assert_eq!(owned.catalog().repositories().len(), 1);
+    let grant = owned.catalog().repositories()[0].grant_id().clone();
+    let response = owned.client().unwrap().request(grant, Operation { value: 284 }).await.unwrap();
+    match response {
+        RpcResponse::Success(success) => assert_eq!(success.result, 284),
+        _ => panic!("populated read required"),
+    }
+    assert_eq!(fs::read_to_string(fixture.root.path().join("read-value")).unwrap(), "284");
+    assert_eq!(
+        fs::read_to_string(fixture.root.path().join("forward-target")).unwrap(),
+        fixture.runtime().join("gitvane.sock").to_str().unwrap()
+    );
+    let token = fs::read(fixture.runtime().join("token")).unwrap();
+    assert_eq!(token.len(), 32);
+    let hex: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
+    let commands = fs::read_to_string(fixture.root.path().join("commands")).unwrap();
+    assert!(commands.lines().count() > 3);
+    assert!(!commands.contains(&hex));
+    let local =
+        PathBuf::from(fs::read_to_string(fixture.root.path().join("local-socket")).unwrap());
+    assert!(local.exists());
+    assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 3);
+    owned.shutdown().await.unwrap();
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(!local.parent().unwrap().exists());
+    assert!(fixture.stages().is_empty());
+}
+#[tokio::test]
+async fn authentication_version_and_catalog_failures_never_handoff_and_cleanup_owned_resources() {
+    let mut results = Vec::new();
+    for mode in ["authfail", "versionbad", "labelbad"] {
+        let fixture = bootstrap::Fixture::new("normal", HELPER);
+        fs::write(fixture.root.path().join("test-mode"), mode).unwrap();
+        let result =
+            connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+                .await;
+        let error = match result {
+            Ok(_) => panic!("invalid peer cannot handoff"),
+            Err(error) => error,
+        };
+        match mode {
+            "authfail" => assert!(matches!(error, shared_errors::RemoteConnectError::Protocol(_))),
+            "versionbad" => {
+                assert!(matches!(error, shared_errors::RemoteConnectError::VersionMismatch))
+            }
+            "labelbad" => {
+                assert!(matches!(error, shared_errors::RemoteConnectError::InvalidCatalog))
+            }
+            _ => panic!("unknown fixture"),
+        }
+        fixture.marker("stopped").await;
+        assert!(!fixture.runtime().exists());
+        assert!(fixture.stages().is_empty());
+        results.push(mode);
+    }
+    assert_eq!(results.len(), 3);
+}
+#[tokio::test]
+async fn cancellation_while_actual_catalog_is_held_keeps_cleanup_owned() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "heldcatalog").unwrap();
+    let task = tokio::spawn(connect_owned_remote::<Operation, u32>(
+        config(&fixture),
+        fixture.config.intent.clone(),
+    ));
+    fixture.marker("catalog-waiting").await;
+    assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 3);
+    task.abort();
+    assert!(task.await.err().unwrap().is_cancelled());
+    fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    fixture.marker(CATALOG_HELD).await;
+    assert_eq!(fs::read_to_string(fixture.root.path().join(CATALOG_HELD)).unwrap(), GRANT);
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn dropping_authenticated_owner_keeps_joined_background_cleanup() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let owned =
+        connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+            .await
+            .unwrap();
+    assert_eq!(owned.catalog().repositories().len(), 1);
+    assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 3);
+    let local =
+        PathBuf::from(fs::read_to_string(fixture.root.path().join("local-socket")).unwrap());
+    drop(owned);
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(!local.parent().unwrap().exists());
+    assert!(fixture.stages().is_empty());
+}

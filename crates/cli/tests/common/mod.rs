@@ -1,0 +1,211 @@
+#![allow(dead_code)]
+use serde_json::Value;
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+
+pub const AUTHOR: &str = "CLI fixture";
+pub const EMAIL: &str = "cli@example.invalid";
+pub const TRACKED: &str = "tracked.txt";
+
+pub struct Fixture {
+    pub temp: tempfile::TempDir,
+    pub path: PathBuf,
+    pub repo: git2::Repository,
+    pub head: git2::Oid,
+}
+
+pub fn repository() -> Fixture {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().canonicalize().unwrap().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join(TRACKED), "one\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let head = repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    drop(tree);
+    Fixture { temp, path, repo, head }
+}
+
+pub fn two_hunk_repository() -> (Fixture, usize) {
+    let fixture = repository();
+    let base = (0..30).map(|line| format!("line {line}\n")).collect::<String>();
+    std::fs::write(fixture.path.join(TRACKED), &base).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&parent])
+        .unwrap();
+    let modified = base.replace("line 2\n", "changed 2\n").replace("line 25\n", "changed 25\n");
+    std::fs::write(fixture.path.join(TRACKED), &modified).unwrap();
+    let changed_lines =
+        base.lines().zip(modified.lines()).filter(|(before, after)| before != after).count();
+    assert!(changed_lines > 0);
+    drop(parent);
+    drop(tree);
+    drop(index);
+    (fixture, changed_lines)
+}
+
+pub fn gv<I, S>(arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    Command::new(env!("CARGO_BIN_EXE_gv")).args(arguments).output().unwrap()
+}
+
+pub fn gv_in<I, S>(repository: &Path, arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .args(arguments)
+        .output()
+        .unwrap()
+}
+
+pub fn json_in<I, S>(repository: &Path, arguments: I) -> (i32, Value)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+pub fn json_in_with_git_location<I, S>(
+    repository: &Path,
+    other: &Path,
+    arguments: I,
+) -> (i32, Value)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(arguments)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_WORK_TREE", other)
+        .env("GIT_INDEX_FILE", other.join(".git/index"))
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+#[cfg(unix)]
+pub fn install_noisy_failing_hook(repo: &git2::Repository, name: &str) {
+    let hooks = repo.workdir().unwrap().join("test-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join(name);
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\ni=0\nwhile [ \"$i\" -lt 5000 ]; do printf x >&2; i=$((i+1)); done\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+}
+
+pub fn assert_success(reply: &Value, command: &str, operation: &str) {
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(reply["schemaVersion"], 1);
+    assert_eq!(reply["command"], command);
+    assert_eq!(reply["result"]["operation"], operation);
+}
+
+pub fn assert_failure(reply: &Value, code: &str, class: &str) {
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["schemaVersion"], 1);
+    assert_eq!(reply["code"], code);
+    assert_eq!(reply["class"], class);
+    assert!(!reply["message"].as_str().unwrap().is_empty());
+    assert!(reply.get("result").is_none());
+}
+
+pub struct Held {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    pub reply: Value,
+}
+
+fn read_reply(stdout: &mut BufReader<ChildStdout>) -> Value {
+    let mut line = String::new();
+    stdout
+        .read_line(&mut line)
+        .unwrap_or_else(|error| panic!("read gv lease take stdout: {error}"));
+    serde_json::from_str(line.trim_end())
+        .unwrap_or_else(|error| panic!("parse gv lease take stdout {line:?}: {error}"))
+}
+
+pub fn spawn_take(repository: &Path, owner: &str, task: &str) -> Held {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .args(["lease", "take", "--owner", owner, "--task", task])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("spawn gv lease take: {error}"));
+    let stdin = child.stdin.take().unwrap_or_else(|| panic!("gv lease take: no stdin"));
+    let mut stdout =
+        BufReader::new(child.stdout.take().unwrap_or_else(|| panic!("gv lease take: no stdout")));
+    let reply = read_reply(&mut stdout);
+    Held { child, stdin, stdout, reply }
+}
+
+pub fn close_and_wait(held: Held) -> Value {
+    let Held { mut child, stdin, mut stdout, .. } = held;
+    drop(stdin);
+    let released = read_reply(&mut stdout);
+    let mut trailing = String::new();
+    let trailing_bytes = stdout
+        .read_line(&mut trailing)
+        .unwrap_or_else(|error| panic!("read gv lease take trailing stdout: {error}"));
+    assert_eq!(trailing_bytes, 0, "unexpected trailing stdout {trailing:?}");
+    let status = child.wait().unwrap_or_else(|error| panic!("wait gv lease take: {error}"));
+    assert!(status.success(), "{status:?}");
+    released
+}
+
+pub fn write_stdin(held: &mut Held, bytes: &[u8]) {
+    held.stdin.write_all(bytes).unwrap();
+    held.stdin.flush().unwrap();
+}
+
+pub fn close_broken_and_wait(held: Held) -> Value {
+    let Held { mut child, stdin, mut stdout, .. } = held;
+    drop(stdin);
+    let failed = read_reply(&mut stdout);
+    let status = child.wait().unwrap_or_else(|error| panic!("wait broken gv lease take: {error}"));
+    assert!(!status.success(), "{status:?}");
+    failed
+}

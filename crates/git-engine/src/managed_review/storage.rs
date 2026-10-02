@@ -1,0 +1,221 @@
+use super::*;
+use std::time::SystemTime;
+
+const ACTIVITY_LEASE_FILE: &str = "gitvane-analysis-lease";
+const LAST_ANALYSIS_FILE: &str = "gitvane-last-analysis";
+const MAX_ROOT_ENTRIES: usize = MAX_SANDBOX_REPOSITORIES * MAX_LOCATOR_DEPTH;
+const _: () = assert!(STAGING_RESERVATION_BYTES <= MAX_SANDBOX_BYTES);
+
+struct Candidate {
+    host: OwnedFd,
+    directory: OwnedFd,
+    lock: Lock,
+    _activity: Lock,
+    path: PathBuf,
+    name: String,
+    bytes: u64,
+    analyzed: Option<SystemTime>,
+}
+
+fn names(directory: &OwnedFd) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in Dir::read_from(directory).map_err(storage)? {
+        let entry = entry.map_err(storage)?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        if names.len() >= MAX_ROOT_ENTRIES {
+            return Err(budget(Budget::TreeEntries));
+        }
+        names.push(name.to_str().map_err(|_| refused(Rejection::UnsafeDirectory))?.to_owned());
+    }
+    Ok(names)
+}
+
+pub(super) fn contained(root: &ManagedReviewRoot, path: &Path, directory: &OwnedFd) -> Result<()> {
+    verify_binding(&root.path, &root.directory)?;
+    let canonical_root = root.path.canonicalize().map_err(storage)?;
+    let canonical = path.canonicalize().map_err(storage)?;
+    if canonical_root != root.path
+        || canonical != path
+        || !canonical.starts_with(&canonical_root)
+        || canonical == canonical_root
+    {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    verify_binding(path, directory)
+}
+
+fn activity_file(directory: &OwnedFd) -> Result<OwnedFd> {
+    let fd = openat(
+        directory,
+        ACTIVITY_LEASE_FILE,
+        OFlags::CREATE | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        FILE_MODE,
+    )
+    .map_err(storage)?;
+    require_owned_empty_single_link_file(&fd)?;
+    Ok(fd)
+}
+
+fn require_owned_empty_single_link_file(fd: &OwnedFd) -> Result<()> {
+    let info = record_stat(|| fstat(fd)).map_err(storage)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_nlink != 1
+        || info.st_size != 0
+        || info.st_uid != rustix::process::geteuid().as_raw()
+    {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/managed_review_storage.rs"]
+mod tests;
+
+pub(super) fn activity_lease(directory: &OwnedFd) -> Result<Lock> {
+    let fd = activity_file(directory)?;
+    flock(&fd, FlockOperation::NonBlockingLockShared).map_err(storage)?;
+    Ok(Lock(fd))
+}
+
+fn eviction_lease(directory: &OwnedFd) -> Result<Option<Lock>> {
+    let fd = activity_file(directory)?;
+    match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(Lock(fd))),
+        Err(Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(storage(error)),
+    }
+}
+
+fn last_analysis(directory: &OwnedFd) -> Result<Option<SystemTime>> {
+    let fd = match openat(directory, LAST_ANALYSIS_FILE, FILE_FLAGS, Mode::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
+    };
+    let file = File::from(fd);
+    let metadata = record_stat(|| file.metadata()).map_err(storage)?;
+    if !metadata.is_file() || metadata.len() != 0 {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    Ok(Some(metadata.modified().map_err(storage)?))
+}
+
+pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
+    usage_cache::invalidate(path)?;
+    let fd = openat(
+        directory,
+        LAST_ANALYSIS_FILE,
+        OFlags::WRONLY.union(OFlags::CREATE).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC),
+        FILE_MODE,
+    )
+    .map_err(storage)?;
+    require_owned_empty_single_link_file(&fd)?;
+    File::from(fd).set_modified(SystemTime::now()).map_err(storage)
+}
+
+pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Result<()> {
+    let mut charged = STAGING_RESERVATION_BYTES;
+    let mut repositories = 1;
+    let mut preparations = 1;
+    let mut candidates = Vec::new();
+    for hostname in names(&root.directory)? {
+        validate_host(&hostname)?;
+        let host = child_directory(&root.directory, &hostname, false)?;
+        let host_path = root.path.join(&hostname);
+        contained(root, &host_path, &host)?;
+        let entries = names(&host)?;
+        if entries.is_empty() && hostname != target.host() {
+            contained(root, &host_path, &host)?;
+            unlinkat(&root.directory, hostname.as_str(), AtFlags::REMOVEDIR).map_err(storage)?;
+            continue;
+        }
+        for name in &entries {
+            if let Some(repository) = name.strip_suffix(STAGING_SUFFIX) {
+                ManagedReviewKey::parse(&hostname, repository)?;
+                let stage = child_directory(&host, name, false)?;
+                contained(root, &host_path.join(name), &stage)?;
+                if !exists(&host, repository)? {
+                    return Err(refused(Rejection::UnsafeDirectory));
+                }
+            }
+        }
+        for name in entries {
+            if name.ends_with(STAGING_SUFFIX) {
+                continue;
+            }
+            let key = ManagedReviewKey::parse(&hostname, &name)?;
+            let directory = child_directory(&host, &name, false)?;
+            let path = host_path.join(&name);
+            contained(root, &path, &directory)?;
+            if key == *target {
+                continue;
+            }
+            repositories += 1;
+            if repositories > MAX_ROOT_ENTRIES {
+                return Err(budget(Budget::RepositoryCount));
+            }
+            let Some(lock) = Lock::try_acquire(&directory)? else {
+                let active = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
+                if active {
+                    preparations += 1;
+                }
+                let reservation =
+                    if active { STAGING_RESERVATION_BYTES } else { MAX_REPOSITORY_BYTES };
+                charged =
+                    charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
+                continue;
+            };
+            cleanup_stage(root, &host, &hostname, &format!("{name}{STAGING_SUFFIX}"))?;
+            let measured = usage(&directory)?;
+            charged =
+                charged.checked_add(measured.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+            let Some(activity) = eviction_lease(&directory)? else {
+                continue;
+            };
+            let analyzed = last_analysis(&directory)?;
+            candidates.push(Candidate {
+                host: openat(&host, ".", DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?,
+                directory,
+                lock,
+                _activity: activity,
+                path,
+                name,
+                bytes: measured.bytes,
+                analyzed,
+            });
+        }
+    }
+    if preparations > MAX_ACTIVE_PREPARATIONS {
+        return Err(budget(Budget::ConcurrentPreparations));
+    }
+    candidates.sort_by(|left, right| {
+        left.analyzed.cmp(&right.analyzed).then_with(|| left.path.cmp(&right.path))
+    });
+    for candidate in candidates {
+        if charged <= MAX_SANDBOX_BYTES
+            && repositories <= MAX_SANDBOX_REPOSITORIES
+            && candidate.bytes <= MAX_REPOSITORY_BYTES
+        {
+            continue;
+        }
+        contained(root, &candidate.path, &candidate.directory)?;
+        verify_binding(&candidate.path, candidate.lock.descriptor())?;
+        usage_cache::invalidate(&candidate.path)?;
+        let mut measured = DiskUsage { bytes: 0, entries: 0 };
+        scan(&candidate.directory, 0, &mut measured, true)?;
+        unlinkat(&candidate.host, candidate.name.as_str(), AtFlags::REMOVEDIR).map_err(storage)?;
+        charged = charged.checked_sub(candidate.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+        repositories -= 1;
+    }
+    if charged > MAX_SANDBOX_BYTES {
+        return Err(budget(Budget::DiskBytes));
+    }
+    if repositories > MAX_SANDBOX_REPOSITORIES {
+        return Err(budget(Budget::RepositoryCount));
+    }
+    Ok(())
+}

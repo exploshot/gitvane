@@ -1,0 +1,154 @@
+use crate::common;
+
+use common::{Fixture, TRACKED, assert_failure, assert_success, json_in};
+
+const TOPIC_CONTENT: &str = "two\n";
+const DIRTY_CONTENT: &str = "dirty-conflict\n";
+const INITIAL_CONTENT: &str = "one\n";
+const ABBREV_LEN: usize = 8;
+const RELEASE_TAG: &str = "v1.0";
+
+fn create_topic_branch(fixture: &Fixture) -> git2::Oid {
+    std::fs::write(fixture.path.join(TRACKED), TOPIC_CONTENT).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let topic_oid =
+        fixture.repo.commit(None, &signature, &signature, "topic", &tree, &[&parent]).unwrap();
+    fixture.repo.branch("topic", &fixture.repo.find_commit(topic_oid).unwrap(), false).unwrap();
+    let head_commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.reset(&head_commit, git2::ResetType::Hard, None).unwrap();
+    topic_oid
+}
+
+#[test]
+fn checkout_switches_head_and_rewrites_the_tracked_file() {
+    let fixture = common::repository();
+    let topic_oid = create_topic_branch(&fixture);
+
+    let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkout");
+    assert_eq!(reply["result"]["data"]["headOid"], topic_oid.to_string());
+    assert_eq!(reply["result"]["data"]["branchName"], "topic");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), "topic");
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), TOPIC_CONTENT.as_bytes());
+}
+
+fn assert_detached_checkout(fixture: &Fixture, target: &str) {
+    let (exit, reply) = json_in(&fixture.path, ["checkout", target]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkout");
+    assert_eq!(reply["result"]["data"]["headOid"], fixture.head.to_string());
+    assert!(reply["result"]["data"]["branchName"].is_null());
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.head_detached().unwrap());
+    assert_eq!(repo.head().unwrap().target(), Some(fixture.head));
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
+}
+
+fn checkout_topic(fixture: &Fixture) {
+    let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkout");
+}
+
+fn assert_current_head_checkout_stays_on_branch(fixture: &Fixture, target: &str) {
+    let head_before = fixture.repo.head().unwrap().target();
+    let (exit, reply) = json_in(&fixture.path, ["checkout", target]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkout");
+    assert_eq!(reply["result"]["data"]["headOid"], head_before.unwrap().to_string());
+    assert_eq!(reply["result"]["data"]["branchName"], "topic");
+    assert!(!fixture.repo.head_detached().unwrap());
+    assert_eq!(fixture.repo.head().unwrap().shorthand().unwrap(), "topic");
+}
+
+#[test]
+fn checkout_resolves_full_and_short_commit_ids() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    let full = fixture.head.to_string();
+    assert_detached_checkout(&fixture, &full);
+    checkout_topic(&fixture);
+    assert_detached_checkout(&fixture, &full[..ABBREV_LEN]);
+}
+
+#[test]
+fn checkout_resolves_relative_revision() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    assert_detached_checkout(&fixture, "HEAD~1");
+}
+
+#[test]
+fn checkout_resolves_annotated_tag() {
+    let fixture = common::repository();
+    let object = fixture.repo.find_object(fixture.head, None).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture.repo.tag(RELEASE_TAG, &object, &signature, "release", false).unwrap();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    assert_detached_checkout(&fixture, RELEASE_TAG);
+}
+
+#[test]
+fn checkout_head_stays_on_current_branch() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    assert_current_head_checkout_stays_on_branch(&fixture, "HEAD");
+}
+
+#[test]
+fn checkout_at_stays_on_current_branch() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    assert_current_head_checkout_stays_on_branch(&fixture, "@");
+}
+
+#[test]
+fn dirty_worktree_blocks_detached_checkout_and_preserves_head() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
+    let head_before = fixture.repo.head().unwrap().target();
+    let target = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, ["checkout", &target]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "git", "internal");
+    assert!(reply["message"].as_str().unwrap().contains(TRACKED));
+    assert_eq!(fixture.repo.head().unwrap().target(), head_before);
+    assert!(!fixture.repo.head_detached().unwrap());
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
+}
+
+#[test]
+fn checkout_over_conflicting_dirty_changes_is_refused_and_preserves_state() {
+    let fixture = common::repository();
+    let starting_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_string();
+    create_topic_branch(&fixture);
+    std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
+    let head_before = fixture.repo.head().unwrap().target();
+    let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "git", "internal");
+    assert!(reply["message"].as_str().unwrap().contains(TRACKED));
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.head().unwrap().target(), head_before);
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), starting_branch);
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
+}

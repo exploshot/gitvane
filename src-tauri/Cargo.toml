@@ -1,26 +1,76 @@
 [package]
+autotests = false
 name = "ngg"
 default-run = "ngg"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+generate-types = []
+mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
+wdio-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
+
+[[bin]]
+name = "generate_types"
+path = "src/dev/generate_types.rs"
+required-features = ["generate-types"]
+
 [build-dependencies]
 tauri-build = { workspace = true }
+serde_json = { workspace = true }
+shared-errors = { workspace = true }
 
 [dependencies]
+agents = { workspace = true }
+notify = { workspace = true }
 tauri = { workspace = true }
+tauri-plugin-clipboard-manager = { workspace = true }
+tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
+tauri-plugin-mcp-bridge = { workspace = true, optional = true }
+tauri-plugin-wdio-webdriver = { workspace = true, optional = true }
+tauri-plugin-opener = { workspace = true }
 tauri-specta = { workspace = true }
 specta = { workspace = true }
 specta-typescript = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
+gitvane-core = { workspace = true }
 store = { workspace = true }
+workspace-runtime = { workspace = true }
+providers = { workspace = true }
+review-analysis = { workspace = true }
+dependency-insights = { workspace = true }
+getrandom = { workspace = true }
+libc = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+tauri-plugin-single-instance = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+providers-remote = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { workspace = true }
 
 [dev-dependencies]
+store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tempfile = { workspace = true }
+sha2 = { workspace = true }
+syn = { workspace = true }
+proc-macro2 = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tokio-tungstenite = { workspace = true }
+reqwest = { workspace = true }
+git2 = { workspace = true, features = ["vendored-libgit2"] }
+rusqlite = { workspace = true }
+
+[[test]]
+name = "ngg_integration"
+path = "tests/ngg/main.rs"

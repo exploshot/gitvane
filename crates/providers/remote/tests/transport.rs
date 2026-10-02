@@ -1,0 +1,1392 @@
+#![cfg(unix)]
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use providers_remote::{
+    AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
+};
+use serde::{Deserialize, Serialize};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_types::remote_codec::{decode_welcome, encode_hello};
+use shared_types::remote_protocol::*;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Notify;
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+const WAIT: Duration = Duration::from_secs(2);
+const COUNT_POLL: Duration = Duration::from_millis(1);
+const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
+const STUCK_READ_BURST: usize = 32;
+const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
+const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
+const CONNECTION_CLOSED: &str = "remote connection closed";
+const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
+const GRANT: &str = "fixture-grant-one";
+const HOST_GRANT: &str = "fixture-host-grant-one";
+fn grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(GRANT.to_owned())
+}
+
+fn host_grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(HOST_GRANT.to_owned())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "operation", deny_unknown_fields)]
+enum Operation {
+    Immediate { value: u32 },
+    Held { value: u32 },
+    Stuck { value: u32 },
+    Mutation { value: u32 },
+    HeldMutation { value: u32 },
+    RefusedMutation { value: u32 },
+    InvalidMutation { value: u32 },
+    UncertainMutation { value: u32 },
+    UncertainTransport { value: u32 },
+    Padded { value: u32, padding: String },
+}
+
+impl RpcOperation for Operation {
+    fn method(&self) -> RpcMethod {
+        match self {
+            Self::Mutation { .. }
+            | Self::HeldMutation { .. }
+            | Self::RefusedMutation { .. }
+            | Self::InvalidMutation { .. } => RpcMethod::RepositoryMutation,
+            Self::UncertainMutation { .. } => RpcMethod::RepositoryMutation,
+            Self::UncertainTransport { .. } => RpcMethod::RepositoryTransport,
+            Self::Immediate { .. }
+            | Self::Held { .. }
+            | Self::Stuck { .. }
+            | Self::Padded { .. } => RpcMethod::RepositoryRead,
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    sessions: AtomicUsize,
+    started: AtomicUsize,
+    cancelled: AtomicUsize,
+    finished: AtomicUsize,
+    release: Notify,
+}
+
+struct Handler(Arc<State>);
+impl ReadHandler for Handler {
+    type Operation = Operation;
+    type Output = u32;
+    fn session_opened(&self, _: &ServerWelcome) -> Result<()> {
+        self.0.sessions.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn session_closed(&self, _: &RemoteSessionId) {
+        self.0.sessions.fetch_sub(1, Ordering::SeqCst);
+    }
+    fn resolve_grant(&self, request: &RpcRequest<Operation>) -> Result<RemoteGrantId> {
+        let grant = grant()?;
+        if request.grant_id != grant {
+            return Err(Error::RemoteTransport { reason: "fixture grant absent" });
+        }
+        Ok(grant)
+    }
+    fn matches_result(&self, operation: &Operation, result: &u32) -> bool {
+        match operation {
+            Operation::Immediate { value }
+            | Operation::Held { value }
+            | Operation::Stuck { value }
+            | Operation::Mutation { value }
+            | Operation::HeldMutation { value }
+            | Operation::RefusedMutation { value }
+            | Operation::InvalidMutation { value }
+            | Operation::UncertainMutation { value }
+            | Operation::UncertainTransport { value }
+            | Operation::Padded { value, .. } => value == result,
+        }
+    }
+    async fn execute(
+        &self,
+        request: RpcRequest<Operation>,
+        cancellation: Cancellation,
+    ) -> Result<u32> {
+        self.0.started.fetch_add(1, Ordering::SeqCst);
+        let value = match request.params {
+            Operation::Stuck { .. } => {
+                cancellation.cancelled().await;
+                self.0.cancelled.fetch_add(1, Ordering::SeqCst);
+                std::future::pending().await
+            }
+            Operation::RefusedMutation { value } => {
+                return Err(Error::RevertMainlineRequired { commit_oid: format!("{value:040x}") });
+            }
+            Operation::InvalidMutation { .. } => {
+                return Err(Error::Validation { reason: "invalid remote input".to_owned() });
+            }
+            Operation::UncertainMutation { .. } | Operation::UncertainTransport { .. } => {
+                return Err(Error::RemoteTransport { reason: "remote effect unconfirmed" });
+            }
+            Operation::Immediate { value }
+            | Operation::Mutation { value }
+            | Operation::Padded { value, .. } => value,
+            Operation::Held { value } | Operation::HeldMutation { value } => {
+                let release = self.0.release.notified();
+                tokio::pin!(release);
+                release.as_mut().enable();
+                tokio::select! {
+                    _ = release.as_mut() => {},
+                    _ = cancellation.cancelled() => {
+                        self.0.cancelled.fetch_add(1, Ordering::SeqCst);
+                        release.await;
+                    },
+                }
+                value
+            }
+        };
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        Ok(value)
+    }
+}
+
+fn limits() -> TransportLimits {
+    TransportLimits {
+        pending: 4,
+        buffered_bytes: 32768,
+        request_bytes: 1024,
+        response_bytes: 4096,
+        request_timeout: Duration::from_secs(30),
+    }
+}
+fn hello() -> Result<ClientHello> {
+    Ok(ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("fixture-client-nonce".to_owned())?,
+        client_version: ProtocolText::try_from("fixture".to_owned())?,
+    })
+}
+fn server(state: Arc<State>, limits: TransportLimits) -> Result<Arc<RemoteServer<Handler>>> {
+    Ok(Arc::new(RemoteServer::new(
+        Handler(state),
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        limits,
+    )?))
+}
+async fn pair<H: ReadHandler>(
+    server: Arc<RemoteServer<H>>,
+) -> std::result::Result<
+    (UnixStream, tokio::task::JoinHandle<Result<()>>),
+    Box<dyn std::error::Error>,
+> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("remote.sock");
+    let listener = UnixListener::bind(&path)?;
+    let client = UnixStream::connect(&path).await?;
+    let (stream, _) = listener.accept().await?;
+    let task = tokio::spawn(async move { server.serve_private_stream(stream).await });
+    Ok((client, task))
+}
+async fn connect(
+    server: Arc<RemoteServer<Handler>>,
+) -> std::result::Result<
+    (RemoteClient<Operation, u32>, tokio::task::JoinHandle<Result<()>>),
+    Box<dyn std::error::Error>,
+> {
+    connect_with(server, limits()).await
+}
+async fn connect_with(
+    server: Arc<RemoteServer<Handler>>,
+    client_limits: TransportLimits,
+) -> std::result::Result<
+    (RemoteClient<Operation, u32>, tokio::task::JoinHandle<Result<()>>),
+    Box<dyn std::error::Error>,
+> {
+    let (stream, task) = pair(server).await?;
+    let client = RemoteClient::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        client_limits,
+    )
+    .await?;
+    Ok((client, task))
+}
+fn reservation(limits: &TransportLimits) -> usize {
+    limits.request_bytes * 2 + limits.response_bytes
+}
+async fn spawn_request(
+    client: &Arc<RemoteClient<Operation, u32>>,
+    operation: Operation,
+) -> tokio::task::JoinHandle<Result<RpcResponse<u32>>> {
+    let caller = Arc::clone(client);
+    let mut request = Box::pin(async move { caller.request(grant()?, operation).await });
+    assert!(
+        futures_util::poll!(request.as_mut()).is_pending(),
+        "a request must enter admission before it is spawned"
+    );
+    tokio::spawn(request)
+}
+async fn count(counter: &AtomicUsize, expected: usize) -> TestResult {
+    timeout(WAIT, async {
+        while counter.load(Ordering::SeqCst) != expected {
+            tokio::time::sleep(COUNT_POLL).await;
+        }
+    })
+    .await
+    .map_err(|_| format!("counter did not reach {expected}"))?;
+    Ok(())
+}
+fn value(response: RpcResponse<u32>) -> std::result::Result<u32, Box<dyn std::error::Error>> {
+    match response {
+        RpcResponse::Success(response) => Ok(response.result),
+        RpcResponse::Failure(_) => Err("unexpected failure response".into()),
+    }
+}
+
+#[tokio::test]
+async fn wrong_token_and_origin_never_open_a_session() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (stream, task) = pair(Arc::clone(&server)).await?;
+    let result = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([8; 32]),
+        hello()?,
+        limits(),
+    )
+    .await;
+    let Err(error) = result else { panic!("wrong token must not open a session") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "HTTP authentication or upgrade failed");
+    let observed = timeout(WAIT, task).await??;
+    let Err(error) = observed else { panic!("server task must observe the same refusal") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "HTTP authentication or upgrade failed");
+    let (stream, task) = pair(server).await?;
+    let mut request = "ws://localhost/gitvane".into_client_request()?;
+    request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
+    request.headers_mut().insert("origin", "https://untrusted.example".parse()?);
+    let upgrade = tokio_tungstenite::client_async(request, stream).await;
+    let Err(error) = upgrade else { panic!("wrong origin must not upgrade") };
+    let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+        panic!("expected an HTTP error, got {error:?}")
+    };
+    assert_eq!(response.status(), tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED);
+    let observed = timeout(WAIT, task).await??;
+    let Err(error) = observed else { panic!("server task must observe the same refusal") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "HTTP authentication or upgrade failed");
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn multiplexed_reads_complete_out_of_order() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let held_client = Arc::clone(&client);
+    let held =
+        tokio::spawn(
+            async move { held_client.request(grant()?, Operation::Held { value: 41 }).await },
+        );
+    count(&state.started, 1).await?;
+    let fast =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 42 })).await??;
+    assert_eq!(value(fast)?, 42);
+    assert!(!held.is_finished());
+    state.release.notify_waiters();
+    assert_eq!(value(timeout(WAIT, held).await???)?, 41);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 2);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnected_cancelled_read_releases_server_capacity() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut constrained = limits();
+    constrained.pending = 1;
+    let server = server(Arc::clone(&state), constrained)?;
+    let (client, task) = connect(Arc::clone(&server)).await?;
+    let client = Arc::new(client);
+    let held_client = Arc::clone(&client);
+    let held =
+        tokio::spawn(
+            async move { held_client.request(grant()?, Operation::Held { value: 1 }).await },
+        );
+    count(&state.started, 1).await?;
+    held.abort();
+    let Err(join) = held.await else { panic!("aborted request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    count(&state.cancelled, 1).await?;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    let (next, next_task) = connect(Arc::clone(&server)).await?;
+    let admitted =
+        timeout(WAIT, next.request(grant()?, Operation::Immediate { value: 3 })).await??;
+    assert_eq!(value(admitted)?, 3);
+    assert!(!next_task.is_finished());
+    count(&state.finished, 1).await?;
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    next.close().await?;
+    timeout(WAIT, next_task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stuck_cancelled_read_is_aborted_and_releases_server_capacity() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut constrained = limits();
+    constrained.pending = 1;
+    let (client, task) = connect(server(Arc::clone(&state), constrained)?).await?;
+    let client = Arc::new(client);
+    let stuck_client = Arc::clone(&client);
+    let stuck =
+        tokio::spawn(
+            async move { stuck_client.request(grant()?, Operation::Stuck { value: 1 }).await },
+        );
+    count(&state.started, 1).await?;
+    stuck.abort();
+    let Err(join) = stuck.await else { panic!("aborted request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    count(&state.cancelled, 1).await?;
+    tokio::time::sleep(REAP_GRACE_EXCEEDED).await;
+    let replacement =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert_eq!(value(replacement)?, 2);
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_close_reaps_stuck_read_burst_within_one_grace_period() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.pending = STUCK_READ_BURST;
+    bounded.buffered_bytes = reservation(&bounded) * STUCK_READ_BURST;
+    let (mut socket, welcome, task) = raw(server(Arc::clone(&state), bounded)?).await?;
+    for index in 0..STUCK_READ_BURST {
+        let mut entry = request(&welcome)?;
+        entry.id = RequestId::new(index as u64 + 1)?;
+        entry.params = Operation::Stuck { value: index as u32 };
+        socket.send(Message::Text(serde_json::to_string(&entry)?.into())).await?;
+    }
+    count(&state.started, STUCK_READ_BURST).await?;
+    socket.close(None).await?;
+    timeout(SESSION_CLOSE_LIMIT, task).await???;
+    assert_eq!(state.started.load(Ordering::SeqCst), STUCK_READ_BURST);
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_mutation_retains_server_capacity_past_read_reap_grace() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut constrained = limits();
+    constrained.pending = 1;
+    let (client, task) = connect(server(Arc::clone(&state), constrained)?).await?;
+    let client = Arc::new(client);
+    let mutation_client = Arc::clone(&client);
+    let mutation = tokio::spawn(async move {
+        mutation_client.request(grant()?, Operation::HeldMutation { value: 1 }).await
+    });
+    count(&state.started, 1).await?;
+    mutation.abort();
+    let Err(join) = mutation.await else { panic!("aborted request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    count(&state.cancelled, 1).await?;
+    tokio::time::sleep(REAP_GRACE_EXCEEDED).await;
+    let refused =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    let RpcResponse::Failure(refused) = refused else {
+        panic!("admitted mutation must retain server capacity");
+    };
+    assert_eq!(refused.error.code, RpcFailureCode::ExecutionFailed);
+    let typed = refused.error.typed.ok_or("capacity refusal must be typed")?;
+    assert_eq!(typed.code()?, "remote_request_capacity_busy");
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    let replacement =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert_eq!(value(replacement)?, 2);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> TestResult {
+    for abort in [false, true] {
+        let state = Arc::new(State::default());
+        let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+        let client = Arc::new(client);
+        let held_client = Arc::clone(&client);
+        let held = tokio::spawn(async move {
+            held_client.request(grant()?, Operation::Held { value: 1 }).await
+        });
+        count(&state.started, 1).await?;
+        if abort {
+            task.abort();
+            let Err(join) = task.await else { panic!("aborted server task must fail") };
+            assert!(join.is_cancelled(), "{join:?}");
+            assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+        } else {
+            client.close().await?;
+            assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+            count(&state.cancelled, 1).await?;
+            state.release.notify_waiters();
+            count(&state.finished, 1).await?;
+            timeout(WAIT, task).await???;
+        }
+        count(&state.sessions, 0).await?;
+        let held_result = timeout(WAIT, held).await??;
+        let Err(error) = held_result else { panic!("held request must fail after disconnect") };
+        let Error::RemoteTransport { reason } = error else {
+            panic!("expected RemoteTransport, got {error:?}")
+        };
+        assert_eq!(reason, "remote connection closed");
+    }
+    Ok(())
+}
+
+async fn raw(
+    server: Arc<RemoteServer<Handler>>,
+) -> std::result::Result<
+    (
+        tokio_tungstenite::WebSocketStream<UnixStream>,
+        ServerWelcome,
+        tokio::task::JoinHandle<Result<()>>,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let (stream, task) = pair(server).await?;
+    let mut request = "ws://localhost/gitvane".into_client_request()?;
+    request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
+    let hello = hello()?;
+    socket.send(Message::Text(String::from_utf8(encode_hello(&hello)?)?.into())).await?;
+    let frame = timeout(WAIT, socket.next()).await?.ok_or("missing welcome")??;
+    let welcome = decode_welcome(frame.into_text()?.as_bytes(), &hello)?;
+    let catalog_frame = timeout(WAIT, socket.next()).await?.ok_or("missing catalog")??;
+    let catalog: shared_types::remote_catalog::RepositoryGrants =
+        serde_json::from_str(&catalog_frame.into_text()?)?;
+    catalog.validate()?;
+    assert_eq!(catalog.session_id, welcome.session_id);
+    Ok((socket, welcome, task))
+}
+fn request(welcome: &ServerWelcome) -> Result<RpcRequest<Operation>> {
+    Ok(RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        id: RequestId::new(1)?,
+        grant_id: grant()?,
+        method: RpcMethod::RepositoryRead,
+        params: Operation::Immediate { value: 1 },
+    })
+}
+
+#[tokio::test]
+async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -> TestResult {
+    for case in ["session", "grant", "oversize", "binary"] {
+        let state = Arc::new(State::default());
+        let (mut socket, welcome, task) = raw(server(Arc::clone(&state), limits())?).await?;
+        let mut request = request(&welcome)?;
+        match case {
+            "session" => {
+                request.session_id = RemoteSessionId::try_from("different-session".to_owned())?
+            }
+            "grant" => request.grant_id = RemoteGrantId::try_from("different-grant-id".to_owned())?,
+            _ => {}
+        }
+        let frame = match case {
+            "oversize" => Message::Text("x".repeat(1025).into()),
+            "binary" => Message::Binary(vec![1].into()),
+            _ => Message::Text(serde_json::to_string(&request)?.into()),
+        };
+        socket.send(frame).await?;
+        let refusal = timeout(WAIT, task).await??;
+        let Err(error) = refusal else { panic!("{case} must be refused before handler effects") };
+        match case {
+            "session" => {
+                let Error::RemoteProtocol { reason } = error else {
+                    panic!("expected RemoteProtocol, got {error:?}")
+                };
+                assert_eq!(reason, RemoteProtocolRefusal::SessionMismatch);
+            }
+            "grant" => {
+                let Error::RemoteTransport { reason } = error else {
+                    panic!("expected RemoteTransport, got {error:?}")
+                };
+                assert_eq!(reason, "fixture grant absent");
+            }
+            _ => {
+                let Error::RemoteTransport { reason } = error else {
+                    panic!("expected RemoteTransport, got {error:?}")
+                };
+                assert_eq!(reason, "unsupported or failed WebSocket frame");
+            }
+        }
+        assert_eq!(state.started.load(Ordering::SeqCst), 0, "{case}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn replayed_read_and_mutation_are_rejected_before_second_execution() -> TestResult {
+    for mutation in [false, true] {
+        let state = Arc::new(State::default());
+        let (mut socket, welcome, task) = raw(server(Arc::clone(&state), limits())?).await?;
+        let mut entry = request(&welcome)?;
+        if mutation {
+            entry.params = Operation::Mutation { value: 1 };
+            entry.method = RpcMethod::RepositoryMutation;
+        }
+        let frame = Message::Text(serde_json::to_string(&entry)?.into());
+        socket.send(frame.clone()).await?;
+        let response = timeout(WAIT, socket.next()).await?.ok_or("missing response")??;
+        assert!(response.is_text());
+        socket.send(frame).await?;
+        let replayed = timeout(WAIT, task).await??;
+        let Err(error) = replayed else { panic!("a replayed request must be refused") };
+        let Error::RemoteProtocol { reason } = error else {
+            panic!("expected RemoteProtocol, got {error:?}")
+        };
+        assert_eq!(reason, RemoteProtocolRefusal::ReplayedRequest);
+        assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn heartbeat_remains_responsive_while_a_read_is_running() -> TestResult {
+    let state = Arc::new(State::default());
+    let (mut socket, welcome, task) =
+        timeout(WAIT, raw(server(Arc::clone(&state), limits())?)).await??;
+    let mut request = request(&welcome)?;
+    request.params = Operation::Held { value: 9 };
+    timeout(WAIT, socket.send(Message::Text(serde_json::to_string(&request)?.into()))).await??;
+    count(&state.started, 1).await?;
+    tokio::time::pause();
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(5)).await;
+        let frame = timeout(WAIT, socket.next()).await?.ok_or("missing heartbeat")??;
+        assert!(frame.is_ping());
+        timeout(WAIT, socket.flush()).await??;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    tokio::time::resume();
+    timeout(WAIT, socket.send(Message::Pong(vec![0].into()))).await??;
+    count(&state.cancelled, 1).await?;
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    let unexpected_pong = timeout(WAIT, task).await??;
+    let Err(error) = unexpected_pong else { panic!("an unexpected pong must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "unexpected heartbeat response");
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_pong_disconnects_at_the_heartbeat_deadline() -> TestResult {
+    let state = Arc::new(State::default());
+    let (_socket, _, task) = raw(server(Arc::clone(&state), limits())?).await?;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(5)).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    let missed_pong = timeout(WAIT, task).await??;
+    let Err(error) = missed_pong else { panic!("a missed pong deadline must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "heartbeat timed out");
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessions() -> TestResult
+{
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = bounded.response_bytes + bounded.request_bytes * 2;
+    let server = server(Arc::clone(&state), bounded)?;
+    let (client, task) = connect(Arc::clone(&server)).await?;
+    let client = Arc::new(client);
+    let held_client = Arc::clone(&client);
+    let held =
+        tokio::spawn(
+            async move { held_client.request(grant()?, Operation::Held { value: 1 }).await },
+        );
+    count(&state.started, 1).await?;
+    let (bystander, bystander_task) = connect(server).await?;
+    let refused =
+        timeout(WAIT, bystander.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert!(
+        matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
+    );
+    let refused_mutation =
+        timeout(WAIT, bystander.request(grant()?, Operation::Mutation { value: 4 })).await??;
+    assert!(
+        matches!(refused_mutation, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
+    );
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.cancelled.load(Ordering::SeqCst), 0);
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 2);
+    assert!(!task.is_finished());
+    assert!(!bystander_task.is_finished());
+    state.release.notify_waiters();
+    assert_eq!(value(timeout(WAIT, held).await???)?, 1);
+    let later =
+        timeout(WAIT, bystander.request(grant()?, Operation::Immediate { value: 3 })).await??;
+    assert_eq!(value(later)?, 3);
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    client.close().await?;
+    bystander.close().await?;
+    timeout(WAIT, task).await???;
+    timeout(WAIT, bystander_task).await???;
+    Ok(())
+}
+
+async fn held_burst_queues_beyond_active_bytes_and_completes(
+    active: usize,
+    burst: usize,
+) -> TestResult {
+    assert!(active < burst, "the burst must exceed the active byte capacity");
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded) * active;
+    bounded.pending = burst;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let mut requests = Vec::with_capacity(burst);
+    for value in 0..burst {
+        requests.push(spawn_request(&client, Operation::Held { value: value as u32 }).await);
+    }
+    count(&state.started, active).await?;
+    assert!(requests.len() > active, "the burst must contain queued requests");
+    assert!(requests.iter().all(|request| !request.is_finished()));
+    let mut admitted = active;
+    while admitted < burst {
+        state.release.notify_waiters();
+        count(&state.finished, admitted).await?;
+        let next = burst.min(admitted + active);
+        count(&state.started, next).await?;
+        admitted = next;
+    }
+    state.release.notify_waiters();
+    count(&state.finished, burst).await?;
+    let mut values = Vec::with_capacity(burst);
+    for request in requests {
+        values.push(value(timeout(WAIT, request).await???)?);
+    }
+    values.sort_unstable();
+    assert_eq!(values, (0..burst as u32).collect::<Vec<_>>());
+    assert_eq!(state.started.load(Ordering::SeqCst), burst);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn burst_beyond_active_byte_capacity_within_pending_completes_without_refusal() -> TestResult
+{
+    held_burst_queues_beyond_active_bytes_and_completes(2, 4).await
+}
+
+#[tokio::test]
+async fn minimum_valid_byte_budget_admits_one_request_and_queues_the_next() -> TestResult {
+    held_burst_queues_beyond_active_bytes_and_completes(1, 2).await
+}
+
+#[tokio::test]
+async fn dropped_queued_request_sends_nothing_and_releases_its_admission_slot() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.pending = 2;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let active = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let queued = spawn_request(&client, Operation::Immediate { value: 2 }).await;
+    let overflow =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 3 })).await?;
+    let Err(Error::RemoteTransport { reason }) = overflow else {
+        panic!("a queued request holds an admission slot: {overflow:?}")
+    };
+    assert_eq!(reason, CAPACITY_EXHAUSTED);
+    queued.abort();
+    let Err(join) = queued.await else { panic!("aborted queued request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    let replacement = spawn_request(&client, Operation::Immediate { value: 4 }).await;
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    state.release.notify_waiters();
+    assert_eq!(value(timeout(WAIT, active).await???)?, 1);
+    assert_eq!(value(timeout(WAIT, replacement).await???)?, 4);
+    assert_eq!(state.started.load(Ordering::SeqCst), 2, "the dropped request was never sent");
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_and_driver_failure_wake_queued_mutations_as_unsent() -> TestResult {
+    for abort in [false, true] {
+        let state = Arc::new(State::default());
+        let mut bounded = limits();
+        bounded.buffered_bytes = reservation(&bounded);
+        let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+        let client = Arc::new(client);
+        let attempted = spawn_request(&client, Operation::HeldMutation { value: 1 }).await;
+        count(&state.started, 1).await?;
+        let queued = spawn_request(&client, Operation::HeldMutation { value: 2 }).await;
+        if abort {
+            task.abort();
+            let Err(join) = task.await else { panic!("aborted server task must fail") };
+            assert!(join.is_cancelled(), "{join:?}");
+        } else {
+            client.close().await?;
+            timeout(WAIT, task).await???;
+        }
+        let unsent = timeout(WAIT, queued).await??;
+        let Err(error) = unsent else { panic!("an unsent mutation must not report unknown") };
+        let Error::RemoteTransport { reason } = error else {
+            panic!("expected RemoteTransport, got {error:?}")
+        };
+        assert_eq!(reason, CONNECTION_CLOSED, "abort={abort}");
+        assert_unknown(timeout(WAIT, attempted).await???);
+        count(&state.cancelled, 1).await?;
+        assert_eq!(state.started.load(Ordering::SeqCst), 1, "abort={abort}");
+        state.release.notify_waiters();
+        count(&state.finished, 1).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn byte_admission_timeout_returns_an_unsent_error() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.request_timeout = Duration::from_secs(2);
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let active = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let queued = spawn_request(&client, Operation::Mutation { value: 2 }).await;
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+    let timed_out = timeout(WAIT, queued).await??;
+    let Err(error) = timed_out else { panic!("an unadmitted mutation is not unknown") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, ADMISSION_TIMED_OUT);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    let active_result = timeout(WAIT, active).await??;
+    let Err(Error::RemoteTransport { reason }) = active_result else {
+        panic!("the active read must time out: {active_result:?}");
+    };
+    assert_eq!(reason, "remote read timed out");
+    count(&state.cancelled, 1).await?;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_that_fits_only_with_a_narrow_id_is_rejected_unsent_without_leaking_admission()
+-> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.pending = 1;
+    let request_bytes = bounded.request_bytes;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let mut narrow = request(client.welcome())?;
+    narrow.params = Operation::Padded { value: 5, padding: String::new() };
+    let base = serde_json::to_vec(&narrow)?.len();
+    let widest_id_growth = u64::MAX.to_string().len() - narrow.id.value().to_string().len();
+    assert!(base + widest_id_growth < request_bytes);
+    let boundary = request_bytes - base - 1;
+    for padding in [boundary, request_bytes * 2] {
+        let rejected = client
+            .request(grant()?, Operation::Padded { value: 5, padding: "x".repeat(padding) })
+            .await;
+        let Err(error) = rejected else { panic!("padding {padding} must be refused") };
+        let Error::RemoteProtocol { reason } = error else {
+            panic!("expected RemoteProtocol, got {error:?}")
+        };
+        assert_eq!(reason, RemoteProtocolRefusal::FrameTooLarge, "padding {padding}");
+    }
+    assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    let fitting = boundary - widest_id_growth;
+    let accepted = timeout(
+        WAIT,
+        client.request(grant()?, Operation::Padded { value: 6, padding: "x".repeat(fitting) }),
+    )
+    .await??;
+    assert_eq!(value(accepted)?, 6);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+struct EventHandler {
+    reads: Handler,
+    events: std::sync::Mutex<Option<providers_remote::InvalidationReceiver>>,
+}
+impl ReadHandler for EventHandler {
+    type Operation = Operation;
+    type Output = u32;
+    fn session_opened(&self, welcome: &ServerWelcome) -> Result<()> {
+        self.reads.session_opened(welcome)
+    }
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> Result<Option<shared_types::remote_catalog::RepositoryGrants>> {
+        use shared_types::remote_catalog::*;
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: host_grant()?,
+            repositories: vec![GrantedRepository {
+                grant_id: grant()?,
+                label: ProtocolText::try_from("Fixture repository".to_owned())?,
+            }],
+        }))
+    }
+    fn session_closed(&self, session: &RemoteSessionId) {
+        self.reads.session_closed(session);
+    }
+    fn take_invalidations(
+        &self,
+        _: &ServerWelcome,
+    ) -> Result<Option<providers_remote::InvalidationReceiver>> {
+        Ok(self
+            .events
+            .lock()
+            .map_err(|_| Error::RemoteTransport { reason: "fixture event lock" })?
+            .take())
+    }
+    fn resolve_grant(&self, request: &RpcRequest<Operation>) -> Result<RemoteGrantId> {
+        self.reads.resolve_grant(request)
+    }
+    fn matches_result(&self, operation: &Operation, result: &u32) -> bool {
+        self.reads.matches_result(operation, result)
+    }
+    async fn execute(
+        &self,
+        request: RpcRequest<Operation>,
+        cancellation: Cancellation,
+    ) -> Result<u32> {
+        self.reads.execute(request, cancellation).await
+    }
+}
+fn notification(
+    welcome: &ServerWelcome,
+    sequence: u64,
+) -> Result<shared_types::remote_events::RepositoryInvalidation> {
+    use shared_types::remote_events::*;
+    Ok(RepositoryInvalidation {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: InvalidationMethod::RepositoryInvalidated,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        grant_id: grant()?,
+        epoch: RequestId::new(1)?,
+        sequence: RequestId::new(sequence)?,
+        generation: RequestId::new(sequence)?,
+        kind: InvalidationKind::Changed,
+        head_oid: Some("a".repeat(40)),
+        updated_refs: vec!["refs/heads/main".to_owned()],
+        dirty_worktrees: vec![grant()?],
+        timestamp: RequestId::new(1)?,
+    })
+}
+
+#[tokio::test]
+async fn invalidations_and_reads_share_a_connection_without_blocking_each_other() -> TestResult {
+    let (sink, events) = providers_remote::invalidation_channel();
+    let server = Arc::new(RemoteServer::new(
+        EventHandler {
+            reads: Handler(Arc::new(State::default())),
+            events: std::sync::Mutex::new(Some(events)),
+        },
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    let mut received = client.take_invalidations().ok_or("missing event receiver")?;
+    sink.publish(providers_remote::PendingInvalidation::new(
+        notification(client.welcome(), 1)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    let read = client.request(grant()?, Operation::Immediate { value: 18 }).await?;
+    assert_eq!(value(read)?, 18);
+    let event = timeout(WAIT, received.next()).await??;
+    assert_eq!(event.sequence.value(), 1);
+    assert_eq!(event.updated_refs, vec!["refs/heads/main"]);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    let closed = timeout(WAIT, received.next()).await?;
+    let Err(error) = closed else { panic!("a closed invalidation channel must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    Ok(())
+}
+
+#[tokio::test]
+async fn slow_grant_validation_keeps_reads_responsive_and_overflow_requires_resync() -> TestResult {
+    let (sink, events) = providers_remote::invalidation_channel();
+    let server = Arc::new(RemoteServer::new(
+        EventHandler {
+            reads: Handler(Arc::new(State::default())),
+            events: std::sync::Mutex::new(Some(events)),
+        },
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().ok_or("missing event receiver")?;
+    let started = Arc::new(AtomicUsize::new(0));
+    let validation = Arc::clone(&started);
+    sink.publish(providers_remote::PendingInvalidation::new(
+        notification(client.welcome(), 1)?,
+        async move {
+            validation.store(1, Ordering::SeqCst);
+            std::future::pending().await
+        },
+        || Ok(()),
+    )?)?;
+    count(&started, 1).await?;
+    assert_eq!(
+        value(timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 19 })).await??)?,
+        19
+    );
+    let mut overflow = false;
+    for sequence in 2..=18 {
+        match sink.publish(providers_remote::PendingInvalidation::new(
+            notification(client.welcome(), sequence)?,
+            async { Ok(()) },
+            || Ok(()),
+        )?) {
+            Ok(()) => {}
+            Err(Error::RemoteTransport { reason }) => {
+                assert_eq!(reason, "repository invalidations require resynchronization");
+                overflow = true;
+                break;
+            }
+            Err(other) => panic!("expected RemoteTransport overflow error, got {other:?}"),
+        }
+    }
+    assert!(overflow, "bounded receiver must refuse excess events");
+    let overflowed = timeout(WAIT, task).await??;
+    let Err(error) = overflowed else { panic!("an overflowed invalidation queue must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "repository invalidations require resynchronization");
+    let closed = timeout(WAIT, received.next()).await?;
+    let Err(error) = closed else { panic!("a closed invalidation channel must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mutation_and_read_use_their_registered_methods_and_complete_once() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+    for (operation, expected) in
+        [(Operation::Mutation { value: 7 }, 7), (Operation::Immediate { value: 8 }, 8)]
+    {
+        let response = client.request(grant()?, operation).await?;
+        assert_eq!(value(response)?, expected);
+    }
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 2);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn method_operation_mismatch_is_rejected_before_handler_effects() -> TestResult {
+    for mutation_payload in [false, true] {
+        let state = Arc::new(State::default());
+        let (mut socket, welcome, task) = raw(server(Arc::clone(&state), limits())?).await?;
+        let mut entry = request(&welcome)?;
+        if mutation_payload {
+            entry.params = Operation::Mutation { value: 1 };
+        } else {
+            entry.method = RpcMethod::RepositoryMutation;
+        }
+        socket.send(Message::Text(serde_json::to_string(&entry)?.into())).await?;
+        let mismatched = timeout(WAIT, task).await??;
+        let Err(error) = mismatched else { panic!("a method/operation mismatch must be refused") };
+        let Error::RemoteTransport { reason } = error else {
+            panic!("expected RemoteTransport, got {error:?}")
+        };
+        assert_eq!(reason, "method does not match registered operation");
+        assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+fn assert_unknown(response: RpcResponse<u32>) {
+    match response {
+        RpcResponse::Failure(failure) => {
+            assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown)
+        }
+        RpcResponse::Success(_) => panic!("incomplete mutation cannot report success"),
+    }
+}
+
+#[tokio::test]
+async fn disconnect_after_mutation_admission_reports_unknown_and_retains_worker() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let request = tokio::spawn(async move {
+        caller.request(grant()?, Operation::HeldMutation { value: 21 }).await
+    });
+    count(&state.started, 1).await?;
+    client.close().await?;
+    assert_unknown(timeout(WAIT, request).await???);
+    timeout(WAIT, task).await???;
+    count(&state.cancelled, 1).await?;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1, "no mutation replay");
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn mutation_timeout_reports_unknown_without_replaying_or_freeing_worker() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let request = tokio::spawn(async move {
+        caller.request(grant()?, Operation::HeldMutation { value: 31 }).await
+    });
+    count(&state.started, 1).await?;
+    for _ in 0..31 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+    assert_unknown(timeout(WAIT, request).await???);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    client.close().await?;
+    let _connection_result = timeout(WAIT, task).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mutation_rejected_before_send_is_known_not_submitted() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (stream, task) = pair(server).await?;
+    let mut client_limits = limits();
+    client_limits.pending = 1;
+    let client = Arc::new(
+        RemoteClient::<Operation, u32>::connect_private_stream(
+            stream,
+            &AuthSecret::from_bytes([7; 32]),
+            hello()?,
+            client_limits,
+        )
+        .await?,
+    );
+    let caller = Arc::clone(&client);
+    let held =
+        tokio::spawn(async move { caller.request(grant()?, Operation::Held { value: 1 }).await });
+    count(&state.started, 1).await?;
+    let refused = client.request(grant()?, Operation::Mutation { value: 2 }).await;
+    assert!(matches!(
+        refused,
+        Err(Error::RemoteTransport { reason }) if reason == CAPACITY_EXHAUSTED
+    ));
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    state.release.notify_waiters();
+    assert_eq!(value(timeout(WAIT, held).await???)?, 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
+    let state = Arc::new(State::default());
+    let (mut client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let mut invalidations = client.take_invalidations().ok_or("missing invalidations")?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let request =
+        tokio::spawn(async move { caller.request(grant()?, Operation::Held { value: 41 }).await });
+    count(&state.started, 1).await?;
+    let shutdown = timeout(WAIT, client.shutdown()).await;
+    let response = timeout(WAIT, request).await;
+    let disconnected = timeout(WAIT, invalidations.next()).await;
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    timeout(WAIT, server_task).await???;
+    shutdown??;
+    let admitted_read = response??;
+    let Err(error) = admitted_read else { panic!("an admitted read must fail after shutdown") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "remote connection closed");
+    let disconnected = disconnected?;
+    let Err(error) = disconnected else { panic!("invalidations must end after shutdown") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_preserves_attempted_mutation_outcome_unknown() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let request = tokio::spawn(async move {
+        caller.request(grant()?, Operation::HeldMutation { value: 42 }).await
+    });
+    count(&state.started, 1).await?;
+    let shutdown = timeout(WAIT, client.shutdown()).await;
+    let response = timeout(WAIT, request).await;
+    let finished_at_client_join = state.finished.load(Ordering::SeqCst);
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    timeout(WAIT, server_task).await???;
+    shutdown??;
+    assert_unknown(response???);
+    assert_eq!(finished_at_client_join, 0);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_remains_enqueue_only_and_shutdown_observes_it() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    assert_eq!(value(client.request(grant()?, Operation::Immediate { value: 43 }).await?)?, 43);
+    client.close().await?;
+    timeout(WAIT, client.shutdown()).await??;
+    timeout(WAIT, server_task).await???;
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        client.shutdown().await,
+        Err(Error::RemoteTransport { reason: "client driver already observed" })
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult {
+    use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+    use shared_types::remote_codec::{decode_hello, encode_welcome};
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let server_task = tokio::spawn(async move {
+        let mut socket = tokio_tungstenite::accept_async(server_stream).await.expect("upgrade");
+        let text = socket
+            .next()
+            .await
+            .expect("hello frame")
+            .expect("hello read")
+            .into_text()
+            .expect("text hello");
+        let hello = decode_hello(text.as_bytes()).expect("valid hello");
+        let welcome = ServerWelcome {
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            client_nonce: hello.client_nonce.clone(),
+            session_id: RemoteSessionId::try_from("shutdown-session".to_owned()).expect("session"),
+            incarnation: RemoteIncarnationId::try_from("shutdown-incarnation".to_owned())
+                .expect("incarnation"),
+            daemon_version: ProtocolText::try_from("fixture".to_owned()).expect("version"),
+            request_bytes: limits().request_bytes,
+            response_bytes: limits().response_bytes,
+        };
+        let catalog = RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: host_grant().expect("host grant"),
+            repositories: vec![GrantedRepository {
+                grant_id: grant().expect("grant"),
+                label: ProtocolText::try_from("Populated fixture".to_owned()).expect("label"),
+            }],
+        };
+        catalog.validate().expect("valid populated catalog");
+        assert_eq!(catalog.repositories.len(), 1);
+        socket
+            .send(Message::Text(
+                String::from_utf8(encode_welcome(&welcome, &hello).expect("welcome encoding"))
+                    .expect("utf8")
+                    .into(),
+            ))
+            .await
+            .expect("welcome write");
+        socket
+            .send(Message::Text(serde_json::to_string(&catalog).expect("catalog encoding").into()))
+            .await
+            .expect("catalog write");
+        socket.send(Message::Text("{}".into())).await.expect("malformed frame write");
+        let _closed = timeout(WAIT, socket.next()).await;
+    });
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        client_stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    let mut events = client.take_invalidations().ok_or("missing invalidations")?;
+    let driver_failure = timeout(WAIT, events.next()).await?;
+    let Err(error) = driver_failure else { panic!("invalidations must end after driver failure") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    let result = timeout(WAIT, client.shutdown()).await?;
+    timeout(WAIT, server_task).await??;
+    assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mutation_preserves_missing_mainline_refusal() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(state, limits())?).await?;
+    let response = client.request(grant()?, Operation::RefusedMutation { value: 7 }).await?;
+    let RpcResponse::Failure(failure) = response else {
+        panic!("missing mainline must fail");
+    };
+    assert_eq!(failure.error.code, RpcFailureCode::RevertMainlineRequired);
+    assert_eq!(
+        failure.error.message.as_str(),
+        format!("commit {:040x} is a merge but no -m option was given", 7)
+    );
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mutation_preserves_validation_code_and_class() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(state, limits())?).await?;
+    let response = client.request(grant()?, Operation::InvalidMutation { value: 7 }).await?;
+    let RpcResponse::Failure(failure) = response else {
+        panic!("invalid mutation must fail");
+    };
+    assert_eq!(failure.error.code, RpcFailureCode::ExecutionFailed);
+    let wire = serde_json::to_value(&failure.error)?;
+    assert_eq!(wire["typed"]["code"], "validation");
+    assert_eq!(wire["typed"]["class"], "invalid_input");
+    assert_eq!(failure.error.message.as_str(), "validation rejected input: invalid remote input");
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mutation_and_transport_errors_keep_outcomes_unknown() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(state, limits())?).await?;
+    for operation in
+        [Operation::UncertainMutation { value: 7 }, Operation::UncertainTransport { value: 8 }]
+    {
+        let response = client.request(grant()?, operation).await?;
+        let RpcResponse::Failure(failure) = response else {
+            panic!("unconfirmed remote effect must fail");
+        };
+        assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
+        assert!(failure.error.typed.is_none());
+    }
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}

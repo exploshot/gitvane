@@ -1,4 +1,19 @@
-import type { RebaseAction } from '@/types/generated/bindings'
+import type { RebaseAction, RebaseRecoveryPhase, RebaseRecoveryUnavailableReason } from '@/types/generated/bindings'
+
+export const REBASE_RECOVERY_PHASES = {
+  replay: 'Ready to resume', applying: 'Interrupted application — inspect first',
+  committing: 'Commit checkpoint', conflict: 'Conflicts require resolution',
+  edit: 'Paused for edits', publishing: 'Publication recovery — no rollback',
+  aborted: 'Aborted — sequencer retained',
+} as const satisfies Record<RebaseRecoveryPhase, string>
+
+export const REBASE_RECOVERY_UNAVAILABLE_REASONS = {
+  abandonedIncomplete: 'Sequencer creation was interrupted',
+  registrationInvalid: 'Journal entry is invalid', sessionUnreadable: 'Session files cannot be read',
+  sessionForeign: 'Session belongs to another repository',
+  sessionNotPaused: 'Session is not in a resumable pause',
+  sequencerDamaged: 'Sequencer marker is damaged',
+} as const satisfies Record<RebaseRecoveryUnavailableReason, string>
 
 export const REBASE_ACTION_LABELS = {
   pick: 'Pick', reword: 'Reword', edit: 'Edit', squash: 'Squash', fixup: 'Fixup', drop: 'Drop',
@@ -6,6 +21,7 @@ export const REBASE_ACTION_LABELS = {
 
 export const REBASE_ACTIONS = Object.keys(REBASE_ACTION_LABELS) as RebaseAction[]
 export const REBASE_MOVE = { up: -1, down: 1 } as const
+export const REBASE_STEP_PAGE_SIZE = 50
 export const REBASE_COPY = {
   heading: 'Interactive rebase',
   idle: 'Open a repository to prepare a rebase.',
@@ -23,7 +39,18 @@ export const REBASE_COPY = {
   sequencerHead: 'Sequencer head',
   sequencerPath: 'Sequencer working directory',
   instructions: 'Make and stage your edits in the sequencer working directory, then continue.',
-  noAbort: 'Abort and sequencer cleanup are not available yet (NGG-36).',
+  recoveries: 'Retained rebases',
+  discover: 'Refresh retained rebases',
+  discovering: 'Checking retained rebases…',
+  noRecoveries: 'No retained rebases were found for this repository.',
+  inspectRecovery: 'Inspect retained rebase',
+  recoveryDetail: 'Recovery state',
+  abort: 'Abort rebase and retain edits',
+  abortWarning: 'This stops the retained rebase. Source files, branches and sequencer edits are preserved. It does not roll back published changes or delete the sequencer directory.',
+  confirmAbort: 'Confirm abort',
+  cancelAbort: 'Keep rebase',
+  aborted: 'Rebase aborted — edits retained',
+  closeRecovery: 'Prepare another rebase',
   uncertain: 'Execution failed. Inspect the error and retained sequencer before further action. Starting another rebase is disabled for this session.',
   action: 'Action',
   message: 'Replacement commit message',
@@ -37,4 +64,6 @@ export const REBASE_COPY = {
   invalid: 'Invalid rebase response or editor state.',
   failed: 'The rebase IPC request failed.',
   unavailableRepository: 'Wait for the repository to finish loading.',
+  previousSteps: 'Previous steps',
+  nextSteps: 'Next steps',
 } as const

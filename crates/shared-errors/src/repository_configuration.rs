@@ -1,0 +1,21 @@
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RepositoryConfigurationRejection {
+    #[error("repository configuration schema {found} is not the supported schema {expected}")]
+    UnsupportedSchemaVersion { found: u16, expected: u16 },
+    #[error("repository configuration field '{field}' is not a valid identifier")]
+    InvalidIdentifier { field: &'static str },
+    #[error("repository configuration branch pattern is not a valid ref pattern")]
+    InvalidBranchPattern,
+    #[error("repository configuration field '{field}' exceeds its byte limit")]
+    ValueTooLarge { field: &'static str },
+    #[error("repository configuration field '{field}' holds {count} entries, more than {max}")]
+    TooManyEntries { field: &'static str, count: usize, max: usize },
+    #[error("repository configuration field '{field}' repeats an entry identifier")]
+    DuplicateEntry { field: &'static str },
+    #[error("repository configuration layers repeat a scope")]
+    DuplicateScope,
+    #[error("repository configuration mcp policy must default to deny")]
+    McpDefaultMustDeny,
+    #[error("repository configuration mcp policy may not name a wildcard server or tool")]
+    McpWildcardRejected,
+}

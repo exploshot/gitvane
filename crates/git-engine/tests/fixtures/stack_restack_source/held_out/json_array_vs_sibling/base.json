@@ -1,0 +1,1 @@
+{"pipeline":{"steps":[{"name":"build","timeout":10}],"enabled":true}}

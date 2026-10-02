@@ -1,0 +1,116 @@
+use serde_json::{Value, json};
+use shared_types::{
+    ConnectedIssue, IssueSource, RepositoryTrackerBinding, TrackerAsset, TrackerColor,
+    TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
+};
+
+fn issue_wire() -> Value {
+    json!({
+        "connectionId": "tracker-1",
+        "issueId": "PROJECT_KEY-239",
+        "summary": "Review <script> as plain text",
+        "project": { "key": "PROJECT_KEY", "name": "Project", "icon": null },
+        "issueType": null,
+        "state": { "name": "In Progress", "color": { "red": 12, "green": 34, "blue": 56 } },
+        "priority": null,
+        "assignees": [
+            { "login": "alice", "name": "Alice", "avatar": { "assetId": "asset-1" } },
+            { "login": "bob", "name": null, "avatar": null }
+        ],
+        "labels": ["triage"],
+        "dueDateMillis": 1_800_000_000_000_i64,
+        "resolvedAtMillis": null
+    })
+}
+
+#[test]
+fn rich_issue_preserves_nullable_fields_multiple_assignees_and_timestamp_precision() {
+    let connected = ConnectedIssue {
+        id: "PROJECT_KEY-239".to_owned(),
+        title: "Review".to_owned(),
+        state: "Open".to_owned(),
+        assignee: Some("alice".to_owned()),
+        labels: vec!["triage".to_owned()],
+        url: "https://tracker.example/issue/PROJECT_KEY-239".to_owned(),
+        source: IssueSource::YouTrack,
+    };
+    assert_eq!(serde_json::to_value(&connected).unwrap()["source"], "youTrack");
+    let wire = issue_wire();
+    let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(preview.assignees.len(), 2);
+    assert_eq!(preview.due_date_millis, Some(1_800_000_000_000));
+    assert_eq!(preview.resolved_at_millis, None);
+    assert_eq!(serde_json::to_value(preview).unwrap(), wire);
+
+    let mut resolved = wire;
+    resolved["resolvedAtMillis"] = json!(1_800_000_123_456_i64);
+    let preview: TrackerIssuePreview = serde_json::from_value(resolved.clone()).unwrap();
+    assert_eq!(preview.resolved_at_millis, Some(1_800_000_123_456));
+    assert_eq!(serde_json::to_value(preview).unwrap(), resolved);
+}
+
+#[test]
+fn issue_outcomes_are_discriminated_without_reading_error_messages() {
+    let values = [
+        json!({ "kind": "found", "issue": issue_wire() }),
+        json!({ "kind": "notFound", "connectionId": "tracker-1", "issueId": "NGG-239" }),
+        json!({ "kind": "signInRequired", "connectionId": "tracker-1", "issueId": "NGG-239" }),
+        json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "connectionUnavailable" }),
+        json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "network" }),
+        json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": { "rateLimited": { "retryAfterSeconds": 60 } } }),
+        json!({ "kind": "unavailable", "connectionId": "tracker-1", "issueId": "NGG-239", "reason": "invalidResponse" }),
+    ];
+    assert_eq!(values.len(), 7);
+    for value in values {
+        let outcome: TrackerIssueOutcome = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(outcome).unwrap(), value);
+    }
+    assert!(serde_json::from_value::<TrackerIssueOutcome>(json!({ "kind": "unknown" })).is_err());
+}
+
+#[test]
+fn list_rate_limit_round_trips_with_retry_seconds() {
+    let value = json!({ "rateLimited": { "retryAfterSeconds": 17 } });
+    let failure: TrackerIssueListFailure = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(failure).unwrap(), value);
+}
+
+#[test]
+fn nonsecret_connection_and_repository_bindings_round_trip_and_reject_tokens() {
+    let connection = json!({
+        "connectionId": "tracker-1", "baseUrl": "https://tracker.example/youtrack/", "label": "Work"
+    });
+    let decoded: TrackerConnection = serde_json::from_value(connection.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), connection);
+    let mut with_secret = connection;
+    with_secret["token"] = json!("must-not-be-persisted");
+    assert!(serde_json::from_value::<TrackerConnection>(with_secret).is_err());
+
+    let binding = json!({
+        "repositoryPath": "/repositories/project", "connectionId": "tracker-1",
+        "prefixes": ["NGG", "PROJECT_KEY"]
+    });
+    let decoded: RepositoryTrackerBinding = serde_json::from_value(binding.clone()).unwrap();
+    assert_eq!(decoded.prefixes.len(), 2);
+    assert_eq!(serde_json::to_value(decoded).unwrap(), binding);
+}
+
+#[test]
+fn colors_accept_only_rgb_bytes_and_assets_do_not_carry_provider_urls() {
+    let invalid_colors = [
+        json!("url(https://untrusted.example)"),
+        json!({ "red": 256, "green": 0, "blue": 0 }),
+        json!({ "red": -1, "green": 0, "blue": 0 }),
+        json!({ "red": 0, "green": 0, "blue": 0, "css": "background-image:url(x)" }),
+    ];
+    assert_eq!(invalid_colors.len(), 4);
+    for value in invalid_colors {
+        assert!(serde_json::from_value::<TrackerColor>(value).is_err());
+    }
+    assert!(
+        serde_json::from_value::<TrackerAsset>(json!({
+            "assetId": "asset-1", "url": "https://untrusted.example/avatar.svg"
+        }))
+        .is_err()
+    );
+}

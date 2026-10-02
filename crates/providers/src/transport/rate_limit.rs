@@ -1,0 +1,307 @@
+use std::sync::{Mutex, MutexGuard};
+
+use reqwest::{StatusCode, header::HeaderMap};
+use shared_errors::{Error, Result};
+
+use crate::{
+    contract::{identity::AccountScope, time::Timestamp},
+    transport::{
+        bounded::BoundedFifoMap,
+        diagnostics::is_secondary_rate_limit,
+        headers::{
+            HeaderReading, MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS,
+            RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
+            RETRY_AFTER_HEADER, decimal, read_first_numeric_header, retry_after_date_seconds,
+        },
+    },
+};
+
+pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
+pub const MIN_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
+pub const MAX_RATE_LIMIT_RESET_HORIZON_SECONDS: u64 = 3_600;
+pub const MAX_TRACKED_RATE_LIMIT_ACCOUNTS: usize = 64;
+
+const _: () = assert!(MIN_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS);
+
+const NEGATIVE_SIGN: u8 = b'-';
+const EXHAUSTED_BUDGET: u64 = 0;
+const POISONED_LEDGER: &str = "provider rate limit ledger is unavailable";
+const OVERSIZED_LEDGER: &str = "provider rate limit ledger exceeds its tracked account ceiling";
+const FULL_LEDGER: &str = "provider rate limit ledger is full of active cooldowns";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryAdvice {
+    Absent,
+    Rejected,
+    Wait { seconds: u64, clamped: bool },
+}
+
+impl RetryAdvice {
+    pub fn seconds(self) -> Option<u64> {
+        match self {
+            Self::Wait { seconds, .. } => Some(seconds.min(MAX_RETRY_AFTER_SECONDS)),
+            Self::Absent | Self::Rejected => None,
+        }
+    }
+}
+
+pub fn retry_advice(headers: &HeaderMap, now: &Timestamp) -> Result<RetryAdvice> {
+    let Some(value) = headers.get(RETRY_AFTER_HEADER) else {
+        return Ok(RetryAdvice::Absent);
+    };
+    let raw = value.as_bytes().trim_ascii();
+    if raw.is_empty() || raw.first() == Some(&NEGATIVE_SIGN) {
+        return Ok(RetryAdvice::Rejected);
+    }
+    let seconds = if raw.iter().all(u8::is_ascii_digit) {
+        if raw.len() > MAX_RATE_LIMIT_HEADER_DIGITS {
+            return Ok(RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true });
+        }
+        decimal(raw)
+    } else {
+        retry_after_date_seconds(raw, now)?
+    };
+    if seconds > MAX_RETRY_AFTER_SECONDS {
+        return Ok(RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true });
+    }
+    Ok(RetryAdvice::Wait { seconds, clamped: false })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateLimitHeaderFault {
+    Limit,
+    Remaining,
+    Reset,
+}
+
+impl RateLimitHeaderFault {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Limit => "limit header malformed",
+            Self::Remaining => "remaining header malformed",
+            Self::Reset => "reset header malformed",
+        }
+    }
+}
+
+fn numeric_or_fault(
+    headers: &HeaderMap,
+    names: &[&str],
+    fault: RateLimitHeaderFault,
+    faults: &mut Vec<RateLimitHeaderFault>,
+) -> Option<u64> {
+    match read_first_numeric_header(headers, names) {
+        HeaderReading::Value(value) => Some(value),
+        HeaderReading::Absent => None,
+        HeaderReading::Malformed => {
+            faults.push(fault);
+            None
+        }
+    }
+}
+
+fn record_fault(
+    headers: &HeaderMap,
+    names: &[&str],
+    fault: RateLimitHeaderFault,
+    faults: &mut Vec<RateLimitHeaderFault>,
+) {
+    if read_first_numeric_header(headers, names) == HeaderReading::Malformed {
+        faults.push(fault);
+    }
+}
+
+fn reset_wait(headers: &HeaderMap, now: &Timestamp, faults: &mut Vec<RateLimitHeaderFault>) -> u64 {
+    let Some(reset) =
+        numeric_or_fault(headers, &RATE_LIMIT_RESET_HEADERS, RateLimitHeaderFault::Reset, faults)
+    else {
+        return MIN_RATE_LIMIT_COOLOFF_SECONDS;
+    };
+    let wait = reset.saturating_sub(now.seconds_since_epoch());
+    if wait == 0 || wait > MAX_RATE_LIMIT_RESET_HORIZON_SECONDS {
+        return MIN_RATE_LIMIT_COOLOFF_SECONDS;
+    }
+    wait.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS)
+}
+
+pub fn cool_off_seconds(
+    headers: &HeaderMap,
+    now: &Timestamp,
+    faults: &mut Vec<RateLimitHeaderFault>,
+) -> Result<u64> {
+    Ok(match retry_advice(headers, now)?.seconds() {
+        Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
+        None => reset_wait(headers, now, faults),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RateLimitState {
+    remaining: Option<u64>,
+    limited_until: Option<Timestamp>,
+    header_faults: Vec<RateLimitHeaderFault>,
+}
+
+impl RateLimitState {
+    fn is_expired(&self, now: &Timestamp) -> bool {
+        match &self.limited_until {
+            Some(until) => until.epoch_seconds() <= now.epoch_seconds(),
+            None => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RateLimitStatus {
+    Available { remaining: Option<u64> },
+    Limited { until: Timestamp, retry_in_seconds: u64, clamped: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RateLimitVerdict {
+    pub status: RateLimitStatus,
+    pub header_faults: Vec<RateLimitHeaderFault>,
+}
+
+pub struct RateLimitLedger {
+    accounts: Mutex<BoundedFifoMap<RateLimitState>>,
+}
+
+impl RateLimitLedger {
+    pub fn new() -> Result<Self> {
+        Self::with_capacity(MAX_TRACKED_RATE_LIMIT_ACCOUNTS)
+    }
+
+    pub fn with_capacity(capacity: usize) -> Result<Self> {
+        if capacity > MAX_TRACKED_RATE_LIMIT_ACCOUNTS {
+            return Err(Error::Validation { reason: OVERSIZED_LEDGER.to_owned() });
+        }
+        Ok(Self { accounts: Mutex::new(BoundedFifoMap::new(capacity)?) })
+    }
+
+    fn locked(&self) -> Result<MutexGuard<'_, BoundedFifoMap<RateLimitState>>> {
+        self.accounts.lock().map_err(|_| Error::Validation { reason: POISONED_LEDGER.to_owned() })
+    }
+
+    pub fn observe(
+        &self,
+        scope: &AccountScope,
+        status: StatusCode,
+        headers: &HeaderMap,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
+        let mut header_faults = Vec::new();
+        record_fault(
+            headers,
+            &RATE_LIMIT_LIMIT_HEADERS,
+            RateLimitHeaderFault::Limit,
+            &mut header_faults,
+        );
+        let remaining = numeric_or_fault(
+            headers,
+            &RATE_LIMIT_REMAINING_HEADERS,
+            RateLimitHeaderFault::Remaining,
+            &mut header_faults,
+        );
+        let exhausted = remaining == Some(EXHAUSTED_BUDGET)
+            || header_faults.contains(&RateLimitHeaderFault::Remaining);
+        let limited = status == StatusCode::TOO_MANY_REQUESTS
+            || (status == StatusCode::FORBIDDEN && exhausted)
+            || is_secondary_rate_limit(status, headers);
+        let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
+        self.record(scope, remaining, limited, cool_off, header_faults, now)
+    }
+
+    // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
+    pub fn observe_secondary_limit(
+        &self,
+        scope: &AccountScope,
+        headers: &HeaderMap,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
+        let mut header_faults = Vec::new();
+        let remaining = numeric_or_fault(
+            headers,
+            &RATE_LIMIT_REMAINING_HEADERS,
+            RateLimitHeaderFault::Remaining,
+            &mut header_faults,
+        );
+        let cool_off = match retry_advice(headers, now)?.seconds() {
+            Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
+            None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
+        };
+        self.record(scope, remaining, true, cool_off, header_faults, now)
+    }
+
+    fn record(
+        &self,
+        scope: &AccountScope,
+        remaining: Option<u64>,
+        limited: bool,
+        cool_off: u64,
+        header_faults: Vec<RateLimitHeaderFault>,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
+        let mut accounts = self.locked()?;
+        let in_force = accounts
+            .get(&scope.id())
+            .and_then(|state| state.limited_until.clone())
+            .filter(|until| until.epoch_seconds() > now.epoch_seconds());
+        let limited_until = match (limited, in_force) {
+            (false, retained) => retained,
+            (true, None) => Some(now.plus_seconds(cool_off)?),
+            (true, Some(retained)) => {
+                let advised = now.plus_seconds(cool_off)?;
+                Some(if retained.epoch_seconds() >= advised.epoch_seconds() {
+                    retained
+                } else {
+                    advised
+                })
+            }
+        };
+        let state = RateLimitState {
+            remaining,
+            limited_until: limited_until.clone(),
+            header_faults: header_faults.clone(),
+        };
+        if !accounts
+            .insert_evicting_expired(&scope.id(), state, |existing| existing.is_expired(now))
+        {
+            return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
+        }
+        drop(accounts);
+        Ok(RateLimitVerdict { status: status_for(limited_until, remaining, now), header_faults })
+    }
+
+    pub fn verdict(&self, scope: &AccountScope, now: &Timestamp) -> Result<RateLimitVerdict> {
+        let accounts = self.locked()?;
+        let Some(state) = accounts.get(&scope.id()) else {
+            return Ok(RateLimitVerdict {
+                status: RateLimitStatus::Available { remaining: None },
+                header_faults: Vec::new(),
+            });
+        };
+        let in_force =
+            state.limited_until.clone().filter(|until| until.epoch_seconds() > now.epoch_seconds());
+        Ok(RateLimitVerdict {
+            status: status_for(in_force, state.remaining, now),
+            header_faults: state.header_faults.clone(),
+        })
+    }
+}
+
+fn status_for(
+    limited_until: Option<Timestamp>,
+    remaining: Option<u64>,
+    now: &Timestamp,
+) -> RateLimitStatus {
+    match limited_until {
+        Some(until) => {
+            let raw_seconds = until.seconds_since_epoch().saturating_sub(now.seconds_since_epoch());
+            let retry_in_seconds = raw_seconds.min(MAX_RETRY_AFTER_SECONDS);
+            let clamped = raw_seconds > MAX_RETRY_AFTER_SECONDS;
+            RateLimitStatus::Limited { until, retry_in_seconds, clamped }
+        }
+        None => RateLimitStatus::Available { remaining },
+    }
+}

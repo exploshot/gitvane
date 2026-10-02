@@ -1,0 +1,125 @@
+use crate::repository::repository_identity;
+use git2::Repository;
+use shared_errors::Error;
+use std::path::{Component, Path};
+
+const OPERATION: &str = "checkout_refused";
+const ADMIN_DIRECTORY: &str = "worktrees";
+#[cfg(unix)]
+const HEAD_FILE: &str = "HEAD";
+const SYMBOLIC_PREFIX: &str = "ref: ";
+#[cfg(unix)]
+const MAX_HEAD_BYTES: usize = 4096;
+#[cfg(unix)]
+const MAX_RESERVATIONS: usize = 4096;
+const INVALID_HEAD: &str = "worktree administrative HEAD is invalid";
+
+pub(crate) fn require_available(
+    repo: &Repository,
+    repo_path: &str,
+    target: &str,
+) -> Result<(), Error> {
+    let common = repository_identity(repo_path)?;
+    let current = repo.path().canonicalize().map_err(|error| refusal(error.to_string()))?;
+    let names = reservation_names(&common)?;
+    for name in &names {
+        if !matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
+            || Path::new(name).components().count() != 1
+        {
+            return Err(refusal(INVALID_HEAD));
+        }
+        let admin = common.join(ADMIN_DIRECTORY).join(name);
+        if admin == current {
+            continue;
+        }
+        let bytes = read_head(&common, name)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| refusal(INVALID_HEAD))?;
+        let head = text.trim_end_matches(['\r', '\n']);
+        if let Some(reference) = head.strip_prefix(SYMBOLIC_PREFIX) {
+            if !git2::Reference::is_valid_name(reference) {
+                return Err(refusal(INVALID_HEAD));
+            }
+            if reference == target {
+                return Err(refusal(format!(
+                    "branch is reserved by another worktree: {target} ({name})"
+                )));
+            }
+        } else if git2::Oid::from_str(head).is_err() {
+            return Err(refusal(INVALID_HEAD));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_head(common: &Path, name: &str) -> Result<Vec<u8>, Error> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use std::io::Read;
+    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let root =
+        open(common, directory_flags, Mode::empty()).map_err(|error| refusal(error.to_string()))?;
+    let entries = openat(&root, ADMIN_DIRECTORY, directory_flags, Mode::empty())
+        .map_err(|error| refusal(error.to_string()))?;
+    let entry = openat(&entries, name, directory_flags, Mode::empty())
+        .map_err(|error| refusal(error.to_string()))?;
+    let descriptor = openat(
+        &entry,
+        HEAD_FILE,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| refusal(error.to_string()))?;
+    let file = std::fs::File::from(descriptor);
+    let metadata = file.metadata().map_err(|error| refusal(error.to_string()))?;
+    if !metadata.is_file() || metadata.len() > MAX_HEAD_BYTES as u64 {
+        return Err(refusal(INVALID_HEAD));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_HEAD_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| refusal(error.to_string()))?;
+    if bytes.is_empty() || bytes.len() > MAX_HEAD_BYTES {
+        return Err(refusal(INVALID_HEAD));
+    }
+    Ok(bytes)
+}
+
+#[cfg(not(unix))]
+fn read_head(_common: &Path, _name: &str) -> Result<Vec<u8>, Error> {
+    Err(refusal("safe administrative worktree reservation reads are unavailable on this platform"))
+}
+
+fn refusal(detail: impl Into<String>) -> Error {
+    Error::Git { operation: OPERATION, detail: detail.into() }
+}
+
+#[cfg(unix)]
+fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
+    use rustix::fs::{Dir, Mode, OFlags, open, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let root = open(common, flags, Mode::empty()).map_err(|error| refusal(error.to_string()))?;
+    let entries = match openat(&root, ADMIN_DIRECTORY, flags, Mode::empty()) {
+        Ok(entries) => entries,
+        Err(rustix::io::Errno::NOENT) => return Ok(Vec::new()),
+        Err(error) => return Err(refusal(error.to_string())),
+    };
+    let directory = Dir::read_from(&entries).map_err(|error| refusal(error.to_string()))?;
+    let mut names = Vec::new();
+    for entry in directory {
+        let entry = entry.map_err(|error| refusal(error.to_string()))?;
+        let name = entry.file_name().to_str().map_err(|_| refusal(INVALID_HEAD))?;
+        if name == "." || name == ".." {
+            continue;
+        }
+        if names.len() == MAX_RESERVATIONS {
+            return Err(refusal("worktree reservation scan exceeds its limit"));
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
+#[cfg(not(unix))]
+fn reservation_names(_common: &Path) -> Result<Vec<String>, Error> {
+    Err(refusal("safe administrative worktree reservation reads are unavailable on this platform"))
+}

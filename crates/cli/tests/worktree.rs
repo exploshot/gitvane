@@ -1,0 +1,930 @@
+use crate::common;
+
+use common::{assert_failure, assert_success, gv_in, json_in};
+use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};
+
+#[cfg(unix)]
+const SCRIPT_SHIM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+
+#[cfg(unix)]
+#[test]
+fn worktree_add_honors_command_scope_hooks_like_git() {
+    let fixture = common::repository();
+    let hooks = fixture.temp.path().join("caller-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    let mut body = hook.as_os_str().to_os_string();
+    body.push(".body");
+    std::fs::write(
+        body,
+        "#!/bin/sh\nprintf '%s\\n' \"$GIT_CONFIG_COUNT\" >> \"$GITVANE_HOOK_TRACE\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(SCRIPT_SHIM, &hook).unwrap();
+    let trace = fixture.temp.path().join("hook-trace");
+    let stock_path = fixture.temp.path().join("stock-linked");
+    let stock = Command::new("git")
+        .args(["worktree", "add", "-b", "stock-linked"])
+        .arg(&stock_path)
+        .current_dir(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .env("GITVANE_HOOK_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    assert_eq!(std::fs::read_to_string(&trace).unwrap(), "1\n");
+    let gv = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["worktree", "add", "gv-linked", "--repo"])
+        .arg(&fixture.path)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .env("GITVANE_HOOK_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(gv.status.success(), "{}", String::from_utf8_lossy(&gv.stderr));
+    assert_eq!(std::fs::read_to_string(trace).unwrap(), "1\n1\n");
+}
+
+fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
+    let mut states = BTreeMap::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            states.extend(file_states(&path));
+        } else {
+            let metadata = path.metadata().unwrap();
+            states
+                .insert(path.clone(), (std::fs::read(path).unwrap(), metadata.modified().unwrap()));
+        }
+    }
+    states
+}
+
+#[test]
+fn standalone_binary_lists_real_linked_worktree_without_changing_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let main_path = temp.path().join("main repository");
+    let repo = git2::Repository::init(&main_path).unwrap();
+    let tree_oid = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = git2::Signature::now("CLI fixture", "cli@example.invalid").unwrap();
+    let oid = repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let commit = repo.find_commit(oid).unwrap();
+    let branch = repo.branch("linked", &commit, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked_path = temp.path().join("linked repository");
+    repo.worktree("linked", &linked_path, Some(&options)).unwrap();
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    let before = file_states(temp.path());
+    assert!(!before.is_empty());
+    let output = gv_in(&main_path, ["worktree", "list", "--json"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "worktree.list", "worktrees");
+    let worktrees = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(worktrees.len(), expected_population);
+    for path in [&main_path, &linked_path] {
+        let canonical = path.canonicalize().unwrap();
+        let item =
+            worktrees.iter().find(|item| item["path"] == canonical.to_str().unwrap()).unwrap();
+        assert_eq!(item["headOid"], oid.to_string());
+    }
+    assert_eq!(file_states(temp.path()), before);
+    assert_eq!(repo.head().unwrap().target(), Some(oid));
+}
+
+#[test]
+fn worktree_add_from_a_linked_worktree_of_a_bare_repository_succeeds() {
+    let temp = tempfile::tempdir().unwrap();
+    let bare_path = temp.path().join("bare.git");
+    let repo = git2::Repository::init_bare(&bare_path).unwrap();
+    let tree_oid = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = git2::Signature::now("CLI fixture", "cli@example.invalid").unwrap();
+    let oid = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let commit = repo.find_commit(oid).unwrap();
+    let branch = repo.branch("linked", &commit, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked_path = temp.path().join("linked");
+    repo.worktree("linked", &linked_path, Some(&options)).unwrap();
+    drop(branch);
+    drop(commit);
+    drop(tree);
+
+    let (exit, reply) = json_in(&linked_path, ["worktree", "add", "second", "main"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["headOid"], oid.to_string());
+    assert_eq!(data["worktree"]["branchName"], "main");
+
+    assert!(repo.find_worktree("second").is_ok());
+}
+
+#[test]
+fn human_table_and_json_describe_the_same_repository() {
+    let fixture = common::repository();
+    let human = gv_in(&fixture.path, ["worktree", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.starts_with("Worktrees\nBRANCH"));
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.list", "worktrees");
+    let rows = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    for row in rows {
+        assert!(human.contains(row["path"].as_str().unwrap()));
+    }
+    assert_eq!(human.lines().count(), rows.len() + 2);
+}
+
+#[test]
+fn worktree_add_creates_a_linked_worktree_with_a_derived_branch() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "wt-add"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktree");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["branchName"], "wt-add");
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-add").is_ok());
+    let branch = repo.find_branch("wt-add", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn worktree_add_from_subdirectory_matches_git_path_placement() {
+    let fixture = common::repository();
+    let nested = fixture.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let stock = Command::new("git")
+        .current_dir(&nested)
+        .args(["worktree", "add", "../stock-linked"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let (exit, reply) = json_in(&nested, ["worktree", "add", "../gv-linked"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktree");
+    assert!(fixture.path.join("stock-linked").is_dir());
+    assert!(fixture.path.join("gv-linked").is_dir());
+}
+
+#[test]
+fn worktree_add_with_explicit_branch_and_name_uses_them() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add", "wt-custom", "--branch", "custom-branch", "--name", "custom-name"],
+    );
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktree");
+    assert_eq!(reply["result"]["data"]["worktree"]["branchName"], "custom-branch");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("custom-name").is_ok());
+    assert!(repo.find_branch("custom-branch", git2::BranchType::Local).is_ok());
+}
+
+#[test]
+fn worktree_add_bare_start_point_at_a_commit_detaches_head_like_stock_git() {
+    let fixture = common::repository();
+    let commit = fixture.head.to_string();
+
+    let stock_path = fixture.temp.path().join("stock-detached");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), &commit])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().target(), Some(fixture.head));
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-detached", &commit]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["headOid"], commit);
+    assert_eq!(data["isCurrent"], false);
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(worktree_repo.head_detached().unwrap());
+    assert_eq!(worktree_repo.head().unwrap().target(), Some(fixture.head));
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("gv-detached").is_ok());
+    let local_branch_population = repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(local_branch_population >= 1);
+    assert!(repo.branches(Some(git2::BranchType::Local)).unwrap().all(|entry| {
+        let (branch, _) = entry.unwrap();
+        !branch.name().unwrap().unwrap().starts_with("gv-worktree-detach/")
+    }));
+}
+
+#[test]
+fn worktree_add_bare_start_point_at_a_tag_detaches_head_like_stock_git() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("v-stock", commit.as_object(), false).unwrap();
+    fixture.repo.tag_lightweight("v-gv", commit.as_object(), false).unwrap();
+    drop(commit);
+
+    let stock_path = fixture.temp.path().join("stock-tag-detached");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "v-stock"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().target(), Some(fixture.head));
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-tag-detached", "v-gv"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(worktree_repo.head_detached().unwrap());
+    assert_eq!(worktree_repo.head().unwrap().target(), Some(fixture.head));
+}
+
+#[test]
+fn worktree_add_bare_start_point_of_explicit_head_detaches_like_stock_git() {
+    let fixture = common::repository();
+
+    let stock_path = fixture.temp.path().join("stock-explicit-head");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "HEAD"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(stock_repo.head_detached().unwrap());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-explicit-head", "HEAD"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(worktree_repo.head_detached().unwrap());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("gv-explicit-head", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_add_bare_start_point_matching_a_unique_remote_tracking_branch_checks_it_out_like_stock_git()
+ {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature-stock", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature-gv", commit.id(), false, "").unwrap();
+    drop(commit);
+
+    let stock_path = fixture.temp.path().join("stock-tracking");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "feature-stock"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(!stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().shorthand().unwrap(), "feature-stock");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-tracking", "feature-gv"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["branchName"], "feature-gv");
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(!worktree_repo.head_detached().unwrap());
+    assert_eq!(worktree_repo.head().unwrap().shorthand().unwrap(), "feature-gv");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("feature-gv", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+    let upstream = branch.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/feature-gv");
+}
+
+#[test]
+fn worktree_add_bare_start_point_prefers_a_tag_over_a_same_named_remote_tracking_branch_like_stock_git()
+ {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
+    let tag_target = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("v2", tag_target.as_object(), false).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let tree = tag_target.tree().unwrap();
+    let other_oid = fixture
+        .repo
+        .commit(None, &signature, &signature, "other tip", &tree, &[&tag_target])
+        .unwrap();
+    assert_ne!(other_oid, fixture.head);
+    fixture.repo.reference("refs/remotes/origin/v2", other_oid, false, "").unwrap();
+    drop(tag_target);
+    drop(tree);
+
+    let stock_path = fixture.temp.path().join("stock-tag-precedence");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "v2"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().target(), Some(fixture.head));
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-tag-precedence", "v2"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(worktree_repo.head_detached().unwrap());
+    assert_eq!(worktree_repo.head().unwrap().target(), Some(fixture.head));
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("v2", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_add_bare_start_point_ambiguous_across_remotes_honours_checkout_default_remote() {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    fixture.repo.remote("upstream", "https://example.invalid/upstream.git").unwrap();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/upstream/feature", commit.id(), false, "").unwrap();
+    drop(commit);
+    fixture.repo.config().unwrap().set_str("checkout.defaultRemote", "origin").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-default-remote", "feature"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["branchName"], "feature");
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("feature", git2::BranchType::Local).unwrap();
+    let upstream = branch.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/feature");
+}
+
+#[test]
+fn worktree_add_bare_start_point_ambiguous_across_remotes_without_default_remote_fails_like_stock_git()
+ {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    fixture.repo.remote("upstream", "https://example.invalid/upstream.git").unwrap();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.reference("refs/remotes/origin/feature", commit.id(), false, "").unwrap();
+    fixture.repo.reference("refs/remotes/upstream/feature", commit.id(), false, "").unwrap();
+    drop(commit);
+
+    let stock_path = fixture.temp.path().join("stock-ambiguous");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "feature"])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    assert!(!stock_path.exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-ambiguous", "feature"]);
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure", "{reply}");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("feature", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_add_bare_start_point_naming_a_branch_checks_it_out_like_stock_git() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("feature-stock", &commit, false).unwrap();
+    fixture.repo.branch("feature-gv", &commit, false).unwrap();
+    drop(commit);
+
+    let stock_path = fixture.temp.path().join("stock-checkout");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), "feature-stock"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let stock_repo = git2::Repository::open(&stock_path).unwrap();
+    assert!(!stock_repo.head_detached().unwrap());
+    assert_eq!(stock_repo.head().unwrap().shorthand().unwrap(), "feature-stock");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-checkout", "feature-gv"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktreeAtRevision");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["branchName"], "feature-gv");
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let worktree_path = data["worktree"]["path"].as_str().unwrap();
+    let worktree_repo = git2::Repository::open(worktree_path).unwrap();
+    assert!(!worktree_repo.head_detached().unwrap());
+    assert_eq!(worktree_repo.head().unwrap().shorthand().unwrap(), "feature-gv");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("gv-checkout").is_ok());
+    let branch = repo.find_branch("feature-gv", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn worktree_add_bare_start_point_naming_a_branch_checked_out_elsewhere_is_refused_like_stock_git() {
+    let fixture = common::repository();
+    let current_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+
+    let stock_path = fixture.temp.path().join("stock-conflict");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", stock_path.to_str().unwrap(), &current_branch])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    assert!(!stock_path.exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "gv-conflict", &current_branch]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "worktree_branch_checked_out", "refused");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("gv-conflict").is_err());
+}
+
+#[test]
+fn worktree_remove_deletes_the_administrative_files_and_directory() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-remove"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-remove").is_err());
+    assert!(repo.find_branch("wt-remove", git2::BranchType::Local).is_ok());
+}
+
+#[test]
+fn worktree_remove_with_branch_also_deletes_the_created_branch() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-rb"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktreeWithBranch");
+    assert!(!Path::new(&path).exists());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-rb").is_err());
+    assert!(repo.find_branch("wt-rb", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_remove_human_output_confirms_path_and_optional_branch() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-confirm"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
+    let worktree_population =
+        git2::Repository::open(&fixture.path).unwrap().worktrees().unwrap().len();
+    assert!(worktree_population >= 1);
+    let output = gv_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("Removed worktree {path} and branch wt-confirm\n")
+    );
+
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-confirm-only"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
+    let output = gv_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("Removed worktree {path}\n"));
+}
+
+#[test]
+fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-prune"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::remove_dir_all(&path).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let pruned = reply["result"]["data"].as_array().unwrap();
+    let expected_population = 1;
+    assert_eq!(pruned.len(), expected_population);
+    assert_eq!(pruned[0]["path"], path);
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-prune").is_err());
+}
+
+#[test]
+fn worktree_lock_and_unlock_round_trip_through_git2_lock_state() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-lock"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "maintenance"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.lock", "worktreeLock");
+    assert_eq!(reply["result"]["data"]["worktree"]["locked"], true);
+    assert_eq!(reply["result"]["data"]["worktree"]["lockReason"], "maintenance");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let worktree = repo.find_worktree("wt-lock").unwrap();
+    assert!(matches!(worktree.is_locked().unwrap(), git2::WorktreeLockStatus::Locked(_)));
+
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    let (exit, listed) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&listed, "worktree.list", "worktrees");
+    let rows = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected_population);
+    let linked = rows.iter().find(|row| row["path"] == path).unwrap();
+    assert_eq!(linked["locked"], true);
+    assert_eq!(linked["lockReason"], "maintenance");
+    let human = gv_in(&fixture.path, ["worktree", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(String::from_utf8(human.stdout).unwrap().contains("locked: maintenance"));
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "unlock", &path]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.unlock", "worktreeLock");
+    assert_eq!(reply["result"]["data"]["worktree"]["locked"], false);
+    assert!(reply["result"]["data"]["worktree"]["lockReason"].is_null());
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let worktree = repo.find_worktree("wt-lock").unwrap();
+    assert_eq!(worktree.is_locked().unwrap(), git2::WorktreeLockStatus::Unlocked);
+}
+
+#[test]
+fn worktree_list_strips_control_characters_from_untrusted_lock_reason_in_human_output() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-untrusted-lock"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap();
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    repo.find_worktree("wt-untrusted-lock").unwrap().lock(Some("review\n\u{001b}hold")).unwrap();
+
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    let (exit, listed) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0);
+    let rows = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected_population);
+    let linked = rows.iter().find(|row| row["path"] == path).unwrap();
+    assert_eq!(linked["lockReason"], "review\n\u{001b}hold");
+
+    let human = gv_in(&fixture.path, ["worktree", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("locked: reviewhold"));
+    assert!(!human.contains('\u{001b}'));
+    assert_eq!(human.lines().count(), expected_population + 2);
+}
+
+#[test]
+fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
+    let fixture = common::repository();
+    let bogus = fixture.path.join("never-added");
+    std::fs::create_dir(&bogus).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", bogus.to_str().unwrap()]);
+    assert_eq!(exit, 3, "{reply}");
+    assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
+    assert_eq!(reply["message"], format!("'{}' is not a working tree", bogus.to_str().unwrap()));
+}
+
+#[test]
+fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(exit, 4, "{reply}");
+    assert_failure(&reply, "worktree_remove_dirty", "refused");
+    let expected_message =
+        format!("'{path}' contains modified or untracked files, use --force to delete it");
+    assert_eq!(reply["message"], expected_message);
+    assert!(Path::new(&path).exists());
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", &path])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    let stock_message = String::from_utf8(stock.stderr).unwrap();
+    assert!(stock_message.contains(&expected_message), "{stock_message}");
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_force_still_refuses_a_locked_worktree_matching_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 4, "{reply}");
+    assert_failure(&reply, "worktree_remove_locked", "refused");
+    assert!(Path::new(&path).exists());
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "--force", &path])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success(), "a single --force must not override a git lock either");
+    assert!(Path::new(&path).exists());
+
+    let (exit, unlocked) = json_in(&fixture.path, ["worktree", "unlock", &path]);
+    assert_eq!(exit, 0, "{unlocked}");
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_double_force_overrides_a_locked_worktree_like_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked-double"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "-f", "-f", &path])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "git's own -f -f must override a lock");
+    assert!(!Path::new(&path).exists());
+
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked-double-gv"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force", "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty-with-branch"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
+
+    let (exit, refused) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
+    assert_eq!(exit, 1, "{refused}");
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch", "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.remove", "removeWorktreeWithBranch");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_the_current_directory()
+ {
+    let fixture = common::repository();
+    let canonical_temp = fixture.temp.path().canonicalize().unwrap();
+    let worktree_path = canonical_temp.join("wt-l1-sibling");
+    let worktree_text = worktree_path.to_str().unwrap();
+    let (exit, added) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "wt-l1-sibling"]);
+    assert_eq!(exit, 0, "{added}");
+
+    let invocation_dir = fixture.path.join("nested");
+    std::fs::create_dir(&invocation_dir).unwrap();
+    let relative_argument = "../../wt-l1-sibling";
+
+    let (exit, locked) =
+        json_in(&invocation_dir, ["worktree", "lock", relative_argument, "--reason", "l1"]);
+    assert_eq!(exit, 0, "{locked}");
+    assert_success(&locked, "worktree.lock", "worktreeLock");
+    assert_eq!(locked["result"]["data"]["worktree"]["path"], worktree_text);
+
+    let (exit, unlocked) = json_in(&invocation_dir, ["worktree", "unlock", relative_argument]);
+    assert_eq!(exit, 0, "{unlocked}");
+    assert_success(&unlocked, "worktree.unlock", "worktreeLock");
+    assert_eq!(unlocked["result"]["data"]["worktree"]["path"], worktree_text);
+
+    let (exit, removed) =
+        json_in(&invocation_dir, ["worktree", "remove", relative_argument, "--with-branch"]);
+    assert_eq!(exit, 0, "{removed}");
+    assert_success(&removed, "worktree.remove", "removeWorktreeWithBranch");
+    assert!(!worktree_path.exists());
+    assert!(fixture.repo.find_branch("wt-l1-sibling", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_directory() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", "../does-not-exist"]);
+    assert_eq!(exit, 3, "{reply}");
+    assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
+    assert_eq!(reply["message"], "'../does-not-exist' is not a working tree");
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "../does-not-exist"])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    let stock_message = String::from_utf8(stock.stderr).unwrap();
+    assert!(stock_message.contains("'../does-not-exist' is not a working tree"), "{stock_message}");
+}
+
+#[test]
+fn worktree_add_accepts_absolute_and_parent_relative_sibling_targets() {
+    let fixture = common::repository();
+    let canonical_temp = fixture.temp.path().canonicalize().unwrap();
+    let absolute = canonical_temp.join("absolute-linked");
+    std::fs::create_dir(&absolute).unwrap();
+    let absolute_text = absolute.to_str().unwrap();
+    let (exit, added) =
+        json_in(&fixture.path, ["worktree", "add", absolute_text, "--branch", "absolute-linked"]);
+    assert_eq!(exit, 0, "{added}");
+    assert_success(&added, "worktree.add", "addWorktree");
+    assert_eq!(added["result"]["data"]["worktree"]["path"], absolute_text);
+    let (exit, added) = json_in(
+        &fixture.path,
+        ["worktree", "add", "../relative-linked", "--branch", "relative-linked"],
+    );
+    assert_eq!(exit, 0, "{added}");
+    assert_success(&added, "worktree.add", "addWorktree");
+    assert_eq!(
+        added["result"]["data"]["worktree"]["path"],
+        canonical_temp.join("relative-linked").to_str().unwrap()
+    );
+    let (exit, state) = json_in(&fixture.path, ["worktree", "lock", "../relative-linked"]);
+    assert_eq!(exit, 0, "{state}");
+    assert_success(&state, "worktree.lock", "worktreeLock");
+    let (exit, state) = json_in(&fixture.path, ["worktree", "unlock", "../relative-linked"]);
+    assert_eq!(exit, 0, "{state}");
+    let (exit, state) =
+        json_in(&fixture.path, ["worktree", "remove", "../relative-linked", "--with-branch"]);
+    assert_eq!(exit, 0, "{state}");
+    assert_success(&state, "worktree.remove", "removeWorktreeWithBranch");
+    let listed = fixture.repo.worktrees().unwrap();
+    let expected_population = [absolute, canonical_temp.join("relative-linked")]
+        .iter()
+        .filter(|path| path.exists())
+        .count();
+    assert!(expected_population >= 1);
+    assert_eq!(listed.len(), expected_population);
+}
+
+#[test]
+fn worktree_add_new_branch_from_revision_uses_that_commit() {
+    const ABBREVIATION_LENGTH: usize = 8;
+    let fixture = common::repository();
+    let tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let advanced = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "advance", &tree, &[&parent])
+        .unwrap();
+    assert_ne!(advanced, fixture.head);
+    let abbreviation = fixture.head.to_string();
+    let (exit, added) = json_in(
+        &fixture.path,
+        [
+            "worktree",
+            "add",
+            "../from-base",
+            "-b",
+            "from-base",
+            &abbreviation[..ABBREVIATION_LENGTH],
+        ],
+    );
+    assert_eq!(exit, 0, "{added}");
+    assert_success(&added, "worktree.add", "addWorktreeFromStart");
+    assert_eq!(added["result"]["data"]["worktree"]["headOid"], fixture.head.to_string());
+    assert_eq!(
+        fixture.repo.find_branch("from-base", git2::BranchType::Local).unwrap().get().target(),
+        Some(fixture.head)
+    );
+}
+
+#[test]
+fn worktree_add_rejects_nonempty_target_and_repository_gitdir() {
+    let fixture = common::repository();
+    let occupied = fixture.temp.path().join("occupied");
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("existing"), "keep").unwrap();
+    let (exit, _) = json_in(&fixture.path, ["worktree", "add", occupied.to_str().unwrap()]);
+    assert_ne!(exit, 0);
+    let gitdir_target = fixture.repo.path().join("nested");
+    let (exit, _) = json_in(&fixture.path, ["worktree", "add", gitdir_target.to_str().unwrap()]);
+    assert_ne!(exit, 0);
+    assert_eq!(std::fs::read_to_string(occupied.join("existing")).unwrap(), "keep");
+    let branch_population = fixture.repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(branch_population > 0);
+    assert!(fixture.repo.worktrees().unwrap().is_empty());
+}
+
+#[test]
+fn worktree_add_with_new_branch_succeeds_during_an_in_progress_merge_in_the_current_worktree() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(".git").join("MERGE_HEAD"), format!("{}\n", fixture.head))
+        .unwrap();
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Merge);
+
+    let start = fixture.head.to_string();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add", "gv-merge-new-branch", "-b", "merge-new-branch", &start],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add", "addWorktreeFromStart");
+    assert_eq!(reply["result"]["data"]["worktree"]["branchName"], "merge-new-branch");
+    assert_eq!(reply["result"]["data"]["worktree"]["headOid"], fixture.head.to_string());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.state(), git2::RepositoryState::Merge);
+    let branch = repo.find_branch("merge-new-branch", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}

@@ -1,0 +1,235 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type {
+  ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository,
+  NormalizedPullRequest, PrPageResponse, ProviderAccountListing, ProviderAccountView, ProviderRepository, Result,
+} from '@/types/generated/bindings'
+
+const bindings = vi.hoisted(() => ({
+  resolveRepositoryProviderLink: vi.fn(),
+  mapProviderRepository: vi.fn(),
+  listProviderAccounts: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: bindings }))
+
+const api = vi.hoisted(() => {
+  class PullRequestApiError extends Error {
+    ipcError: IpcError
+    constructor(ipcError: IpcError) {
+      super(ipcError.message)
+      this.ipcError = ipcError
+    }
+  }
+  return { PullRequestApiError, syncPullRequests: vi.fn(), listCachedPullRequests: vi.fn() }
+})
+vi.mock('@/api/pullRequests', () => api)
+
+enableAutoUnmount(afterEach)
+
+const linked: LinkedProviderRepository = {
+  providerAccountId: 'provider_account:1', host: 'github.com', fullPath: 'group/project',
+}
+
+const account: ProviderAccountView = {
+  connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: 'account-1',
+  login: 'octocat', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'provider_account:1',
+}
+
+const providerRepository: ProviderRepository = {
+  connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project',
+  webUrl: 'https://github.com/group/project', canWrite: true,
+}
+
+function ok<T>(data: T): Result<T, IpcError> { return { status: 'ok', data } }
+
+function outcome(resolution: ForwardRepositoryLinkOutcome['resolution']): ForwardRepositoryLinkOutcome {
+  return { resolution, unrecognizedRemotes: [], unconnectedHosts: [] }
+}
+
+function accountListing(accounts: ProviderAccountView[]): ProviderAccountListing {
+  return { accounts, unavailable: [] }
+}
+
+function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullRequest {
+  return {
+    id: overrides.id ?? `pr-${overrides.number ?? 1}`,
+    providerRepositoryId: 'repo-1',
+    remotePullRequestId: String(overrides.number ?? 1),
+    number: 1,
+    title: 'Add feature',
+    state: 'open',
+    headOid: 'a'.repeat(40),
+    fetchedAt: 1_700_000_000,
+    baseOid: 'b'.repeat(40),
+    author: 'octocat',
+    labels: [],
+    reviewDecision: null,
+    providerUpdatedAt: 1_699_000_000,
+    ...overrides,
+  }
+}
+
+function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
+  return {
+    items: [], page: 0, limit: 50, returned: 0, truncated: false,
+    freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1',
+    needsFactRefresh: false, ...overrides,
+  }
+}
+
+function mountPanel(repoPath: string | null) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(GcRepositoryPullRequestsPanel, { props: { repoPath }, global: { plugins: [pinia] } })
+  return { wrapper, pinia }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  resetProviderAccountsBootstrap()
+  bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([account])))
+})
+
+describe('GcRepositoryPullRequestsPanel', () => {
+  it('resolves the open repository and scopes the reused pull request dashboard', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))
+    const items = [pr({ id: 'pr-7', number: 7, title: 'Ship the panel' })]
+    api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
+
+    const { wrapper, pinia } = mountPanel('/repos/group/project')
+
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledWith('/repos/group/project')
+    expect(bindings.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
+
+    await vi.waitFor(() => expect(usePullRequestDashboardStore(pinia).loadState).toBe('ready'))
+    await wrapper.vm.$nextTick()
+    const rows = wrapper.findAll('[data-pr-id]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.text()).toContain('Ship the panel')
+  })
+
+  it('renders an error state when provider repository mapping rejects', async () => {
+    const message = 'Provider repository mapping failed'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapProviderRepository.mockRejectedValue(new Error(message))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
+    expect(wrapper.text()).toContain(COPY.errorHeading)
+    expect(wrapper.text()).toContain(message)
+  })
+
+  it('renders an error state when repository link resolution rejects', async () => {
+    const message = 'Repository link resolution failed'
+    bindings.resolveRepositoryProviderLink.mockRejectedValue(new Error(message))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
+
+    expect(wrapper.text()).toContain(COPY.errorHeading)
+    expect(wrapper.text()).toContain(message)
+  })
+
+  it('opens the review tab with the resolved scope when a row is clicked', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))
+    const items = [pr({ id: 'pr-7', number: 7, title: 'Ship the panel' })]
+    api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
+
+    const { wrapper, pinia } = mountPanel('/repos/group/project')
+    await vi.waitFor(() => expect(usePullRequestDashboardStore(pinia).loadState).toBe('ready'))
+    await wrapper.vm.$nextTick()
+
+    const workspace = useWorkspaceStore(pinia)
+    const shell = useShellStore(pinia)
+    const openReviewTabSpy = vi.spyOn(workspace, 'openReviewTab').mockReturnValue('review-tab-1')
+    const navigateSpy = vi.spyOn(shell, 'navigate')
+
+    await wrapper.get('[data-pr-id="pr-7"]').trigger('click')
+
+    expect(openReviewTabSpy).toHaveBeenCalledWith(
+      { connectionId: providerRepository.connectionId, remoteId: providerRepository.remoteId, fullPath: providerRepository.fullPath, number: 7 },
+      '#7 Ship the panel',
+    )
+    expect(navigateSpy).toHaveBeenCalledWith({ view: 'review', surface: shell.repositorySurface })
+  })
+
+  it('renders the not-linked state honestly when no repository is open', async () => {
+    const { wrapper } = mountPanel(null)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked')
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.noRepository)
+    expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+  })
+
+  it('renders the not-linked state honestly when the checkout has no connected account for its host', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unconnectedHost' })))
+
+    const { wrapper } = mountPanel('/repos/unlinked')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedHost)
+  })
+
+  it('never falls back to a guess and renders the ambiguous state when two provider repositories match', async () => {
+    const otherLinked: LinkedProviderRepository = { providerAccountId: 'provider_account:2', host: 'github.com', fullPath: 'group/other' }
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'ambiguous', candidates: [linked, otherLinked] })))
+
+    const { wrapper } = mountPanel('/repos/ambiguous')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('ambiguousRepositories'))
+    expect(wrapper.text()).toContain(linked.fullPath)
+    expect(wrapper.text()).toContain(otherLinked.fullPath)
+    expect(bindings.mapProviderRepository).not.toHaveBeenCalled()
+  })
+
+  it('never trusts an unverified single candidate and renders the not-linked state honestly', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unverified', repository: linked })))
+
+    const { wrapper } = mountPanel('/repos/unverified')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unverifiedCandidate)
+    expect(bindings.mapProviderRepository).not.toHaveBeenCalled()
+  })
+
+  it('uses exact providerAccountId matching to resolve the correct account among multiple on the same host', async () => {
+    const workAccount: ProviderAccountView = {
+      connectionId: 'github|account-2', kind: 'gitHub', deployment: 'cloud', accountId: 'account-2',
+      login: 'octocat-work', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'provider_account:2',
+    }
+    const workLinked: LinkedProviderRepository = { ...linked, providerAccountId: 'provider_account:2' }
+    bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([account, workAccount])))
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: workLinked })))
+    bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))
+    const items = [pr({ id: 'pr-7', number: 7, title: 'Ship the panel' })]
+    api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.mapProviderRepository).toHaveBeenCalledWith(workAccount.connectionId, workLinked.fullPath)
+  })
+
+  it('renders the not-linked state honestly when the resolved account is not connected in this session', async () => {
+    const unconnectedLinked: LinkedProviderRepository = {
+      providerAccountId: 'provider_account:missing',
+      host: 'github.com',
+      fullPath: 'group/project',
+    }
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: unconnectedLinked })))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedAccount)
+    expect(bindings.mapProviderRepository).not.toHaveBeenCalled()
+  })
+})

@@ -1,0 +1,247 @@
+import { defineStore } from 'pinia'
+
+import { errorMessage } from '@/utils/ipcError'
+import {
+  PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
+} from '@/constants/providers'
+import { useToastStore } from '@/stores/toasts'
+import { commands } from '@/types/generated/bindings'
+import type {
+  ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
+  ProviderKind, ProviderOAuthAvailability, ProviderRepository, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,
+} from '@/types/generated/bindings'
+
+interface ProviderState {
+  accounts: ProviderAccountView[]
+  accountsLoading: boolean
+  accountLoadGeneration: number
+  accountMutationGeneration: number
+  unavailable: ProviderAccountUnavailable[]
+  error: string | null
+  accountLoadDetails: string | null
+  busy: boolean
+  connecting: boolean
+  availability: ProviderOAuthAvailability | null
+  signIn: ProviderSignInStatus | null
+  signInGeneration: number
+  signInStarting: number | null
+  signInCancelling: boolean
+  verificationOpenError: string | null
+}
+
+function active(state: ProviderSignInState): boolean {
+  return (PROVIDER_SIGN_IN_ACTIVE as readonly string[]).includes(state)
+}
+
+function pollDelay(status: ProviderSignInStatus): number {
+  const seconds = status.pollIntervalSeconds ?? PROVIDER_SIGN_IN_POLL.defaultSeconds
+  const bounded = Math.min(
+    Math.max(seconds, PROVIDER_SIGN_IN_POLL.minimumSeconds),
+    PROVIDER_SIGN_IN_POLL.maximumSeconds,
+  )
+  return bounded * 1000
+}
+
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, milliseconds) })
+}
+
+export const useProvidersStore = defineStore('providers', {
+  state: (): ProviderState => ({
+    accounts: [], accountsLoading: false, accountLoadGeneration: 0, accountMutationGeneration: 0,
+    unavailable: [], error: null, accountLoadDetails: null,
+    busy: false, connecting: false,
+    availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
+    verificationOpenError: null,
+  }),
+  getters: {
+    signingIn(state): boolean {
+      return state.signInStarting !== null || state.signInCancelling || (state.signIn !== null && active(state.signIn.state))
+    },
+    signInConfigured(state) {
+      return (kind: ProviderKind): boolean =>
+        state.availability?.providers.find((entry) => entry.kind === kind)?.configured ?? false
+    },
+  },
+  actions: {
+    async loadAccounts(): Promise<void> {
+      const request = ++this.accountLoadGeneration
+      this.accountsLoading = true
+      this.accountLoadDetails = null
+      const toasts = useToastStore()
+      try {
+        const result = await commands.listProviderAccounts()
+        if (request !== this.accountLoadGeneration) return
+        if (result.status === 'error') {
+          const message = PROVIDER_COPY.operationFailed
+          this.accountLoadDetails = result.error.message
+          this.error = message
+          toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
+          return
+        }
+        this.accounts = result.data.accounts
+        this.unavailable = result.data.unavailable
+        this.accountLoadDetails = null
+        this.error = null
+        toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+      } catch (reason: unknown) {
+        if (request === this.accountLoadGeneration) {
+          const message = PROVIDER_COPY.operationFailed
+          this.accountLoadDetails = errorMessage(reason, message)
+          this.error = message
+          toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
+        }
+      } finally {
+        if (request === this.accountLoadGeneration) this.accountsLoading = false
+      }
+    },
+    async getIssue(repository: ProviderRepository, issueNumber: number) {
+      return commands.getProviderIssue(repository, issueNumber)
+    },
+    async connect(request: ProviderConnectRequest): Promise<boolean> {
+      if (this.connecting || this.signingIn) return false
+      ++this.accountLoadGeneration
+      const generation = ++this.accountMutationGeneration
+      this.accountsLoading = false
+      this.connecting = true
+      this.error = null
+      try {
+        const result = await commands.connectProvider(request)
+        if (generation !== this.accountMutationGeneration) {
+          if (result.status === 'ok') await this.loadAccounts()
+          return result.status === 'ok'
+        }
+        if (result.status === 'error') { this.error = result.error.message; return false }
+        ++this.accountLoadGeneration
+        this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== result.data.connectionId)
+        this.accounts = [...this.accounts.filter((account) => account.connectionId !== result.data.connectionId), result.data]
+        return true
+      } catch {
+        if (generation === this.accountMutationGeneration) this.error = PROVIDER_COPY.connectFailed
+        return false
+      }
+      finally { this.connecting = false }
+    },
+    async loadOAuthAvailability(): Promise<void> {
+      try {
+        const result = await commands.getProviderOauthAvailability()
+        if (result.status === 'error') { this.error = result.error.message; return }
+        this.availability = result.data
+      } catch (reason: unknown) { this.error = errorMessage(reason, PROVIDER_COPY.operationFailed) }
+    },
+    async startSignIn(kind: ProviderKind, scopeProfile: ProviderScopeProfile): Promise<void> {
+      if (this.signingIn || this.connecting) return
+      const generation = ++this.signInGeneration
+      this.signInStarting = generation
+      this.error = null
+      this.signIn = null
+      this.verificationOpenError = null
+      try {
+        const result = await commands.beginProviderSignIn({ kind, scopeProfile })
+        if (generation !== this.signInGeneration) {
+          if (this.signInStarting === generation) this.signInStarting = null
+          if (result.status === 'ok') await this.cancelAttempt(result.data)
+          return
+        }
+        if (result.status === 'error') { this.error = result.error.message; return }
+        this.signIn = result.data
+        if (this.signInStarting === generation) this.signInStarting = null
+        await this.followSignIn(generation, result.data.attemptId)
+      } catch (reason: unknown) {
+        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+      } finally {
+        if (this.signInStarting === generation) this.signInStarting = null
+      }
+    },
+    async followSignIn(generation: number, attemptId: string): Promise<void> {
+      try {
+        while (generation === this.signInGeneration) {
+          const current = this.signIn
+          if (current === null || current.attemptId !== attemptId) return
+          if (current.state === 'connected' && current.account !== null) {
+            this.adoptSignedInAccount(current.account)
+            return
+          }
+          if (!active(current.state)) {
+            if (current.failure !== null) this.error = current.failure.message
+            return
+          }
+          await pause(pollDelay(current))
+          if (generation !== this.signInGeneration) return
+          const result = await commands.pollProviderSignIn(attemptId)
+          if (generation !== this.signInGeneration) return
+          if (result.status === 'error') { this.error = result.error.message; return }
+          if (result.data.attemptId !== attemptId) { this.error = PROVIDER_COPY.signInMismatch; return }
+          this.signIn = result.data
+        }
+      } catch (reason: unknown) {
+        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+      }
+    },
+    adoptSignedInAccount(account: ProviderAccountView): void {
+      this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== account.connectionId)
+      this.accounts = [...this.accounts.filter((entry) => entry.connectionId !== account.connectionId), account]
+    },
+    async cancelAttempt(current: ProviderSignInStatus): Promise<void> {
+      const generation = this.signInGeneration
+      this.signInCancelling = true
+      this.signIn = current
+      try {
+        const result = await commands.cancelProviderSignIn(current.attemptId)
+        if (generation !== this.signInGeneration) return
+        if (result.status === 'error') { this.error = result.error.message; return }
+        if (result.data.attemptId !== current.attemptId) { this.error = PROVIDER_COPY.signInMismatch; return }
+        this.signIn = result.data
+        this.signInCancelling = false
+        await this.followSignIn(generation, current.attemptId)
+      } catch (reason: unknown) {
+        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+      } finally {
+        if (generation === this.signInGeneration) this.signInCancelling = false
+      }
+    },
+    async cancelSignIn(): Promise<void> {
+      if (this.signInCancelling) return
+      const current = this.signIn
+      this.signInGeneration++
+      if (current === null || !active(current.state)) return
+      await this.cancelAttempt(current)
+    },
+    async openVerificationPage(): Promise<void> {
+      const current = this.signIn
+      if (current === null) return
+      this.verificationOpenError = null
+      try {
+        const result = await commands.openProviderSignInVerification(current.attemptId)
+        if (result.status === 'error') { this.verificationOpenError = result.error.message; return }
+      } catch (reason: unknown) {
+        this.verificationOpenError = errorMessage(reason, PROVIDER_COPY.operationFailed)
+      }
+    },
+    async disconnect(connectionId: string): Promise<void> {
+      ++this.accountLoadGeneration
+      const mutationGeneration = ++this.accountMutationGeneration
+      this.accountsLoading = false
+      this.busy = true
+      try {
+        const result = await commands.disconnectProvider(connectionId)
+        if (result.status === 'error') {
+          if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
+          this.error = result.error.message
+          return
+        }
+        if (mutationGeneration !== this.accountMutationGeneration) {
+          await this.loadAccounts()
+          return
+        }
+        ++this.accountLoadGeneration
+        this.accounts = this.accounts.filter((account) => account.connectionId !== connectionId)
+        this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
+      } catch (reason: unknown) {
+        if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
+        this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+      }
+      finally { this.busy = false }
+    },
+  },
+})

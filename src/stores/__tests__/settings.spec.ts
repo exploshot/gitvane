@@ -1,0 +1,263 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { useSettingsStore } from '@/stores/settings'
+import { useToastStore } from '@/stores/toasts'
+
+const commands = vi.hoisted(() => ({
+  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const } }
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  commands.getAppSettings.mockResolvedValue({ status: 'ok', data: compactSettings })
+  commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: null })
+  commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane', version: '1.0.0' } })
+  commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [], activeTabId: null } })
+})
+
+describe('settings store', () => {
+  it('loads persisted settings and applies the density to the document', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(true)
+    expect(settings.density).toBe('compact')
+    expect(settings.restoreSessionOnLaunch).toBe(true)
+    expect(document.documentElement.dataset.gcDensity).toBe('compact')
+  })
+
+  it('shares the result of a concurrent initial load', async () => {
+    let resolveSettings: (result: unknown) => void = () => undefined
+    commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    const settings = useSettingsStore()
+    const loads = [settings.load(), settings.load()]
+    await vi.waitFor(() => expect(commands.getAppSettings).toHaveBeenCalledTimes(1))
+
+    resolveSettings({ status: 'ok', data: compactSettings })
+    const results = await Promise.all(loads)
+
+    expect(results.length).toBeGreaterThanOrEqual(2)
+    expect(results).toEqual([true, true])
+    expect(settings.loaded).toBe(true)
+  })
+
+  it('persists a density change immediately without a save control', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setDensity('comfortable')).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { density: 'comfortable' } })
+    expect(settings.error).toBeNull()
+  })
+
+  it('reverts the value and surfaces the failure when the store rejects the write', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    expect(await settings.setRestoreSessionOnLaunch(false)).toBe(false)
+    expect(settings.restoreSessionOnLaunch).toBe(true)
+    expect(settings.error).toBe(SETTINGS_COPY.saveFailed)
+  })
+
+  it('reports a load failure instead of silently defaulting', async () => {
+    commands.getAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(false)
+    expect(settings.loaded).toBe(false)
+    expect(settings.error).toBe(SETTINGS_COPY.loadFailed)
+  })
+
+  it('surfaces a rejected load promise instead of leaving the view loading', async () => {
+    commands.getAppSettings.mockRejectedValue(new Error('bridge closed'))
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(false)
+    expect(settings.loading).toBe(false)
+    expect(settings.error).toBe(SETTINGS_COPY.loadFailed)
+  })
+
+  it('surfaces a rejected identity promise instead of throwing out of the view', async () => {
+    commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: null })
+    commands.getApplicationIdentity.mockRejectedValue(new Error('no bundle'))
+    const settings = useSettingsStore()
+    await settings.loadIdentities()
+    expect(settings.error).toBeNull()
+    expect(settings.identityError).toBe(SETTINGS_COPY.identityFailed)
+    expect(settings.identityError).not.toContain('no bundle')
+  })
+
+  it('keeps a session write count when an older session read resolves afterward', async () => {
+    let resolveSession: (result: unknown) => void = () => undefined
+    commands.getWorkspaceSession.mockReturnValueOnce(new Promise(resolve => { resolveSession = resolve }))
+    const settings = useSettingsStore()
+    const reading = settings.loadIdentities()
+    await vi.waitFor(() => expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(1))
+
+    settings.setSavedWorkspaceTabCount(1)
+    resolveSession({ status: 'ok', data: { tabs: [], activeTabId: null } })
+    await reading
+
+    expect(settings.savedWorkspaceTabCount).toBe(1)
+  })
+
+  it('clears both session failures after a successful session save', async () => {
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const settings = useSettingsStore()
+    const toasts = useToastStore()
+    await settings.loadIdentities()
+
+    settings.reportSessionError()
+    expect(settings.sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionReadFailed)
+    expect(toasts.items.map(toast => toast.key)).toEqual([SETTINGS_TOAST_KEYS.sessionRead, SETTINGS_TOAST_KEYS.session])
+
+    settings.setSavedWorkspaceTabCount(1)
+
+    expect(settings.savedWorkspaceTabCount).toBe(1)
+    expect(settings.sessionError).toBeNull()
+    expect(settings.sessionReadError).toBeNull()
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+  })
+
+  it('keeps a persistence failure when a Settings session read succeeds', async () => {
+    const settings = useSettingsStore()
+    settings.reportSessionError()
+
+    await settings.loadIdentities()
+
+    expect(settings.savedWorkspaceTabCount).toBe(0)
+    expect(settings.sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(settings.sessionReadError).toBeNull()
+    expect(useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.action?.label).toBe(SETTINGS_COPY.retrySession)
+  })
+
+  it('retries a failed Settings session read without saving the empty workspace', async () => {
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const settings = useSettingsStore()
+    const toasts = useToastStore()
+    await settings.loadIdentities()
+
+    const readToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
+    expect(settings.restoreSessionOnLaunch).toBe(false)
+    expect(settings.savedWorkspaceTabCount).toBeNull()
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionReadFailed)
+    expect(readToast?.action?.label).toBe(SETTINGS_COPY.retrySessionRead)
+    if (readToast === undefined) throw new Error('Missing saved-session read toast')
+    await toasts.act(readToast.id)
+
+    expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(2)
+    expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
+    expect(settings.savedWorkspaceTabCount).toBe(0)
+    expect(settings.sessionReadError).toBeNull()
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+  })
+
+  it('clears the saved tab count when a session refresh fails', async () => {
+    const settings = useSettingsStore()
+    await settings.loadIdentities()
+    expect(settings.savedWorkspaceTabCount).toBe(0)
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+
+    await settings.loadIdentities()
+
+    expect(settings.savedWorkspaceTabCount).toBeNull()
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionReadFailed)
+    expect(settings.sessionError).toBeNull()
+  })
+
+  it.each(['error result', 'rejected promise'])('ignores a stale failed session read after a saved tab update (%s)', async failure => {
+    let resolveSession: (result: unknown) => void = () => undefined
+    let rejectSession: (reason?: unknown) => void = () => undefined
+    commands.getWorkspaceSession.mockReturnValueOnce(new Promise((resolve, reject) => {
+      resolveSession = resolve
+      rejectSession = reject
+    }))
+    const settings = useSettingsStore()
+    const reading = settings.loadIdentities()
+    await vi.waitFor(() => expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(1))
+
+    settings.setSavedWorkspaceTabCount(1)
+    if (failure === 'error result') {
+      resolveSession({ status: 'error', error: { code: 'store', message: 'locked' } })
+    } else {
+      rejectSession(new Error('bridge closed'))
+    }
+    await reading
+
+    expect(settings.savedWorkspaceTabCount).toBe(1)
+    expect(settings.sessionError).toBeNull()
+    expect(settings.sessionReadError).toBeNull()
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+  })
+
+  it('recreates dismissed save and session failure toasts for repeated failures', async () => {
+    const settings = useSettingsStore()
+    const toasts = useToastStore()
+    await settings.load()
+    commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    expect(await settings.setDensity('comfortable')).toBe(false)
+    const firstSaveToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)
+    expect(firstSaveToast?.message).toBe(SETTINGS_COPY.saveFailed)
+    if (firstSaveToast === undefined) throw new Error('Missing save failure toast')
+    toasts.dismiss(firstSaveToast.id)
+    expect(await settings.setDensity('comfortable')).toBe(false)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
+    settings.reportSessionError()
+    const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    if (firstSessionToast === undefined) throw new Error('Missing session failure toast')
+    toasts.dismiss(firstSessionToast.id)
+    settings.reportSessionError()
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+  })
+
+  it('surfaces a rejected save promise and restores the previous value', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    commands.saveAppSettings.mockRejectedValue(new Error('bridge closed'))
+    expect(await settings.setDensity('comfortable')).toBe(false)
+    expect(settings.density).toBe('compact')
+    expect(settings.saving).toBe(false)
+    expect(settings.error).toBe(SETTINGS_COPY.saveFailed)
+  })
+
+  it('serializes concurrent writes so the later change is not lost to the earlier one', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    const writes: unknown[] = []
+    commands.saveAppSettings.mockImplementation(async (next: unknown) => {
+      writes.push(next)
+      return { status: 'ok', data: null }
+    })
+
+    const [first, second] = await Promise.all([
+      settings.setDensity('comfortable'),
+      settings.setRestoreSessionOnLaunch(false),
+    ])
+
+    expect([first, second]).toEqual([true, true])
+    expect(writes).toEqual([
+      { general: { restoreSessionOnLaunch: true }, appearance: { density: 'comfortable' } },
+      { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } },
+    ])
+    expect(settings.settings).toEqual({ general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } })
+  })
+
+  it('does not roll a failed write back over a newer settled value', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'ok', data: null })
+
+    const failing = settings.setDensity('comfortable')
+    const succeeding = settings.setRestoreSessionOnLaunch(false)
+
+    expect(await failing).toBe(false)
+    expect(await succeeding).toBe(true)
+    expect(settings.restoreSessionOnLaunch).toBe(false)
+    expect(settings.error).toBeNull()
+  })
+})

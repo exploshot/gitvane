@@ -1,0 +1,1883 @@
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    io::{Read, Seek, SeekFrom, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use git2::{
+    ObjectType, Oid, Reference, ReferenceType, Repository, RepositoryState, Sort, Status,
+    StatusOptions,
+};
+use regex::bytes::Regex;
+use sha2::{Digest, Sha256};
+use shared_errors::Error;
+use shared_types::history_purge::{
+    PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefChange, RefScope,
+    RemoteRef, SecretPattern,
+};
+
+use crate::{
+    git_environment::{GitEnvironmentPolicy, select_repository_location_with_optional_worktree},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    repository::{git_err, open_repository_directory, open_repository_from_worktree},
+    validation::CANONICAL_OID_HEX_LEN,
+};
+
+const OPERATION: &str = "history_purge";
+const BACKUP_PREFIX: &str = "refs/gitvane/purge";
+const MANIFEST_DIR: &str = "gitvane/purges";
+const GIT: &str = "git";
+const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
+const PREVIEW_WITH_EXPECTATION: &str = "a preview cannot require a prior plan";
+const REDACTION: &[u8] = b"***REMOVED***";
+const RANDOM_BYTES: usize = 16;
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const EMPTY: usize = 0;
+const ONE: usize = 1;
+
+struct Rewrite<'a> {
+    repo: &'a Repository,
+    request: &'a PurgeRequest,
+    visit: &'a dyn Fn(ObjectType, Oid),
+    regexes: Vec<Regex>,
+    objects: HashMap<Oid, (ObjectType, Vec<u8>)>,
+    trees: HashMap<(Oid, Vec<u8>), Oid>,
+    blobs: HashMap<Oid, Oid>,
+    commits: HashMap<Oid, Option<Oid>>,
+    removed: HashSet<Oid>,
+    redacted: HashSet<Oid>,
+    rewritten: usize,
+    dropped: usize,
+    unsigned: usize,
+}
+
+struct NoteLeaf {
+    path: Vec<Vec<u8>>,
+    mode: i32,
+    oid: Oid,
+}
+
+fn refused(reason: impl Into<String>) -> Error {
+    Error::HistoryPurgeRefused { reason: reason.into() }
+}
+
+fn opened(path: &Path) -> Result<Repository, Error> {
+    open_repository_directory(path, OPERATION)
+}
+
+fn object_error(oid: Oid, error: git2::Error) -> Error {
+    if error.code() == git2::ErrorCode::NotFound {
+        refused(format!("missing scoped object {oid}"))
+    } else {
+        git_err(OPERATION, error)
+    }
+}
+
+pub fn purge_history(
+    path: &Path,
+    request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<PurgeReport, Error> {
+    purge_history_with_checkpoint(path, request, environment, &|_, _| Ok(()))
+}
+
+pub fn purge_history_with_checkpoint(
+    path: &Path,
+    request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
+) -> Result<PurgeReport, Error> {
+    purge_history_inner(path, request, environment, checkpoint, &|| Ok(()), &|_, _| {})
+}
+
+pub fn purge_history_with_publication(
+    path: &Path,
+    request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
+    begin_publication: &dyn Fn() -> Result<(), Error>,
+) -> Result<PurgeReport, Error> {
+    purge_history_inner(path, request, environment, checkpoint, begin_publication, &|_, _| {})
+}
+
+pub fn purge_history_with_visit_observer(
+    path: &Path,
+    request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
+    visit: &dyn Fn(ObjectType, Oid),
+) -> Result<PurgeReport, Error> {
+    purge_history_inner(path, request, environment, &|_, _| Ok(()), &|| Ok(()), visit)
+}
+
+fn purge_history_inner(
+    path: &Path,
+    request: &PurgeRequest,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
+    begin_publication: &dyn Fn() -> Result<(), Error>,
+    visit: &dyn Fn(ObjectType, Oid),
+) -> Result<PurgeReport, Error> {
+    let repo = opened(path)?;
+    validate_request(request)?;
+    validate_repository(&repo)?;
+    if request.add_to_gitignore && !request.dry_run {
+        preflight_gitignore(&repo, request)?;
+    }
+    let selected = selected_refs(&repo, &request.refs)?;
+    if selected.is_empty() {
+        return Err(refused("no selected refs"));
+    }
+    if request.expected_plan_fingerprint.is_some() && request.dry_run {
+        return Err(refused(PREVIEW_WITH_EXPECTATION));
+    }
+    let mut rewrite = Rewrite {
+        repo: &repo,
+        request,
+        visit,
+        regexes: compiled_regexes(request)?,
+        objects: HashMap::new(),
+        trees: HashMap::new(),
+        blobs: HashMap::new(),
+        commits: HashMap::new(),
+        removed: HashSet::new(),
+        redacted: HashSet::new(),
+        rewritten: EMPTY,
+        dropped: EMPTY,
+        unsigned: EMPTY,
+    };
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .map_err(|error| git_err(OPERATION, error))?;
+    for (_, oid) in &selected {
+        if let Some(commit) = commit_target(&repo, *oid)? {
+            walk.push(commit).map_err(|error| git_err(OPERATION, error))?;
+        }
+    }
+    let commits: Vec<Oid> =
+        walk.collect::<Result<Vec<_>, _>>().map_err(|error| git_err(OPERATION, error))?;
+    let total = commits.len();
+    checkpoint(EMPTY, total)?;
+    let mut scanned = EMPTY;
+    for oid in commits {
+        rewrite.commit(oid)?;
+        scanned += ONE;
+        checkpoint(scanned, total)?;
+    }
+    let id = random_id()?;
+    let mut refs_updated = Vec::new();
+    for (name, old) in &selected {
+        let new = if name.starts_with("refs/notes/") {
+            rewrite.notes_target(*old)?
+        } else {
+            rewrite.target(*old)?
+        };
+        if new != *old {
+            refs_updated.push(RefChange {
+                backup_ref: format!("{BACKUP_PREFIX}/{id}/{name}"),
+                ref_name: name.clone(),
+                old_oid: old.to_string(),
+                new_oid: new.to_string(),
+            });
+        }
+    }
+    let remote_refs = remote_refs_containing(&repo, request, &rewrite.regexes)?;
+    let plan_fingerprint = plan_fingerprint(
+        request,
+        &selected,
+        &refs_updated,
+        &remote_refs,
+        (
+            scanned,
+            rewrite.rewritten,
+            rewrite.dropped,
+            rewrite.removed.len(),
+            rewrite.redacted.len(),
+            rewrite.unsigned,
+        ),
+    )?;
+    if request
+        .expected_plan_fingerprint
+        .as_deref()
+        .is_some_and(|expected| expected != plan_fingerprint)
+    {
+        return Err(Error::HistoryPurgePlanChanged);
+    }
+    let report = PurgeReport {
+        purge_id: id.clone(),
+        plan_fingerprint: Some(plan_fingerprint),
+        commits_scanned: scanned,
+        commits_rewritten: rewrite.rewritten,
+        commits_dropped: rewrite.dropped,
+        blobs_removed: rewrite.removed.len(),
+        blobs_redacted: rewrite.redacted.len(),
+        refs_updated: refs_updated.clone(),
+        signatures_dropped: rewrite.unsigned,
+        remotes_containing: remote_refs,
+    };
+    if request.dry_run {
+        return Ok(report);
+    }
+    checkpoint(scanned, total)?;
+    rewrite.write_objects()?;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| refused(error.to_string()))?
+        .as_secs();
+    let timestamp_unix_seconds =
+        i64::try_from(timestamp).map_err(|error| refused(error.to_string()))?;
+    let mut recorded_request = request.clone();
+    recorded_request.replace_text.clear();
+    recorded_request.expected_plan_fingerprint = None;
+    let manifest = PurgeManifest {
+        purge_id: id,
+        refs: refs_updated.clone(),
+        request: recorded_request,
+        timestamp_unix_seconds,
+        signed_commit_count: rewrite.unsigned,
+    };
+    write_manifest(&repo, &manifest)?;
+    if let Err(error) = checkpoint(scanned, total) {
+        remove_manifest(&repo, &manifest.purge_id)?;
+        return Err(error);
+    }
+    if let Err(error) = begin_publication() {
+        remove_manifest(&repo, &manifest.purge_id)?;
+        return Err(error);
+    }
+    if request.expected_plan_fingerprint.is_some() {
+        let current = selected_refs(&repo, &request.refs);
+        match current {
+            Ok(current) if current == selected => {}
+            Ok(_) => {
+                remove_manifest(&repo, &manifest.purge_id)?;
+                return Err(Error::HistoryPurgePlanChanged);
+            }
+            Err(error) => {
+                remove_manifest(&repo, &manifest.purge_id)?;
+                return Err(error);
+            }
+        }
+    }
+    if let Err(error) = apply_ref_changes(&repo, &refs_updated, false, environment) {
+        remove_manifest(&repo, &manifest.purge_id)?;
+        return Err(error);
+    }
+    refresh_worktree_indexes(&repo, environment).map_err(|error| {
+        refused(format!(
+            "purge {} committed; worktree index refresh failed: {error}",
+            report.purge_id
+        ))
+    })?;
+    if request.add_to_gitignore {
+        append_gitignore(&repo, request).map_err(|error| {
+            refused(format!(
+                "purge {} committed; gitignore update failed: {error}",
+                report.purge_id
+            ))
+        })?;
+    }
+    Ok(report)
+}
+
+fn plan_fingerprint(
+    request: &PurgeRequest,
+    selected: &[(String, Oid)],
+    changes: &[RefChange],
+    remote_refs: &[RemoteRef],
+    counts: (usize, usize, usize, usize, usize, usize),
+) -> Result<String, Error> {
+    let selected = selected.iter().map(|(name, oid)| (name, oid.to_string())).collect::<Vec<_>>();
+    let changes = changes
+        .iter()
+        .map(|change| (&change.ref_name, &change.old_oid, &change.new_oid))
+        .collect::<Vec<_>>();
+    let plan = serde_json::to_vec(&(
+        &request.paths,
+        request.prune_empty,
+        request.add_to_gitignore,
+        selected,
+        changes,
+        remote_refs,
+        counts,
+    ))
+    .map_err(|error| refused(error.to_string()))?;
+    Ok(format!("{:x}", Sha256::digest(plan)))
+}
+
+fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> {
+    loop {
+        let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
+        match object.kind() {
+            Some(ObjectType::Commit) => return Ok(Some(oid)),
+            Some(ObjectType::Tag) => {
+                oid = repo.find_tag(oid).map_err(|error| git_err(OPERATION, error))?.target_id();
+            }
+            Some(ObjectType::Blob | ObjectType::Tree) => return Ok(None),
+            _ => return Err(refused("unsupported selected ref target")),
+        }
+    }
+}
+
+pub fn undo_history_purge(
+    path: &Path,
+    id: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<PurgeReport, Error> {
+    let repo = opened(path)?;
+    if finalizing_path(&repo, id)?.exists() {
+        return Err(refused("finalize has started for this purge"));
+    }
+    let manifest = read_manifest(&repo, id)?;
+    for change in &manifest.refs {
+        let current = observed_ref_target(&repo, &change.ref_name)?;
+        if current.to_string() != change.new_oid {
+            return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
+        }
+    }
+    apply_ref_changes(&repo, &manifest.refs, true, environment)?;
+    remove_manifest(&repo, &manifest.purge_id)?;
+    refresh_worktree_indexes(&repo, environment).map_err(|error| {
+        refused(format!(
+            "purge {} restored; worktree index refresh failed: {error}",
+            manifest.purge_id
+        ))
+    })?;
+    let report = PurgeReport {
+        purge_id: manifest.purge_id.clone(),
+        plan_fingerprint: None,
+        commits_scanned: EMPTY,
+        commits_rewritten: EMPTY,
+        commits_dropped: EMPTY,
+        blobs_removed: EMPTY,
+        blobs_redacted: EMPTY,
+        refs_updated: manifest.refs.clone(),
+        signatures_dropped: manifest.signed_commit_count,
+        remotes_containing: Vec::new(),
+    };
+    Ok(report)
+}
+
+pub fn finalize_history_purge(
+    path: &Path,
+    id: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let repo = opened(path)?;
+    let manifest = read_manifest(&repo, id)?;
+    for change in &manifest.refs {
+        let current = observed_ref_target(&repo, &change.ref_name)?;
+        if current.to_string() != change.new_oid {
+            return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
+        }
+    }
+    let purged_blobs = purged_path_blobs(&repo, &manifest)?;
+    ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
+    let marker = finalizing_path(&repo, id)?;
+    let resuming = match fs::read(&marker) {
+        Ok(bytes) if bytes == id.as_bytes() => true,
+        Ok(_) => return Err(refused("finalize marker mismatch")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    if !resuming {
+        for change in &manifest.refs {
+            let reference = repo
+                .find_reference(&change.backup_ref)
+                .map_err(|error| git_err(OPERATION, error))?;
+            if reference.target().map(|oid| oid.to_string()).as_deref()
+                != Some(change.old_oid.as_str())
+            {
+                return Err(refused(format!("backup ref changed: {}", change.backup_ref)));
+            }
+        }
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker)
+            .map_err(|error| refused(error.to_string()))?;
+        file.write_all(id.as_bytes()).map_err(|error| refused(error.to_string()))?;
+        file.sync_all().map_err(|error| refused(error.to_string()))?;
+    }
+    let mut commands = String::from("start\n");
+    let mut delete_count = EMPTY;
+    for change in &manifest.refs {
+        match repo.find_reference(&change.backup_ref) {
+            Ok(reference) => {
+                if reference.target().map(|oid| oid.to_string()).as_deref()
+                    != Some(change.old_oid.as_str())
+                {
+                    return Err(refused(format!("backup ref changed: {}", change.backup_ref)));
+                }
+                commands.push_str(&format!("delete {} {}\n", change.backup_ref, change.old_oid));
+                delete_count += ONE;
+            }
+            Err(error) if resuming && error.code() == git2::ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+    }
+    if delete_count > EMPTY {
+        commands.push_str("prepare\ncommit\n");
+        update_refs(&repo, commands.as_bytes(), environment)?;
+    }
+    let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
+    let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
+    for name in &expire_names {
+        expire.push(name);
+    }
+    expire.push("HEAD");
+    run_git(&repo, &expire, environment)?;
+    remove_rewritten_stash_entry(&repo, &manifest)?;
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
+        run_git(
+            &linked,
+            &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--", "HEAD"],
+            environment,
+        )?;
+    }
+    run_git(&repo, &["gc", "--prune=now"], environment)?;
+    remove_manifest(&repo, id)?;
+    fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
+    Ok(())
+}
+
+pub fn list_history_purges(path: &Path) -> Result<Vec<PurgeManifest>, Error> {
+    let repo = opened(path)?;
+    let directory = repo.commondir().join(MANIFEST_DIR);
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+    let mut result = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|error| refused(error.to_string()))? {
+        let entry = entry.map_err(|error| refused(error.to_string()))?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
+            continue;
+        };
+        result.push(read_manifest(&repo, id)?);
+    }
+    result.sort_by(|left, right| left.purge_id.cmp(&right.purge_id));
+    Ok(result)
+}
+
+fn validate_request(request: &PurgeRequest) -> Result<(), Error> {
+    if request.paths.is_empty() && request.replace_text.is_empty() {
+        return Err(refused("at least one path or replacement is required"));
+    }
+    for matcher in &request.paths {
+        let bytes = match matcher {
+            PathMatcher::Exact { path } | PathMatcher::Directory { path } => path,
+            PathMatcher::Glob { pattern } => pattern,
+        };
+        if bytes.is_empty()
+            || bytes[0] == b'/'
+            || bytes.contains(&0)
+            || bytes.split(|byte| *byte == b'/').any(|segment| segment == b".." || segment == b".")
+        {
+            return Err(refused("invalid repository-relative purge path"));
+        }
+    }
+    for pattern in &request.replace_text {
+        match pattern {
+            SecretPattern::Literal { bytes } if bytes.is_empty() => {
+                return Err(refused("empty secret pattern"));
+            }
+            SecretPattern::Regex { pattern } if pattern.is_empty() => {
+                return Err(refused("empty regex pattern"));
+            }
+            SecretPattern::Regex { .. } => {}
+            SecretPattern::Literal { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+fn compiled_regexes(request: &PurgeRequest) -> Result<Vec<Regex>, Error> {
+    request
+        .replace_text
+        .iter()
+        .filter_map(|pattern| {
+            if let SecretPattern::Regex { pattern } = pattern { Some(pattern) } else { None }
+        })
+        .map(|pattern| {
+            let text = std::str::from_utf8(pattern).map_err(|error| refused(error.to_string()))?;
+            Regex::new(&format!("(?-u){text}")).map_err(|error| refused(error.to_string()))
+        })
+        .collect()
+}
+
+fn ensure_no_remaining_purge_references(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+    purged_blobs: &HashSet<Oid>,
+) -> Result<(), Error> {
+    let regexes = compiled_regexes(&manifest.request)?;
+    let own_backups = format!("{BACKUP_PREFIX}/{}/", manifest.purge_id);
+    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.starts_with(&own_backups) {
+            continue;
+        }
+        if let Some(oid) = reference.target()
+            && history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)?
+        {
+            return Err(refused(format!("purged content remains reachable from {name}")));
+        }
+    }
+    let mut detached = Vec::new();
+    selected_detached_heads(repo, &mut detached)?;
+    for (name, oid) in detached {
+        if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)? {
+            return Err(refused(format!("purged content remains reachable from {name}")));
+        }
+    }
+    let stash_reflog = match repo.reflog("refs/stash") {
+        Ok(reflog) => Some(reflog),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    if let Some(reflog) = stash_reflog {
+        let rewritten = manifest.refs.iter().find(|change| change.ref_name == "refs/stash");
+        for entry in reflog.iter() {
+            let oid = entry.id_new();
+            if rewritten.is_some_and(|change| change.old_oid == oid.to_string()) {
+                continue;
+            }
+            if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)? {
+                return Err(refused("purged content remains reachable from refs/stash reflog"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn history_contains_purge(
+    repo: &Repository,
+    oid: Oid,
+    request: &PurgeRequest,
+    regexes: &[Regex],
+    purged_blobs: &HashSet<Oid>,
+) -> Result<bool, Error> {
+    let mut target = oid;
+    loop {
+        let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
+        match object.kind() {
+            Some(ObjectType::Tag) => {
+                target =
+                    repo.find_tag(target).map_err(|error| git_err(OPERATION, error))?.target_id();
+            }
+            Some(ObjectType::Blob) => {
+                let mut blob_cache = HashMap::new();
+                return Ok(purged_blobs.contains(&target)
+                    || blob_contains_secret(repo, target, request, regexes, &mut blob_cache)?);
+            }
+            Some(ObjectType::Tree) => {
+                return Ok(tree_contains_oid(repo, target, purged_blobs, &mut HashMap::new())?
+                    || tree_contains(
+                        repo,
+                        target,
+                        b"",
+                        request,
+                        regexes,
+                        &mut HashMap::new(),
+                        &mut HashMap::new(),
+                    )?);
+            }
+            Some(ObjectType::Commit) => break,
+            _ => return Err(refused("unsupported ref target")),
+        }
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.push(target).map_err(|error| git_err(OPERATION, error))?;
+    let mut tree_cache = HashMap::new();
+    let mut blob_cache = HashMap::new();
+    let mut oid_cache = HashMap::new();
+    for item in walk {
+        let oid = item.map_err(|error| git_err(OPERATION, error))?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        if tree_contains_oid(repo, commit.tree_id(), purged_blobs, &mut oid_cache)?
+            || tree_contains(
+                repo,
+                commit.tree_id(),
+                b"",
+                request,
+                regexes,
+                &mut tree_cache,
+                &mut blob_cache,
+            )?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<HashSet<Oid>, Error> {
+    let mut blobs = HashSet::new();
+    let mut old_blobs = HashSet::new();
+    let mut new_blobs = HashSet::new();
+    for change in &manifest.refs {
+        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        let new = Oid::from_str(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
+        collect_history_blobs(repo, old, &mut old_blobs)?;
+        collect_history_blobs(repo, new, &mut new_blobs)?;
+    }
+    blobs.extend(old_blobs.difference(&new_blobs).copied());
+    if manifest.request.paths.is_empty() {
+        return Ok(blobs);
+    }
+    let mut trees = HashSet::new();
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    for change in &manifest.refs {
+        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        if let Some(commit) = commit_target(repo, old)? {
+            walk.push(commit).map_err(|error| git_err(OPERATION, error))?;
+        }
+    }
+    for item in walk {
+        let oid = item.map_err(|error| git_err(OPERATION, error))?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        collect_purged_path_blobs(
+            repo,
+            commit.tree_id(),
+            b"",
+            false,
+            &manifest.request,
+            &mut trees,
+            &mut blobs,
+        )?;
+    }
+    Ok(blobs)
+}
+
+fn collect_history_blobs(
+    repo: &Repository,
+    oid: Oid,
+    blobs: &mut HashSet<Oid>,
+) -> Result<(), Error> {
+    let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
+    match object.kind() {
+        Some(ObjectType::Blob) => {
+            blobs.insert(oid);
+        }
+        Some(ObjectType::Tree) => collect_tree_blobs(repo, oid, blobs)?,
+        Some(ObjectType::Tag) => {
+            let target = repo.find_tag(oid).map_err(|error| git_err(OPERATION, error))?.target_id();
+            collect_history_blobs(repo, target, blobs)?;
+        }
+        Some(ObjectType::Commit) => {
+            let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+            walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
+            let mut trees = HashSet::new();
+            for item in walk {
+                let commit = repo
+                    .find_commit(item.map_err(|error| git_err(OPERATION, error))?)
+                    .map_err(|error| git_err(OPERATION, error))?;
+                if trees.insert(commit.tree_id()) {
+                    collect_tree_blobs(repo, commit.tree_id(), blobs)?;
+                }
+            }
+        }
+        _ => return Err(refused("unsupported ref target")),
+    }
+    Ok(())
+}
+
+fn collect_tree_blobs(repo: &Repository, oid: Oid, blobs: &mut HashSet<Oid>) -> Result<(), Error> {
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        match entry.kind() {
+            Some(ObjectType::Blob) => {
+                blobs.insert(entry.id());
+            }
+            Some(ObjectType::Tree) => collect_tree_blobs(repo, entry.id(), blobs)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn tree_contains_oid(
+    repo: &Repository,
+    oid: Oid,
+    blobs: &HashSet<Oid>,
+    cache: &mut HashMap<Oid, bool>,
+) -> Result<bool, Error> {
+    if let Some(found) = cache.get(&oid) {
+        return Ok(*found);
+    }
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        let found = match entry.kind() {
+            Some(ObjectType::Blob) => blobs.contains(&entry.id()),
+            Some(ObjectType::Tree) => tree_contains_oid(repo, entry.id(), blobs, cache)?,
+            _ => false,
+        };
+        if found {
+            cache.insert(oid, true);
+            return Ok(true);
+        }
+    }
+    cache.insert(oid, false);
+    Ok(false)
+}
+
+fn collect_purged_path_blobs(
+    repo: &Repository,
+    oid: Oid,
+    prefix: &[u8],
+    selected: bool,
+    request: &PurgeRequest,
+    trees: &mut HashSet<(Oid, Vec<u8>, bool)>,
+    blobs: &mut HashSet<Oid>,
+) -> Result<(), Error> {
+    if !trees.insert((oid, prefix.to_vec(), selected)) {
+        return Ok(());
+    }
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        let mut path = prefix.to_vec();
+        path.extend_from_slice(entry.name_bytes());
+        let matches = selected
+            || request.paths.iter().any(|matcher| {
+                path_matches(matcher, &path)
+                    || entry.kind() == Some(ObjectType::Tree)
+                        && matches!(matcher, PathMatcher::Directory { path: directory } if directory == &path)
+            });
+        match entry.kind() {
+            Some(ObjectType::Blob) if matches => {
+                blobs.insert(entry.id());
+            }
+            Some(ObjectType::Tree) => {
+                path.push(b'/');
+                collect_purged_path_blobs(repo, entry.id(), &path, matches, request, trees, blobs)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn reflogs_requiring_expiry(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+    purged_blobs: &HashSet<Oid>,
+) -> Result<Vec<String>, Error> {
+    let regexes = compiled_regexes(&manifest.request)?;
+    let mut names = Vec::new();
+    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if name == "refs/stash" {
+            continue;
+        }
+        let reflog = match repo.reflog(name) {
+            Ok(reflog) => Some(reflog),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if let Some(reflog) = reflog {
+            let mut affected = manifest.refs.iter().any(|change| change.ref_name == name);
+            for entry in reflog.iter() {
+                for oid in [entry.id_old(), entry.id_new()] {
+                    if oid != Oid::ZERO_SHA1
+                        && history_contains_purge(
+                            repo,
+                            oid,
+                            &manifest.request,
+                            &regexes,
+                            purged_blobs,
+                        )?
+                    {
+                        affected = true;
+                    }
+                }
+            }
+            if affected {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    Ok(names)
+}
+
+fn remove_rewritten_stash_entry(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {
+    let Some(change) = manifest.refs.iter().find(|change| change.ref_name == "refs/stash") else {
+        return Ok(());
+    };
+    let mut reflog = repo.reflog("refs/stash").map_err(|error| git_err(OPERATION, error))?;
+    let mut removed = false;
+    while let Some(index) = reflog
+        .iter()
+        .enumerate()
+        .find(|(index, entry)| *index > EMPTY && change.old_oid == entry.id_new().to_string())
+        .map(|(index, _)| index)
+    {
+        reflog.remove(index, true).map_err(|error| git_err(OPERATION, error))?;
+        removed = true;
+    }
+    if removed {
+        reflog.write().map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(())
+}
+
+fn validate_repository(repo: &Repository) -> Result<(), Error> {
+    if repo.is_shallow() {
+        return Err(refused("shallow repositories cannot be purged"));
+    }
+    if repo.state() != RepositoryState::Clean {
+        return Err(refused("repository operation in progress"));
+    }
+    let main = open_repository_directory(repo.commondir(), OPERATION)?;
+    if main.state() != RepositoryState::Clean {
+        return Err(refused("operation in progress in main worktree"));
+    }
+    validate_worktree(&main)?;
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
+        if linked.state() != RepositoryState::Clean {
+            return Err(refused(format!("operation in progress in {}", worktree.path().display())));
+        }
+        validate_worktree(&linked)?;
+    }
+    Ok(())
+}
+
+fn validate_worktree(repo: &Repository) -> Result<(), Error> {
+    if repo.is_bare() {
+        return Ok(());
+    }
+    let mut options = StatusOptions::new();
+    options.include_untracked(false).include_ignored(false);
+    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
+    for entry in statuses.iter() {
+        if entry.status() != Status::CURRENT {
+            return Err(refused("tracked changes in a worktree"));
+        }
+    }
+    Ok(())
+}
+
+fn selected_refs(repo: &Repository, scope: &RefScope) -> Result<Vec<(String, Oid)>, Error> {
+    let mut selected = Vec::new();
+    match scope {
+        RefScope::All => {
+            for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+                let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+                let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+                if (name.starts_with(LOCAL_BRANCH_REF_PREFIX)
+                    || name.starts_with("refs/tags/")
+                    || name.starts_with("refs/notes/")
+                    || name == "refs/stash")
+                    && let Some(oid) = reference.target()
+                {
+                    selected.push((name.to_owned(), oid));
+                }
+            }
+        }
+        RefScope::Explicit { refs } => {
+            for name in refs {
+                if !git2::Reference::is_valid_name(name) || !name.starts_with("refs/") {
+                    return Err(refused(format!("invalid ref {name}")));
+                }
+                let reference =
+                    repo.find_reference(name).map_err(|error| git_err(OPERATION, error))?;
+                let oid =
+                    reference.target().ok_or_else(|| refused(format!("symbolic ref {name}")))?;
+                selected.push((name.clone(), oid));
+            }
+        }
+    }
+    if matches!(scope, RefScope::All) {
+        selected_detached_heads(repo, &mut selected)?;
+    }
+    selected.sort_by(|left, right| left.0.cmp(&right.0));
+    selected.dedup_by(|left, right| left.0 == right.0);
+    Ok(selected)
+}
+
+fn selected_detached_heads(
+    repo: &Repository,
+    selected: &mut Vec<(String, Oid)>,
+) -> Result<(), Error> {
+    let main = open_repository_directory(repo.commondir(), OPERATION)?;
+    if !main.is_bare() {
+        let head = main.head().map_err(|error| git_err(OPERATION, error))?;
+        if !head.is_branch() {
+            let oid = head.target().ok_or_else(|| refused("detached main HEAD target missing"))?;
+            selected.push(("main-worktree/HEAD".to_owned(), oid));
+        }
+    }
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
+        let head = linked.head().map_err(|error| git_err(OPERATION, error))?;
+        if !head.is_branch() {
+            let oid =
+                head.target().ok_or_else(|| refused("detached linked HEAD target missing"))?;
+            selected.push((format!("worktrees/{name}/HEAD"), oid));
+        }
+    }
+    Ok(())
+}
+
+fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
+    let moved = || Error::HistoryPurgeRefMoved { ref_name: name.to_owned() };
+    if name == "main-worktree/HEAD" {
+        let main = open_repository_directory(repo.commondir(), OPERATION)?;
+        return main
+            .head()
+            .map_err(|error| {
+                if error.code() == git2::ErrorCode::NotFound {
+                    moved()
+                } else {
+                    git_err(OPERATION, error)
+                }
+            })?
+            .target()
+            .ok_or_else(moved);
+    }
+    if let Some(linked_name) =
+        name.strip_prefix("worktrees/").and_then(|rest| rest.strip_suffix("/HEAD"))
+    {
+        let worktree = repo.find_worktree(linked_name).map_err(|error| {
+            if error.code() == git2::ErrorCode::NotFound {
+                moved()
+            } else {
+                git_err(OPERATION, error)
+            }
+        })?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
+        return linked
+            .head()
+            .map_err(|error| {
+                if error.code() == git2::ErrorCode::NotFound {
+                    moved()
+                } else {
+                    git_err(OPERATION, error)
+                }
+            })?
+            .target()
+            .ok_or_else(moved);
+    }
+    repo.refname_to_id(name).map_err(|error| {
+        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
+    })
+}
+
+impl Rewrite<'_> {
+    fn object(&mut self, kind: ObjectType, bytes: Vec<u8>) -> Result<Oid, Error> {
+        let oid = Oid::hash_object(kind, &bytes).map_err(|error| git_err(OPERATION, error))?;
+        self.objects.insert(oid, (kind, bytes));
+        Ok(oid)
+    }
+
+    fn tree(&mut self, oid: Oid, prefix: &[u8]) -> Result<Oid, Error> {
+        let key = (oid, prefix.to_vec());
+        if let Some(found) = self.trees.get(&key) {
+            return Ok(*found);
+        }
+        (self.visit)(ObjectType::Tree, oid);
+        let tree = self.repo.find_tree(oid).map_err(|error| object_error(oid, error))?;
+        let mut changed = false;
+        let mut entries: Vec<(Vec<u8>, i32, Oid)> = Vec::new();
+        for entry in tree.iter() {
+            let mut path = prefix.to_vec();
+            path.extend_from_slice(entry.name_bytes());
+            let kind = entry.kind().ok_or_else(|| refused("unknown tree entry kind"))?;
+            if kind == ObjectType::Tree {
+                path.push(b'/');
+                let next = self.tree(entry.id(), &path)?;
+                if next != entry.id() {
+                    changed = true;
+                }
+                if self.tree_nonempty(next)? {
+                    entries.push((entry.name_bytes().to_vec(), entry.filemode_raw(), next));
+                } else {
+                    changed = true;
+                }
+            } else if self.request.paths.iter().any(|matcher| path_matches(matcher, &path)) {
+                if kind == ObjectType::Blob && self.removed.insert(entry.id()) {
+                    self.repo
+                        .odb()
+                        .map_err(|error| git_err(OPERATION, error))?
+                        .read_header(entry.id())
+                        .map_err(|error| object_error(entry.id(), error))?;
+                }
+                changed = true;
+            } else if kind == ObjectType::Blob {
+                let next = self.blob(entry.id())?;
+                if next != entry.id() {
+                    changed = true;
+                }
+                entries.push((entry.name_bytes().to_vec(), entry.filemode_raw(), next));
+            } else {
+                entries.push((entry.name_bytes().to_vec(), entry.filemode_raw(), entry.id()));
+            }
+        }
+        if !changed {
+            self.trees.insert(key, oid);
+            return Ok(oid);
+        }
+        entries.sort_by(|left, right| {
+            git_tree_name(&left.0, left.1).cmp(&git_tree_name(&right.0, right.1))
+        });
+        let mut bytes = Vec::new();
+        for (name, mode, target) in entries {
+            bytes.extend_from_slice(format!("{mode:o} ").as_bytes());
+            bytes.extend_from_slice(&name);
+            bytes.push(0);
+            bytes.extend_from_slice(target.as_bytes());
+        }
+        let next = self.object(ObjectType::Tree, bytes)?;
+        self.trees.insert(key, next);
+        Ok(next)
+    }
+
+    fn tree_nonempty(&self, oid: Oid) -> Result<bool, Error> {
+        if let Some((_, bytes)) = self.objects.get(&oid) {
+            return Ok(!bytes.is_empty());
+        }
+        Ok(!self.repo.find_tree(oid).map_err(|error| object_error(oid, error))?.is_empty())
+    }
+
+    fn blob(&mut self, oid: Oid) -> Result<Oid, Error> {
+        if let Some(next) = self.blobs.get(&oid) {
+            return Ok(*next);
+        }
+        (self.visit)(ObjectType::Blob, oid);
+        let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
+        let object = odb.read(oid).map_err(|error| object_error(oid, error))?;
+        let mut bytes = object.data().to_vec();
+        let mut changed = false;
+        let mut regex_index = EMPTY;
+        for pattern in &self.request.replace_text {
+            match pattern {
+                SecretPattern::Literal { bytes: literal } => {
+                    let mut output = Vec::new();
+                    let mut rest = bytes.as_slice();
+                    while let Some(position) =
+                        rest.windows(literal.len()).position(|window| window == literal)
+                    {
+                        output.extend_from_slice(&rest[..position]);
+                        output.extend_from_slice(REDACTION);
+                        rest = &rest[position + literal.len()..];
+                        changed = true;
+                    }
+                    output.extend_from_slice(rest);
+                    bytes = output;
+                }
+                SecretPattern::Regex { .. } => {
+                    let regex =
+                        self.regexes.get(regex_index).ok_or_else(|| refused("regex missing"))?;
+                    let output = regex.replace_all(&bytes, REDACTION);
+                    if output.as_ref() != bytes {
+                        changed = true;
+                    }
+                    bytes = output.into_owned();
+                    regex_index += ONE;
+                }
+            }
+        }
+        let next = if changed {
+            self.redacted.insert(oid);
+            self.object(ObjectType::Blob, bytes)?
+        } else {
+            oid
+        };
+        self.blobs.insert(oid, next);
+        Ok(next)
+    }
+
+    fn commit(&mut self, oid: Oid) -> Result<Option<Oid>, Error> {
+        if let Some(mapped) = self.commits.get(&oid) {
+            return Ok(*mapped);
+        }
+        let commit = self.repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        let tree = self.tree(commit.tree_id(), b"")?;
+        let mut parents = Vec::new();
+        for original in commit.parent_ids() {
+            let mapped = self.commits.get(&original).ok_or_else(|| {
+                refused(format!("parent {original} is absent from the rewrite walk"))
+            })?;
+            if let Some(mapped) = mapped {
+                parents.push(*mapped);
+            }
+        }
+        let original_parents: Vec<Oid> = commit.parent_ids().collect();
+        if tree == commit.tree_id() && parents == original_parents {
+            self.commits.insert(oid, Some(oid));
+            return Ok(Some(oid));
+        }
+        let was_empty = if !original_parents.is_empty() {
+            commit.tree_id()
+                == self
+                    .repo
+                    .find_commit(original_parents[0])
+                    .map_err(|error| git_err(OPERATION, error))?
+                    .tree_id()
+        } else {
+            false
+        };
+        let distinct_parents: HashSet<Oid> = parents.iter().copied().collect();
+        let now_empty = if distinct_parents.len() == ONE {
+            let parent = parents[0];
+            self.commit_tree(parent)? == tree
+        } else {
+            parents.is_empty() && !self.tree_nonempty(tree)?
+        };
+        if self.request.prune_empty == PruneEmpty::Drop
+            && now_empty
+            && !was_empty
+            && distinct_parents.len() <= ONE
+        {
+            self.dropped += ONE;
+            let mapped = parents.first().copied();
+            self.commits.insert(oid, mapped);
+            return Ok(mapped);
+        }
+        let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
+        let raw = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+        let (rewritten, signed) = rewrite_headers(raw.data(), tree, &parents)?;
+        if signed {
+            self.unsigned += ONE;
+        }
+        let mapped = self.object(ObjectType::Commit, rewritten)?;
+        self.rewritten += ONE;
+        self.commits.insert(oid, Some(mapped));
+        Ok(Some(mapped))
+    }
+
+    fn commit_tree(&self, oid: Oid) -> Result<Oid, Error> {
+        if let Some((_, bytes)) = self.objects.get(&oid) {
+            return parse_tree_oid(bytes);
+        }
+        Ok(self.repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?.tree_id())
+    }
+
+    fn target(&mut self, oid: Oid) -> Result<Oid, Error> {
+        let object = self.repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
+        if object.kind() == Some(ObjectType::Tag) {
+            let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
+            let tag = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+            let raw = tag.data().to_vec();
+            let target =
+                self.repo.find_tag(oid).map_err(|error| git_err(OPERATION, error))?.target_id();
+            let rewritten = self.target(target)?;
+            if rewritten == target {
+                return Ok(oid);
+            }
+            let (bytes, signed) = rewrite_tag(&raw, rewritten)?;
+            if signed {
+                self.unsigned += ONE;
+            }
+            self.object(ObjectType::Tag, bytes)
+        } else {
+            match object.kind() {
+                Some(ObjectType::Commit) => self
+                    .commits
+                    .get(&oid)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| refused("selected ref would have no target")),
+                Some(ObjectType::Blob | ObjectType::Tree) => Ok(oid),
+                _ => Err(refused("unsupported selected ref target")),
+            }
+        }
+    }
+
+    fn notes_target(&mut self, oid: Oid) -> Result<Oid, Error> {
+        let mut walk = self.repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+        walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+            .map_err(|error| git_err(OPERATION, error))?;
+        walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
+        let mut mapped = HashMap::new();
+        for item in walk {
+            let old = item.map_err(|error| git_err(OPERATION, error))?;
+            let new = self.notes_commit(old, &mapped)?;
+            mapped.insert(old, new);
+        }
+        mapped.get(&oid).copied().ok_or_else(|| refused("notes tip missing"))
+    }
+
+    fn notes_commit(&mut self, oid: Oid, mapped_notes: &HashMap<Oid, Oid>) -> Result<Oid, Error> {
+        let already_rewritten = self.commits.get(&oid).copied().flatten() != Some(oid);
+        let commit = self.repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        let mut leaves = Vec::new();
+        collect_note_leaves(self.repo, commit.tree_id(), &mut Vec::new(), &mut leaves)?;
+        let mut changed = false;
+        let mut mapped_leaves = Vec::new();
+        for mut leaf in leaves {
+            let key: Vec<u8> = leaf.path.iter().flat_map(|part| part.iter().copied()).collect();
+            if key.len() == CANONICAL_OID_HEX_LEN && key.iter().all(u8::is_ascii_hexdigit) {
+                let old_key =
+                    std::str::from_utf8(&key).map_err(|error| refused(error.to_string()))?;
+                let old_oid = Oid::from_str(old_key).map_err(|error| git_err(OPERATION, error))?;
+                if let Some(mapped) = self.commits.get(&old_oid) {
+                    changed |= *mapped != Some(old_oid);
+                    let Some(new_oid) = mapped else {
+                        continue;
+                    };
+                    let hex = new_oid.to_string();
+                    let mut offset = EMPTY;
+                    for part in &mut leaf.path {
+                        let end = offset + part.len();
+                        part.copy_from_slice(&hex.as_bytes()[offset..end]);
+                        offset = end;
+                    }
+                }
+            }
+            let next = self.blob(leaf.oid)?;
+            changed |= next != leaf.oid;
+            leaf.oid = next;
+            mapped_leaves.push(leaf);
+        }
+        let original_parents: Vec<Oid> = commit.parent_ids().collect();
+        let mut parents = Vec::new();
+        for parent in &original_parents {
+            parents.push(
+                *mapped_notes
+                    .get(parent)
+                    .ok_or_else(|| refused(format!("notes parent {parent} missing")))?,
+            );
+        }
+        if !changed && parents == original_parents {
+            return self.target(oid);
+        }
+        let tree =
+            if changed { self.build_note_tree(&mapped_leaves, EMPTY)? } else { commit.tree_id() };
+        let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
+        let raw = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+        let (bytes, signed) = rewrite_headers(raw.data(), tree, &parents)?;
+        if signed && !already_rewritten {
+            self.unsigned += ONE;
+        }
+        let next = self.object(ObjectType::Commit, bytes)?;
+        if !already_rewritten {
+            self.rewritten += ONE;
+        }
+        Ok(next)
+    }
+
+    fn build_note_tree(&mut self, leaves: &[NoteLeaf], depth: usize) -> Result<Oid, Error> {
+        let mut grouped: BTreeMap<Vec<u8>, Vec<&NoteLeaf>> = BTreeMap::new();
+        for leaf in leaves {
+            let part = leaf.path.get(depth).ok_or_else(|| refused("invalid note tree path"))?;
+            grouped.entry(part.clone()).or_default().push(leaf);
+        }
+        let mut entries = Vec::new();
+        for (name, group) in grouped {
+            let leaf = group.first().ok_or_else(|| refused("empty note group"))?;
+            if leaf.path.len() == depth + ONE {
+                if group.len() != ONE {
+                    return Err(refused("note path collision"));
+                }
+                entries.push((name, leaf.mode, leaf.oid));
+            } else {
+                let children: Vec<NoteLeaf> = group
+                    .iter()
+                    .map(|leaf| NoteLeaf {
+                        path: leaf.path.clone(),
+                        mode: leaf.mode,
+                        oid: leaf.oid,
+                    })
+                    .collect();
+                let oid = self.build_note_tree(&children, depth + ONE)?;
+                entries.push((name, 0o40000, oid));
+            }
+        }
+        entries.sort_by(|left, right| {
+            git_tree_name(&left.0, left.1).cmp(&git_tree_name(&right.0, right.1))
+        });
+        let mut bytes = Vec::new();
+        for (name, mode, oid) in entries {
+            bytes.extend_from_slice(format!("{mode:o} ").as_bytes());
+            bytes.extend_from_slice(&name);
+            bytes.push(0);
+            bytes.extend_from_slice(oid.as_bytes());
+        }
+        self.object(ObjectType::Tree, bytes)
+    }
+
+    fn write_objects(&self) -> Result<(), Error> {
+        let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
+        for (oid, (kind, bytes)) in &self.objects {
+            let written = odb.write(*kind, bytes).map_err(|error| git_err(OPERATION, error))?;
+            if written != *oid {
+                return Err(refused("object id mismatch"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn collect_note_leaves(
+    repo: &Repository,
+    oid: Oid,
+    prefix: &mut Vec<Vec<u8>>,
+    leaves: &mut Vec<NoteLeaf>,
+) -> Result<(), Error> {
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        prefix.push(entry.name_bytes().to_vec());
+        if entry.kind() == Some(ObjectType::Tree) {
+            collect_note_leaves(repo, entry.id(), prefix, leaves)?;
+        } else {
+            leaves.push(NoteLeaf {
+                path: prefix.clone(),
+                mode: entry.filemode_raw(),
+                oid: entry.id(),
+            });
+        }
+        prefix.pop();
+    }
+    Ok(())
+}
+
+fn git_tree_name(name: &[u8], mode: i32) -> Vec<u8> {
+    let mut key = name.to_vec();
+    if mode == 0o40000 {
+        key.push(b'/');
+    }
+    key
+}
+
+fn path_matches(matcher: &PathMatcher, path: &[u8]) -> bool {
+    match matcher {
+        PathMatcher::Exact { path: selected } => path == selected,
+        PathMatcher::Directory { path: selected } => {
+            path.starts_with(selected) && path.get(selected.len()) == Some(&b'/')
+        }
+        PathMatcher::Glob { pattern } => {
+            if glob_matches(pattern, path) {
+                return true;
+            }
+            if !pattern.contains(&b'/') {
+                return path
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, byte)| **byte == b'/')
+                    .any(|(index, _)| glob_matches(pattern, &path[index + ONE..]));
+            }
+            false
+        }
+    }
+}
+
+fn glob_matches(pattern: &[u8], path: &[u8]) -> bool {
+    if pattern.is_empty() {
+        return path.is_empty();
+    }
+    if pattern.starts_with(b"**/") {
+        if glob_matches(&pattern[3..], path) {
+            return true;
+        }
+        for (index, byte) in path.iter().enumerate() {
+            if *byte == b'/' && glob_matches(&pattern[3..], &path[index + ONE..]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if pattern.starts_with(b"**") {
+        return (EMPTY..=path.len()).any(|index| glob_matches(&pattern[2..], &path[index..]));
+    }
+    if pattern[0] == b'*' {
+        return (EMPTY..=path.len())
+            .take_while(|index| *index == EMPTY || path[index - ONE] != b'/')
+            .any(|index| glob_matches(&pattern[ONE..], &path[index..]));
+    }
+    if pattern[0] == b'?' {
+        return !path.is_empty() && path[0] != b'/' && glob_matches(&pattern[ONE..], &path[ONE..]);
+    }
+    if pattern[0] == b'['
+        && let Some(close) = pattern.iter().position(|byte| *byte == b']')
+    {
+        if close <= ONE || path.is_empty() || path[0] == b'/' {
+            return false;
+        }
+        let mut class = &pattern[ONE..close];
+        let negated = class.first() == Some(&b'!') || class.first() == Some(&b'^');
+        if negated {
+            class = &class[ONE..];
+        }
+        let matched = class_matches(class, path[0]);
+        if matched != negated {
+            return glob_matches(&pattern[close + ONE..], &path[ONE..]);
+        }
+        return false;
+    }
+    !path.is_empty() && pattern[0] == path[0] && glob_matches(&pattern[ONE..], &path[ONE..])
+}
+
+fn class_matches(class: &[u8], byte: u8) -> bool {
+    let mut index = EMPTY;
+    while index < class.len() {
+        if class.get(index + ONE) == Some(&b'-')
+            && let Some(end) = class.get(index + 2)
+        {
+            if class[index] <= byte && byte <= *end {
+                return true;
+            }
+            index += 3;
+            continue;
+        }
+        if class[index] == byte {
+            return true;
+        }
+        index += ONE;
+    }
+    false
+}
+
+fn parse_tree_oid(bytes: &[u8]) -> Result<Oid, Error> {
+    let line =
+        bytes.split(|byte| *byte == b'\n').next().ok_or_else(|| refused("commit tree missing"))?;
+    let value = line.strip_prefix(b"tree ").ok_or_else(|| refused("commit tree missing"))?;
+    let value = std::str::from_utf8(value).map_err(|error| refused(error.to_string()))?;
+    Oid::from_str(value).map_err(|error| git_err(OPERATION, error))
+}
+
+fn rewrite_headers(bytes: &[u8], tree: Oid, parents: &[Oid]) -> Result<(Vec<u8>, bool), Error> {
+    rewrite_object_headers(bytes, b"tree ", tree, Some(parents))
+}
+
+fn rewrite_tag(bytes: &[u8], target: Oid) -> Result<(Vec<u8>, bool), Error> {
+    let (mut rewritten, header_signed) = rewrite_object_headers(bytes, b"object ", target, None)?;
+    let signature_markers: [&[u8]; 4] = [
+        b"-----BEGIN PGP SIGNATURE-----",
+        b"-----BEGIN SSH SIGNATURE-----",
+        b"-----BEGIN SIGNED MESSAGE-----",
+        b"-----BEGIN PKCS7-----",
+    ];
+    let body_signed = signature_markers
+        .iter()
+        .filter_map(|marker| rewritten.windows(marker.len()).position(|window| window == *marker))
+        .min();
+    if let Some(position) = body_signed {
+        rewritten.truncate(position);
+    }
+    Ok((rewritten, header_signed || body_signed.is_some()))
+}
+
+fn rewrite_object_headers(
+    bytes: &[u8],
+    key: &[u8],
+    target: Oid,
+    parents: Option<&[Oid]>,
+) -> Result<(Vec<u8>, bool), Error> {
+    let split = bytes
+        .windows(2)
+        .position(|window| window == b"\n\n")
+        .ok_or_else(|| refused("object header terminator missing"))?;
+    let header = &bytes[..split];
+    let body = &bytes[split + 2..];
+    let mut result = Vec::new();
+    result.extend_from_slice(key);
+    result.extend_from_slice(target.to_string().as_bytes());
+    result.push(b'\n');
+    if let Some(parents) = parents {
+        for parent in parents {
+            result.extend_from_slice(b"parent ");
+            result.extend_from_slice(parent.to_string().as_bytes());
+            result.push(b'\n');
+        }
+    }
+    let mut signed = false;
+    let mut skip_continuation = false;
+    for line in header.split(|byte| *byte == b'\n') {
+        if line.starts_with(b" ") {
+            if !skip_continuation {
+                result.extend_from_slice(line);
+                result.push(b'\n');
+            }
+            continue;
+        }
+        skip_continuation = line.starts_with(b"gpgsig ") || line.starts_with(b"gpgsig-sha256 ");
+        if skip_continuation {
+            signed = true;
+            continue;
+        }
+        if line.starts_with(key) || parents.is_some() && line.starts_with(b"parent ") {
+            continue;
+        }
+        result.extend_from_slice(line);
+        result.push(b'\n');
+    }
+    result.push(b'\n');
+    result.extend_from_slice(body);
+    Ok((result, signed))
+}
+
+fn random_id() -> Result<String, Error> {
+    let mut bytes = [0_u8; RANDOM_BYTES];
+    getrandom::fill(&mut bytes).map_err(|error| refused(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn manifest_path(repo: &Repository, id: &str) -> Result<std::path::PathBuf, Error> {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(refused("invalid purge id"));
+    }
+    Ok(repo.commondir().join(MANIFEST_DIR).join(format!("{id}.json")))
+}
+
+fn finalizing_path(repo: &Repository, id: &str) -> Result<std::path::PathBuf, Error> {
+    manifest_path(repo, id).map(|path| path.with_extension("finalizing"))
+}
+
+fn write_manifest(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {
+    let path = manifest_path(repo, &manifest.purge_id)?;
+    let parent = path.parent().ok_or_else(|| refused("manifest directory missing"))?;
+    let manifest_root = parent.parent().ok_or_else(|| refused("manifest root missing"))?;
+    fs::create_dir_all(manifest_root).map_err(|error| refused(error.to_string()))?;
+    fs::File::open(repo.commondir())
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| refused(error.to_string()))?;
+    fs::create_dir_all(parent).map_err(|error| refused(error.to_string()))?;
+    fs::File::open(manifest_root)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| refused(error.to_string()))?;
+    let bytes = serde_json::to_vec(manifest).map_err(|error| refused(error.to_string()))?;
+    crate::atomic_write::publish(&path, &bytes, true).map_err(|error| refused(error.to_string()))
+}
+
+fn read_manifest(repo: &Repository, id: &str) -> Result<PurgeManifest, Error> {
+    let path = manifest_path(repo, id)?;
+    let file = fs::File::open(path).map_err(|error| refused(error.to_string()))?;
+    if file.metadata().map_err(|error| refused(error.to_string()))?.len() > MAX_MANIFEST_BYTES {
+        return Err(refused("purge manifest too large"));
+    }
+    let manifest: PurgeManifest =
+        serde_json::from_reader(file).map_err(|error| refused(error.to_string()))?;
+    if manifest.purge_id != id {
+        return Err(refused("purge manifest id mismatch"));
+    }
+    Ok(manifest)
+}
+
+fn remove_manifest(repo: &Repository, id: &str) -> Result<(), Error> {
+    fs::remove_file(manifest_path(repo, id)?).map_err(|error| refused(error.to_string()))
+}
+
+fn apply_ref_changes(
+    repo: &Repository,
+    changes: &[RefChange],
+    undo: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut commands = String::from("start\n");
+    for change in changes {
+        if undo {
+            commands.push_str(&format!(
+                "update {} {} {}\n",
+                change.ref_name, change.old_oid, change.new_oid
+            ));
+            commands.push_str(&format!("delete {} {}\n", change.backup_ref, change.old_oid));
+        } else {
+            commands.push_str(&format!("create {} {}\n", change.backup_ref, change.old_oid));
+            commands.push_str(&format!(
+                "update {} {} {}\n",
+                change.ref_name, change.new_oid, change.old_oid
+            ));
+        }
+    }
+    commands.push_str("prepare\ncommit\n");
+    update_refs(repo, commands.as_bytes(), environment)
+}
+
+fn update_refs(
+    repo: &Repository,
+    input: &[u8],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut command = Command::new(GIT);
+    command
+        .args(["update-ref", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
+    let mut child = command.spawn().map_err(|error| refused(error.to_string()))?;
+    let mut stdin = child.stdin.take().ok_or_else(|| refused("update-ref stdin unavailable"))?;
+    stdin.write_all(input).map_err(|error| refused(error.to_string()))?;
+    drop(stdin);
+    let output = child.wait_with_output().map_err(|error| refused(error.to_string()))?;
+    if !output.status.success() {
+        return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
+    }
+    Ok(())
+}
+
+fn run_git(
+    repo: &Repository,
+    args: &[&str],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut command = Command::new(GIT);
+    command.args(args);
+    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
+    let output = command.output().map_err(|error| refused(error.to_string()))?;
+    if !output.status.success() {
+        return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
+    }
+    Ok(())
+}
+
+fn refresh_worktree_indexes(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let main = open_repository_directory(repo.commondir(), OPERATION)?;
+    if !main.is_bare() {
+        run_git(&main, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
+    }
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
+        run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
+    }
+    Ok(())
+}
+
+fn preflight_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Error> {
+    let workdir = repo.workdir().ok_or_else(|| refused("gitignore requires a worktree"))?;
+    match fs::symlink_metadata(workdir.join(".gitignore")) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(refused(error.to_string())),
+    }
+    for matcher in &request.paths {
+        if let PathMatcher::Exact { path } = matcher {
+            gitignore_pattern(path)?;
+        }
+    }
+    fs::metadata(workdir).map_err(|error| refused(error.to_string()))?;
+    Ok(())
+}
+
+fn append_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Error> {
+    let workdir = repo.workdir().ok_or_else(|| refused("gitignore requires a worktree"))?;
+    let ignore_path = workdir.join(".gitignore");
+    match fs::symlink_metadata(&ignore_path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    let mut options = fs::OpenOptions::new();
+    options.read(true).append(true).create(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW);
+    let mut file = options.open(&ignore_path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() };
+        }
+        refused(error.to_string())
+    })?;
+    let length = file.seek(SeekFrom::End(0)).map_err(|error| refused(error.to_string()))?;
+    if length > 0
+        && request.paths.iter().any(|matcher| matches!(matcher, PathMatcher::Exact { .. }))
+    {
+        file.seek(SeekFrom::End(-1)).map_err(|error| refused(error.to_string()))?;
+        let mut last = [0_u8; 1];
+        file.read_exact(&mut last).map_err(|error| refused(error.to_string()))?;
+        if last[0] != b'\n' {
+            file.write_all(b"\n").map_err(|error| refused(error.to_string()))?;
+        }
+    }
+    for matcher in &request.paths {
+        if let PathMatcher::Exact { path } = matcher {
+            let text = gitignore_pattern(path)?;
+            writeln!(file, "/{text}").map_err(|error| refused(error.to_string()))?;
+        }
+    }
+    file.sync_all().map_err(|error| refused(error.to_string()))?;
+    fs::File::open(workdir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| refused(error.to_string()))
+}
+
+fn gitignore_pattern(path: &[u8]) -> Result<String, Error> {
+    let value = std::str::from_utf8(path).map_err(|error| refused(error.to_string()))?;
+    if value.contains('\n') || value.contains('\r') {
+        return Err(refused("gitignore cannot represent a newline in an exact path"));
+    }
+    let mut escaped = String::new();
+    let trailing_start = value.trim_end_matches(' ').len();
+    for (position, character) in value.char_indices() {
+        if character == ' ' && position >= trailing_start {
+            escaped.push('\\');
+        }
+        if matches!(character, '\\' | '*' | '?' | '[' | ']' | '#' | '!') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    Ok(escaped)
+}
+
+fn is_symbolic_remote_alias(reference: &Reference<'_>) -> bool {
+    reference.kind() == Some(ReferenceType::Symbolic)
+}
+
+fn remote_refs_containing(
+    repo: &Repository,
+    request: &PurgeRequest,
+    regexes: &[Regex],
+) -> Result<Vec<RemoteRef>, Error> {
+    let mut result = Vec::new();
+    let mut tree_cache = HashMap::new();
+    let mut commit_cache = HashMap::new();
+    let mut blob_cache = HashMap::new();
+    for reference in
+        repo.references_glob("refs/remotes/*").map_err(|error| git_err(OPERATION, error))?
+    {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        let malformed = || Error::HistoryPurgeMalformedRemoteRef { ref_name: name.to_owned() };
+        let remainder = name.strip_prefix(REMOTE_BRANCH_REF_PREFIX).ok_or_else(malformed)?;
+        let (remote, branch) = remainder.split_once('/').ok_or_else(malformed)?;
+        if remote.is_empty() || branch.is_empty() {
+            return Err(malformed());
+        }
+        if is_symbolic_remote_alias(&reference) {
+            continue;
+        }
+        let resolved = reference.resolve().map_err(|error| git_err(OPERATION, error))?;
+        let oid = resolved.target().ok_or_else(malformed)?;
+        let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+        walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
+        let mut affected = false;
+        for item in walk {
+            let commit = repo
+                .find_commit(item.map_err(|error| git_err(OPERATION, error))?)
+                .map_err(|error| git_err(OPERATION, error))?;
+            let contains = if let Some(cached) = commit_cache.get(&commit.id()) {
+                *cached
+            } else {
+                let contains = tree_contains(
+                    repo,
+                    commit.tree_id(),
+                    b"",
+                    request,
+                    regexes,
+                    &mut tree_cache,
+                    &mut blob_cache,
+                )?;
+                commit_cache.insert(commit.id(), contains);
+                contains
+            };
+            if contains {
+                affected = true;
+                break;
+            }
+        }
+        if affected {
+            result.push(RemoteRef {
+                remote: remote.to_owned(),
+                branch: branch.to_owned(),
+                ref_name: name.to_owned(),
+                old_remote_oid: oid.to_string(),
+            });
+        }
+    }
+    result.sort_by(|left, right| left.ref_name.cmp(&right.ref_name));
+    Ok(result)
+}
+
+fn tree_contains(
+    repo: &Repository,
+    oid: Oid,
+    prefix: &[u8],
+    request: &PurgeRequest,
+    regexes: &[Regex],
+    cache: &mut HashMap<(Oid, Vec<u8>), bool>,
+    blob_cache: &mut HashMap<Oid, bool>,
+) -> Result<bool, Error> {
+    let key = (oid, prefix.to_vec());
+    if let Some(cached) = cache.get(&key) {
+        return Ok(*cached);
+    }
+    let tree = repo.find_tree(oid).map_err(|error| git_err(OPERATION, error))?;
+    for entry in tree.iter() {
+        let mut path = prefix.to_vec();
+        path.extend_from_slice(entry.name_bytes());
+        if request.paths.iter().any(|pattern| path_matches(pattern, &path)) {
+            cache.insert(key, true);
+            return Ok(true);
+        }
+        if entry.kind() == Some(ObjectType::Tree) {
+            path.push(b'/');
+            if tree_contains(repo, entry.id(), &path, request, regexes, cache, blob_cache)? {
+                cache.insert(key, true);
+                return Ok(true);
+            }
+        } else if entry.kind() == Some(ObjectType::Blob)
+            && blob_contains_secret(repo, entry.id(), request, regexes, blob_cache)?
+        {
+            cache.insert(key, true);
+            return Ok(true);
+        }
+    }
+    cache.insert(key, false);
+    Ok(false)
+}
+
+fn blob_contains_secret(
+    repo: &Repository,
+    oid: Oid,
+    request: &PurgeRequest,
+    regexes: &[Regex],
+    cache: &mut HashMap<Oid, bool>,
+) -> Result<bool, Error> {
+    if let Some(cached) = cache.get(&oid) {
+        return Ok(*cached);
+    }
+    if request.replace_text.is_empty() {
+        cache.insert(oid, false);
+        return Ok(false);
+    }
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let object = odb.read(oid).map_err(|error| object_error(oid, error))?;
+    let bytes = object.data();
+    let found = request.replace_text.iter().any(|pattern| match pattern {
+        SecretPattern::Literal { bytes: literal } => {
+            bytes.windows(literal.len()).any(|window| window == literal)
+        }
+        SecretPattern::Regex { .. } => regexes.iter().any(|regex| regex.is_match(bytes)),
+    });
+    cache.insert(oid, found);
+    Ok(found)
+}

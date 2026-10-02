@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "providers"
 version.workspace = true
 edition.workspace = true
@@ -9,6 +10,31 @@ name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
+node-semver = { workspace = true }
+semver = { workspace = true }
+httpdate = { workspace = true }
+zip = { workspace = true }
+tempfile = { workspace = true }
+image = { workspace = true }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 keyring = { workspace = true }
+rustix = { workspace = true, features = ["process"] }
+shared-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+getrandom = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
+
+[dev-dependencies]
+git2 = { workspace = true }
+openssl = { workspace = true }
+syn = { workspace = true }
+tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
+tempfile = { workspace = true }
+
+[[test]]
+name = "providers_integration"
+path = "tests/providers/main.rs"

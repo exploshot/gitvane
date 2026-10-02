@@ -1,0 +1,618 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { PR_INBOX_COPY, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
+import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
+import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
+
+const mockCommands = vi.hoisted(() => ({
+  sweepPullRequestInbox: vi.fn(),
+  pollPullRequestInbox: vi.fn(),
+  listPullRequestInbox: vi.fn(),
+  listSavedPrInboxFilters: vi.fn(),
+  upsertSavedPrInboxFilter: vi.fn(),
+  deleteSavedPrInboxFilter: vi.fn(),
+  getPrInboxLastUsedFilter: vi.fn(),
+  setPrInboxLastUsedFilter: vi.fn(),
+  rankPullRequestInbox: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
+})
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+
+const scoreBreakdown = [
+  'reviewRequestedFromMe', 'mentionedMe', 'ciUrgency', 'draft', 'ageDays', 'diffSizeBucket', 'configuredTeammateAuthor',
+].map((signal) => ({ signal, value: { kind: 'unavailable' }, weight: 0, contribution: 0 }))
+
+function savedFilter(id: string, sortOrder: number): SavedPrInboxFilterDto {
+  return { id, name: `Filter ${id}`, filter: prInboxFilterFromFields({ title: id, repository: '' }, true), sortOrder, updatedAt: 1, origin: 'custom' }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  for (const command of Object.values(mockCommands)) command.mockReset()
+  mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+    ok(inboxPage(request.bucket, [inboxRow(1), inboxRow(2, { isDraft: true })])))
+  mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
+  mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
+  mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
+  mockCommands.setPrInboxLastUsedFilter.mockImplementation(async (lastUsed: PrInboxLastUsedFilter) => ok({ ...lastUsed, updatedAt: 5 }))
+  mockCommands.rankPullRequestInbox.mockResolvedValue(ok({ policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false }))
+})
+
+describe('pull request inbox store', () => {
+  it('refreshes the selected PR view and count after a changed manual sweep', async () => {
+    const dashboard = usePullRequestDashboardStore()
+    const views = useSavedPrViewsStore()
+    const store = usePullRequestInboxStore()
+    views.providerAccountId = 'provider_account:1'
+    dashboard.activeView = { accountId: 'provider_account:1', filter: { state: 'open' } }
+    const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
+    const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: true }))
+
+    await store.sweep()
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the sweep team outcome after the account page reloads', async () => {
+    const status = inboxAccountStatus({ teamMembership: { kind: 'refreshFailed', detail: 'offline' } })
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [status], changed: false }))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [
+      inboxAccountStatus({ state: { kind: 'complete' } }),
+    ])))
+    const store = usePullRequestInboxStore()
+    await store.sweep()
+    expect(store.lastSyncSummary?.accounts).toHaveLength(1)
+    expect(store.accountStatuses).toHaveLength(1)
+    expect(store.accountStatuses[0]?.teamMembership).toEqual(status.teamMembership)
+  })
+
+  it('ranks only rows represented by the current filtered page and retains unranked rows', async () => {
+    const rankedFirst = inboxRow(1)
+    const first = { ...rankedFirst, connectionId: 'github|reconnected-account-1' }
+    const second = inboxRow(2)
+    const unranked = inboxRow(3)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [first, second, unranked])))
+    mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
+      policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false,
+      rows: [
+        { row: rankedFirst, rankScore: 3, scoreBreakdown },
+        { row: second, rankScore: 9, scoreBreakdown },
+      ],
+    }))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([2, 1, 3])
+    expect(store.rows).toHaveLength(3)
+  })
+
+  it('clears the previous ranking when a later ranking request fails', async () => {
+    const first = inboxRow(1)
+    const second = inboxRow(2)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [first, second])))
+    mockCommands.rankPullRequestInbox.mockResolvedValueOnce(ok({
+      policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false,
+      rows: [
+        { row: first, rankScore: 1, scoreBreakdown },
+        { row: second, rankScore: 9, scoreBreakdown },
+      ],
+    })).mockRejectedValueOnce(new Error('ranking unavailable'))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.rankedRows.length).toBeGreaterThan(0)
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([2, 1])
+
+    await store.load()
+
+    expect(store.rankedRows).toEqual([])
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([1, 2])
+  })
+
+  it('loads every connected account into the authored bucket without forcing a sweep', async () => {
+    const store = usePullRequestInboxStore()
+    await store.initialize()
+    await store.initialize()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_LIST_LIMIT })
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(store.rows).toHaveLength(2)
+    expect(store.rows.filter((row) => row.isDraft)).toHaveLength(1)
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
+  })
+
+  it('retries the initial inbox sweep after it fails for the same account', async () => {
+    const incomplete = [inboxAccountStatus()]
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], incomplete)))
+    mockCommands.sweepPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
+    const store = useDashboardPullRequestsStore()
+
+    await store.initialize('account-1')
+
+    expect(store.initialRefreshKey).toBeNull()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
+    await store.initialize('account-1')
+
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(store.initialRefreshKey).toBe('account-1')
+  })
+
+  it('reloads account status after an unchanged sweep so a new failure becomes visible', async () => {
+    const complete: PrInboxPage['accounts'] = [{ connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'complete' }, lastCompleteAt: 1, teamMembership: null }]
+    const failed: PrInboxPage['accounts'] = [{ ...complete[0], state: { kind: 'failed', reason: 'authentication' } }]
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [inboxRow(1)], complete)))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.failedAccounts).toHaveLength(0)
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [inboxRow(1)], failed)))
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: failed, changed: false }))
+    await store.sweep()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(store.failedAccounts).toHaveLength(1)
+    expect(store.syncError).toBeNull()
+  })
+
+  it('reports an account with no stored sweep status as never synced, not partial', async () => {
+    const neverSynced = [inboxAccountStatus({ bucket: 'authored' }), inboxAccountStatus({ bucket: 'reviewRequested' })]
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [], neverSynced)))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.neverSyncedAccounts).toHaveLength(1)
+    expect(store.neverSyncedAccounts.at(0)?.state.kind).toBe('neverSynced')
+    expect(store.failedAccounts).toHaveLength(0)
+  })
+
+  it('keeps a sweep failure visible after the follow-up reload succeeds', async () => {
+    mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
+    const store = usePullRequestInboxStore()
+    await store.sweep()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(store.rows).toHaveLength(2)
+    expect(store.syncError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(store.syncing).toBe(false)
+  })
+
+  it('shows a keyed toast for manual sweep failures until a successful sweep', async () => {
+    mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
+    const store = usePullRequestInboxStore()
+    await store.sweep()
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)?.message).toBe(PR_INBOX_COPY.operationFailed)
+    await store.sweep()
+    expect(useToastStore().items.filter(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toHaveLength(1)
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
+    await store.sweep()
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toBeUndefined()
+  })
+
+  it('uses backend deduplicated counts for the inbox and hidden filter message', async () => {
+    const duplicate = inboxRow(1, { connectionId: 'github|account-2', providerAccountId: 'provider_account:2' })
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) =>
+      ok(request.bucket === 'reviewRequested' && request.filter.query === null
+        ? { ...inboxPage('reviewRequested', [inboxRow(1), duplicate]), reviewRequestedCount: 1 }
+        : inboxPage(request.bucket, [])))
+    const store = usePullRequestInboxStore()
+    store.bucket = 'reviewRequested'
+    await store.load()
+    expect(store.page?.reviewRequestedCount).toBe(1)
+    expect(store.rows).toHaveLength(1)
+    expect(store.counts.reviewRequested).toBe(1)
+    const dashboard = useDashboardPullRequestsStore()
+    await dashboard.load()
+    expect(dashboard.pages.reviewRequested?.reviewRequestedCount).toBe(1)
+    expect(dashboard.pages.reviewRequested?.items).toHaveLength(1)
+    await store.applyFilter(prInboxFilterFromFields({ title: 'different', repository: '' }, true))
+    expect(store.counts.reviewRequested).toBe(0)
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('toasts a mapped load failure when applying a filter', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Provider details' },
+    })
+    const store = usePullRequestInboxStore()
+    await store.applyFilter(prInboxFilterFromFields({ title: 'widget', repository: '' }, true))
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.some((toast) => toast.message.includes('Provider details'))).toBe(false)
+  })
+
+  it('keeps a selection made while the last-used filter is still restoring', async () => {
+    let release!: (value: unknown) => void
+    mockCommands.getPrInboxLastUsedFilter.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+    const store = usePullRequestInboxStore()
+    const initializing = store.initialize()
+    await store.selectBucket('reviewRequested')
+    release(ok({ bucket: 'authored', filter: prInboxFilterFromFields({ title: 'old', repository: '' }, true), savedFilterId: null, updatedAt: 3 }))
+    await initializing
+    expect(store.restored).toBe(true)
+    expect(store.bucket).toBe('reviewRequested')
+    expect(store.filter).toEqual({ query: null, includeDrafts: true })
+  })
+
+  it('persists last-used writes in call order so the newest selection wins', async () => {
+    const pending: Array<() => void> = []
+    const persisted: PrInboxLastUsedFilter['bucket'][] = []
+    mockCommands.setPrInboxLastUsedFilter.mockImplementation((lastUsed: PrInboxLastUsedFilter) =>
+      new Promise((resolve) => {
+        persisted.push(lastUsed.bucket)
+        pending.push(() => resolve(ok({ ...lastUsed, updatedAt: 5 })))
+      }))
+    const store = usePullRequestInboxStore()
+    const first = store.selectBucket('reviewRequested')
+    const second = store.selectBucket('authored')
+    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledTimes(1)
+    pending[0]?.()
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    pending[1]?.()
+    await Promise.all([first, second])
+    expect(persisted).toEqual(['reviewRequested', 'authored'])
+  })
+
+  it('creates a new saved filter when a different name is saved over a selected one', async () => {
+    const selected = savedFilter('a', 0)
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [selected], rejected: [], limit: 50, truncated: false }))
+    mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok({ bucket: 'authored', filter: selected.filter, savedFilterId: 'a', updatedAt: 1 }))
+    const store = usePullRequestInboxStore()
+    await store.initialize()
+    expect(store.savedFilterId).toBe('a')
+    mockCommands.upsertSavedPrInboxFilter.mockResolvedValueOnce(ok(savedFilter('b', 1)))
+    await store.saveFilter('Other name')
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenLastCalledWith(expect.objectContaining({ id: null, name: 'Other name', sortOrder: 1 }))
+    await store.selectSavedFilter('a')
+    mockCommands.upsertSavedPrInboxFilter.mockResolvedValueOnce(ok(selected))
+    await store.saveFilter(selected.name)
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a', name: selected.name, sortOrder: 0 }))
+    expect(store.savedFilters.map((entry) => entry.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps a newer selection when an earlier filter save resolves', async () => {
+    let resolveSave!: (value: Result<SavedPrInboxFilterDto, IpcError>) => void
+    mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
+    const store = usePullRequestInboxStore()
+    const oldFilter = prInboxFilterFromFields({ title: 'old', repository: '' }, true)
+    const newFilter = prInboxFilterFromFields({ title: 'new', repository: '' }, true)
+    await store.applyFilter(oldFilter)
+    const saving = store.saveFilter('Old')
+
+    await store.applyFilter(newFilter)
+    resolveSave(ok({ ...savedFilter('old', 0), filter: oldFilter }))
+    await saving
+
+    expect(store.filter).toEqual(newFilter)
+    expect(store.savedFilterId).toBeNull()
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenLastCalledWith(expect.objectContaining({
+      filter: newFilter, savedFilterId: null,
+    }))
+  })
+
+  it('ignores a save failure after the selection changes', async () => {
+    let rejectSave!: (reason: Error) => void
+    mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise((_resolve, reject) => { rejectSave = reject }))
+    const store = usePullRequestInboxStore()
+    await store.applyFilter(prInboxFilterFromFields({ title: 'old', repository: '' }, true))
+    const saving = store.saveFilter('Old')
+
+    await store.applyFilter(prInboxFilterFromFields({ title: 'new', repository: '' }, true))
+    rejectSave(new Error('Old save failed'))
+    await saving
+
+    expect(store.error).toBeNull()
+    expect(store.savedFilterId).toBeNull()
+  })
+
+  it('keeps the later save when the earlier save resolves last', async () => {
+    const pending: Array<(value: Result<SavedPrInboxFilterDto, IpcError>) => void> = []
+    mockCommands.upsertSavedPrInboxFilter.mockImplementation(() => new Promise((resolve) => { pending.push(resolve) }))
+    const store = usePullRequestInboxStore()
+    const first = store.saveFilter('First')
+    const second = store.saveFilter('Second')
+    expect(pending).toHaveLength(2)
+
+    pending[1]?.(ok({ ...savedFilter('second', 1), name: 'Second' }))
+    await second
+    pending[0]?.(ok({ ...savedFilter('first', 0), name: 'First' }))
+    await first
+
+    expect(store.savedFilterId).toBe('second')
+    expect(store.savedFilters.map((entry) => entry.id)).toEqual(['second'])
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledTimes(1)
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ savedFilterId: 'second' }))
+  })
+
+  it('shows a mapped toast and keeps saved filters unchanged when saving fails', async () => {
+    const existing = savedFilter('existing', 0)
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [existing], rejected: [], limit: 50, truncated: false }))
+    mockCommands.upsertSavedPrInboxFilter.mockRejectedValue(new Error('Storage details'))
+    const store = usePullRequestInboxStore()
+    await store.restoreLastUsed()
+
+    await store.saveFilter('New filter')
+
+    expect(store.savedFilters).toEqual([existing])
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.saveFilterFailed)
+    expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+  })
+
+  it('shows a mapped toast and keeps saved filters unchanged when deletion fails', async () => {
+    const existing = savedFilter('existing', 0)
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [existing], rejected: [], limit: 50, truncated: false }))
+    mockCommands.deleteSavedPrInboxFilter.mockRejectedValue(new Error('Storage details'))
+    const store = usePullRequestInboxStore()
+    await store.restoreLastUsed()
+
+    await store.deleteFilter(existing.id)
+
+    expect(store.savedFilters).toEqual([existing])
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.deleteFilterFailed)
+    expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+  })
+
+  it('shows a mapped toast when remembering an applied filter fails', async () => {
+    mockCommands.setPrInboxLastUsedFilter.mockRejectedValue(new Error('Storage details'))
+    const store = usePullRequestInboxStore()
+    const filter = prInboxFilterFromFields({ title: 'widget', repository: '' }, true)
+
+    await store.applyFilter(filter)
+
+    expect(store.filter).toEqual(filter)
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.lastUsedFilterFailed)
+    expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+  })
+
+  it('switches to the review bucket and remembers it as last used', async () => {
+    const store = usePullRequestInboxStore()
+    await store.initialize()
+    await store.selectBucket('reviewRequested')
+    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({ bucket: 'reviewRequested' }))
+    expect(store.page?.bucket).toBe('reviewRequested')
+    expect(store.counts.reviewRequested).toBe(2)
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ bucket: 'reviewRequested', updatedAt: PR_INBOX_SERVER_STAMPED_AT }))
+  })
+
+  it('clears filtered pages and shows the mapped toast when dashboard navigation cannot load the unfiltered inbox', async () => {
+    const store = usePullRequestInboxStore()
+    await store.selectBucket('reviewRequested')
+    const filtered = prInboxFilterFromFields({ title: '', repository: 'next-git-gui' }, true)
+    await store.applyFilter(filtered)
+    expect(store.rows).toHaveLength(2)
+
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Unfiltered page failed' },
+    })
+    await store.selectDashboardBucket('reviewRequested')
+
+    expect(store.filter).toEqual({ query: null, includeDrafts: true })
+    expect(store.page).toBeNull()
+    expect(store.rows).toHaveLength(0)
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
+      .not.toContain('Unfiltered page failed')
+  })
+
+  it('drops a duplicate row reported by two accounts for the same repository and number', async () => {
+    const duplicate = inboxRow(1, { connectionId: 'github|account-2', providerAccountId: 'provider_account:2' })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), duplicate, inboxRow(3)])))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.page?.items).toHaveLength(2)
+    expect(store.rows).toHaveLength(2)
+    expect(store.rows.map((row) => row.connectionId)).toEqual(['github|account-1', 'github|account-1'])
+  })
+
+  it('counts an overlapping pull request once when a filter hides it from all buckets', async () => {
+    const shared = inboxRow(1)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) => {
+      const filtered = request.filter.query !== null
+      return ok({
+        ...inboxPage(request.bucket, filtered ? [] : [shared]),
+        authoredCount: filtered ? 0 : 1,
+        reviewRequestedCount: filtered ? 0 : 1,
+        allCount: filtered ? 0 : 1,
+      })
+    })
+    const store = usePullRequestInboxStore()
+    await store.selectDashboardBucket(null)
+    await store.applyFilter(prInboxFilterFromFields({ title: 'absent', repository: '' }, true))
+
+    expect(store.rows).toHaveLength(0)
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('reports hidden rows from backend counts when all-bucket pages are truncated', async () => {
+    const filter = prInboxFilterFromFields({ title: 'widget', repository: '' }, true)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) => {
+      const filtered = request.filter.query !== null
+      return ok({
+        ...inboxPage(request.bucket, []),
+        authoredCount: filtered ? 2 : 1_203,
+        reviewRequestedCount: filtered ? 0 : 600,
+        allCount: filtered ? 2 : 1_203,
+        truncated: !filtered,
+      })
+    })
+    const store = usePullRequestInboxStore()
+
+    await store.selectDashboardBucket(null)
+    await store.applyFilter(filter)
+
+    expect(store.hiddenCount).toBe(1_201)
+  })
+
+  it('keeps matching repository ids, paths and numbers from separate providers and hosts', async () => {
+    const github = inboxRow(1, { connectionId: 'github|https://github.com:443|account-1' })
+    const gitlab = inboxRow(1, {
+      connectionId: 'gitlab|https://gitlab.com:443|account-2', providerAccountId: 'provider_account:2',
+      providerKind: 'gitLab', providerHost: 'gitlab.com',
+    })
+    const otherHost = inboxRow(1, {
+      connectionId: 'github|https://github.example.com:443|account-3', providerAccountId: 'provider_account:3',
+      providerHost: 'github.example.com',
+    })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [github, gitlab, otherHost])))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.page?.items).toHaveLength(3)
+    expect(store.rows.map(row => row.connectionId)).toEqual([
+      github.connectionId, gitlab.connectionId, otherHost.connectionId,
+    ])
+  })
+
+  it('opens both buckets when the dashboard shows all pull requests', async () => {
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok({ ...inboxPage(request.bucket, [inboxRow(1), inboxRow(2)]), authoredCount: 2, reviewRequestedCount: 2 }))
+    const store = usePullRequestInboxStore()
+    await store.selectBucket('reviewRequested')
+    const before = mockCommands.listPullRequestInbox.mock.calls.length
+    await store.selectDashboardBucket(null)
+    expect(store.bucket).toBeNull()
+    expect(mockCommands.listPullRequestInbox.mock.calls.slice(before).map(([request]) => request.bucket))
+      .toEqual(['authored', 'reviewRequested'])
+    expect(store.rows).toHaveLength(2)
+    expect(store.counts).toEqual({ authored: 2, reviewRequested: 2 })
+    expect(store.restored).toBe(true)
+    await store.initialize()
+    expect(store.bucket).toBeNull()
+    expect(mockCommands.getPrInboxLastUsedFilter).toHaveBeenCalledTimes(0)
+  })
+
+  it('reports one reconnect row per restored but disconnected account', async () => {
+    const accounts: PrInboxPage['accounts'] = [
+      { connectionId: 'github|stale', providerAccountId: null, bucket: 'authored', state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'github|stale', providerAccountId: null, bucket: 'reviewRequested', state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'gitlab|stale', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'rateLimited' }, lastCompleteAt: 1, teamMembership: null },
+    ]
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1)], accounts)))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.accountStatuses).toHaveLength(4)
+    expect(store.reconnectAccounts.map((status) => status.connectionId)).toEqual(['github|stale', 'gitlab|stale'])
+    expect(store.failedAccounts).toHaveLength(1)
+  })
+
+  it('keeps incomplete account status scoped to the selected bucket', async () => {
+    const accounts: PrInboxPage['accounts'] = [
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'reviewRequested', state: { kind: 'neverSynced' }, lastCompleteAt: null, teamMembership: null },
+    ]
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], accounts)))
+    const store = usePullRequestInboxStore()
+
+    await store.load()
+    expect(store.failedAccounts).toHaveLength(1)
+    expect(store.neverSyncedAccounts).toHaveLength(0)
+    await store.selectBucket('reviewRequested')
+    expect(store.failedAccounts).toHaveLength(0)
+    expect(store.neverSyncedAccounts).toHaveLength(1)
+  })
+
+  it('saves the active filter and restores it as last used on the next launch', async () => {
+    const store = usePullRequestInboxStore()
+    await store.initialize()
+    const filter = prInboxFilterFromFields({ title: 'fix', repository: 'widgets' }, false)
+    await store.applyFilter(filter)
+    const saved = { ...savedFilter('saved-1', 0), name: 'Fixes', filter }
+    mockCommands.upsertSavedPrInboxFilter.mockResolvedValue(ok(saved))
+    await store.saveFilter('  Fixes  ')
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledWith({ id: null, name: 'Fixes', filter, sortOrder: 0 })
+    expect(store.savedFilters).toHaveLength(1)
+    expect(store.savedFilterId).toBe('saved-1')
+    const remembered = mockCommands.setPrInboxLastUsedFilter.mock.calls.at(-1)?.[0]
+    expect(remembered).toEqual({ bucket: 'authored', filter, savedFilterId: 'saved-1', updatedAt: PR_INBOX_SERVER_STAMPED_AT })
+
+    setActivePinia(createPinia())
+    mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok({ ...remembered, updatedAt: 9 }))
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [saved], rejected: [], limit: 50, truncated: false }))
+    const relaunched = usePullRequestInboxStore()
+    await relaunched.initialize()
+    expect(relaunched.filter).toEqual(filter)
+    expect(relaunched.savedFilterId).toBe('saved-1')
+    expect(relaunched.filterFields).toEqual({ title: 'fix', repository: 'widgets' })
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT })
+  })
+
+  it('restores an unsaved last-used filter and drops a saved id that no longer exists', async () => {
+    const filter = prInboxFilterFromFields({ title: 'draft', repository: '' }, true)
+    mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok({ bucket: 'reviewRequested', filter, savedFilterId: 'gone', updatedAt: 3 }))
+    const store = usePullRequestInboxStore()
+    await store.initialize()
+    expect(store.bucket).toBe('reviewRequested')
+    expect(store.filter).toEqual(filter)
+    expect(store.savedFilterId).toBeNull()
+  })
+
+  it('appends a new saved filter after the highest existing sort order', async () => {
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [savedFilter('a', 0), savedFilter('b', 4)], rejected: [{ id: 'bad', name: 'Bad', sortOrder: 1, origin: 'custom', reason: { kind: 'undecodable', detail: 'corrupt' } }], limit: 50, truncated: false }))
+    const store = usePullRequestInboxStore()
+    await store.initialize()
+    expect(store.rejectedFilterCount).toBe(1)
+    mockCommands.upsertSavedPrInboxFilter.mockResolvedValue(ok(savedFilter('c', 5)))
+    await store.saveFilter('Third')
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledWith(expect.objectContaining({ id: null, sortOrder: 5 }))
+    expect(store.savedFilters.map((entry) => entry.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('opens a row through the existing review-tab flow', async () => {
+    const store = usePullRequestInboxStore()
+    await store.load()
+    const workspace = useWorkspaceStore()
+    const openReviewTab = vi.spyOn(workspace, 'openReviewTab')
+    const row = store.rows.at(1)
+    if (row === undefined) throw new Error('Expected a second inbox row')
+    store.openRow(row)
+    expect(openReviewTab).toHaveBeenCalledTimes(1)
+    expect(openReviewTab).toHaveBeenCalledWith(
+      { connectionId: 'github|account-1', remoteId: 'remote-repository-1', fullPath: 'acme/widgets', number: 2 }, '#2 Change 2',
+    )
+    expect(useShellStore().activeView).toBe('review')
+  })
+
+  it('discards a stale page that resolves after a newer load', async () => {
+    let resolveOlder!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementationOnce(() => new Promise((resolve) => { resolveOlder = resolve }))
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [inboxRow(7)])))
+    const store = usePullRequestInboxStore()
+    const older = store.load()
+    await store.load()
+    resolveOlder(ok(inboxPage('authored', [inboxRow(1), inboxRow(2), inboxRow(3)])))
+    await older
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([7])
+    expect(store.loading).toBe(false)
+  })
+
+  it('rejects a malformed provider row instead of rendering it', async () => {
+    const malformed = { ...inboxPage('authored', [inboxRow(1)]), items: [{ ...inboxRow(1), repositoryFullPath: 7 }] }
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(malformed))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.rows).toHaveLength(0)
+    expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
+  })
+
+  it('treats a filter with conditions beyond title and repository as not editable', () => {
+    expect(prInboxFieldsFromFilter({ query: { and: [{ titleContains: 'a' }, { titleContains: 'b' }] }, includeDrafts: true })).toBeNull()
+    expect(prInboxFieldsFromFilter(prInboxFilterFromFields({ title: 'a', repository: 'b' }, true))).toEqual({ title: 'a', repository: 'b' })
+  })
+})

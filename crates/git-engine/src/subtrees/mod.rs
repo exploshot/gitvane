@@ -1,0 +1,95 @@
+mod fetch_process;
+mod mutation;
+mod trailers;
+
+pub use mutation::{add_subtree, pull_subtree};
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use git2::{ErrorCode, Oid, Sort};
+use shared_errors::Error;
+use shared_types::{SubtreeEntry, SubtreeListing};
+
+use crate::repository::{git_err, open_repository};
+use crate::subtrees::trailers::parse_subtree_trailers;
+
+const SUBTREE_DISCOVERY_OPERATION: &str = "list_subtrees";
+// see NGG-193: bounds history walk cost on large repositories.
+const MAX_SUBTREE_WALK_COMMITS: usize = 5_000;
+const OPERATION_TIME_BUDGET: Duration = Duration::from_secs(10);
+const SCAN_TIMEOUT_REASON: &str = "subtree scan exceeded its time budget";
+
+pub fn list_subtrees<F>(repo_path: &str, checkpoint: F) -> Result<SubtreeListing, Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    let supplied = checkpoint;
+    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
+    let bounded = || {
+        supplied()?;
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
+        }
+        Ok(())
+    };
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    checkpoint()?;
+
+    let repository = open_repository(repo_path)?;
+    let head_oid = match repository.head() {
+        Ok(reference) => reference.target(),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+        Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
+    };
+    let Some(head_oid) = head_oid else {
+        return Ok(SubtreeListing { entries: Vec::new() });
+    };
+
+    let mut walk = repository.revwalk().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+    walk.push(head_oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+
+    let mut entries: BTreeMap<String, SubtreeEntry> = BTreeMap::new();
+    let mut skipped_malformed_trailers: usize = 0;
+    for step in walk.take(MAX_SUBTREE_WALK_COMMITS) {
+        checkpoint()?;
+        let oid = step.map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+        let commit =
+            repository.find_commit(oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+        let commit_oid = oid.to_string();
+        // see NGG-193: one malformed trailer must not abort the 5,000-commit walk.
+        match parse_subtree_trailers(&commit_oid, commit.message_bytes()) {
+            Ok(Some(parsed)) => {
+                // see NGG-193: only surface a remote hint when the split
+                // commit it names still resolves in this repository.
+                let split_resolves = parsed
+                    .split_commit
+                    .as_deref()
+                    .and_then(|oid| Oid::from_str(oid).ok())
+                    .is_some_and(|oid| repository.find_commit(oid).is_ok());
+                let remote_hint = if split_resolves { parsed.remote_hint } else { None };
+                entries.entry(parsed.prefix.clone()).or_insert(SubtreeEntry {
+                    prefix: parsed.prefix,
+                    split_commit: parsed.split_commit,
+                    mainline_commit: parsed.mainline_commit,
+                    remote_hint,
+                    last_sync_commit: commit_oid,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                skipped_malformed_trailers += 1;
+                eprintln!("subtree discovery: skipping malformed trailer at {commit_oid}: {error}");
+            }
+        }
+    }
+    if skipped_malformed_trailers > 0 {
+        eprintln!(
+            "subtree discovery: skipped {skipped_malformed_trailers} \
+             commit(s) with malformed git-subtree-* trailers"
+        );
+    }
+
+    Ok(SubtreeListing { entries: entries.into_values().collect() })
+}

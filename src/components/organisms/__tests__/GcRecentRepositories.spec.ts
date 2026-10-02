@@ -1,0 +1,202 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
+import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
+import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
+
+const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+  loadRecentRepositories: vi.fn(),
+  replaceRecentRepositories: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/types/generated/bindings')>()
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories } }
+})
+
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  localStorage.removeItem(currentRecentRepositoriesKey()!)
+  loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+})
+afterEach(() => vi.restoreAllMocks())
+
+function mountRecent() {
+  const pinia = createPinia()
+  const recent = useRecentRepositories(pinia)
+  const repository = useRepositoryStore(pinia)
+  const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
+  return { wrapper, recent, repository, toasts: useToastStore(pinia) }
+}
+
+describe('GcRecentRepositories', () => {
+  it('shows the complete bounded recent list and filters it by name or path', async () => {
+    const { wrapper, recent } = mountRecent()
+    const paths = Array.from({ length: RECENT_REPOSITORIES_LIMIT }, (_, index) => `/work/repo-${index}`)
+    paths.forEach((path, index) => recent.recordRepository(path, index))
+    const population = recent.repositories.length
+    expect(population).toBeGreaterThan(0)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(RECENT_REPOSITORIES_PREVIEW)
+    const matchingPath = paths[0]
+    if (matchingPath === undefined) throw new Error('Fixture must seed a recent path')
+
+    await wrapper.get('input[type="search"]').setValue('repo-0')
+
+    const matches = wrapper.findAllComponents(GcRepoCard)
+    expect(matches).toHaveLength(1)
+    expect(matches[0]!.text()).toContain('repo-0')
+    expect(matches[0]!.text()).toContain(matchingPath)
+  })
+
+  it('shows a no-match empty state for a query outside the saved set', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('input[type="search"]').setValue('does-not-exist')
+
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(0)
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
+  })
+
+  it('removes a repository from recents and offers an undo toast action', async () => {
+    const { wrapper, recent, toasts } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    recent.recordRepository('/work/beta', 2)
+    expect(recent.repositories.length).toBeGreaterThan(0)
+    await wrapper.vm.$nextTick()
+
+    const remove = wrapper.get('button[aria-label="Remove from recents: beta"]')
+    await remove.trigger('click')
+    await recent.flush()
+    await flushPromises()
+
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/alpha'])
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.message).toBe('Repository removed from recents.')
+    const toast = toasts.items[0]
+    if (toast === undefined) throw new Error('Removing a seeded repository must show a toast')
+    await toasts.act(toast.id)
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta', '/work/alpha'])
+  })
+
+  it('keeps the recent and shows an error toast when storage rejects removal', async () => {
+    const { wrapper, recent, toasts } = mountRecent()
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+    await recent.flush()
+    replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
+
+    await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    await flushPromises()
+
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta'])
+    expect(recent.storageUnavailable).toBe(true)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRemoveFailed)
+  })
+
+  it('keeps a removed repository removed and shows an error when Undo cannot persist', async () => {
+    const { wrapper, recent, toasts } = mountRecent()
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+    await recent.flush()
+    await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    await flushPromises()
+    const undo = toasts.items[0]
+    if (undo === undefined) throw new Error('Removing a seeded repository must show a toast')
+    replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
+
+    await toasts.act(undo.id)
+    await flushPromises()
+
+    expect(recent.repositories).toHaveLength(0)
+    expect(recent.storageUnavailable).toBe(true)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRestoreFailed)
+  })
+
+  it('exposes a labeled, keyboard-operable search field and repository cards', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+
+    const search = wrapper.get('input[type="search"]')
+    expect(search.attributes('aria-label')).toBe(WORKSPACE_COPY.filter)
+
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards.length).toBeGreaterThan(0)
+    for (const card of cards) {
+      const button = card.get('button')
+      expect(button.element.tagName).toBe('BUTTON')
+      expect(button.attributes('type')).toBe('button')
+      expect(button.attributes('aria-label')).toMatch(/^(Open repository|Resume): /)
+      expect(button.attributes('disabled')).toBeUndefined()
+    }
+  })
+
+  it('opens from the visible Open control and from row metrics', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+    const card = wrapper.getComponent(GcRepoCard)
+
+    await card.get('.repo-open').trigger('click')
+    expect(card.emitted('open')).toHaveLength(1)
+    repository.$patch({ loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    await card.get('.repo-metric').trigger('click')
+    expect(card.emitted('open')).toHaveLength(2)
+  })
+
+  it('disables repository cards while a load is in flight to prevent a racing second open', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    await wrapper.vm.$nextTick()
+    repository.$patch({ loadState: 'loading' })
+    await wrapper.vm.$nextTick()
+
+    const button = wrapper.getComponent(GcRepoCard).get('button')
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button[aria-label="Remove from recents: alpha"]').attributes('disabled')).toBeDefined()
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/alpha'])
+  })
+
+  it('shows bidi controls as escapes in repository names, paths, and labels', async () => {
+    const { wrapper, recent } = mountRecent()
+    const controls = ['\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
+    const path = `/qa/<img src=x onerror=alert(1)>/${controls.join('')}evil`
+    recent.recordRepository(path, 1)
+    await wrapper.vm.$nextTick()
+
+    const card = wrapper.getComponent(GcRepoCard)
+    const button = card.get('button')
+    const escapedControls = '\\u061C\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
+    const displayedPath = `/qa/<img src=x onerror=alert(1)>/${escapedControls}evil`
+
+    expect(card.props('path')).toBe(displayedPath)
+    expect(recent.repositories[0]?.path).toBe(path)
+    expect(card.text()).toContain(displayedPath)
+    expect(button.attributes('title')).toBe(displayedPath)
+    expect(button.attributes('aria-label')).toContain(`${escapedControls}evil`)
+    expect(card.find('img').exists()).toBe(false)
+    for (const control of controls) {
+      expect(card.text()).not.toContain(control)
+      expect(button.attributes('title')).not.toContain(control)
+      expect(button.attributes('aria-label')).not.toContain(control)
+    }
+  })
+})

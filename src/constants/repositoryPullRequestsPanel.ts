@@ -1,0 +1,27 @@
+export type NotLinkedReason =
+  | 'noRepository'
+  | 'noRemote'
+  | 'unrecognizedRemotes'
+  | 'unconnectedHost'
+  | 'unconnectedAccount'
+  | 'unverifiedCandidate'
+
+export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
+  heading: 'Pull requests',
+  loading: 'Resolving this repository with a provider...',
+  notLinkedHeading: 'Not linked to a pull request provider',
+  notLinkedReason: {
+    noRepository: 'Open a repository to see its pull requests.',
+    noRemote: 'This checkout has no remotes to resolve a provider repository from.',
+    unrecognizedRemotes: 'None of this checkout remotes point at a recognized provider host.',
+    unconnectedHost: 'Connect a provider account for this repository host to see its pull requests.',
+    unconnectedAccount: 'No connected account in this session matches the linked provider host.',
+    // see NGG-347: a single candidate with no cached provider-repository row
+    // to confirm it; refuses to resolve rather than trust an unverified fold.
+    unverifiedCandidate: 'A matching provider repository could not be confirmed. Sync provider repositories, then reopen this panel.',
+  } satisfies Record<NotLinkedReason, string>,
+  ambiguousHeading: 'Multiple provider repositories match this checkout',
+  ambiguousRepositoriesDetail: 'Candidate repositories: ',
+  ambiguousListSeparator: ', ',
+  errorHeading: 'Pull requests could not be loaded',
+} as const

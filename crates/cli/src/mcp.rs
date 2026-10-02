@@ -1,0 +1,881 @@
+use crate::commands::lease::{self, LeaseCommand};
+use crate::output::write_output;
+use crate::reply::{Failure, Output, Reply};
+use crate::{Cli, Command, GlobalArgs, Target, commands};
+use clap::{Arg, ArgAction, CommandFactory, Parser};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value, json};
+use shared_errors::Error;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
+use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
+
+pub const MAX_LINE_BYTES: usize = 65_536;
+pub const MAX_ARGUMENTS: usize = 64;
+const MIN_EMITTED_VALUES: usize = 1;
+const MAX_FORCE_FLAGS: usize = 2;
+const PROTOCOL_VERSION: &str = "2025-06-18";
+const SERVER_NAME: &str = "gv";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+const JSON_OPERATION: &str = "cli_mcp_json";
+const IO_OPERATION: &str = "cli_mcp_io";
+const INVALID_REQUEST: i32 = -32600;
+const METHOD_NOT_FOUND: i32 = -32601;
+const INVALID_PARAMS: i32 = -32602;
+const PARSE_ERROR: i32 = -32700;
+const OVERSIZED_FRAME: &str = "MCP frame exceeds the line limit";
+const INVALID_VERSION: &str = "jsonrpc must be 2.0";
+const INVALID_ID: &str = "id must be a string, integer, or null";
+const UNKNOWN_METHOD: &str = "unknown MCP method";
+const UNKNOWN_TOOL: &str = "unknown MCP tool";
+const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
+const INVALID_COMMAND: &str = "invalid command arguments";
+const INVALID_FRAME: &str = "invalid JSON-RPC frame";
+const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
+const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
+const TOOL_PATH_SEPARATOR: char = '.';
+const EXCLUDED_TOOL: &str = "mcp";
+const LEASE_TAKE_TOOL: &str = "lease.take";
+const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
+const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
+const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertised MCP tool";
+const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
+const NESTED_COMMAND_ARG: &str = "command";
+const FIRST_POSITIONAL_INDEX: usize = 1;
+pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
+pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
+const MCP_VALUE_OVERHEAD_BYTES: usize = 16;
+const MCP_JSON_SEPARATOR_BYTES: usize = 1;
+const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
+const MCP_PARTIAL_FAILURE_BUDGET_DIVISOR: usize = 2;
+const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    jsonrpc: String,
+    method: String,
+    #[serde(default, deserialize_with = "deserialize_id")]
+    id: Option<Value>,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+fn deserialize_id<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolCall {
+    name: String,
+    #[serde(default = "empty_arguments")]
+    arguments: Value,
+    #[serde(default)]
+    _meta: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct Tool {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(rename = "inputSchema")]
+    input_schema: Value,
+    #[serde(skip)]
+    command: clap::Command,
+}
+
+fn empty_arguments() -> Value {
+    json!({})
+}
+
+pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut input = stdin.lock();
+    let mut output = stdout.lock();
+    let tools = tools();
+    while let Some(frame) = read_frame(&mut input)? {
+        let oversized = frame.is_err();
+        let response = match frame {
+            Ok(bytes) => process(&bytes, global, &tools).await?,
+            Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
+        };
+        if let Some(response) = response {
+            write_frame(&mut output, &response)?;
+        }
+        if oversized {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn tools() -> Vec<Tool> {
+    let mut result = Vec::new();
+    collect_tools(&Cli::command(), &mut Vec::new(), &mut result);
+    result
+}
+
+fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
+    for child in command.get_subcommands() {
+        path.push(child.get_name().to_owned());
+        let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
+        if !excluded {
+            if child.get_subcommands().next().is_some() {
+                collect_tools(child, path, result);
+            } else {
+                let name = path.join(".");
+                result.push(Tool {
+                    input_schema: tool_schema(&name, child),
+                    name,
+                    description: child.get_about().map(ToString::to_string),
+                    command: child.clone(),
+                });
+            }
+        }
+        path.pop();
+    }
+}
+
+fn tool_schema(tool: &str, command: &clap::Command) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for arg in command.get_arguments() {
+        let name = arg.get_id().as_str();
+        if required_in_tool(tool, arg) {
+            required.push(name.to_owned());
+        }
+        let mut field = match arg.get_action() {
+            ArgAction::SetTrue | ArgAction::SetFalse => {
+                json!({"type": "boolean"})
+            }
+            ArgAction::Count => {
+                json!({"type": "integer", "minimum": 0, "maximum": MAX_FORCE_FLAGS})
+            }
+            ArgAction::Append => {
+                json!({"type": "array", "items": {"type": "string"}})
+            }
+            _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
+                json!({"type": "array", "items": {"type": "string"}})
+            }
+            _ if numeric_arg(arg) => json!({"type": "integer"}),
+            _ => json!({"type": "string"}),
+        };
+        if field["type"] == "array" {
+            let minimum = if required_in_tool(tool, arg) {
+                match arg.get_num_args() {
+                    Some(range) => range.min_values().max(MIN_EMITTED_VALUES),
+                    None => MIN_EMITTED_VALUES,
+                }
+            } else {
+                0
+            };
+            field["minItems"] = json!(minimum);
+            field["maxItems"] = json!(max_array_items(tool, command, arg));
+        }
+        if rejects_empty_value(arg) {
+            if field["type"] == "array" {
+                field["items"]["minLength"] = json!(1);
+            } else if field["type"] == "string" {
+                field["minLength"] = json!(1);
+            }
+        }
+        let possible: Vec<_> = arg
+            .get_possible_values()
+            .into_iter()
+            .filter(|value| !value.is_hide_set())
+            .map(|value| value.get_name().to_owned())
+            .collect();
+        if !possible.is_empty() && field["type"] == "string" {
+            field["enum"] = json!(possible);
+        }
+        if let Some(help) = arg.get_help() {
+            field["description"] = json!(help.to_string());
+        }
+        properties.insert(name.to_owned(), field);
+    }
+    let mut schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
+    let groups: Vec<_> = command
+        .get_groups()
+        .filter(|group| group.is_required_set())
+        .map(|group| {
+            let names: BTreeSet<_> = group.get_args().map(|arg| arg.as_str()).collect();
+            let choices: Vec<_> = command
+                .get_arguments()
+                .filter(|arg| names.contains(arg.get_id().as_str()))
+                .map(emitted_arg_clause)
+                .collect();
+            (choices, group.clone().is_multiple())
+        })
+        .filter(|(choices, _)| !choices.is_empty())
+        .collect();
+    if groups.len() == 1 {
+        for (choices, multiple) in groups {
+            let keyword = if multiple { "anyOf" } else { "oneOf" };
+            schema[keyword] = json!(choices);
+        }
+    } else if !groups.is_empty() {
+        schema["allOf"] = json!(
+            groups
+                .into_iter()
+                .map(|(choices, multiple)| {
+                    if multiple { json!({"anyOf": choices}) } else { json!({"oneOf": choices}) }
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    let mut conflicts = BTreeMap::new();
+    for arg in command.get_arguments() {
+        for other in command.get_arg_conflicts_with(arg) {
+            add_conflict(&mut conflicts, arg, other);
+        }
+        if arg.is_exclusive_set() {
+            for other in command.get_arguments() {
+                add_conflict(&mut conflicts, arg, other);
+            }
+        }
+    }
+    for group in command.get_groups().filter(|group| !(*group).clone().is_multiple()) {
+        let names: BTreeSet<_> = group.get_args().map(|arg| arg.as_str()).collect();
+        let members: Vec<_> =
+            command.get_arguments().filter(|arg| names.contains(arg.get_id().as_str())).collect();
+        for (index, first) in members.iter().enumerate() {
+            for other in members.iter().skip(index + 1) {
+                add_conflict(&mut conflicts, first, other);
+            }
+        }
+    }
+    let exclusions: Vec<_> = conflicts
+        .into_iter()
+        .map(|(_, (first, second))| {
+            json!({"not": {"allOf": [emitted_arg_clause(first), emitted_arg_clause(second)]}})
+        })
+        .collect();
+    if !exclusions.is_empty() {
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.extend(exclusions);
+        } else {
+            schema["allOf"] = json!(exclusions);
+        }
+    }
+    schema
+}
+
+fn emitted_arg_clause(arg: &Arg) -> Value {
+    let name = arg.get_id().as_str();
+    match arg.get_action() {
+        ArgAction::SetTrue => json!({"required": [name], "properties": {(name): {"const": true}}}),
+        ArgAction::SetFalse => {
+            json!({"required": [name], "properties": {(name): {"const": false}}})
+        }
+        ArgAction::Count => {
+            json!({"required": [name], "properties": {(name): {"minimum": MIN_EMITTED_VALUES}}})
+        }
+        ArgAction::Append => {
+            json!({"required": [name], "properties": {(name): {"minItems": MIN_EMITTED_VALUES}}})
+        }
+        _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
+            json!({"required": [name], "properties": {(name): {"minItems": MIN_EMITTED_VALUES}}})
+        }
+        _ => json!({"required": [name]}),
+    }
+}
+
+fn required_in_tool(tool: &str, arg: &Arg) -> bool {
+    arg.is_required_set() || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
+}
+
+fn positional_index(command: &clap::Command, arg: &Arg) -> Option<usize> {
+    if !arg.is_positional() {
+        return None;
+    }
+    if let Some(index) = arg.get_index() {
+        return Some(index);
+    }
+    command
+        .get_positionals()
+        .filter(|other| other.get_index().is_none())
+        .position(|other| other.get_id() == arg.get_id())
+        .map(|position| position + FIRST_POSITIONAL_INDEX)
+}
+
+fn max_array_items(tool: &str, command: &clap::Command, arg: &Arg) -> usize {
+    let other_words: usize = command
+        .get_arguments()
+        .filter(|other| other.get_id() != arg.get_id())
+        .map(|other| match other.get_action() {
+            ArgAction::Count => MAX_FORCE_FLAGS,
+            _ => match (required_in_tool(tool, other), other.get_num_args()) {
+                (true, Some(range)) => range.min_values().max(MIN_EMITTED_VALUES),
+                _ => MIN_EMITTED_VALUES,
+            },
+        })
+        .sum();
+    let positional_separator = usize::from(
+        arg.is_positional()
+            || command
+                .get_arguments()
+                .any(|other| other.get_id() != arg.get_id() && other.is_positional()),
+    );
+    MAX_ARGUMENTS.saturating_sub(other_words + positional_separator)
+}
+
+fn add_conflict<'a>(
+    conflicts: &mut BTreeMap<(String, String), (&'a Arg, &'a Arg)>,
+    first: &'a Arg,
+    second: &'a Arg,
+) {
+    let first_name = first.get_id().as_str();
+    let second_name = second.get_id().as_str();
+    if first_name != second_name {
+        let pair = if first_name < second_name { (first, second) } else { (second, first) };
+        conflicts.insert((pair.0.get_id().to_string(), pair.1.get_id().to_string()), pair);
+    }
+}
+
+fn rejects_empty_value(arg: &Arg) -> bool {
+    let probe = clap::Command::new("probe")
+        .arg(Arg::new("value").long("value").value_parser(arg.get_value_parser().clone()));
+    probe.try_get_matches_from(["probe", "--value="]).is_err()
+}
+
+fn numeric_arg(arg: &clap::Arg) -> bool {
+    let parser = arg.get_value_parser().type_id();
+    parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
+        || parser == clap::builder::ValueParser::from(clap::value_parser!(usize)).type_id()
+}
+
+async fn process(
+    bytes: &[u8],
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Option<Value>, Error> {
+    let value: Value = match serde_json::from_slice(bytes) {
+        Ok(value) => value,
+        Err(_) => return Ok(Some(rpc_error(Value::Null, PARSE_ERROR, INVALID_FRAME))),
+    };
+    let request: Request = match serde_json::from_value(value) {
+        Ok(request) => request,
+        Err(_) => return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, INVALID_FRAME))),
+    };
+    let Some(id) = request.id else {
+        return Ok(None);
+    };
+    if request.jsonrpc != "2.0" {
+        return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
+    }
+    if !valid_id(&id) {
+        return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, INVALID_ID)));
+    }
+    let result = match request.method.as_str() {
+        "initialize" => json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
+        }),
+        "tools/list" => json!({"tools": tools}),
+        "tools/call" => return call(id, request.params, global, tools).await.map(Some),
+        _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
+    };
+    Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
+}
+
+fn valid_id(id: &Value) -> bool {
+    id.is_null() || id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+}
+
+async fn call(
+    id: Value,
+    params: Option<Value>,
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Value, Error> {
+    let call: ToolCall = match params {
+        Some(value) => match serde_json::from_value(value) {
+            Ok(call) => call,
+            Err(_) => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
+        },
+        None => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
+    };
+    let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
+        return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
+    };
+    let arguments = match tool_arguments(tool, &call.arguments) {
+        Ok(arguments) => arguments,
+        Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
+    };
+    let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
+        Ok(mut output) => {
+            if bound_output(&mut output)? {
+                output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+            }
+            (Reply::from_output(&output), output.is_error())
+        }
+        Err(failure) => (Reply::failure(&failure), true),
+    };
+    bound_failure_reply(&mut reply)?;
+    let text = reply.to_json()?;
+    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": structured,
+            "isError": is_error
+        }
+    }))
+}
+
+pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
+    let (skeleton, message, warning, mut result) = match reply {
+        Reply::Failure { schema_version, code, class, message, warning } => (
+            Reply::Failure {
+                schema_version: *schema_version,
+                code,
+                class,
+                message: String::new(),
+                warning: None,
+            },
+            message,
+            warning,
+            None,
+        ),
+        Reply::PartialFailure {
+            schema_version,
+            code,
+            class,
+            message,
+            command,
+            result,
+            warning,
+        } => (
+            Reply::PartialFailure {
+                schema_version: *schema_version,
+                code,
+                class,
+                message: String::new(),
+                command,
+                result: Value::Null,
+                warning: None,
+            },
+            message,
+            warning,
+            Some(result),
+        ),
+        Reply::Success { .. } | Reply::Incomplete { .. } => return Ok(()),
+    };
+    let empty_message_bytes = serde_json::to_string("").map_err(json_error)?.len();
+    let empty_result_bytes = match result.as_ref() {
+        Some(_) => serde_json::to_string(&Value::Null).map_err(json_error)?.len(),
+        None => 0,
+    };
+    let envelope_bytes = skeleton.to_json()?.len() - empty_message_bytes - empty_result_bytes;
+    let mut budget = MCP_OUTPUT_BUDGET_BYTES
+        .saturating_sub(envelope_bytes + MCP_TRUNCATION_WARNING.len() + MCP_VALUE_OVERHEAD_BYTES);
+    let result_truncated = match result.as_mut() {
+        Some(value) => {
+            let mut result_budget = budget / MCP_PARTIAL_FAILURE_BUDGET_DIVISOR;
+            let allocated = result_budget;
+            let truncated = bound_value(value, &mut result_budget)?;
+            budget -= allocated - result_budget;
+            truncated
+        }
+        None => false,
+    };
+    let message_truncated = bound_string(message, &mut budget)?;
+    let warning_truncated = match warning.as_mut() {
+        Some(value) if budget <= MCP_VALUE_OVERHEAD_BYTES => {
+            value.clear();
+            true
+        }
+        Some(value) => bound_string(value, &mut budget)?,
+        None => false,
+    };
+    if result_truncated || message_truncated || warning_truncated {
+        *warning = Some(MCP_TRUNCATION_WARNING.to_owned());
+    }
+    Ok(())
+}
+
+pub fn bound_output(output: &mut Output) -> Result<bool, Error> {
+    let mut result_budget = MCP_OUTPUT_BUDGET_BYTES
+        .saturating_sub(MCP_TRUNCATION_WARNING.len() + MCP_VALUE_OVERHEAD_BYTES);
+    let result_truncated = bound_value(&mut output.result, &mut result_budget)?;
+    let warning_truncated = match output.warning.as_mut() {
+        Some(warning) if result_budget <= MCP_VALUE_OVERHEAD_BYTES => {
+            warning.clear();
+            true
+        }
+        Some(warning) => {
+            result_budget -= MCP_VALUE_OVERHEAD_BYTES;
+            bound_string(warning, &mut result_budget)?
+        }
+        None => false,
+    };
+    let text_truncated = truncate_string(&mut output.text, MCP_OUTPUT_BUDGET_BYTES);
+    Ok(result_truncated || warning_truncated || text_truncated)
+}
+
+fn bound_value(value: &mut Value, budget: &mut usize) -> Result<bool, Error> {
+    if *budget <= MCP_VALUE_OVERHEAD_BYTES {
+        *value = Value::Null;
+        return Ok(true);
+    }
+    *budget -= MCP_VALUE_OVERHEAD_BYTES;
+    match value {
+        Value::String(text) => bound_string(text, budget),
+        Value::Array(values) => {
+            let mut truncated = false;
+            let mut kept = 0;
+            for value in values.iter_mut() {
+                if *budget <= MCP_VALUE_OVERHEAD_BYTES {
+                    truncated = true;
+                    break;
+                }
+                truncated |= bound_value(value, budget)?;
+                kept += 1;
+            }
+            if kept < values.len() {
+                values.truncate(kept);
+                values.shrink_to_fit();
+                truncated = true;
+            }
+            Ok(truncated)
+        }
+        Value::Object(fields) => {
+            let keys: Vec<_> = fields.keys().cloned().collect();
+            let mut truncated = false;
+            for key in keys {
+                let key_bytes = serde_json::to_string(&key).map_err(json_error)?.len();
+                if *budget <= key_bytes.saturating_add(MCP_VALUE_OVERHEAD_BYTES) {
+                    fields.remove(&key);
+                    truncated = true;
+                    continue;
+                }
+                *budget -= key_bytes;
+                if let Some(value) = fields.get_mut(&key) {
+                    truncated |= bound_value(value, budget)?;
+                }
+            }
+            Ok(truncated)
+        }
+        Value::Number(number) => {
+            let additional_bytes = number
+                .to_string()
+                .len()
+                .saturating_add(MCP_JSON_SEPARATOR_BYTES)
+                .saturating_sub(MCP_VALUE_OVERHEAD_BYTES);
+            if additional_bytes > *budget {
+                *value = Value::Null;
+                return Ok(true);
+            }
+            *budget -= additional_bytes;
+            Ok(false)
+        }
+        Value::Null | Value::Bool(_) => Ok(false),
+    }
+}
+
+fn bound_string(text: &mut String, budget: &mut usize) -> Result<bool, Error> {
+    let encoded_bytes = serde_json::to_string(text).map_err(json_error)?.len();
+    if encoded_bytes <= *budget {
+        *budget -= encoded_bytes;
+        return Ok(false);
+    }
+    let truncated = truncate_string(text, *budget / MCP_JSON_ESCAPE_MULTIPLIER);
+    *budget = (*budget).saturating_sub(text.len().saturating_mul(MCP_JSON_ESCAPE_MULTIPLIER));
+    Ok(truncated)
+}
+
+fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
+    if value.len() <= max_bytes {
+        return false;
+    }
+    let mut end = max_bytes;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+    value.shrink_to_fit();
+    true
+}
+
+fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
+    let object = input.as_object().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let mut options = Vec::new();
+    let mut positionals = BTreeMap::new();
+    for (name, value) in object {
+        let arg = tool
+            .command
+            .get_arguments()
+            .find(|arg| arg.get_id().as_str() == name)
+            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        let mut words = Vec::new();
+        match arg.get_action() {
+            ArgAction::SetTrue => {
+                let selected =
+                    value.as_bool().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                if selected {
+                    words.push(option_name(arg).map_err(argument_error)?);
+                }
+            }
+            ArgAction::SetFalse => {
+                let selected =
+                    value.as_bool().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                if !selected {
+                    words.push(option_name(arg).map_err(argument_error)?);
+                }
+            }
+            ArgAction::Count => {
+                let count = value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                if count > MAX_FORCE_FLAGS as u64 {
+                    return Err(argument_error(INVALID_TOOL_PARAMS));
+                }
+                for _ in 0..count {
+                    words.push(option_name(arg).map_err(argument_error)?);
+                }
+            }
+            ArgAction::Append => {
+                let values = value.as_array().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                for value in values {
+                    words.push(
+                        value
+                            .as_str()
+                            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                            .to_owned(),
+                    );
+                }
+            }
+            _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
+                let values = value.as_array().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                for value in values {
+                    words.push(
+                        value
+                            .as_str()
+                            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                            .to_owned(),
+                    );
+                }
+            }
+            _ if numeric_arg(arg) => {
+                words.push(
+                    value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
+                );
+            }
+            _ => words.push(
+                value.as_str().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_owned(),
+            ),
+        }
+        if let Some(index) = positional_index(&tool.command, arg) {
+            positionals.insert(index, words);
+        } else if matches!(arg.get_action(), ArgAction::Append | ArgAction::Set) {
+            let flag = option_name(arg).map_err(argument_error)?;
+            for word in words {
+                options.push(format!("{flag}={word}"));
+            }
+        } else {
+            options.extend(words);
+        }
+    }
+    if !positionals.is_empty() {
+        options.push("--".to_owned());
+        for words in positionals.into_values() {
+            options.extend(words);
+        }
+    }
+    if options.len() > MAX_ARGUMENTS {
+        return Err(argument_error(TOO_MANY_ARGUMENTS));
+    }
+    Ok(options)
+}
+
+fn argument_error(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+fn option_name(arg: &clap::Arg) -> Result<String, &'static str> {
+    if let Some(long) = arg.get_long() {
+        return Ok(format!("--{long}"));
+    }
+    if let Some(short) = arg.get_short() {
+        return Ok(format!("-{short}"));
+    }
+    Err(INVALID_TOOL_PARAMS)
+}
+
+async fn run_tool(
+    name: &str,
+    arguments: Vec<String>,
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Output, Failure> {
+    let cli = parse_tool(name, arguments, global)?;
+    match cli.command {
+        Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
+            let mut nested = parse_nested(command, global, tools)?;
+            if let Command::Log { limit, .. } = &mut nested.command {
+                *limit =
+                    Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)));
+            }
+            let target = Target::open(&cli.global).await?;
+            let output = lease::take_in_process(&target, &owner, &task, |handoff| async move {
+                run_contained(nested.command, &nested.global, Some(handoff)).await
+            })
+            .await;
+            let closed = target.close().await;
+            Failure::settle(output, closed)
+        }
+        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+            run_contained(
+                Command::Log {
+                    limit: Some(
+                        limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)),
+                    ),
+                    cursor,
+                    graph,
+                    author,
+                    since,
+                    until,
+                    oneline,
+                    refs,
+                },
+                &cli.global,
+                None,
+            )
+            .await
+        }
+        command => run_contained(command, &cli.global, None).await,
+    }
+}
+
+async fn run_contained(
+    command: Command,
+    global: &GlobalArgs,
+    lease: Option<Arc<RepositoryLeaseHandoff>>,
+) -> Result<Output, Failure> {
+    commands::run_with_placement(
+        command,
+        global,
+        git_engine::WorktreePlacement::ContainedInRepository,
+        lease,
+    )
+    .await
+}
+
+fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result<Cli, Failure> {
+    let mut argv = vec![OsString::from(SERVER_NAME)];
+    if let Some(path) = &global.repo {
+        argv.push(OsString::from("--repo"));
+        argv.push(path.as_os_str().to_owned());
+    }
+    if let Some(path) = &global.remote {
+        argv.push(OsString::from("--remote"));
+        argv.push(path.as_os_str().to_owned());
+    }
+    if let Some(grant) = &global.grant {
+        argv.push(OsString::from("--grant"));
+        argv.push(OsString::from(grant));
+    }
+    argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
+    argv.extend(arguments.into_iter().map(OsString::from));
+    match Cli::try_parse_from(&argv) {
+        Ok(cli) if overrides_global(&cli.global, global) => Err(validation(GLOBAL_OVERRIDE)),
+        Ok(mut cli) => {
+            cli.preserve_diff_path_separator(&argv);
+            Ok(cli)
+        }
+        Err(error) => {
+            Err(Failure::Local(Error::Validation { reason: format!("{INVALID_COMMAND}: {error}") }))
+        }
+    }
+}
+
+fn parse_nested(
+    command: Vec<OsString>,
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Cli, Failure> {
+    let words = command
+        .into_iter()
+        .map(OsString::into_string)
+        .collect::<Result<Vec<String>, OsString>>()
+        .map_err(|_| validation(NESTED_NOT_UTF8))?;
+    let (name, consumed) = nested_tool(&words, tools)?;
+    if name == LEASE_TAKE_TOOL {
+        return Err(validation(NESTED_TAKE));
+    }
+    parse_tool(name, words.into_iter().skip(consumed).collect(), global)
+}
+
+fn nested_tool<'t>(words: &[String], tools: &'t [Tool]) -> Result<(&'t str, usize), Failure> {
+    let first = words.first().ok_or_else(|| validation(NESTED_MISSING))?;
+    tools
+        .iter()
+        .find_map(|tool| {
+            if tool.name == *first {
+                return Some((tool.name.as_str(), 1));
+            }
+            let path: Vec<&str> = tool.name.split(TOOL_PATH_SEPARATOR).collect();
+            let matches = words.len() >= path.len()
+                && path.iter().zip(words).all(|(segment, word)| *segment == word.as_str());
+            matches.then_some((tool.name.as_str(), path.len()))
+        })
+        .ok_or_else(|| validation(NESTED_UNKNOWN))
+}
+
+fn validation(reason: &str) -> Failure {
+    Failure::Local(Error::Validation { reason: reason.to_owned() })
+}
+
+fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
+    parsed.repo != server.repo || parsed.remote != server.remote || parsed.grant != server.grant
+}
+
+fn rpc_error(id: Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, Error> {
+    let mut frame = Vec::new();
+    loop {
+        let available = reader.fill_buf().map_err(io_error)?;
+        if available.is_empty() {
+            return if frame.is_empty() { Ok(None) } else { Ok(Some(Ok(frame))) };
+        }
+        let end = available.iter().position(|byte| *byte == b'\n').map(|index| index + 1);
+        let length = match end {
+            Some(length) => length,
+            None => available.len(),
+        };
+        if frame.len().saturating_add(length) > MAX_LINE_BYTES {
+            return Ok(Some(Err(())));
+        }
+        frame.extend_from_slice(&available[..length]);
+        reader.consume(length);
+        if end.is_some() {
+            return Ok(Some(Ok(frame)));
+        }
+    }
+}
+
+fn write_frame(writer: &mut impl Write, value: &Value) -> Result<(), Error> {
+    let mut frame = serde_json::to_vec(value).map_err(json_error)?;
+    frame.push(b'\n');
+    write_output(writer, frame)
+}
+
+fn json_error(error: serde_json::Error) -> Error {
+    Error::Repo { operation: JSON_OPERATION, path: None, detail: error.to_string() }
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    Error::Repo { operation: IO_OPERATION, path: None, detail: error.to_string() }
+}

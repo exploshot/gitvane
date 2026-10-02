@@ -1,0 +1,2137 @@
+use std::any::Any;
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+#[cfg(feature = "test-support")]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use diesel::prelude::*;
+use shared_errors::{Error, Result};
+use shared_types::{
+    ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
+    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    SetReviewNodesExpandedRequest, ViewerTeams,
+};
+use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::secure_fs::{
+    create_private_directory, create_private_staging_file, restrict_existing_file,
+};
+use crate::sql::backup::{RestoreCandidate, backup_to};
+use crate::sql::conditional_validators;
+use crate::sql::connection::{checkpoint, establish};
+use crate::sql::dropped_entity_change;
+use crate::sql::error::{bounded_value, sql_err, sql_failure};
+use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::local_checks;
+use crate::sql::migrate::{apply_migrations, require_current_migrations};
+use crate::sql::open::{
+    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
+};
+use crate::sql::presets::PresetSeedOutcome;
+use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
+use crate::sql::pull_request_cache::{
+    self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
+    PullRequestCacheSnapshot, PullRequestCacheTargetCursor, PullRequestCacheTargets,
+    RegisteredPullRequestCache,
+};
+use crate::sql::pull_request_inbox::{
+    self, PullRequestInboxListing, PullRequestInboxObservation, PullRequestInboxPageOutcome,
+    PullRequestInboxSweep, PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome,
+};
+use crate::sql::pull_request_inbox_filters::{
+    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
+};
+use crate::sql::pull_request_sync::{
+    PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
+};
+use crate::sql::records::{
+    DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord,
+    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+};
+use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
+use crate::sql::repositories::pull_request::HeadReconciliation;
+use crate::sql::repositories::review_analysis::{
+    ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
+};
+use crate::sql::stack;
+use crate::sql::stack::StackImportApplication;
+use crate::sql::stack_operation;
+use crate::sql::stack_operation::StackRestackCompletion;
+use crate::sql::stack_records::{
+    StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
+    StackOperationStepRecord, StackRecord, StackWithImport,
+};
+use crate::sql::stack_resolution;
+use crate::sql::store;
+use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::types::{
+    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
+    PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
+    StoredProviderKind, StoredStackStepState,
+};
+
+pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
+
+const SQL_WORKER_THREAD_NAME: &str = "ngg-sql-store";
+const DISPATCH_OPERATION: &str = "sql_store_dispatch";
+const SPAWN_OPERATION: &str = "sql_store_spawn";
+const WORKER_STOPPED: &str = "sql store worker is no longer running";
+const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
+const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
+pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
+const RESTORE_OPERATION: &str = "sql_store_restore";
+const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
+    "sql_store_recover_interrupted_review_draft_submissions";
+const UNREPRESENTABLE_SWEEP_TIMESTAMP: &str =
+    "sweep timestamp is unrepresentable as i64 unix seconds";
+const JOB_PANICKED: &str = "sql store job panicked and was contained";
+const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
+const PEER_RESTORE_REFUSED: &str = "a peer store cannot restore the shared database";
+const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
+const QUEUE_STEP: u32 = 1;
+const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
+const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
+const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
+const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
+const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
+
+type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
+
+struct WorkerState {
+    connection: Option<SqliteConnection>,
+    path: PathBuf,
+    closed: bool,
+    schema_policy: SchemaPolicy,
+}
+
+#[derive(Clone, Copy)]
+enum SchemaPolicy {
+    Migrate,
+    RequireCurrent,
+}
+
+impl WorkerState {
+    fn connection(&mut self) -> Result<&mut SqliteConnection> {
+        if self.closed {
+            return Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                CONNECTION_CLOSED.to_string(),
+            ));
+        }
+        match self.connection.as_mut() {
+            Some(connection) => Ok(connection),
+            None => Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                CONNECTION_POISONED.to_string(),
+            )),
+        }
+    }
+
+    fn close(&mut self) -> Result<()> {
+        let flushed = match self.connection.as_mut() {
+            Some(connection) => checkpoint(connection),
+            None => Ok(()),
+        };
+        self.connection = None;
+        self.closed = true;
+        flushed
+    }
+
+    fn reopen(&mut self) -> Result<()> {
+        let mut connection = establish(&self.path)?;
+        match self.schema_policy {
+            SchemaPolicy::Migrate => apply_migrations(&mut connection)?,
+            SchemaPolicy::RequireCurrent => require_current_migrations(&mut connection)?,
+        }
+        restrict_sidecars(&self.path)?;
+        self.connection = Some(connection);
+        self.closed = false;
+        Ok(())
+    }
+}
+
+thread_local! {
+    static ON_SQL_WORKER: Cell<bool> = const { Cell::new(false) };
+}
+
+pub struct SqlStore {
+    sender: mpsc::Sender<Job>,
+    queued: Arc<AtomicU32>,
+    review_page_cache: Arc<Mutex<ReviewPageCache>>,
+    #[cfg(feature = "test-support")]
+    dispatched_round_trips: AtomicU64,
+    #[cfg(feature = "test-support")]
+    review_analysis_loads: AtomicU64,
+}
+
+struct QueueSlot {
+    queued: Arc<AtomicU32>,
+}
+
+impl QueueSlot {
+    fn acquire(queued: &Arc<AtomicU32>) -> Self {
+        let queued = Arc::clone(queued);
+        queued.fetch_add(QUEUE_STEP, Ordering::SeqCst);
+        Self { queued }
+    }
+}
+
+impl Drop for QueueSlot {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
+    }
+}
+
+pub fn contain_job_panic<T, F>(work: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(outcome) => outcome,
+        Err(payload) => Err(sql_failure(
+            DISPATCH_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            format!("{JOB_PANICKED}: {}", panic_detail(payload)),
+        )),
+    }
+}
+
+fn panic_detail(payload: Box<dyn Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        return bounded_value(message);
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return bounded_value(message);
+    }
+    UNRENDERABLE_PANIC.to_string()
+}
+
+fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
+    state.connection()?;
+    if matches!(state.schema_policy, SchemaPolicy::RequireCurrent) {
+        return Err(sql_failure(
+            RESTORE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            PEER_RESTORE_REFUSED.to_string(),
+        ));
+    }
+    let candidate = RestoreCandidate::stage(&state.path, source)?;
+    state.connection = None;
+    let applied = candidate.apply(&state.path);
+    let discarded = candidate.discard();
+    match state.reopen() {
+        Ok(()) => applied.and(discarded),
+        Err(error) => Err(sql_failure(
+            RESTORE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            format!("{STORE_NEEDS_REOPEN}: {error}"),
+        )),
+    }
+}
+
+pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    let (mut connection, path) = open_app_connection(app_data_dir)?;
+    let swept_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let swept_at = i64::try_from(swept_at.as_secs()).map_err(|_| {
+        sql_failure(
+            RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            UNREPRESENTABLE_SWEEP_TIMESTAMP.to_string(),
+        )
+    })?;
+    store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
+    start_store(connection, path, SchemaPolicy::Migrate)
+}
+
+// see NGG-471: peers must not sweep the GUI's in-flight drafts.
+pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    create_private_directory(app_data_dir)?;
+    let path = sql_database_path(app_data_dir);
+    let connection = with_migration_lock(&path, || {
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return create_peer_database(&path);
+            }
+            Err(error) => {
+                return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
+            }
+        }
+        restrict_existing_file(&path)?;
+        let mut connection = establish(&path)?;
+        restrict_sidecars(&path)?;
+        require_current_migrations(&mut connection)?;
+        restrict_sidecars(&path)?;
+        Ok(connection)
+    })?;
+    start_store(connection, path, SchemaPolicy::RequireCurrent)
+}
+
+fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
+    let mut random = [0_u8; PEER_MIGRATION_RANDOM_BYTES];
+    getrandom::fill(&mut random).map_err(|error| {
+        sql_failure(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
+    })?;
+    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let stage_path = sidecar_path(path, &format!("{PEER_MIGRATION_STAGE_SUFFIX}{suffix}"));
+    let stage = create_private_staging_file(&stage_path)?;
+    let mut connection = establish(&stage_path)?;
+    apply_migrations(&mut connection)?;
+    checkpoint(&mut connection)?;
+    drop(connection);
+    restrict_sidecars(&stage_path)?;
+    stage.publish_as(path)?;
+    let mut connection = establish(path)?;
+    restrict_sidecars(path)?;
+    require_current_migrations(&mut connection)?;
+    Ok(connection)
+}
+
+fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
+    create_private_directory(app_data_dir)?;
+    let path = sql_database_path(app_data_dir);
+    let connection = open_migrated(&path)?;
+    Ok((connection, path))
+}
+
+fn start_store(
+    connection: SqliteConnection,
+    path: PathBuf,
+    schema_policy: SchemaPolicy,
+) -> Result<SqlStore> {
+    let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
+    spawn_worker(
+        receiver,
+        WorkerState { connection: Some(connection), path, closed: false, schema_policy },
+    )?;
+    Ok(SqlStore {
+        sender,
+        queued: Arc::new(AtomicU32::new(0)),
+        review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
+        #[cfg(feature = "test-support")]
+        dispatched_round_trips: AtomicU64::new(0),
+        #[cfg(feature = "test-support")]
+        review_analysis_loads: AtomicU64::new(0),
+    })
+}
+
+fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Result<()> {
+    std::thread::Builder::new()
+        .name(SQL_WORKER_THREAD_NAME.to_string())
+        .spawn(move || {
+            ON_SQL_WORKER.set(true);
+            while let Some(job) = receiver.blocking_recv() {
+                job(&mut state);
+            }
+        })
+        .map(drop)
+        .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+impl SqlStore {
+    pub async fn insert_dropped_entity_changes(
+        &self,
+        records: Vec<NewDroppedEntityChange>,
+    ) -> Result<()> {
+        self.call(move |connection| dropped_entity_change::insert(connection, &records)).await
+    }
+
+    pub async fn commit_dropped_entity_changes_for_operation(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
+        })
+        .await
+    }
+
+    pub async fn delete_dropped_entity_changes_for_operation(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::delete_operation(connection, &repository_identity, &operation_id)
+        })
+        .await
+    }
+
+    pub async fn delete_dropped_entity_changes_for_branch(
+        &self,
+        repository_identity: String,
+        operation_id: String,
+        branch_name: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            dropped_entity_change::delete_branch(
+                connection,
+                &repository_identity,
+                &operation_id,
+                &branch_name,
+            )
+        })
+        .await
+    }
+
+    pub async fn list_dropped_entity_changes(
+        &self,
+        repository_identity: String,
+        stack_id: String,
+    ) -> Result<Vec<DroppedEntityChange>> {
+        self.call(move |connection| {
+            dropped_entity_change::list(connection, &repository_identity, &stack_id)
+        })
+        .await
+    }
+
+    pub async fn mark_dropped_entity_change_reviewed(
+        &self,
+        repository_identity: String,
+        stack_id: String,
+        id: i64,
+        reviewed_at_unix_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            dropped_entity_change::mark_reviewed(
+                connection,
+                &repository_identity,
+                &stack_id,
+                id,
+                reviewed_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn load_stack_resolution(
+        &self,
+        repository_identity: String,
+        ancestor_tree_oid: String,
+        ours_tree_oid: String,
+        theirs_tree_oid: String,
+    ) -> Result<Option<String>> {
+        self.call(move |connection| {
+            stack_resolution::load(
+                connection,
+                &repository_identity,
+                &ancestor_tree_oid,
+                &ours_tree_oid,
+                &theirs_tree_oid,
+            )
+        })
+        .await
+    }
+
+    pub async fn record_stack_resolution(
+        &self,
+        repository_identity: String,
+        ancestor_tree_oid: String,
+        ours_tree_oid: String,
+        theirs_tree_oid: String,
+        resolved_tree_oid: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack_resolution::record(
+                connection,
+                &repository_identity,
+                &ancestor_tree_oid,
+                &ours_tree_oid,
+                &theirs_tree_oid,
+                &resolved_tree_oid,
+            )
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn dispatched_round_trips(&self) -> u64 {
+        self.dispatched_round_trips.load(Ordering::SeqCst)
+    }
+
+    pub async fn list_local_check_definitions(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+    ) -> Result<Vec<LocalCheckDefinition>> {
+        self.call(move |connection| {
+            local_checks::list_local_check_definitions(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn put_local_check_definition(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        definition: LocalCheckDefinition,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            local_checks::put_local_check_definition(connection, &repository_identity, &definition)
+        })
+        .await
+    }
+
+    pub async fn remove_local_check_definition(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        name: String,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            local_checks::remove_local_check_definition(connection, &repository_identity, &name)
+        })
+        .await
+    }
+
+    pub async fn record_local_check_run(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        pull_request_id: LocalPullRequestId,
+        run: LocalCheckRun,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            local_checks::record_local_check_run(
+                connection,
+                &repository_identity,
+                &pull_request_id,
+                &run,
+            )
+        })
+        .await
+    }
+
+    pub async fn latest_local_check_run(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        pull_request_id: LocalPullRequestId,
+        head_oid: LocalCommitOid,
+    ) -> Result<Option<LocalCheckRun>> {
+        self.call(move |connection| {
+            local_checks::latest_local_check_run(
+                connection,
+                &repository_identity,
+                &pull_request_id,
+                &head_oid,
+            )
+        })
+        .await
+    }
+
+    pub async fn latest_local_check_verdict(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        pull_request_id: LocalPullRequestId,
+        head_oid: LocalCommitOid,
+    ) -> Result<LocalCheckVerdict> {
+        self.call(move |connection| {
+            local_checks::latest_local_check_verdict(
+                connection,
+                &repository_identity,
+                &pull_request_id,
+                &head_oid,
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_local_pull_request_projection(
+        &self,
+        projection: LocalPullRequestProjectionRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::upsert_local_pull_request_projection(connection, &projection)
+        })
+        .await
+    }
+
+    pub async fn upsert_local_pull_request_projection_if_unchanged(
+        &self,
+        projection: LocalPullRequestProjectionRecord,
+        expected: Option<LocalPullRequestProjectionRecord>,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::upsert_local_pull_request_projection_if_unchanged(
+                connection,
+                &projection,
+                expected.as_ref(),
+            )
+        })
+        .await
+    }
+
+    pub async fn get_local_pull_request_projection(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<Option<LocalPullRequestProjectionRecord>> {
+        self.call(move |connection| {
+            store::get_local_pull_request_projection(connection, &repository_identity, &id)
+        })
+        .await
+    }
+
+    pub async fn list_local_pull_request_projections(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+    ) -> Result<Vec<LocalPullRequestProjectionRecord>> {
+        self.call(move |connection| {
+            store::list_local_pull_request_projections(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn delete_local_pull_request_projection(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::delete_local_pull_request_projection(connection, &repository_identity, &id)
+        })
+        .await
+    }
+
+    pub async fn delete_local_pull_request_projection_if_unchanged(
+        &self,
+        projection: LocalPullRequestProjectionRecord,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::delete_local_pull_request_projection_if_unchanged(connection, &projection)
+        })
+        .await
+    }
+
+    pub async fn snapshot_review_publication(
+        &self,
+        selector: ReviewPublicationSelector,
+    ) -> Result<ReviewPublicationBaseline> {
+        self.call(move |connection| store::snapshot_review_publication(connection, &selector)).await
+    }
+
+    pub async fn publish_review_analysis(
+        &self,
+        baseline: ReviewPublicationBaseline,
+        analysis: ReviewAnalysis,
+        inventory: ReviewAnalysisInventory,
+        capture: ReviewComparisonCapture,
+        saved_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::publish_review_analysis(
+                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn begin_review_analysis_publication(
+        &self,
+        baseline: ReviewPublicationBaseline,
+        analysis: ReviewAnalysis,
+        inventory: ReviewAnalysisInventory,
+        capture: ReviewComparisonCapture,
+        saved_at: i64,
+    ) -> Result<shared_types::ReviewAnalysisManifest> {
+        self.call(move |connection| {
+            store::begin_review_analysis_publication(
+                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn publish_review_analysis_stack(
+        &self,
+        scope: ReviewAnalysisScope,
+        page: ReviewAnalysisPage,
+    ) -> Result<shared_types::ReviewAnalysisManifest> {
+        self.call(move |connection| store::publish_review_analysis_stack(connection, &scope, &page))
+            .await
+    }
+
+    pub async fn complete_review_analysis_publication(
+        &self,
+        scope: ReviewAnalysisScope,
+        generation: String,
+        capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::complete_review_analysis_publication(connection, &scope, &generation, &capture)
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn review_analysis_load_count(&self) -> u64 {
+        self.review_analysis_loads.load(Ordering::SeqCst)
+    }
+
+    pub async fn get_review_analysis_manifest(
+        &self,
+        scope: ReviewAnalysisScope,
+    ) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
+        self.call(move |connection| store::get_review_analysis_manifest(connection, &scope)).await
+    }
+
+    pub async fn get_review_analysis_order_rule_digest(
+        &self,
+        scope: ReviewAnalysisScope,
+    ) -> Result<Option<String>> {
+        self.call(move |connection| {
+            store::get_review_analysis_order_rule_digest(connection, &scope)
+        })
+        .await
+    }
+
+    pub async fn get_review_analysis_page(
+        &self,
+        scope: ReviewAnalysisScope,
+        ordinal: u32,
+    ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
+        self.call(move |connection| store::get_review_analysis_page(connection, &scope, ordinal))
+            .await
+    }
+
+    pub async fn get_review_analysis_file(
+        &self,
+        scope: ReviewAnalysisScope,
+        file_id: String,
+    ) -> Result<Option<shared_types::ReviewFile>> {
+        let cache = Arc::clone(&self.review_page_cache);
+        self.call(move |connection| {
+            let mut cache = cache.lock().map_err(|_| {
+                sql_failure(
+                    REVIEW_ANALYSIS_DECODE_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    "review analysis page cache lock is poisoned".to_owned(),
+                )
+            })?;
+            crate::sql::repositories::review_analysis::get_review_analysis_file_cached(
+                connection, &scope, &file_id, &mut cache,
+            )
+        })
+        .await
+    }
+
+    pub async fn has_review_analysis(&self, scope: ReviewAnalysisScope) -> Result<bool> {
+        self.call(move |connection| store::has_review_analysis(connection, &scope)).await
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn review_analysis_page_decode_count(&self) -> Result<usize> {
+        self.review_page_cache.lock().map(|cache| cache.decode_count()).map_err(|_| {
+            sql_failure(
+                REVIEW_ANALYSIS_DECODE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "review analysis page cache lock is poisoned".to_owned(),
+            )
+        })
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn review_analysis_page_cache_bytes(&self) -> Result<usize> {
+        self.review_page_cache.lock().map(|cache| cache.resident_bytes()).map_err(|_| {
+            sql_failure(
+                REVIEW_ANALYSIS_DECODE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "review analysis page cache lock is poisoned".to_owned(),
+            )
+        })
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn review_analysis_page_cache_budget_bytes(&self) -> usize {
+        crate::sql::repositories::review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
+    }
+
+    pub async fn current_review_analysis_scope(
+        &self,
+        selector: ReviewPublicationSelector,
+    ) -> Result<Option<ReviewAnalysisScope>> {
+        self.call(move |connection| store::current_review_analysis_scope(connection, &selector))
+            .await
+    }
+
+    pub async fn load_review_node_expansions(
+        &self,
+        scope: ReviewAnalysisScope,
+        ordinal: u32,
+    ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
+        self.call(move |connection| store::load_review_node_expansions(connection, &scope, ordinal))
+            .await
+    }
+
+    pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
+        self.call(move |connection| store::set_review_density(connection, &request)).await
+    }
+
+    pub async fn review_density(
+        &self,
+        provider_account_id: String,
+    ) -> Result<Option<ReviewDensity>> {
+        self.call(move |connection| store::review_density(connection, &provider_account_id)).await
+    }
+
+    pub async fn replace_configured_review_teammates(
+        &self,
+        provider_account_id: String,
+        logins: Vec<String>,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::replace_configured_review_teammates(connection, &provider_account_id, &logins)
+        })
+        .await
+    }
+
+    pub async fn list_configured_review_teammates(
+        &self,
+        provider_account_id: String,
+    ) -> Result<Vec<String>> {
+        self.call(move |connection| {
+            store::list_configured_review_teammates(connection, &provider_account_id)
+        })
+        .await
+    }
+
+    pub async fn set_review_node_expanded(
+        &self,
+        request: SetReviewNodeExpandedRequest,
+    ) -> Result<()> {
+        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
+    }
+
+    pub async fn set_review_nodes_expanded(
+        &self,
+        request: SetReviewNodesExpandedRequest,
+    ) -> Result<()> {
+        self.call(move |connection| store::set_review_nodes_expanded(connection, &request)).await
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_repository(connection, &record)).await
+    }
+
+    pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
+        self.call(store::list_repositories).await
+    }
+
+    pub async fn find_repository(&self, id: RecordId) -> Result<Option<RepositoryRecord>> {
+        self.call(move |connection| store::find_repository(connection, &id)).await
+    }
+
+    pub async fn find_repository_by_canonical_git_dir(
+        &self,
+        canonical_git_dir: LocalDirectoryPath,
+    ) -> Result<Option<RepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_repository_by_canonical_git_dir(connection, &canonical_git_dir)
+        })
+        .await
+    }
+
+    pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_worktree(connection, &record)).await
+    }
+
+    pub async fn list_worktrees(&self, repository_id: RecordId) -> Result<Vec<WorktreeRecord>> {
+        self.call(move |connection| store::list_worktrees(connection, &repository_id)).await
+    }
+
+    pub async fn find_worktree(&self, id: RecordId) -> Result<Option<WorktreeRecord>> {
+        self.call(move |connection| store::find_worktree(connection, &id)).await
+    }
+
+    pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_provider_account(connection, &record)).await
+    }
+
+    pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
+        self.call(store::list_provider_accounts).await
+    }
+
+    pub async fn find_provider_account(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<ProviderAccountRecord>> {
+        self.call(move |connection| store::find_provider_account(connection, &id)).await
+    }
+
+    pub async fn find_provider_account_by_natural_key(
+        &self,
+        provider_kind: StoredProviderKind,
+        host: ProviderHost,
+        origin: String,
+        remote_account_id: String,
+    ) -> Result<Option<ProviderAccountRecord>> {
+        self.call(move |connection| {
+            store::find_provider_account_by_natural_key(
+                connection,
+                provider_kind,
+                &host,
+                &origin,
+                &remote_account_id,
+            )
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_provider_repository(connection, &record)).await
+    }
+
+    pub async fn list_provider_repositories(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<ProviderRepositoryListing> {
+        self.call(move |connection| {
+            store::list_provider_repositories(connection, &provider_account_id)
+        })
+        .await
+    }
+
+    pub async fn find_provider_repository_by_full_path(
+        &self,
+        provider_account_id: RecordId,
+        full_path: String,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repository_by_full_path(
+                connection,
+                &provider_account_id,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_repositories_by_accounts_and_full_path(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        full_path: String,
+    ) -> Result<Vec<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repositories_by_accounts_and_full_path(
+                connection,
+                &provider_account_ids,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_linked_repositories_by_accounts_and_full_path(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        full_path: String,
+    ) -> Result<
+        Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>,
+    > {
+        self.call(move |connection| {
+            store::find_linked_repositories_by_accounts_and_full_path(
+                connection,
+                &provider_account_ids,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_repository_by_remote_id(
+        &self,
+        provider_account_id: RecordId,
+        remote_repository_id: String,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repository_by_remote_id(
+                connection,
+                &provider_account_id,
+                &remote_repository_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_repository(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        self.call(move |connection| store::find_provider_repository(connection, &id)).await
+    }
+
+    pub async fn find_provider_accounts_by_host(
+        &self,
+        host: ProviderHost,
+    ) -> Result<Vec<ProviderAccountRecord>> {
+        self.call(move |connection| store::find_provider_accounts_by_host(connection, &host)).await
+    }
+
+    pub async fn find_repository_provider_link_by_provider_repository(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<Option<RepositoryProviderLinkRecord>> {
+        self.call(move |connection| {
+            store::find_repository_provider_link_by_provider_repository(
+                connection,
+                &provider_repository_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_repository_provider_link_by_local_repository(
+        &self,
+        local_repository_id: RecordId,
+    ) -> Result<Option<RepositoryProviderLinkRecord>> {
+        self.call(move |connection| {
+            store::find_repository_provider_link_by_local_repository(
+                connection,
+                &local_repository_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn persist_repository_provider_link(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::persist_repository_provider_link(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn relink_repository_provider_link(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn relink_repository_provider_link_if_current(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+        expected_link: RepositoryProviderLinkRecord,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link_if_current(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+                &expected_link,
+            )
+        })
+        .await
+    }
+
+    pub async fn remove_repository_provider_link(
+        &self,
+        provider_repository_id: RecordId,
+        link_id: RecordId,
+        local_repository_id: RecordId,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            store::remove_repository_provider_link(
+                connection,
+                &provider_repository_id,
+                &link_id,
+                &local_repository_id,
+            )
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn test_delete_repository_provider_link(
+        &self,
+        local_repository_id: RecordId,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            store::test_delete_repository_provider_link(connection, &local_repository_id)
+        })
+        .await
+    }
+
+    pub async fn upsert_pull_request(
+        &self,
+        record: PullRequestRecord,
+    ) -> Result<HeadReconciliation> {
+        self.call(move |connection| store::upsert_pull_request(connection, &record)).await
+    }
+
+    pub async fn insert_review_pull_request_if_missing(
+        &self,
+        record: PullRequestRecord,
+    ) -> Result<RecordId> {
+        self.call(move |connection| {
+            store::insert_review_pull_request_if_missing(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn advance_pull_request_head(
+        &self,
+        pull_request_id: RecordId,
+        head_oid: CommitOid,
+        observed_at: i64,
+    ) -> Result<HeadReconciliation> {
+        self.call(move |connection| {
+            store::advance_pull_request_head(connection, &pull_request_id, &head_oid, observed_at)
+        })
+        .await
+    }
+
+    pub async fn list_pull_requests(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<Vec<PullRequestRecord>> {
+        self.call(move |connection| store::list_pull_requests(connection, &provider_repository_id))
+            .await
+    }
+
+    pub async fn list_pull_requests_matching_filter(
+        &self,
+        filter: PrQuery,
+    ) -> Result<SavedPrViewMatches> {
+        self.call(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
+            .await
+    }
+
+    pub async fn list_pull_requests_matching_filter_for_accounts(
+        &self,
+        account_ids: Vec<RecordId>,
+        filter: PrQuery,
+    ) -> Result<SavedPrViewMatches> {
+        self.call(move |connection| {
+            store::list_pull_requests_matching_filter_for_accounts(
+                connection,
+                &account_ids,
+                &filter,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
+        self.call(move |connection| store::find_pull_request(connection, &id)).await
+    }
+
+    pub async fn find_pull_request_by_provider_repository_and_number(
+        &self,
+        provider_repository_id: RecordId,
+        number: i32,
+    ) -> Result<Option<PullRequestRecord>> {
+        self.call(move |connection| {
+            store::find_pull_request_by_provider_repository_and_number(
+                connection,
+                &provider_repository_id,
+                number,
+            )
+        })
+        .await
+    }
+
+    pub async fn save_review_draft(
+        &self,
+        draft: ReviewDraftRecord,
+        comments: Vec<DraftCommentRecord>,
+    ) -> Result<usize> {
+        self.call(move |connection| store::save_review_draft(connection, &draft, &comments)).await
+    }
+
+    pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {
+        self.call(move |connection| store::find_review_draft(connection, &id)).await
+    }
+
+    pub async fn list_review_drafts_for_pull_request(
+        &self,
+        pull_request_id: RecordId,
+    ) -> Result<Vec<ReviewDraftRecord>> {
+        self.call(move |connection| {
+            store::list_review_drafts_for_pull_request(connection, &pull_request_id)
+        })
+        .await
+    }
+
+    pub async fn list_review_drafts_by_state(
+        &self,
+        state: ReviewDraftState,
+    ) -> Result<Vec<ReviewDraftRecord>> {
+        self.call(move |connection| store::list_review_drafts_by_state(connection, state)).await
+    }
+
+    pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
+        self.call(move |connection| store::append_draft_comment(connection, &comment)).await
+    }
+
+    pub async fn list_draft_comments(
+        &self,
+        review_draft_id: RecordId,
+    ) -> Result<Vec<StoredDraftComment>> {
+        self.call(move |connection| store::list_draft_comments(connection, &review_draft_id)).await
+    }
+
+    pub async fn count_draft_comments(&self, review_draft_id: RecordId) -> Result<i64> {
+        self.call(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
+    }
+
+    pub async fn transition_review_draft_state(
+        &self,
+        id: RecordId,
+        expected: ReviewDraftState,
+        next: ReviewDraftState,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::transition_review_draft_state(connection, &id, expected, next, updated_at)
+        })
+        .await
+    }
+
+    pub async fn begin_review_draft_submission(
+        &self,
+        id: RecordId,
+        expected_pull_request_id: RecordId,
+        updated_at: i64,
+    ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
+        self.call(move |connection| {
+            store::begin_review_draft_submission(
+                connection,
+                &id,
+                &expected_pull_request_id,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
+        self.call(move |connection| store::discard_review_draft(connection, &id, discarded_at))
+            .await
+    }
+
+    pub async fn confirm_review_draft_submission(
+        &self,
+        id: RecordId,
+        confirmed_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::confirm_review_draft_submission(connection, &id, confirmed_at)
+        })
+        .await
+    }
+
+    pub async fn reopen_unconfirmed_review_draft(
+        &self,
+        id: RecordId,
+        reopened_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::reopen_unconfirmed_review_draft(connection, &id, reopened_at)
+        })
+        .await
+    }
+
+    pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {
+        self.call(move |connection| store::delete_draft_comment(connection, &comment_id)).await
+    }
+
+    pub async fn relocate_draft_comment(
+        &self,
+        comment_id: RecordId,
+        line_start: i32,
+        line_end: i32,
+        anchor_head_oid: CommitOid,
+        relocated_at: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::relocate_draft_comment(
+                connection,
+                &comment_id,
+                line_start,
+                line_end,
+                &anchor_head_oid,
+                relocated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn relocate_draft_comment_if_current(
+        &self,
+        expected_draft: ReviewDraftRecord,
+        expected_comment: StoredDraftComment,
+        line_start: i32,
+        line_end: i32,
+        anchor_head_oid: CommitOid,
+        relocated_at: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::relocate_draft_comment_if_current(
+                connection,
+                &expected_draft,
+                &expected_comment,
+                line_start,
+                line_end,
+                &anchor_head_oid,
+                relocated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
+    }
+
+    pub async fn upsert_saved_pr_view_for_account(
+        &self,
+        account_id: RecordId,
+        record: SavedPrViewRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::upsert_saved_pr_view_for_account(connection, &account_id, &record)
+        })
+        .await
+    }
+
+    pub async fn delete_saved_pr_view(&self, account_id: RecordId, id: RecordId) -> Result<()> {
+        self.call(move |connection| store::delete_saved_pr_view(connection, &account_id, &id)).await
+    }
+
+    pub async fn reorder_saved_pr_views(
+        &self,
+        account_id: RecordId,
+        ordered_ids: Vec<RecordId>,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::reorder_saved_pr_views(connection, &account_id, &ordered_ids, updated_at)
+        })
+        .await
+    }
+
+    pub async fn load_saved_pr_views_owned_by_account(
+        &self,
+        account_id: RecordId,
+    ) -> Result<SavedPrViewLoad> {
+        self.call(move |connection| {
+            store::load_saved_pr_views_owned_by_account(connection, &account_id)
+        })
+        .await
+    }
+
+    pub async fn count_pull_requests_matching_filter_for_accounts(
+        &self,
+        account_ids: Vec<RecordId>,
+        filter: PrQuery,
+    ) -> Result<SavedPrViewMatchCount> {
+        self.call(move |connection| {
+            store::count_pull_requests_matching_filter_for_accounts(
+                connection,
+                &account_ids,
+                &filter,
+            )
+        })
+        .await
+    }
+
+    pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {
+        self.call(store::load_saved_pr_views).await
+    }
+
+    pub async fn load_saved_pr_views_for_account(
+        &self,
+        account_id: RecordId,
+    ) -> Result<SavedPrViewLoad> {
+        self.call(move |connection| store::load_saved_pr_views_for_account(connection, &account_id))
+            .await
+    }
+
+    pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
+        self.call(move |connection| store::find_saved_pr_view(connection, &id)).await
+    }
+
+    pub async fn find_saved_pr_view_for_account(
+        &self,
+        account_id: RecordId,
+        id: RecordId,
+    ) -> Result<Option<SavedPrViewRecord>> {
+        self.call(move |connection| {
+            store::find_saved_pr_view_for_account(connection, &account_id, &id)
+        })
+        .await
+    }
+
+    pub async fn list_pull_requests_matching_saved_view(
+        &self,
+        scope: RecordId,
+        saved_view_id: RecordId,
+    ) -> Result<SavedPrViewMatches> {
+        self.call(move |connection| {
+            store::list_pull_requests_matching_saved_view(connection, &scope, &saved_view_id)
+        })
+        .await
+    }
+
+    pub async fn seed_default_presets_once(
+        &self,
+        account: ProviderAccountRecord,
+        seeded_at: i64,
+    ) -> Result<PresetSeedOutcome> {
+        self.call(move |connection| {
+            store::seed_default_presets_once(connection, &account, seeded_at)
+        })
+        .await
+    }
+
+    pub async fn begin_pull_request_refresh(
+        &self,
+        scope: PullRequestSyncScope,
+        started_at: i64,
+    ) -> Result<PullRequestSyncState> {
+        self.call(move |connection| {
+            store::begin_pull_request_refresh(connection, &scope, started_at)
+        })
+        .await
+    }
+
+    pub async fn begin_pull_request_full_refresh(
+        &self,
+        scope: PullRequestSyncScope,
+        started_at: i64,
+    ) -> Result<PullRequestSyncState> {
+        self.call(move |connection| {
+            store::begin_pull_request_full_refresh(connection, &scope, started_at)
+        })
+        .await
+    }
+
+    pub async fn ingest_pull_request_page(
+        &self,
+        page: PullRequestPage,
+    ) -> Result<PullRequestPageOutcome> {
+        self.call(move |connection| store::ingest_pull_request_page(connection, &page)).await
+    }
+
+    pub async fn fail_pull_request_refresh(
+        &self,
+        scope: PullRequestSyncScope,
+        generation: i64,
+        expected_revision: i64,
+        failure: PullRequestSyncFailure,
+        failed_at: i64,
+    ) -> Result<PullRequestSyncState> {
+        self.call(move |connection| {
+            store::fail_pull_request_refresh(
+                connection,
+                &scope,
+                generation,
+                expected_revision,
+                failure,
+                failed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_pull_request_sync_state(
+        &self,
+        scope: PullRequestSyncScope,
+    ) -> Result<Option<PullRequestSyncState>> {
+        self.call(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
+    }
+
+    pub async fn register_provider_account(
+        &self,
+        registration: ProviderAccountRegistration,
+    ) -> Result<ProviderAccountRecord> {
+        self.call(move |connection| {
+            pull_request_cache::register_provider_account(connection, &registration)
+        })
+        .await
+    }
+
+    pub async fn register_pull_request_cache(
+        &self,
+        registration: PullRequestCacheRegistration,
+    ) -> Result<RegisteredPullRequestCache> {
+        self.call(move |connection| {
+            pull_request_cache::register_pull_request_cache(connection, &registration)
+        })
+        .await
+    }
+
+    pub async fn rebind_pull_request_cache_account(
+        &self,
+        expected: ProviderAccountRecord,
+        replacement: CredentialReference,
+    ) -> Result<ProviderAccountRecord> {
+        self.call(move |connection| {
+            pull_request_cache::rebind_pull_request_cache_account(
+                connection,
+                &expected,
+                &replacement,
+            )
+        })
+        .await
+    }
+
+    pub async fn read_pull_request_cache(
+        &self,
+        scope: PullRequestSyncScope,
+        after: Option<PullRequestCacheCursor>,
+    ) -> Result<PullRequestCacheSnapshot> {
+        self.call(move |connection| {
+            pull_request_cache::read_pull_request_cache(connection, &scope, after.as_ref())
+        })
+        .await
+    }
+
+    pub async fn read_pull_request_cache_filtered(
+        &self,
+        scope: PullRequestSyncScope,
+        state: Option<PullRequestState>,
+        after: Option<PullRequestCacheCursor>,
+    ) -> Result<PullRequestCacheSnapshot> {
+        self.call(move |connection| {
+            pull_request_cache::read_pull_request_cache_filtered(
+                connection,
+                &scope,
+                state,
+                after.as_ref(),
+            )
+        })
+        .await
+    }
+
+    pub async fn list_pull_request_cache_targets(
+        &self,
+        after: Option<PullRequestCacheTargetCursor>,
+    ) -> Result<PullRequestCacheTargets> {
+        self.call(move |connection| {
+            pull_request_cache::list_pull_request_cache_targets(connection, after.as_ref())
+        })
+        .await
+    }
+
+    pub async fn next_conflict_retry_after(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<Option<i64>> {
+        self.call(move |connection| {
+            pull_request_cache::next_conflict_retry_after(connection, &provider_account_id)
+        })
+        .await
+    }
+
+    pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
+        self.with_state(move |state| {
+            checkpoint(state.connection()?)?;
+            backup_to(&state.path, &destination)
+        })
+        .await
+    }
+
+    pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
+        let cache = Arc::clone(&self.review_page_cache);
+        self.with_state(move |state| {
+            restore_database(state, &source)?;
+            cache
+                .lock()
+                .map_err(|_| {
+                    sql_failure(
+                        REVIEW_ANALYSIS_DECODE_OPERATION,
+                        SQL_DATABASE_SUBJECT,
+                        "review analysis page cache lock is poisoned".to_owned(),
+                    )
+                })?
+                .clear();
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn close(&self) -> Result<()> {
+        self.with_state(WorkerState::close).await
+    }
+
+    pub async fn begin_pull_request_inbox_sweep(
+        &self,
+        provider_account_id: RecordId,
+        bucket: PullRequestInboxBucket,
+        started_at: i64,
+    ) -> Result<PullRequestInboxSweep> {
+        self.call(move |connection| {
+            pull_request_inbox::begin_pull_request_inbox_sweep(
+                connection,
+                &provider_account_id,
+                bucket,
+                started_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn apply_pull_request_inbox_page(
+        &self,
+        sweep: PullRequestInboxSweep,
+        items: Vec<PullRequestInboxObservation>,
+        observed_at: i64,
+    ) -> Result<PullRequestInboxPageOutcome> {
+        self.call(move |connection| {
+            pull_request_inbox::apply_pull_request_inbox_page(
+                connection,
+                &sweep,
+                &items,
+                observed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn finish_pull_request_inbox_sweep(
+        &self,
+        sweep: PullRequestInboxSweep,
+        outcome: PullRequestInboxSweepOutcome,
+        finished_at: i64,
+    ) -> Result<PullRequestInboxSweepFinish> {
+        self.call(move |connection| {
+            pull_request_inbox::finish_pull_request_inbox_sweep(
+                connection,
+                &sweep,
+                outcome,
+                finished_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn list_pull_request_inbox(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        bucket: PullRequestInboxBucket,
+        filter: PrInboxFilter,
+        limit: u32,
+    ) -> Result<PullRequestInboxListing> {
+        self.call(move |connection| {
+            pull_request_inbox::list_pull_request_inbox(
+                connection,
+                &provider_account_ids,
+                bucket,
+                &filter,
+                limit,
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_saved_pr_inbox_filter(
+        &self,
+        record: SavedPrInboxFilterRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::upsert_saved_pr_inbox_filter(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn load_saved_pr_inbox_filters(&self) -> Result<SavedPrInboxFilterLoad> {
+        self.call(pull_request_inbox_filters::load_saved_pr_inbox_filters).await
+    }
+
+    pub async fn delete_saved_pr_inbox_filter(&self, id: RecordId) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::delete_saved_pr_inbox_filter(connection, &id)
+        })
+        .await
+    }
+
+    pub async fn get_pr_inbox_last_used_filter(
+        &self,
+    ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
+        self.call(pull_request_inbox_filters::get_pr_inbox_last_used_filter).await
+    }
+
+    pub async fn set_pr_inbox_last_used_filter(
+        &self,
+        record: PrInboxLastUsedFilterRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn replace_provider_account_teams(
+        &self,
+        provider_account_id: RecordId,
+        teams: ViewerTeams,
+        refreshed_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            provider_account_teams::replace_provider_account_teams(
+                connection,
+                &provider_account_id,
+                &teams,
+                refreshed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn replace_provider_account_teams_if_newer(
+        &self,
+        provider_account_id: RecordId,
+        teams: ViewerTeams,
+        refreshed_at: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            provider_account_teams::replace_provider_account_teams_if_newer(
+                connection,
+                &provider_account_id,
+                &teams,
+                refreshed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn clear_provider_account_teams_if_refresh_matches(
+        &self,
+        provider_account_id: RecordId,
+        refreshed_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            provider_account_teams::clear_provider_account_teams_if_refresh_matches(
+                connection,
+                &provider_account_id,
+                refreshed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_account_team_refresh(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<Option<ProviderAccountTeamRefresh>> {
+        self.call(move |connection| {
+            provider_account_teams::find_provider_account_team_refresh(
+                connection,
+                &provider_account_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_conditional_validator(
+        &self,
+        record: ConditionalValidatorRecord,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            conditional_validators::upsert_conditional_validator(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn load_conditional_validators(
+        &self,
+        account_scope: String,
+    ) -> Result<Vec<ConditionalValidatorRecord>> {
+        self.call(move |connection| {
+            conditional_validators::load_conditional_validators(connection, &account_scope)
+        })
+        .await
+    }
+
+    pub async fn delete_conditional_validator(
+        &self,
+        account_scope: String,
+        request_key: String,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            conditional_validators::delete_conditional_validator(
+                connection,
+                &account_scope,
+                &request_key,
+            )
+        })
+        .await
+    }
+
+    pub async fn delete_conditional_validators_for_scope(
+        &self,
+        account_scope: String,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            conditional_validators::delete_conditional_validators_for_scope(
+                connection,
+                &account_scope,
+            )
+        })
+        .await
+    }
+
+    pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
+        self.call(move |connection| stack::write_stack(connection, &record)).await
+    }
+
+    pub async fn create_stack(
+        &self,
+        record: StackRecord,
+        import: Option<StackImportRecord>,
+    ) -> Result<bool> {
+        self.call(move |connection| stack::create_stack(connection, &record, import.as_ref())).await
+    }
+
+    pub async fn import_stack(
+        &self,
+        stack_record: StackRecord,
+        import: StackImportRecord,
+    ) -> Result<()> {
+        self.call(move |connection| stack::import_stack(connection, &stack_record, &import)).await
+    }
+
+    pub async fn replace_stack_if_unchanged(
+        &self,
+        expected: StackWithImport,
+        replacement: StackRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack::replace_stack_if_unchanged(connection, &expected, &replacement)
+        })
+        .await
+    }
+
+    pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
+        self.call(move |connection| stack::apply_stack_import(connection, &application)).await
+    }
+
+    pub async fn load_stack(
+        &self,
+        id: String,
+        repository_identity: String,
+    ) -> Result<Option<StackRecord>> {
+        self.call(move |connection| stack::load_stack(connection, &id, &repository_identity)).await
+    }
+
+    pub async fn load_stack_with_import(
+        &self,
+        id: String,
+        repository_identity: String,
+    ) -> Result<Option<StackWithImport>> {
+        self.call(move |connection| {
+            stack::load_stack_with_import(connection, &id, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_stacks_for_repository(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StackRecord>> {
+        self.call(move |connection| {
+            stack::list_stacks_for_repository(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
+        self.call(move |connection| stack::delete_stack(connection, &id, &repository_identity))
+            .await
+    }
+
+    pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
+        self.call(move |connection| stack_operation::begin_stack_operation(connection, &record))
+            .await
+    }
+
+    pub async fn complete_stack_restack(
+        &self,
+        completion: StackRestackCompletion,
+    ) -> Result<StackOperationRecord> {
+        self.call(move |connection| {
+            stack_operation::complete_stack_restack(connection, &completion)
+        })
+        .await
+    }
+
+    pub async fn load_stack_operation_restore_edges(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+    ) -> Result<Vec<StackEdgeRecord>> {
+        self.call(move |connection| {
+            stack_operation::load_stack_operation_restore_edges(
+                connection,
+                &operation_id,
+                &repository_identity,
+            )
+        })
+        .await
+    }
+
+    pub async fn transition_stack_operation_state(
+        &self,
+        id: RecordId,
+        repository_identity: String,
+        next_state: StackOperationStateRecord,
+        updated_at_unix_ms: i64,
+    ) -> Result<StackOperationRecord> {
+        self.call(move |connection| {
+            stack_operation::transition_stack_operation_state(
+                connection,
+                &id,
+                &repository_identity,
+                &next_state,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn set_stack_operation_step_state(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        ordinal: i32,
+        state: StoredStackStepState,
+        updated_at_unix_ms: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack_operation::set_stack_operation_step_state(
+                connection,
+                &operation_id,
+                &repository_identity,
+                ordinal,
+                state,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn resolve_uncertain_submission_step(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        ordinal: i32,
+        state: StoredStackStepState,
+        updated_at_unix_ms: i64,
+    ) -> Result<StackOperationRecord> {
+        self.call(move |connection| {
+            stack_operation::resolve_uncertain_submission_step(
+                connection,
+                &operation_id,
+                &repository_identity,
+                ordinal,
+                state,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn append_stack_operation_steps(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        steps: Vec<StackOperationStepRecord>,
+        updated_at_unix_ms: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack_operation::append_stack_operation_steps(
+                connection,
+                &operation_id,
+                &repository_identity,
+                &steps,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_stack_operation(
+        &self,
+        id: RecordId,
+        repository_identity: String,
+    ) -> Result<Option<StackOperationRecord>> {
+        self.call(move |connection| {
+            stack_operation::find_stack_operation(connection, &id, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_incomplete_stack_operations(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StackOperationRecord>> {
+        self.call(move |connection| {
+            stack_operation::list_incomplete_stack_operations(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn stack_operation_in_flight(
+        &self,
+        repository_identity: String,
+        stack_id: String,
+    ) -> Result<Option<String>> {
+        self.call(move |connection| {
+            stack_operation::stack_operation_in_flight(connection, &stack_id, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_recoverable_stack_operations(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StackOperationRecord>> {
+        self.call(move |connection| {
+            stack_operation::list_recoverable_stack_operations(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_stack_operation_ids_for_stack(
+        &self,
+        stack_id: String,
+        repository_identity: String,
+    ) -> Result<Vec<RecordId>> {
+        self.call(move |connection| {
+            stack_operation::list_stack_operation_ids_for_stack(
+                connection,
+                &stack_id,
+                &repository_identity,
+            )
+        })
+        .await
+    }
+
+    pub async fn prune_stack_operation_retention(
+        &self,
+        repository_identity: String,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            stack_operation::prune_stack_operation_retention(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub(crate) fn call_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        if ON_SQL_WORKER.get() {
+            return Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "synchronous SQL worker reentry is forbidden".to_owned(),
+            ));
+        }
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let slot = QueueSlot::acquire(&self.queued);
+        self.dispatch(Box::new(move |state| {
+            let outcome = contain_job_panic(|| work(state.connection()?));
+            drop(slot);
+            drop(responder.send(outcome));
+        }))?;
+        response.recv().map_err(|_| {
+            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, RESPONSE_LOST.to_owned())
+        })?
+    }
+
+    pub(super) async fn call<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.with_state(move |state| {
+            let connection = state.connection()?;
+            work(connection)
+        })
+        .await
+    }
+
+    async fn with_state<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
+    {
+        let (responder, response) = oneshot::channel::<Result<T>>();
+        let slot = QueueSlot::acquire(&self.queued);
+        let job: Job = Box::new(move |state| {
+            let outcome = contain_job_panic(|| work(state));
+            drop(slot);
+            drop(responder.send(outcome));
+        });
+        self.dispatch(job)?;
+        match response.await {
+            Ok(outcome) => outcome,
+            Err(_) => Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                RESPONSE_LOST.to_string(),
+            )),
+        }
+    }
+
+    fn dispatch(&self, job: Job) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
+        match self.sender.try_send(job) {
+            Ok(()) => Ok(()),
+            Err(dispatch_error) => {
+                #[cfg(feature = "test-support")]
+                self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
+                match dispatch_error {
+                    mpsc::error::TrySendError::Full(_) => Err(Error::SchedulerSaturated {
+                        queued: self.queued.load(Ordering::SeqCst),
+                        capacity: SQL_WORKER_QUEUE_CAPACITY,
+                    }),
+                    mpsc::error::TrySendError::Closed(_) => Err(sql_failure(
+                        DISPATCH_OPERATION,
+                        SQL_DATABASE_SUBJECT,
+                        WORKER_STOPPED.to_string(),
+                    )),
+                }
+            }
+        }
+    }
+}

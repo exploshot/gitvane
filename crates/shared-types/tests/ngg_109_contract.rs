@@ -1,11 +1,41 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{
-    de::{value::Error, DeserializeOwned, IntoDeserializer, Visitor},
-    ser::{Impossible, SerializeSeq, SerializeStruct},
     Deserializer, Serialize, Serializer,
+    de::{DeserializeOwned, IntoDeserializer, Visitor, value::Error},
+    ser::{Impossible, SerializeSeq, SerializeStruct},
 };
 use shared_types::*;
+
+#[test]
+fn ignored_hook_warning_has_a_typed_push_wire_shape() {
+    let warning = PushWarning::IgnoredHook { path: "/repo/hooks/pre-push".into() };
+    let value = serde_json::to_value(&warning).unwrap();
+    assert_eq!(value, serde_json::json!({ "ignoredHook": { "path": "/repo/hooks/pre-push" } }));
+    assert_eq!(serde_json::from_value::<PushWarning>(value).unwrap(), warning);
+}
+
+#[test]
+fn tag_annotation_accepts_only_the_message_and_rejects_client_signatures() {
+    let message = serde_json::json!({ "message": "Release 1.0" });
+    assert!(serde_json::from_value::<TagAnnotation>(message.clone()).is_ok());
+    let mut legacy = message.clone();
+    legacy["tagger"] = serde_json::to_value(signature()).unwrap();
+    assert!(serde_json::from_value::<TagAnnotation>(legacy).is_err());
+    let client_fields = ["tagger", "timestamp", "offsetMinutes", "name", "email"];
+    let results: Vec<_> = client_fields
+        .into_iter()
+        .map(|field| {
+            let mut request = message.clone();
+            request[field] = serde_json::json!("client supplied");
+            (field, serde_json::from_value::<TagAnnotation>(request))
+        })
+        .collect();
+    assert_eq!(results.len(), 5);
+    for (field, result) in results {
+        assert!(result.is_err(), "{field}");
+    }
+}
 
 #[derive(Debug, PartialEq)]
 enum WireValue {
@@ -43,10 +73,7 @@ impl Serializer for WireSerializer {
     unsupported_scalar!(
         serialize_i8(i8),
         serialize_i16(i16),
-        serialize_u8(u8),
         serialize_u16(u16),
-        serialize_u32(u32),
-        serialize_u64(u64),
         serialize_f32(f32),
         serialize_f64(f64),
         serialize_char(char),
@@ -63,6 +90,18 @@ impl Serializer for WireSerializer {
 
     fn serialize_i64(self, value: i64) -> Result<WireValue, Error> {
         Ok(WireValue::Integer(value))
+    }
+
+    fn serialize_u8(self, value: u8) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::from(value))
+    }
+
+    fn serialize_u32(self, value: u32) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::from(value))
+    }
+
+    fn serialize_u64(self, value: u64) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::try_from(value).map_err(serde::ser::Error::custom)?)
     }
 
     fn serialize_str(self, value: &str) -> Result<WireValue, Error> {
@@ -282,10 +321,142 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     }
     check!(
         CommitRequest,
-        CommitRequest { message: "subject\n\nbody".into(), author: signature() },
-        ["author", "message"]
+        CommitRequest {
+            message: "subject\n\nbody".into(),
+            author: signature(),
+            author_date: None,
+            committer_date: None,
+            no_verify: false,
+        },
+        ["author", "authorDate", "committerDate", "message", "noVerify"]
     );
-    check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
+    check!(
+        CommitOutcome,
+        CommitOutcome {
+            commit_oid: "oid".into(),
+            stdout: Some("hook output".into()),
+            stderr: Some("hook warning".into())
+        },
+        ["commitOid", "stderr", "stdout"]
+    );
+    check!(
+        CommitOutcome,
+        CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
+        ["commitOid"]
+    );
+    check!(
+        MergeCleanup,
+        MergeCleanup {
+            branch_deleted: true,
+            worktree_removed: Some("/tmp/worktree".into()),
+            skipped_reason: None,
+        },
+        ["branchDeleted", "skippedReason", "worktreeRemoved"]
+    );
+    check!(
+        PushRefspecRequest,
+        PushRefspecRequest {
+            remote_name: "origin".into(),
+            source_branch: "topic".into(),
+            destination_branch: "main".into(),
+            expected_remote_oid: Some("a".repeat(40)),
+        },
+        ["destinationBranch", "expectedRemoteOid", "remoteName", "sourceBranch"]
+    );
+    for status in [
+        MergeStatus::Merged,
+        MergeStatus::Conflicted,
+        MergeStatus::Paused,
+        MergeStatus::UpToDate,
+        MergeStatus::Aborted,
+    ] {
+        check!(MergeStatus, status, []);
+        check!(
+            MergeOutcome,
+            MergeOutcome {
+                status,
+                head_oid: "b".repeat(40),
+                structurally_resolved_paths: Vec::new(),
+                cleanup: shared_types::MergeCleanup::default()
+            },
+            ["cleanup", "headOid", "status", "structurallyResolvedPaths"]
+        );
+    }
+    assert_eq!(
+        MergeStatus::UpToDate.serialize(WireSerializer).unwrap(),
+        WireValue::String("up_to_date".into())
+    );
+    let graph_edge = GraphLayoutEdge { parent_sha: "b".repeat(40), parent_lane: 1, parent_row: 1 };
+    check!(GraphLayoutEdge, graph_edge.clone(), ["parentLane", "parentRow", "parentSha"]);
+    let graph_row =
+        GraphLayoutRow { sha: "a".repeat(40), row: 0, lane: 0, edges: vec![graph_edge] };
+    check!(GraphLayoutRow, graph_row.clone(), ["edges", "lane", "row", "sha"]);
+    check!(
+        CommitGraph,
+        CommitGraph {
+            nodes: std::sync::Arc::new(vec![CommitNode {
+                sha: graph_row.sha.clone(),
+                parents: vec!["b".repeat(40)],
+                author: signature(),
+                committer: signature(),
+                summary: "merge".into(),
+                body: None,
+            }]),
+            layout: vec![graph_row],
+        },
+        ["layout", "nodes"]
+    );
+    check!(
+        GraphSeedFilter,
+        GraphSeedFilter { hidden_refs: vec!["refs/heads/topic".into()], solo_ref: None },
+        ["hiddenRefs", "soloRef"]
+    );
+    let version = WorkingFileVersion {
+        scope: "a".repeat(40),
+        identity: "b".repeat(40),
+        blob_oid: "c".repeat(40),
+        mode: 0o644,
+    };
+    check!(WorkingFileVersion, version.clone(), ["blobOid", "identity", "mode", "scope"]);
+    for reason in [
+        WorkingFileUnavailable::Missing,
+        WorkingFileUnavailable::NotRegularFile,
+        WorkingFileUnavailable::Binary,
+        WorkingFileUnavailable::NotUtf8,
+        WorkingFileUnavailable::TooLarge,
+        WorkingFileUnavailable::UnsupportedPlatform,
+    ] {
+        check!(WorkingFileUnavailable, reason, []);
+        check!(
+            WorkingFileRead,
+            WorkingFileRead::Unavailable { path: "source.rs".into(), reason },
+            ["kind", "path", "reason"]
+        );
+    }
+    check!(
+        WorkingFileRead,
+        WorkingFileRead::Editable {
+            path: "source.rs".into(),
+            content: "first\r\nlast".into(),
+            version: version.clone()
+        },
+        ["content", "kind", "path", "version"]
+    );
+    check!(
+        WorkingFileSaveRequest,
+        WorkingFileSaveRequest {
+            path: "source.rs".into(),
+            content: "".into(),
+            version: version.clone()
+        },
+        ["content", "path", "version"]
+    );
+    check!(
+        WorkingFileSave,
+        WorkingFileSave { path: "source.rs".into(), version: version.clone() },
+        ["path", "version"]
+    );
+
     check!(CheckoutRequest, CheckoutRequest { target: "main".into() }, ["target"]);
     check!(CheckoutRefusalReason, CheckoutRefusalReason::DirtyWorktree, []);
     check!(
@@ -307,49 +478,101 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["branchName", "headOid", "refusalReason"]
     );
     check!(
-        RemoteDescriptor,
-        RemoteDescriptor {
-            name: "origin".into(),
-            fetch_url: Some("https://example.test/repo".into()),
-            push_url: None
+        RemoteEntry,
+        RemoteEntry { name: "origin".into(), sanitized_url: "https://example.test/repo".into() },
+        ["name", "sanitizedUrl"]
+    );
+    check!(
+        RefUpdate,
+        RefUpdate {
+            ref_name: "refs/heads/main".into(),
+            old_oid: "a".repeat(40),
+            new_oid: "b".repeat(40)
         },
-        ["fetchUrl", "name", "pushUrl"]
+        ["newOid", "oldOid", "refName"]
+    );
+    check!(
+        FetchRequest,
+        FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![],
+            prune: false,
+            download_tags: false
+        },
+        ["downloadTags", "prune", "refspecs", "remoteName"]
     );
     check!(
         FetchOutcome,
         FetchOutcome {
             remote_name: "origin".into(),
-            updated_refs: vec!["refs/remotes/origin/main".into()]
+            updates: vec![RefUpdate {
+                ref_name: "refs/remotes/origin/main".into(),
+                old_oid: "a".repeat(40),
+                new_oid: "b".repeat(40)
+            }]
         },
-        ["remoteName", "updatedRefs"]
+        ["remoteName", "updates"]
     );
     check!(
         PushRequest,
-        PushRequest {
-            remote_name: "origin".into(),
-            branch_name: "main".into(),
-            set_upstream: true
-        },
-        ["branchName", "remoteName", "setUpstream"]
+        PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+        ["branchName", "force", "remoteName"]
     );
-    check!(PushRefusalReason, PushRefusalReason::NonFastForward, []);
+    check!(
+        DeleteRemoteBranchRequest,
+        DeleteRemoteBranchRequest {
+            remote_name: "origin".into(),
+            branch_name: "topic".into(),
+            expected_remote_oid: Some("a".repeat(40))
+        },
+        ["branchName", "expectedRemoteOid", "remoteName"]
+    );
+    check!(
+        DeleteRemoteBranchOutcome,
+        DeleteRemoteBranchOutcome {
+            remote_name: "origin".into(),
+            branch_name: "topic".into(),
+            deleted_remote_oid: "a".repeat(40),
+            warnings: vec![]
+        },
+        ["branchName", "deletedRemoteOid", "remoteName", "warnings"]
+    );
     check!(
         PushOutcome,
         PushOutcome {
             remote_name: "origin".into(),
             branch_name: "main".into(),
-            refusal_reason: Some(PushRefusalReason::NonFastForward)
+            local_oid: "a".repeat(40),
+            advertised_remote_oid: Some("b".repeat(40)),
+            warnings: vec![]
         },
-        ["branchName", "refusalReason", "remoteName"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
     );
+    checked.insert("PushWarning");
+    let patch = WorktreeViewPatch {
+        worktree_path: "/repo".into(),
+        changes: BTreeMap::from([("search".into(), serde_json::json!("topic"))]),
+    };
+    let patch_json = serde_json::to_value(&patch).unwrap();
+    assert_eq!(
+        patch_json,
+        serde_json::json!({
+            "changes": { "search": "topic" }, "worktreePath": "/repo"
+        })
+    );
+    let decoded: WorktreeViewPatch = serde_json::from_value(patch_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), patch_json);
+    checked.insert("WorktreeViewPatch");
     check!(
         PushOutcome,
         PushOutcome {
             remote_name: "origin".into(),
             branch_name: "main".into(),
-            refusal_reason: None
+            local_oid: "a".repeat(40),
+            advertised_remote_oid: None,
+            warnings: vec![]
         },
-        ["branchName", "refusalReason", "remoteName"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
     );
     check!(
         BranchCreateRequest,
@@ -358,19 +581,297 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(
         BranchDeleteRequest,
-        BranchDeleteRequest { branch_name: "topic".into() },
-        ["branchName"]
+        BranchDeleteRequest { branch_name: "topic".into(), force: false },
+        ["branchName", "force"]
+    );
+    check!(
+        DiffFileSummary,
+        DiffFileSummary {
+            old_path: None,
+            new_path: Some("vendor/source.rs".into()),
+            status: DiffFileStatus::Added,
+            identity: Some("content-id".into()),
+        },
+        ["identity", "newPath", "oldPath", "status"]
+    );
+    check!(
+        DiffFileStats,
+        DiffFileStats::Ready {
+            path: "source.rs".into(),
+            additions: 12,
+            deletions: 3,
+            binary: false,
+            old_bytes: 100,
+            new_bytes: 120,
+        },
+        ["additions", "binary", "deletions", "kind", "newBytes", "oldBytes", "path"]
+    );
+    check!(
+        DiffFileStats,
+        DiffFileStats::Unavailable { path: "missing.rs".into(), reason: "File was removed".into() },
+        ["kind", "path", "reason"]
+    );
+    check!(
+        DiffFileStats,
+        DiffFileStats::Truncated { shown: 2000, total: 2001 },
+        ["kind", "shown", "total"]
+    );
+    check!(
+        DiffContext,
+        DiffContext {
+            id: "ctx-1".into(),
+            target: DiffTarget::TreeToTree {
+                old_sha: "a1b2c3d4e5f6".into(),
+                new_sha: "f6e5d4c3b2a1".into(),
+            },
+            old_path_bytes: Some(b"src/old_name.rs".to_vec()),
+            new_path_bytes: Some(b"src/new_name.rs".to_vec()),
+            old_line_count: 42,
+            new_line_count: 57,
+        },
+        ["id", "newLineCount", "newPathBytes", "oldLineCount", "oldPathBytes", "target"]
+    );
+    check!(
+        DiffContextRequest,
+        DiffContextRequest {
+            context: DiffContext {
+                id: "ctx-2".into(),
+                target: DiffTarget::WorkdirToIndex,
+                old_path_bytes: Some(b"src/lib.rs".to_vec()),
+                new_path_bytes: Some(b"src/lib.rs".to_vec()),
+                old_line_count: 10,
+                new_line_count: 12,
+            },
+            old_start: 3,
+            new_start: 5,
+            count: 8,
+        },
+        ["context", "count", "newStart", "oldStart"]
     );
 
     assert_eq!(
         CheckoutRefusalReason::DirtyWorktree.serialize(WireSerializer).unwrap(),
         WireValue::String("dirtyWorktree".into())
     );
-    assert_eq!(
-        PushRefusalReason::NonFastForward.serialize(WireSerializer).unwrap(),
-        WireValue::String("nonFastForward".into())
+    check!(
+        CommitIdentity,
+        CommitIdentity { name: "Author".into(), email: "author@example.com".into() },
+        ["email", "name"]
     );
-
+    check!(
+        DiffContext,
+        DiffContext {
+            id: "ctx-4".into(),
+            target: DiffTarget::TreeToWorkdir { sha: "a1b2c3d4e5f6".into() },
+            old_path_bytes: Some(b"src/old_name.rs".to_vec()),
+            new_path_bytes: Some(b"src/old_name.rs".to_vec()),
+            old_line_count: 5,
+            new_line_count: 6,
+        },
+        ["id", "newLineCount", "newPathBytes", "oldLineCount", "oldPathBytes", "target"]
+    );
+    for mode in [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard] {
+        check!(ResetMode, mode, []);
+        check!(
+            ResetRequest,
+            ResetRequest {
+                branch_name: "topic".into(),
+                target_oid: "a".repeat(40),
+                target_expression: None,
+                mode,
+            },
+            ["branchName", "mode", "targetExpression", "targetOid"]
+        );
+    }
+    check!(
+        BranchRenameRequest,
+        BranchRenameRequest { current_name: "old-topic".into(), new_name: "new-topic".into() },
+        ["currentName", "newName"]
+    );
+    check!(
+        BranchUpstreamRequest,
+        BranchUpstreamRequest {
+            branch_name: "topic".into(),
+            upstream_ref: "refs/remotes/origin/topic".into()
+        },
+        ["branchName", "upstreamRef"]
+    );
+    for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
+        check!(CommitMoveDirection, direction, []);
+    }
+    check!(
+        HistoryEdit,
+        HistoryEdit::Reword { commit_oid: "a".repeat(40), message: "fix: typo".into() },
+        ["commitOid", "kind", "message"]
+    );
+    check!(HistoryEdit, HistoryEdit::Drop { commit_oid: "b".repeat(40) }, ["commitOid", "kind"]);
+    check!(
+        HistoryEdit,
+        HistoryEdit::Move { commit_oid: "c".repeat(40), direction: CommitMoveDirection::Newer },
+        ["commitOid", "direction", "kind"]
+    );
+    check!(
+        RevertRequest,
+        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: Some(1) },
+        ["commitOid", "mainlineParentIndex"]
+    );
+    check!(
+        PatchApplyRequest,
+        PatchApplyRequest { patch_text: "diff --git a/x b/x\n".into() },
+        ["patchText"]
+    );
+    check!(
+        PatchApplyOutcome,
+        PatchApplyOutcome {
+            applied_paths: vec!["src/lib.rs".into()],
+            conflicted_paths: vec![],
+            skipped_paths: vec![]
+        },
+        ["appliedPaths", "conflictedPaths", "skippedPaths"]
+    );
+    check!(TagAnnotation, TagAnnotation { message: "Release 1.0".into() }, ["message"]);
+    check!(
+        TagCreateRequest,
+        TagCreateRequest {
+            tag_name: "v1.0.0".into(),
+            target_oid: "e".repeat(40),
+            annotation: Some(TagAnnotation { message: "Release 1.0".into() }),
+            sign: true
+        },
+        ["annotation", "sign", "tagName", "targetOid"]
+    );
+    check!(
+        TagCreateRequest,
+        TagCreateRequest {
+            tag_name: "v1.0.0".into(),
+            target_oid: "e".repeat(40),
+            annotation: None,
+            sign: false
+        },
+        ["annotation", "sign", "tagName", "targetOid"]
+    );
+    check!(
+        TagCreateOutcome,
+        TagCreateOutcome {
+            tag_name: "v1.0.0".into(),
+            tag_oid: "f".repeat(40),
+            target_oid: "e".repeat(40),
+            annotated: true
+        },
+        ["annotated", "tagName", "tagOid", "targetOid"]
+    );
+    check!(
+        WorktreeLockRequest,
+        WorktreeLockRequest {
+            worktree_path: "/tmp/worktree".into(),
+            locked: true,
+            reason: Some("in use by CI".into())
+        },
+        ["locked", "reason", "worktreePath"]
+    );
+    check!(
+        WorktreeLockRequest,
+        WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: false, reason: None },
+        ["locked", "reason", "worktreePath"]
+    );
+    check!(
+        WorktreeRemoveWithBranchRequest,
+        WorktreeRemoveWithBranchRequest {
+            worktree_path: "/tmp/worktree".into(),
+            branch_name: "topic".into()
+        },
+        ["branchName", "worktreePath"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::ResetHard { branch_name: "topic".into(), target_oid: "a".repeat(40) },
+        ["branchName", "kind", "targetOid"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::DropCommit { commit_oid: "b".repeat(40) },
+        ["commitOid", "kind"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::RevertCommit { commit_oid: "c".repeat(40), mainline_parent_index: 1 },
+        ["commitOid", "kind", "mainlineParentIndex"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::RemoveWorktreeWithBranch {
+            worktree_path: "/tmp/worktree".into(),
+            branch_name: "topic".into()
+        },
+        ["branchName", "kind", "worktreePath"]
+    );
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: "/tmp/worktree".into() },
+        ["kind", "worktreePath"]
+    );
+    check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeIsCurrent, ["kind"]);
+    check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeLocked, ["kind"]);
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::BranchUnmerged { branch_name: "topic".into() },
+        ["branchName", "kind"]
+    );
+    check!(ConsequenceBlocker, ConsequenceBlocker::DirtyWorktree, ["kind"]);
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid: "d".repeat(40) },
+        ["commitOid", "kind"]
+    );
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::MergeCommitUnsupported { commit_oid: "e".repeat(40) },
+        ["commitOid", "kind"]
+    );
+    check!(
+        OperationConsequence,
+        OperationConsequence {
+            operation: DestructiveOperation::DropCommit { commit_oid: "b".repeat(40) },
+            discarded_commits: vec![CommitNode {
+                sha: "b".repeat(40),
+                parents: vec!["a".repeat(40)],
+                author: signature(),
+                committer: signature(),
+                summary: "wip".into(),
+                body: None
+            }],
+            deleted_refs: vec!["refs/heads/topic".into()],
+            discarded_paths: vec!["src/lib.rs".into()],
+            changed_paths: vec![],
+            removed_worktree_paths: vec![],
+            truncated: false,
+            blockers: vec![ConsequenceBlocker::DirtyWorktree]
+        },
+        [
+            "blockers",
+            "changedPaths",
+            "deletedRefs",
+            "discardedCommits",
+            "discardedPaths",
+            "operation",
+            "removedWorktreePaths",
+            "truncated"
+        ]
+    );
+    check!(
+        WorktreeStateRead,
+        WorktreeStateRead {
+            path: "/tmp/worktree".into(),
+            state: None,
+            error: Some("worktree is missing".into())
+        },
+        ["error", "path", "state"]
+    );
+    check!(WorktreeUnavailableReason, WorktreeUnavailableReason::PermissionDenied, []);
+    assert_eq!(
+        WorktreeUnavailableReason::PermissionDenied.serialize(WireSerializer).unwrap(),
+        WireValue::String("permissionDenied".into())
+    );
     let baseline: BTreeSet<_> = [
         "Signature",
         "CommitNode",
@@ -411,9 +912,34 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
                 .map(|declaration| declaration.split_whitespace().next().unwrap())
         })
         .collect();
-    assert!(declarations.len() > baseline.len());
-    assert!(baseline.is_subset(&declarations));
-    let new_dtos: BTreeSet<_> = declarations.difference(&baseline).copied().collect();
+    let phase_two: BTreeSet<_> = [
+        "JobId",
+        "JobCancellationPoint",
+        "JobCancellationReason",
+        "JobPhase",
+        "JobProgress",
+        "JobCancelRequest",
+        "GraphCursor",
+        "GraphPageRequest",
+        "GraphTruncation",
+        "GraphPage",
+        "HunkLineSelection",
+        "WorktreeInspectionComparison",
+        "WorktreeInspectionState",
+        "GraphRevealTarget",
+        "RepositorySurfaceTab",
+        "RepositoryPaneLayout",
+        "WorktreeViewState",
+        "RebaseRecovery",
+        "RebaseRecoveryPhase",
+    ]
+    .into_iter()
+    .collect();
+    let covered_elsewhere: BTreeSet<_> = baseline.union(&phase_two).copied().collect();
+    assert_eq!(covered_elsewhere.len(), baseline.len() + phase_two.len());
+    assert!(declarations.len() > covered_elsewhere.len());
+    assert!(covered_elsewhere.is_subset(&declarations));
+    let new_dtos: BTreeSet<_> = declarations.difference(&covered_elsewhere).copied().collect();
     assert!(!new_dtos.is_empty());
     let dtos_checked = checked.len();
     assert!(dtos_checked >= new_dtos.len());
@@ -426,21 +952,129 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             inputs_checked.insert(stringify!($ty));
         }};
     }
-    check_input!(CommitRequest, CommitRequest { message: "subject".into(), author: signature() });
+    check_input!(
+        FetchRequest,
+        FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![],
+            prune: false,
+            download_tags: false
+        }
+    );
+    check_input!(
+        CommitRequest,
+        CommitRequest {
+            message: "subject".into(),
+            author: signature(),
+            author_date: None,
+            committer_date: None,
+            no_verify: false,
+        }
+    );
     check_input!(CheckoutRequest, CheckoutRequest { target: "main".into() });
     check_input!(
-        PushRequest,
-        PushRequest {
+        WorkingFileSaveRequest,
+        WorkingFileSaveRequest {
+            path: "source.rs".into(),
+            content: "new bytes".into(),
+            version: version.clone()
+        }
+    );
+    rejects_unknown_field(version);
+
+    check_input!(
+        DeleteRemoteBranchRequest,
+        DeleteRemoteBranchRequest {
             remote_name: "origin".into(),
-            branch_name: "main".into(),
-            set_upstream: false,
+            branch_name: "topic".into(),
+            expected_remote_oid: Some("a".repeat(40))
+        }
+    );
+    check_input!(
+        PushRequest,
+        PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false }
+    );
+    check_input!(
+        PushRefspecRequest,
+        PushRefspecRequest {
+            remote_name: "origin".into(),
+            source_branch: "topic".into(),
+            destination_branch: "main".into(),
+            expected_remote_oid: None,
         }
     );
     check_input!(
         BranchCreateRequest,
         BranchCreateRequest { branch_name: "topic".into(), start_point: "HEAD".into() }
     );
-    check_input!(BranchDeleteRequest, BranchDeleteRequest { branch_name: "topic".into() });
+    check_input!(
+        BranchDeleteRequest,
+        BranchDeleteRequest { branch_name: "topic".into(), force: false }
+    );
+    check_input!(
+        DiffContextRequest,
+        DiffContextRequest {
+            context: DiffContext {
+                id: "ctx-3".into(),
+                target: DiffTarget::IndexToHead,
+                old_path_bytes: Some(b"src/main.rs".to_vec()),
+                new_path_bytes: Some(b"src/main.rs".to_vec()),
+                old_line_count: 20,
+                new_line_count: 25,
+            },
+            old_start: 1,
+            new_start: 2,
+            count: 4,
+        }
+    );
+    check_input!(
+        ResetRequest,
+        ResetRequest {
+            branch_name: "topic".into(),
+            target_oid: "a".repeat(40),
+            target_expression: None,
+            mode: ResetMode::Hard
+        }
+    );
+    check_input!(
+        BranchRenameRequest,
+        BranchRenameRequest { current_name: "old-topic".into(), new_name: "new-topic".into() }
+    );
+    check_input!(
+        BranchUpstreamRequest,
+        BranchUpstreamRequest {
+            branch_name: "topic".into(),
+            upstream_ref: "refs/remotes/origin/topic".into()
+        }
+    );
+    check_input!(
+        RevertRequest,
+        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: Some(1) }
+    );
+    check_input!(
+        PatchApplyRequest,
+        PatchApplyRequest { patch_text: "diff --git a/x b/x\n".into() }
+    );
+    check_input!(
+        TagCreateRequest,
+        TagCreateRequest {
+            tag_name: "v1.0.0".into(),
+            target_oid: "e".repeat(40),
+            annotation: None,
+            sign: false
+        }
+    );
+    check_input!(
+        WorktreeLockRequest,
+        WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: true, reason: None }
+    );
+    check_input!(
+        WorktreeRemoveWithBranchRequest,
+        WorktreeRemoveWithBranchRequest {
+            worktree_path: "/tmp/worktree".into(),
+            branch_name: "topic".into()
+        }
+    );
     let declared_inputs: BTreeSet<_> =
         new_dtos.iter().copied().filter(|name| name.ends_with("Request")).collect();
     assert!(!declared_inputs.is_empty());

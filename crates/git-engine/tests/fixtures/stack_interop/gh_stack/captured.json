@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "repository": "",
+  "stacks": [
+    {
+      "trunk": {
+        "branch": "main",
+        "head": "05a4dc7fe74b6b7f7e95749243b013fb64d13640"
+      },
+      "branches": [
+        {
+          "branch": "layer-one",
+          "base": "05a4dc7fe74b6b7f7e95749243b013fb64d13640"
+        },
+        {
+          "branch": "layer-two",
+          "base": "80318d9a2373e323585985a18e9a02e176505634"
+        }
+      ]
+    }
+  ]
+}

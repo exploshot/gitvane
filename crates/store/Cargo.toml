@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "store"
 version.workspace = true
 edition.workspace = true
@@ -8,14 +9,45 @@ license.workspace = true
 name = "store"
 path = "src/lib.rs"
 
+[features]
+default = []
+test-support = []
+test-fixtures = []
+
 [dependencies]
+serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 redb = { workspace = true }
 bincode = { workspace = true }
 sha2 = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }
+rusqlite = { workspace = true }
+getrandom = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
+store = { path = ".", features = ["test-fixtures"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }
+syn = { workspace = true }
+
+[[bench]]
+name = "commit_index_range"
+harness = false
+
+[[test]]
+name = "store_integration"
+path = "tests/store/main.rs"

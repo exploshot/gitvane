@@ -1,0 +1,448 @@
+use shared_errors::Error;
+use shared_types::{JobId, JobPhase, RebaseAction};
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
+};
+
+const DEADLINE: Duration = Duration::from_secs(10);
+const REPLAY_STEP_COUNT: usize = 2;
+const EXPECTED_GRANTS: usize = 2;
+const SCOPE_ORDER_ATTEMPTS: usize = 64;
+const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
+
+fn enroll(scope: &RepositoryScope, path: &Path) -> String {
+    let identity = repository_identity_from_directory(path).unwrap();
+    let recorded = identity.as_str().to_owned();
+    scope.grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
+    recorded
+}
+
+fn rebase_commit(repository: &git2::Repository, contents: &str) -> git2::Oid {
+    let workdir = repository.workdir().unwrap();
+    std::fs::write(workdir.join("file.txt"), contents).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
+    let signature = git2::Signature::now("Scope test", "scope@example.test").unwrap();
+    repository
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            contents,
+            &tree,
+            &parent.iter().collect::<Vec<_>>(),
+        )
+        .unwrap()
+}
+
+fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
+    let repository = git2::Repository::init(path).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", "Scope test").unwrap();
+    config.set_str("user.email", "scope@example.test").unwrap();
+    let base = rebase_commit(&repository, "base\n");
+    rebase_commit(&repository, "one\n");
+    let head = rebase_commit(&repository, "two\n");
+    let mut plan =
+        git_engine::build_rebase_plan(path.to_str().unwrap(), &base.to_string(), &head.to_string())
+            .unwrap();
+    assert_eq!(plan.steps.len(), REPLAY_STEP_COUNT);
+    plan.steps[0].action = RebaseAction::Drop;
+    match git_engine::execute_rebase_plan(
+        path.to_str().unwrap(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err()
+    {
+        Error::RebaseConflict { sequencer_path, .. } => sequencer_path,
+        error => panic!("expected rebase conflict, got {error:?}"),
+    }
+}
+
+#[test]
+fn local_pull_request_reads_use_the_admitted_workdir_for_main_and_linked_checkouts() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let linked = root.path().join("linked");
+    let repository = git2::Repository::init(&main).unwrap();
+    let base = rebase_commit(&repository, "base\n");
+    let head = rebase_commit(&repository, "head\n");
+    repository.worktree("linked", &linked, None).unwrap();
+    let created = git_engine::create_local_pull_request(
+        main.to_str().unwrap(),
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse("review-1").unwrap(),
+            title: "Review one".to_owned(),
+            base: base.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
+
+    let scope = RepositoryScope::default();
+    enroll(&scope, &main);
+    let paths = [main, linked];
+    let mut population = 0;
+    for path in paths {
+        let admission = scope.admit(&path).unwrap();
+        scope.validate_repository_admission(&admission).unwrap();
+        assert_ne!(admission.common(), admission.canonical());
+        let listed = admission
+            .with_workdir_binding(|workdir| {
+                git_engine::list_local_pull_requests(workdir.to_str().unwrap())
+            })
+            .unwrap();
+        assert!(matches!(
+            listed,
+            git_engine::ListLocalPullRequestsOutcome::Listed(ref records) if !records.is_empty()
+        ));
+        population += 1;
+    }
+    assert!(population >= 2);
+}
+
+#[test]
+fn admitted_repository_conflict_sequencer_is_admitted() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    let source_identity = enroll(&scope, &source);
+
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
+    assert!(scope.remove_repository_grant(&source_identity).unwrap());
+    assert!(matches!(
+        scope.validate_repository_admission(&admission),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[test]
+fn unreadable_grant_does_not_block_another_repositories_sequencer() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = (0..SCOPE_ORDER_ATTEMPTS)
+        .find_map(|_| {
+            let candidate = RepositoryScope::default();
+            enroll(&candidate, &stale);
+            enroll(&candidate, &source);
+            let entries = candidate.list().unwrap();
+            assert_eq!(entries.len(), EXPECTED_GRANTS);
+            (entries[0].1.canonical == stale).then_some(candidate)
+        })
+        .expect("could not place unreadable grant before the rebase source");
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable")).unwrap();
+
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
+}
+
+#[test]
+fn unreadable_unrelated_grant_keeps_unknown_repository_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let unknown = root.path().join("unknown");
+    git2::Repository::init(&unknown).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &stale);
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable")).unwrap();
+
+    assert!(matches!(
+        scope.admit(&unknown),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == unknown
+    ));
+}
+
+#[test]
+fn broken_unrelated_rebase_recovery_keeps_unknown_repository_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let unknown = root.path().join("unknown");
+    git2::Repository::init(&unknown).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &stale);
+    std::fs::write(stale.join(".git").join(RECOVERY_DIRECTORY), "invalid recovery directory")
+        .unwrap();
+    assert!(matches!(
+        git_engine::list_rebase_recoveries(stale.to_str().unwrap()),
+        Err(Error::Rebase { .. })
+    ));
+
+    assert!(matches!(
+        scope.admit(&unknown),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == unknown
+    ));
+}
+
+#[test]
+fn removed_grant_keeps_unknown_repository_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let removed = root.path().join("removed");
+    git2::Repository::init(&removed).unwrap();
+    let unknown = root.path().join("unknown");
+    git2::Repository::init(&unknown).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &removed);
+    std::fs::remove_dir_all(&removed).unwrap();
+
+    assert!(matches!(
+        scope.admit(&unknown),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == unknown
+    ));
+}
+
+#[test]
+fn unreadable_matching_grant_keeps_the_sequencer_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    git2::Repository::init(&source).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    let sequencer = source.join("retained-sequencer");
+    std::fs::create_dir(&sequencer).unwrap();
+    std::fs::rename(source.join(".git"), source.join(".git-unavailable")).unwrap();
+
+    assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[test]
+fn recovery_scan_failure_is_propagated_for_a_retained_sequencer() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    let recovery_directory = sequencer.parent().unwrap().parent().unwrap().join(RECOVERY_DIRECTORY);
+    std::fs::remove_dir_all(&recovery_directory).unwrap();
+    std::fs::write(&recovery_directory, "invalid recovery directory").unwrap();
+
+    assert!(matches!(scope.admit(&sequencer), Err(Error::Rebase { .. })));
+}
+
+#[test]
+fn forged_and_foreign_rebase_sequencers_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let foreign = root.path().join("foreign");
+    let foreign_sequencer = conflicted_rebase(&foreign);
+    let forged = root.path().join("forged");
+    git2::Repository::init(&forged).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+
+    let traversed = sequencer.join("..").join(sequencer.file_name().unwrap());
+    for refused in [&foreign_sequencer, &forged, &traversed] {
+        assert!(matches!(scope.admit(refused), Err(Error::RepositoryNotInSession { .. })));
+    }
+    #[cfg(unix)]
+    {
+        let alias = root.path().join("sequencer-alias");
+        std::os::unix::fs::symlink(&sequencer, &alias).unwrap();
+        assert!(matches!(scope.admit(&alias), Err(Error::RepositoryNotInSession { .. })));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn clone_spawn_guard_blocks_grant_until_release() {
+    let root = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let parent = root.path().canonicalize().unwrap();
+    let destination = parent.join("clone");
+    let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();
+    let scope = RepositoryScope::default();
+    let guard = scope.guard_clone_destination(&destination, &parent_fd).unwrap();
+    let identity = repository_identity_from_directory(&parent).unwrap();
+    assert!(matches!(
+        scope.try_grant_repository_identity(identity.clone(), &parent, GrantSource::UserDialog),
+        Err(Error::RepositoryScopeBusy)
+    ));
+    drop(guard);
+    scope.try_grant_repository_identity(identity, &parent, GrantSource::UserDialog).unwrap();
+    let expected_grants = 1;
+    assert_eq!(scope.list().unwrap().len(), expected_grants);
+    assert!(matches!(
+        scope.guard_clone_destination(&destination, &parent_fd),
+        Err(Error::RemoteClone { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn clone_spawn_guard_refuses_a_parent_replaced_after_open() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).unwrap();
+    let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();
+    std::fs::rename(&parent, root.path().join("moved")).unwrap();
+    std::fs::create_dir(&parent).unwrap();
+    let scope = RepositoryScope::default();
+    assert!(matches!(
+        scope.guard_clone_destination(&parent.join("clone"), &parent_fd),
+        Err(Error::RemoteClone { .. })
+    ));
+}
+
+#[test]
+fn admissions_are_bound_to_the_issuing_scope_not_just_inode_and_generation() {
+    let root = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let first = RepositoryScope::default();
+    let other = RepositoryScope::default();
+    assert!(matches!(first.admit(root.path()), Err(Error::RepositoryNotInSession { .. })));
+    assert_eq!(enroll(&first, root.path()), enroll(&other, root.path()));
+    let admission = first.admit(root.path()).unwrap();
+    first.validate_repository_admission(&admission).unwrap();
+    assert!(matches!(
+        other.validate_repository_admission(&admission),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    other.validate_repository_admission(&other.admit(root.path()).unwrap()).unwrap();
+}
+
+#[test]
+fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance() {
+    let root = tempfile::tempdir().unwrap();
+    let original = root.path().join("original");
+    let replacement = root.path().join("replacement");
+    git2::Repository::init(&original).unwrap();
+    git2::Repository::init(&replacement).unwrap();
+    let recorded = repository_identity_from_directory(&original).unwrap();
+    let scope = RepositoryScope::default();
+    assert_eq!(
+        scope.restore_repository_grant(recorded.as_str(), &replacement).unwrap(),
+        RestoredGrant::IdentityMismatch
+    );
+    assert_eq!(
+        scope.restore_repository_grant(recorded.as_str(), &root.path().join("missing")).unwrap(),
+        RestoredGrant::Unavailable
+    );
+    assert_eq!(scope.list().unwrap().len(), 0);
+    assert_eq!(
+        scope.restore_repository_grant(recorded.as_str(), &original).unwrap(),
+        RestoredGrant::Granted
+    );
+    assert_eq!(scope.list().unwrap().len(), 1);
+    scope.validate_repository_admission(&scope.admit(&original).unwrap()).unwrap();
+    assert!(matches!(
+        RepositoryScope::default().admit(&original),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Revoke,
+    Replace,
+    Regrant,
+}
+
+async fn queued_change(change: Change) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    git2::Repository::init(&path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = enroll(&scope, &path);
+    let admission = scope.admit(&path).unwrap();
+    let common = admission.common().to_path_buf();
+    let scheduler = GitScheduler::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held_common = common.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, Some(held_common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let job = JobId { query_key: "queued-scope".to_owned(), sequence: 1 };
+    let queued_job = job.clone();
+    let queued_scheduler = scheduler.clone();
+    let queued_scope = Arc::clone(&scope);
+    let marker = path.join("unauthorized-effect");
+    let queued_marker = marker.clone();
+    let queued = tokio::spawn(async move {
+        queued_scheduler
+            .run(GitOperationKind::Mutation, Some(common.clone()), Some(queued_job), move |_| {
+                queued_scope.validate_repository_admission(&admission)?;
+                std::fs::write(queued_marker, "effect").unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    match change {
+        Change::Revoke => {
+            assert!(scope.remove_repository_grant(&identity).unwrap());
+        }
+        Change::Regrant => {
+            assert!(scope.remove_repository_grant(&identity).unwrap());
+            assert_eq!(enroll(&scope, &path), identity);
+        }
+        Change::Replace => {
+            let old = root.path().join("old");
+            std::fs::rename(&path, &old).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            std::fs::rename(old.join(".git"), path.join(".git")).unwrap();
+            assert_ne!(enroll(&scope, &path), identity);
+        }
+    }
+    release.send(()).unwrap();
+    tokio::time::timeout(DEADLINE, held).await.unwrap().unwrap().unwrap();
+    let error = tokio::time::timeout(DEADLINE, queued).await.unwrap().unwrap().unwrap_err();
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert!(!marker.exists(), "stale admission must never execute its operation");
+    assert!(matches!(scheduler.poll(&job).unwrap().phase, JobPhase::Failed { .. }));
+    if !matches!(change, Change::Revoke) {
+        scope.validate_repository_admission(&scope.admit(&path).unwrap()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn queued_revocation_refuses_execution() {
+    queued_change(Change::Revoke).await;
+}
+#[tokio::test]
+async fn queued_inode_replacement_refuses_execution() {
+    queued_change(Change::Replace).await;
+}
+#[tokio::test]
+async fn queued_same_inode_regrant_refuses_execution() {
+    queued_change(Change::Regrant).await;
+}

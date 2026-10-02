@@ -1,0 +1,512 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent } from '@/types/generated/bindings'
+import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+
+const commands = vi.hoisted(() => ({
+  registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
+const { useWorkspaceStore } = await import('@/stores/workspace')
+const { useRepositoryStore } = await import('@/stores/repository')
+
+const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane' }
+const SESSION = 'session_a_1234567'
+const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_12345678901`
+
+function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog {
+  return {
+    schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+    repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('useRemoteConnectionsStore connect', () => {
+  it('keeps an alias port inherited from SSH config through connect and reconnect', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect({ ...DRAFT, port: SSH_CONFIG_PORT })
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({ port: SSH_CONFIG_PORT }))
+    expect(store.recordFor(ENDPOINT)?.port).toBe(SSH_CONFIG_PORT)
+    await store.connectAgain(ENDPOINT)
+    expect(commands.connect).toHaveBeenLastCalledWith(expect.objectContaining({ port: SSH_CONFIG_PORT }))
+  })
+
+  it('rejects an invalid draft locally without dispatching any IPC call', async () => {
+    const store = useRemoteConnectionsStore()
+    const result = await store.connect({ ...DRAFT, host: '-bad-host' })
+    expect(result).toBeNull()
+    expect(store.validationFailure?.field).toBe('host')
+    expect(commands.registerWindow).not.toHaveBeenCalled()
+    expect(commands.connect).not.toHaveBeenCalled()
+  })
+
+  it('registers the window once then stores a connected record keyed by endpoint', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    const first = await store.connect(DRAFT)
+    const second = await store.connect(DRAFT)
+    expect(first).not.toBeNull()
+    expect(second).not.toBeNull()
+    expect(commands.registerWindow).toHaveBeenCalledTimes(1)
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    const record = store.recordFor(ENDPOINT)
+    expect(record).not.toBeNull()
+    expect(record).toMatchObject({
+      endpoint: ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+      path: DRAFT.path, label: 'gitvane', health: { status: 'connected' },
+    })
+  })
+
+  it('discards a connect response that resolves after the window closes', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect!: (value: { status: 'ok'; data: RemoteConnectionCatalog }) => void
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const store = useRemoteConnectionsStore()
+    const connecting = store.connect(DRAFT)
+
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(1))
+    await store.closeWindow()
+    resolveConnect({ status: 'ok', data: catalog() })
+
+    expect(await connecting).toBeNull()
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
+  it('replays an invalidation received before the connect catalog arrives', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect!: (value: { status: 'ok'; data: RemoteConnectionCatalog }) => void
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const store = useRemoteConnectionsStore()
+    const connecting = store.connect(DRAFT)
+
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(1))
+    store.applyEvent({
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: 'incarnation_12345',
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    })
+    resolveConnect({ status: 'ok', data: catalog() })
+
+    expect(await connecting).not.toBeNull()
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+  })
+
+  it('surfaces the typed RemoteConnectFailure and message on an IPC error, without a record', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'host unreachable', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
+    })
+    const store = useRemoteConnectionsStore()
+    const result = await store.connect(DRAFT)
+    expect(result).toBeNull()
+    expect(store.connectFailure).toEqual({ schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null })
+    expect(store.connectError).toBe('host unreachable')
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
+  it('surfaces a registration failure and never calls connect', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'no window' } })
+    const store = useRemoteConnectionsStore()
+    const result = await store.connect(DRAFT)
+    expect(result).toBeNull()
+    expect(commands.connect).not.toHaveBeenCalled()
+    expect(store.connectError).toBe('no window')
+  })
+
+  it('de-duplicates two concurrent registrations into a single registerWindow call', async () => {
+    let resolveRegister!: (value: { status: 'ok'; data: null }) => void
+    commands.registerWindow.mockReturnValue(new Promise(resolve => { resolveRegister = resolve }))
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    const concurrent = [store.ensureWindowRegistered(), store.ensureWindowRegistered()]
+    resolveRegister({ status: 'ok', data: null })
+    const [first, second] = await Promise.all(concurrent)
+    expect(first).toBe(true)
+    expect(second).toBe(true)
+    expect(commands.registerWindow).toHaveBeenCalledTimes(1)
+  })
+
+  it('discards a registration that resolves after the window closes', async () => {
+    let resolveRegister!: (value: { status: 'ok'; data: null }) => void
+    commands.registerWindow.mockReturnValueOnce(new Promise(resolve => { resolveRegister = resolve }))
+    commands.registerWindow.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    const store = useRemoteConnectionsStore()
+    const registration = store.ensureWindowRegistered()
+
+    const closing = store.closeWindow()
+    resolveRegister({ status: 'ok', data: null })
+    expect(await registration).toBe(false)
+    await closing
+    expect(store.windowRegistered).toBe(false)
+
+    expect(await store.ensureWindowRegistered()).toBe(true)
+    expect(commands.registerWindow).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts a fresh registration while the invalidated registration is still pending', async () => {
+    let resolveOld!: (value: { status: 'ok'; data: null }) => void
+    commands.registerWindow.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    commands.registerWindow.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    const store = useRemoteConnectionsStore()
+    const oldRegistration = store.ensureWindowRegistered()
+    const closing = store.closeWindow()
+    const freshRegistration = store.ensureWindowRegistered()
+
+    expect(freshRegistration).not.toBe(oldRegistration)
+    resolveOld({ status: 'ok', data: null })
+    expect(await oldRegistration).toBe(false)
+    await closing
+    expect(await freshRegistration).toBe(true)
+    expect(commands.registerWindow).toHaveBeenCalledTimes(2)
+    expect(store.windowRegistered).toBe(true)
+  })
+
+  it('closes a registration that completes after the close was requested', async () => {
+    let resolveRegister!: (value: { status: 'ok'; data: null }) => void
+    let backendRegistered = false
+    commands.registerWindow.mockImplementation(() => new Promise(resolve => { resolveRegister = (result) => {
+      backendRegistered = true
+      resolve(result)
+    } }))
+    commands.closeWindow.mockImplementation(async () => {
+      if (!backendRegistered) return { status: 'error', error: { code: 'ipc', message: 'window not registered' } }
+      backendRegistered = false
+      return { status: 'ok', data: null }
+    })
+    const store = useRemoteConnectionsStore()
+    const registration = store.ensureWindowRegistered()
+    const closing = store.closeWindow()
+
+    expect(commands.closeWindow).not.toHaveBeenCalled()
+    resolveRegister({ status: 'ok', data: null })
+    expect(await registration).toBe(false)
+    await closing
+    expect(commands.closeWindow).toHaveBeenCalledTimes(1)
+    expect(backendRegistered).toBe(false)
+    expect(store.windowRegistered).toBe(false)
+  })
+})
+
+describe('useRemoteConnectionsStore applyEvent', () => {
+  async function connected() {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    return store
+  }
+
+  it('preserves the tab and unsent commit draft while changing to the fresh session route', async () => {
+    const store = await connected()
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue(undefined)
+    const tab = workspace.openRepositoryTab(ENDPOINT)
+    const revision = workspace.setCommitDraft(tab, {
+      repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',
+      amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    expect(revision).not.toBeNull()
+    const old = { schemaVersion: 1 as const, endpoint: ENDPOINT,
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345' }
+    store.applyEvent({ ...old, event: { type: 'reconnecting' } })
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'reconnecting' })
+    expect(workspace.commitDraftFor(tab, ENDPOINT)?.summary).toBe('Unsent summary')
+    const nextSession = 'session_b_1234567'
+    const newEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_67890/grant_12345678901`
+    store.applyEvent({ ...old, event: { type: 'reconnected', catalog: catalog({
+      sessionId: 'session_b_1234567', incarnation: 'incarnation_67890',
+      repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901', label: 'gitvane' }],
+    }) } })
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+    expect(store.recordFor(newEndpoint)?.health).toEqual({ status: 'connected' })
+    expect(workspace.tabFor(tab)?.repoPath).toBe(newEndpoint)
+    expect(workspace.commitDraftFor(tab, newEndpoint)?.summary).toBe('Unsent summary')
+    expect(workspace.commitDraftFor(tab, newEndpoint)?.revision).toBe(revision)
+    expect(load).toHaveBeenCalledWith(newEndpoint, tab)
+  })
+
+  it('transitions a connected record to invalidated on an Invalidated event', async () => {
+    const store = await connected()
+    const event: RemoteRepositoryEvent = {
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    }
+    store.applyEvent(event)
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+  })
+
+  it('transitions to a terminal disconnected health for both disconnect reasons, never a reconnecting one', async () => {
+    for (const reason of ['requested', 'transportLost'] as const) {
+      const store = await connected()
+      store.applyEvent({
+        schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+        event: { type: 'disconnected', reason },
+      })
+      const health = store.recordFor(ENDPOINT)?.health
+      expect(health).toEqual({ status: 'disconnected', reason })
+    }
+  })
+
+  it('keeps a disconnected endpoint terminal when an older invalidation arrives late', async () => {
+    const store = await connected()
+    const disconnected: RemoteRepositoryEvent = {
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'disconnected', reason: 'transportLost' },
+    }
+    store.applyEvent(disconnected)
+    store.applyEvent({
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    })
+    store.settleSync(ENDPOINT)
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+  })
+
+  it('ignores an event for an endpoint with no live record', async () => {
+    const store = await connected()
+    expect(() => store.applyEvent({
+      schemaVersion: 1, endpoint: 'remote://16-other_session_1234-other_incarnation/grant',
+      sessionId: 'other_session_1234', incarnation: 'other_incarnation',
+      event: { type: 'disconnected', reason: 'requested' },
+    })).not.toThrow()
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
+  })
+})
+
+describe('useRemoteConnectionsStore connectAgain and closeWindow', () => {
+  it('connectAgain reissues connect with the stored draft fields, not a resumed session', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    commands.connect.mockClear()
+    await store.connectAgain(ENDPOINT)
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: DRAFT.host, user: DRAFT.user, port: DRAFT.port, repository: { label: 'gitvane', path: DRAFT.path },
+    }))
+  })
+
+  it('closeWindow clears every stored record even when the IPC call throws', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    commands.closeWindow.mockRejectedValue(new Error('window already gone'))
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    expect(store.recordFor(ENDPOINT)).not.toBeNull()
+    await store.closeWindow()
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+    expect(store.windowRegistered).toBe(false)
+  })
+})
+
+describe('useRemoteConnectionsStore loadHostSpecs', () => {
+  const SPECS: RemoteHostSpecs = { schemaVersion: 1, cpuCount: 8, totalMemoryBytes: 17179869184, osKernel: 'Linux 6.9.0 x86_64' }
+
+  async function connected() {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    return store
+  }
+
+  it('reports unknown for an endpoint with no live connection record, never a default value', () => {
+    const store = useRemoteConnectionsStore()
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'unknown' })
+    expect(commands.remoteHostSpecs).not.toHaveBeenCalled()
+  })
+
+  it('reports unknown before loadHostSpecs is called for a live record', async () => {
+    const store = await connected()
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'unknown' })
+  })
+
+  it('transitions unknown -> loading -> loaded, sending the connection identity, not the endpoint', async () => {
+    let resolve!: (value: { status: 'ok'; data: RemoteHostSpecs }) => void
+    commands.remoteHostSpecs.mockReturnValue(new Promise((r) => { resolve = r }))
+    const store = await connected()
+    const pending = store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'loading' })
+    expect(commands.remoteHostSpecs).toHaveBeenCalledWith({
+      schemaVersion: 1, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+    })
+    resolve({ status: 'ok', data: SPECS })
+    await pending
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'loaded', specs: SPECS })
+  })
+
+  it('surfaces the typed IpcError message on a failed probe, never a silent fallback', async () => {
+    commands.remoteHostSpecs.mockResolvedValue({ status: 'error', error: { code: 'remote_host_specs', message: 'ssh: connection refused' } })
+    const store = await connected()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'ssh: connection refused' })
+  })
+
+  it('surfaces a thrown error message rather than swallowing it', async () => {
+    commands.remoteHostSpecs.mockRejectedValue(new Error('daemon socket closed'))
+    const store = await connected()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'daemon socket closed' })
+  })
+
+  it('does nothing for an endpoint with no live connection record', async () => {
+    const store = useRemoteConnectionsStore()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(commands.remoteHostSpecs).not.toHaveBeenCalled()
+  })
+
+  it('de-duplicates a probe already in flight for the same connection identity', async () => {
+    let resolve!: (value: { status: 'ok'; data: RemoteHostSpecs }) => void
+    commands.remoteHostSpecs.mockReturnValue(new Promise((r) => { resolve = r }))
+    const store = await connected()
+    const first = store.loadHostSpecs(ENDPOINT)
+    const second = store.loadHostSpecs(ENDPOINT)
+    resolve({ status: 'ok', data: SPECS })
+    await Promise.all([first, second])
+    expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a failed probe on a later call instead of sticking forever', async () => {
+    commands.remoteHostSpecs.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_host_specs', message: 'unreachable' } })
+    const store = await connected()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'unreachable' })
+    commands.remoteHostSpecs.mockResolvedValueOnce({ status: 'ok', data: SPECS })
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'loaded', specs: SPECS })
+    expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares one probe result across sibling repositories on the same host identity', async () => {
+    commands.remoteHostSpecs.mockResolvedValue({ status: 'ok', data: SPECS })
+    const store = await connected()
+    const SIBLING_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_sibling'
+    store.$patch({
+      connections: {
+        ...store.connections,
+        [SIBLING_ENDPOINT]: {
+          endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: '/home/ada/sibling', label: 'sibling', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(SIBLING_ENDPOINT)).toEqual({ status: 'loaded', specs: SPECS })
+    expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
+  const PARENT_ENDPOINT = ENDPOINT
+  const SIBLING_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_sibling'
+  const SIBLING_PATH = '/home/ada/sibling'
+  const FOREIGN_SESSION_ENDPOINT = 'remote://16-foreign_session_1-incarnation_12345/grant_foreign'
+  const FOREIGN_INCARNATION_ENDPOINT = 'remote://16-session_a_1234567-incarnation_99999/grant_restarted'
+
+  function populatedStore() {
+    const store = useRemoteConnectionsStore()
+    store.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: DRAFT.path, label: 'gitvane', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+        [SIBLING_ENDPOINT]: {
+          endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: SIBLING_PATH, label: 'sibling', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    return store
+  }
+
+  it('resolves exact current endpoint and same-session target grants by endpoint and path', () => {
+    const store = populatedStore()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, PARENT_ENDPOINT)).toBe(PARENT_ENDPOINT)
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_ENDPOINT)).toBe(SIBLING_ENDPOINT)
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBe(SIBLING_ENDPOINT)
+  })
+
+  it('refuses targets from foreign sessions or incarnations', () => {
+    const store = populatedStore()
+    store.$patch({
+      connections: {
+        ...store.connections,
+        [FOREIGN_SESSION_ENDPOINT]: {
+          endpoint: FOREIGN_SESSION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: '/home/ada/foreign', label: 'foreign', sessionId: 'foreign_session_1',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+        [FOREIGN_INCARNATION_ENDPOINT]: {
+          endpoint: FOREIGN_INCARNATION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: '/home/ada/restarted', label: 'restarted', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, FOREIGN_SESSION_ENDPOINT)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, FOREIGN_INCARNATION_ENDPOINT)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, '/home/ada/foreign')).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, '/home/ada/restarted')).toBeNull()
+  })
+
+  it('refuses absent targets, absent parents and corrupted parent key entries', () => {
+    const store = populatedStore()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, 'remote://16-session_a_1234567-incarnation_12345/nonexistent')).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, '/home/ada/nonexistent')).toBeNull()
+    expect(store.resolveSessionCatalog('remote://nonexistent/parent', SIBLING_PATH)).toBeNull()
+    store.connections[PARENT_ENDPOINT]!.endpoint = 'remote://mismatched-key'
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+  })
+
+  it('refuses disconnected parent or target, but accepts invalidated status', () => {
+    const store = populatedStore()
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'invalidated', kind: 'changed' }
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBe(SIBLING_ENDPOINT)
+
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'disconnected', reason: 'requested' }
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_ENDPOINT)).toBeNull()
+
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'connected' }
+    store.connections[PARENT_ENDPOINT]!.health = { status: 'disconnected', reason: 'transportLost' }
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+  })
+
+  it('refuses ambiguous physical paths matching multiple session records and refuses path heuristics', () => {
+    const store = populatedStore()
+    const AMBIGUOUS_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_dup'
+    store.$patch({
+      connections: {
+        ...store.connections,
+        [AMBIGUOUS_ENDPOINT]: {
+          endpoint: AMBIGUOUS_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: SIBLING_PATH, label: 'dup', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, `${SIBLING_PATH}/`)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH.replace('/home/', '~/'))).toBeNull()
+  })
+})

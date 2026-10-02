@@ -1,4 +1,4 @@
-pub mod common;
+use crate::common;
 
 use std::path::Path;
 
@@ -6,9 +6,9 @@ use common::bare_remote::{
     BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, MAIN_BRANCH, ORIGIN,
     REMOTE_CONTENT, TRACKED_FILE,
 };
-use git2::{BranchType, Oid};
 use git_engine::{checkout_branch, create_branch, delete_branch};
-use shared_errors::Error;
+use git2::{BranchType, Oid};
+use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 
 const TOPIC: &str = "topic";
@@ -31,11 +31,15 @@ fn checkout(
     fixture: &BareRemoteFixture,
     target: &str,
 ) -> Result<shared_types::CheckoutOutcome, Error> {
-    checkout_branch(repo_path(fixture), &CheckoutRequest { target: target.into() })
+    checkout_branch(
+        repo_path(fixture),
+        &CheckoutRequest { target: target.into() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
 }
 
 fn delete(fixture: &BareRemoteFixture, name: &str, force: bool) -> Result<(), Error> {
-    delete_branch(repo_path(fixture), &BranchDeleteRequest { branch_name: name.into() }, force)
+    delete_branch(repo_path(fixture), &BranchDeleteRequest { branch_name: name.into(), force })
 }
 
 fn remote_topic(fixture: &BareRemoteFixture) -> Oid {
@@ -64,7 +68,7 @@ fn clean_checkout_moves_head_and_rewrites_worktree() {
     assert_eq!(outcome.head_oid, Some(oid.to_string()));
     assert_eq!(outcome.branch_name.as_deref(), Some(TOPIC));
     assert!(outcome.refusal_reason.is_none());
-    assert_eq!(fixture.local.head().unwrap().name(), Some(TOPIC_REF));
+    assert_eq!(fixture.local.head().unwrap().name().unwrap(), TOPIC_REF);
     assert_eq!(
         std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         REMOTE_CONTENT.as_bytes()
@@ -113,8 +117,30 @@ fn remote_checkout_creates_local_branch_with_upstream() {
     checkout(&fixture, TOPIC_TRACKING).unwrap();
     let branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
     assert_eq!(branch.get().target(), Some(oid));
-    assert_eq!(branch.upstream().unwrap().get().name(), Some(TOPIC_TRACKING));
+    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), TOPIC_TRACKING);
     assert!(branch.is_head());
+}
+
+#[test]
+fn refused_remote_checkout_leaves_no_local_branch_and_preserves_index() {
+    let fixture = BareRemoteFixture::new("checkout-remote-refused");
+    let oid = remote_topic(&fixture);
+    delete(&fixture, TOPIC, true).unwrap();
+    fixture.local.reference(TOPIC_TRACKING, oid, false, "test remote branch").unwrap();
+    fixture.dirty_worktree();
+    let head = fixture.local.head().unwrap().target();
+    let index = std::fs::read(fixture.local.path().join("index")).unwrap();
+    assert_refused(checkout(&fixture, TOPIC_TRACKING).unwrap_err());
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).err().unwrap().code(),
+        git2::ErrorCode::NotFound
+    );
+    assert_eq!(fixture.local.head().unwrap().target(), head);
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        DIRTY_CONTENT.as_bytes()
+    );
 }
 
 #[test]
@@ -160,21 +186,47 @@ fn malformed_branch_name_is_refused() {
         create(&fixture, "invalid..branch", MAIN_BRANCH),
         Err(Error::Validation { .. })
     ));
-    assert_eq!(fixture.local.head().unwrap().shorthand(), Some(MAIN_BRANCH));
+    assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
 }
 
 #[test]
 fn delete_refuses_current_head_even_with_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-head");
     assert!(delete(&fixture, MAIN_BRANCH, true).is_err());
-    assert_eq!(fixture.local.head().unwrap().shorthand(), Some(MAIN_BRANCH));
+    assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
+}
+
+#[test]
+fn delete_missing_branch_reports_not_found() {
+    let fixture = BareRemoteFixture::new("branch-delete-missing");
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitRefNotFound { operation: "delete_branch", git_ref } if git_ref == TOPIC_REF
+    ));
+}
+
+#[test]
+fn checkout_missing_explicit_local_branch_reports_not_found() {
+    let fixture = BareRemoteFixture::new("checkout-missing-local-branch");
+    let error = checkout(&fixture, TOPIC_REF).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::GitRefNotFound { operation: "checkout", git_ref } if git_ref == TOPIC_REF
+    ));
 }
 
 #[test]
 fn delete_unmerged_branch_requires_explicit_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-unmerged");
     let oid = remote_topic(&fixture);
-    assert!(delete(&fixture, TOPIC, false).is_err());
+    let error = delete(&fixture, TOPIC, false).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(matches!(
+        error,
+        Error::BranchMutationRefused { branch_name, detail }
+            if branch_name == TOPIC && detail.contains("not merged")
+    ));
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
         Some(oid)
@@ -199,6 +251,56 @@ fn delete_merged_branch_without_opt_in() {
 }
 
 #[test]
+fn delete_config_lock_failure_is_a_git_error() {
+    let fixture = BareRemoteFixture::new("branch-delete-config-lock");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    fixture.local.config().unwrap().set_str("branch.topic.remote", ORIGIN).unwrap();
+    let lock = fixture.local.path().join("config.lock");
+    std::fs::write(&lock, b"locked").unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Internal);
+    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_ref_lock_failure_is_a_git_error() {
+    let fixture = BareRemoteFixture::new("branch-delete-ref-lock");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let lock = fixture.local.path().join("refs/heads/topic.lock");
+    std::fs::write(&lock, b"locked").unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Internal);
+    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
+fn delete_branch_in_linked_worktree_is_refused() {
+    let fixture = BareRemoteFixture::new("branch-delete-linked-worktree");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        "occupied",
+        "occupied",
+        TOPIC,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let error = delete(&fixture, TOPIC, true).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(matches!(
+        error,
+        Error::BranchMutationRefused { branch_name, .. } if branch_name == TOPIC
+    ));
+    assert!(Path::new(&linked.worktree.path).is_dir());
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
 fn checkout_preserves_unrelated_untracked_file() {
     let fixture = BareRemoteFixture::new("checkout-untracked");
     remote_topic(&fixture);
@@ -206,4 +308,220 @@ fn checkout_preserves_unrelated_untracked_file() {
     std::fs::write(&path, INITIAL_CONTENT).unwrap();
     checkout(&fixture, TOPIC).unwrap();
     assert_eq!(std::fs::read(path).unwrap(), INITIAL_CONTENT.as_bytes());
+}
+
+#[test]
+fn checkout_refuses_a_branch_occupied_by_a_linked_worktree_before_modifying_files() {
+    let fixture = BareRemoteFixture::new("checkout-occupied-linked");
+    remote_topic(&fixture);
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        "occupied",
+        "occupied",
+        TOPIC,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create occupied linked worktree");
+    let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+    assert!(records.len() > 1);
+    let previous_head = fixture.local.head().unwrap().target();
+    let previous_index = std::fs::read(fixture.local.path().join("index")).unwrap();
+    let previous_file = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+    let error = checkout(&fixture, TOPIC_REF).expect_err("occupied branch is refused");
+    match error {
+        Error::Git { operation, detail } => {
+            assert_eq!(operation, "checkout_refused");
+            assert!(detail.contains(TOPIC));
+            assert!(detail.contains(&linked.worktree.path));
+        }
+        other => panic!("unexpected checkout refusal: {other:?}"),
+    }
+    assert_eq!(fixture.local.head().unwrap().target(), previous_head);
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), previous_index);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        previous_file
+    );
+    assert_eq!(
+        std::fs::read(Path::new(&linked.worktree.path).join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT.as_bytes()
+    );
+}
+
+#[test]
+fn linked_checkout_refuses_the_main_worktrees_branch_but_allows_its_own_branch() {
+    let fixture = BareRemoteFixture::new("checkout-occupied-main");
+    remote_topic(&fixture);
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        "occupied",
+        "occupied",
+        TOPIC,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create occupied linked worktree");
+    let records = git_engine::list_worktrees(&linked.worktree.path).unwrap();
+    assert!(records.len() > 1);
+    let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
+    let previous_head = linked_repo.head().unwrap().target();
+    let previous_index = std::fs::read(linked_repo.path().join("index")).unwrap();
+    let error = checkout_branch(
+        &linked.worktree.path,
+        &CheckoutRequest { target: MAIN_BRANCH.into() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("main worktree owns the requested branch");
+    match error {
+        Error::Git { operation, detail } => {
+            assert_eq!(operation, "checkout_refused");
+            assert!(detail.contains(MAIN_BRANCH));
+        }
+        other => panic!("unexpected checkout refusal: {other:?}"),
+    }
+    assert_eq!(linked_repo.head().unwrap().target(), previous_head);
+    assert_eq!(std::fs::read(linked_repo.path().join("index")).unwrap(), previous_index);
+    assert_eq!(
+        std::fs::read(Path::new(&linked.worktree.path).join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT.as_bytes()
+    );
+    let same = checkout_branch(
+        &linked.worktree.path,
+        &CheckoutRequest { target: TOPIC.into() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("a worktree may retain its own branch");
+    assert_eq!(same.branch_name.as_deref(), Some(TOPIC));
+    assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
+}
+
+#[test]
+fn offline_or_missing_worktree_retains_its_administrative_branch_reservation() {
+    for offline in [false, true] {
+        let fixture =
+            BareRemoteFixture::new(if offline { "checkout-offline" } else { "checkout-missing" });
+        remote_topic(&fixture);
+        let linked = git_engine::add_worktree(
+            repo_path(&fixture),
+            "reserved",
+            "reserved",
+            TOPIC,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+        let admin = fixture.local.path().join("worktrees/reserved");
+        let head_before = std::fs::read(admin.join("HEAD")).unwrap();
+        let index_before = std::fs::read(fixture.local.path().join("index")).unwrap();
+        let file_before =
+            std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+        let head_oid = fixture.local.head().unwrap().target();
+        let topic_oid = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+        if offline {
+            std::fs::rename(
+                &linked.worktree.path,
+                fixture.local.workdir().unwrap().join("offline-storage"),
+            )
+            .unwrap();
+        } else {
+            std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+        }
+        let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+        assert!(records.len() > 1);
+        assert!(records.iter().any(|record| record.path == linked.worktree.path
+            && record.prunable
+            && record.branch_name.as_deref() == Some(TOPIC)
+            && record.head_oid == Some(topic_oid.to_string())));
+        assert!(
+            matches!(checkout(&fixture, TOPIC_REF), Err(Error::Git { operation: "checkout_refused", detail }) if detail.contains(TOPIC) && detail.contains("reserved"))
+        );
+        assert_eq!(std::fs::read(admin.join("HEAD")).unwrap(), head_before);
+        assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index_before);
+        assert_eq!(
+            std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+            file_before
+        );
+        assert_eq!(fixture.local.head().unwrap().target(), head_oid);
+    }
+}
+
+#[test]
+fn checkout_observes_an_external_process_reservation_before_effects() {
+    let fixture = BareRemoteFixture::new("checkout-external-reservation");
+    remote_topic(&fixture);
+    let target = fixture.local.workdir().unwrap().join("external");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo_path(&fixture))
+        .args(["worktree", "add"])
+        .arg(&target)
+        .arg(TOPIC)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    std::fs::remove_dir_all(&target).unwrap();
+    let head_before = fixture.local.head().unwrap().target();
+    let index_before = std::fs::read(fixture.local.path().join("index")).unwrap();
+    let result = checkout(&fixture, TOPIC_REF);
+    assert!(
+        matches!(result, Err(Error::Git { operation: "checkout_refused", detail }) if detail.contains(TOPIC))
+    );
+    assert_eq!(fixture.local.head().unwrap().target(), head_before);
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_reservation_never_follows_a_symlinked_head_or_accepts_malformed_metadata() {
+    for symlink in [false, true] {
+        let fixture = BareRemoteFixture::new(if symlink {
+            "checkout-head-symlink"
+        } else {
+            "checkout-head-invalid"
+        });
+        remote_topic(&fixture);
+        let linked = git_engine::add_worktree(
+            repo_path(&fixture),
+            "reserved",
+            "reserved",
+            TOPIC,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+        let head = fixture.local.path().join("worktrees/reserved/HEAD");
+        if symlink {
+            std::fs::remove_file(&head).unwrap();
+            std::os::unix::fs::symlink(fixture.local.path().join("HEAD"), &head).unwrap();
+        } else {
+            std::fs::write(&head, "invalid HEAD\n").unwrap();
+        }
+        let index_before = std::fs::read(fixture.local.path().join("index")).unwrap();
+        assert!(matches!(
+            checkout(&fixture, TOPIC_REF),
+            Err(Error::Git { operation: "checkout_refused", .. })
+        ));
+        assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index_before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn incomplete_administrative_record_is_not_silently_skipped() {
+    let fixture = BareRemoteFixture::new("checkout-head-missing");
+    remote_topic(&fixture);
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        "reserved",
+        "reserved",
+        TOPIC,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+    std::fs::remove_file(fixture.local.path().join("worktrees/reserved/HEAD")).unwrap();
+    let before = std::fs::read(fixture.local.path().join("index")).unwrap();
+    assert!(matches!(
+        checkout(&fixture, TOPIC_REF),
+        Err(Error::Git { operation: "checkout_refused", .. })
+    ));
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), before);
 }

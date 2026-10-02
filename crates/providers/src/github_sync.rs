@@ -1,0 +1,338 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+use shared_errors::{Error, Result};
+
+use crate::contract::{
+    capability::{Capability, CapabilityOutcome},
+    identity::{AccountScope, Deployment, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
+    sync::{
+        FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
+        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
+        PullRequestSyncPage, PullRequestSyncState, bounded_title, checked_labels,
+        checked_pr_number, checked_reviewers,
+    },
+    time::{MIN_EPOCH_SECONDS, Timestamp},
+};
+use crate::github::GithubAdapter;
+use crate::transport::{GitHubSyncRequest, is_cloud_github_api};
+use crate::wire;
+
+const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
+const DUPLICATE_PULL_REQUEST: &str =
+    "the pull request sync page contained a duplicate pull request";
+const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
+
+impl GithubAdapter {
+    // see NGG-226: cloud-only pull request sync page via fixed GraphQL query.
+    pub async fn sync_pull_requests(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
+        if self.scope().instance().kind() != ProviderKind::GitHub {
+            return Err(wire::rejected("provider kind"));
+        }
+        if self.scope().instance().deployment() != Deployment::Cloud {
+            return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
+        }
+        if !is_cloud_github_api(self.scope().instance().origin()) {
+            return Err(Error::Validation { reason: UNSUPPORTED_CLOUD_ORIGIN.to_owned() });
+        }
+        cursor.verify(self.scope(), repository.remote_id())?;
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let request = GitHubSyncRequest::new(owner, name, cursor.end_cursor())?;
+        let response = self.client().execute_github_sync(&request).await?;
+        let (items, next) = parse_sync_page(&response.value, self.scope(), repository, &cursor)?;
+        Ok(CapabilityOutcome::Available(PullRequestSyncPage {
+            items,
+            next,
+            rate_limit: response.rate_limit,
+        }))
+    }
+}
+
+pub(crate) fn required<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
+    value.get(field).ok_or_else(|| wire::rejected(field))
+}
+
+// see NGG-226: distinguishes an absent field from an explicit JSON null.
+pub(crate) fn required_nullable<'a>(value: &'a Value, field: &str) -> Result<Option<&'a Value>> {
+    match value.get(field) {
+        None => Err(wire::rejected(field)),
+        Some(Value::Null) => Ok(None),
+        Some(inner) => Ok(Some(inner)),
+    }
+}
+
+const REQUESTED_REVIEWER_USER_TYPES: [&str; 3] = ["User", "Bot", "Mannequin"];
+const REQUESTED_REVIEWER_TEAM_TYPE: &str = "Team";
+
+fn bounded_connection_nodes<'a>(
+    value: &'a Value,
+    field: &str,
+    limit: usize,
+) -> Result<&'a Vec<Value>> {
+    let connection = required(value, field)?;
+    let page_info = required(connection, "pageInfo")?;
+    if wire::flag(page_info, "hasNextPage")? {
+        return Err(wire::rejected(field));
+    }
+    let nodes = required(connection, "nodes")?.as_array().ok_or_else(|| wire::rejected(field))?;
+    if nodes.len() > limit {
+        return Err(wire::rejected(field));
+    }
+    Ok(nodes)
+}
+
+fn parse_requested_reviewer(node: &Value) -> Result<(PullRequestReviewerKind, String)> {
+    let reviewer = required_nullable(node, "requestedReviewer")?
+        .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
+    let type_name = wire::text(reviewer, "__typename")?;
+    if REQUESTED_REVIEWER_USER_TYPES.contains(&type_name.as_str()) {
+        return Ok((PullRequestReviewerKind::User, wire::text(reviewer, "login")?));
+    }
+    if type_name == REQUESTED_REVIEWER_TEAM_TYPE {
+        return Ok((PullRequestReviewerKind::Team, wire::text(reviewer, "slug")?));
+    }
+    Err(wire::rejected("reviewRequests.requestedReviewer.__typename"))
+}
+
+fn parse_review_state(raw: &str) -> Result<PullRequestReviewerState> {
+    match raw {
+        "PENDING" => Ok(PullRequestReviewerState::Pending),
+        "COMMENTED" => Ok(PullRequestReviewerState::Commented),
+        "APPROVED" => Ok(PullRequestReviewerState::Approved),
+        "CHANGES_REQUESTED" => Ok(PullRequestReviewerState::ChangesRequested),
+        "DISMISSED" => Ok(PullRequestReviewerState::Dismissed),
+        _ => Err(wire::rejected("latestReviews.state")),
+    }
+}
+
+// see NGG-339: reviewRequests wins over latestReviews, so a re-request after a
+// submitted review reads as outstanding rather than as the stale verdict.
+fn parse_reviewers(value: &Value) -> Result<Vec<PullRequestReviewer>> {
+    let mut merged: BTreeMap<(PullRequestReviewerKind, String), PullRequestReviewerState> =
+        BTreeMap::new();
+    let mut latest_authors = BTreeSet::new();
+    for node in bounded_connection_nodes(value, "latestReviews", MAX_SYNC_REVIEWERS)? {
+        let state = parse_review_state(
+            required(node, "state")?
+                .as_str()
+                .ok_or_else(|| wire::rejected("latestReviews.state"))?,
+        )?;
+        match required_nullable(node, "author")? {
+            None => (),
+            Some(author) => {
+                let login = wire::text(author, "login")?;
+                if !latest_authors.insert(login.clone()) {
+                    return Err(wire::rejected("latestReviews.author"));
+                }
+                merged.insert((PullRequestReviewerKind::User, login), state);
+            }
+        }
+    }
+    for node in bounded_connection_nodes(value, "reviewRequests", MAX_SYNC_REVIEWERS)? {
+        let (kind, login) = parse_requested_reviewer(node)?;
+        merged.insert((kind, login), PullRequestReviewerState::Requested);
+    }
+    let reviewers = merged
+        .into_iter()
+        .map(|((kind, login), state)| PullRequestReviewer::new(kind, &login, state))
+        .collect::<Result<Vec<_>>>()?;
+    checked_reviewers(reviewers)
+}
+
+fn parse_ci_status(value: &Value) -> Result<Option<String>> {
+    let rollup = match value.get("statusCheckRollup") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(rollup) => rollup,
+    };
+    let state = wire::text(rollup, "state")?;
+    match state.as_str() {
+        "ERROR" => Ok(Some("failure".to_string())),
+        "SUCCESS" | "FAILURE" | "PENDING" | "EXPECTED" => Ok(Some(state.to_ascii_lowercase())),
+        _ => Err(wire::rejected("statusCheckRollup.state")),
+    }
+}
+
+pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
+    if !value.is_object() {
+        return Err(wire::rejected("pullRequests.nodes.item"));
+    }
+    let full_database_id = FullDatabaseId::parse(required(value, "fullDatabaseId")?)?;
+    let number = checked_pr_number(wire::count(value, "number")?)?;
+    let title_raw = required(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
+    let title = bounded_title(title_raw)?;
+    let state = match required(value, "state")?.as_str().ok_or_else(|| wire::rejected("state"))? {
+        "OPEN" => PullRequestSyncState::Open,
+        "MERGED" => PullRequestSyncState::Merged,
+        "CLOSED" => PullRequestSyncState::Closed,
+        _ => return Err(wire::rejected("state")),
+    };
+    let head_oid = wire::commit_oid_field(value, "headRefOid")?;
+    let base_oid = Some(wire::commit_oid_field(value, "baseRefOid")?);
+    let author = required_nullable(value, "author")?
+        .map(|author| wire::text(author, "login"))
+        .transpose()?;
+    let review_decision = required_nullable(value, "reviewDecision")?
+        .map(|decision| {
+            let raw = decision.as_str().ok_or_else(|| wire::rejected("reviewDecision"))?;
+            match raw {
+                "APPROVED" => Ok(PullRequestReviewDecision::Approved),
+                "CHANGES_REQUESTED" => Ok(PullRequestReviewDecision::ChangesRequested),
+                "REVIEW_REQUIRED" => Ok(PullRequestReviewDecision::ReviewRequired),
+                _ => Err(wire::rejected("reviewDecision")),
+            }
+        })
+        .transpose()?;
+    let labels_value = required(value, "labels")?;
+    let label_page_info = required(labels_value, "pageInfo")?;
+    let labels_has_next = wire::flag(label_page_info, "hasNextPage")?;
+    let label_nodes = required(labels_value, "nodes")?
+        .as_array()
+        .ok_or_else(|| wire::rejected("labels.nodes"))?;
+    if labels_has_next || label_nodes.len() > MAX_SYNC_LABELS {
+        return Err(wire::rejected("labels"));
+    }
+    let labels = label_nodes
+        .iter()
+        .map(|node| PullRequestLabel::new(&wire::text(node, "name")?))
+        .collect::<Result<Vec<_>>>()?;
+    let labels = checked_labels(labels)?;
+    let reviewers = Some(parse_reviewers(value)?);
+    let assignees = match value.get("assignees") {
+        Some(_) => Some(
+            bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
+                .iter()
+                .map(|node| wire::text(node, "login"))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        None => None,
+    };
+    let ci_status = parse_ci_status(value)?;
+    let has_conflict = match value.get("mergeable") {
+        Some(Value::String(state)) if state == "CONFLICTING" => Some(true),
+        Some(Value::String(state)) if state == "MERGEABLE" => Some(false),
+        Some(Value::String(state)) if state == "UNKNOWN" => None,
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("mergeable")),
+    };
+    let is_stacked = match value.get("stackEntry") {
+        Some(Value::Object(_)) => Some(true),
+        Some(Value::Null) => None,
+        None => None,
+        _ => return Err(wire::rejected("stackEntry")),
+    };
+    let additions = value
+        .get("additions")
+        .filter(|field| !field.is_null())
+        .map(|_| {
+            i64::try_from(wire::count(value, "additions")?).map_err(|_| wire::rejected("additions"))
+        })
+        .transpose()?;
+    let deletions = value
+        .get("deletions")
+        .filter(|field| !field.is_null())
+        .map(|_| {
+            i64::try_from(wire::count(value, "deletions")?).map_err(|_| wire::rejected("deletions"))
+        })
+        .transpose()?;
+    let facts = PullRequestSyncFacts {
+        presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
+            assignees: value.get("assignees").is_some(),
+            ci_status: value.get("statusCheckRollup").is_some(),
+            has_conflict: value.get("mergeable").is_some(),
+            is_stacked: value.get("stackEntry").is_some(),
+            additions: value.get("additions").is_some(),
+            deletions: value.get("deletions").is_some(),
+            changes_count: false,
+            head_ref_name: value.get("headRefName").is_some(),
+            base_ref_name: value.get("baseRefName").is_some(),
+        },
+        assignees,
+        ci_status,
+        has_conflict,
+        conflict_target_oid: None,
+        conflict_attempt_head_oid: None,
+        conflict_retry_after: None,
+        is_stacked,
+        additions,
+        deletions,
+        change_size_head_oid: None,
+        change_size_base_oid: None,
+        change_size_status: None,
+        changes_count: None,
+        changes_count_capped: false,
+        head_ref_name: wire::optional_text(value, "headRefName")?,
+        base_ref_name: wire::optional_text(value, "baseRefName")?,
+    };
+    let updated_at = Timestamp::from_field(value, "updatedAt")?;
+    if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
+        return Err(wire::rejected("updatedAt"));
+    }
+    Ok(PullRequestSyncItem {
+        full_database_id,
+        number,
+        title,
+        state,
+        head_oid,
+        base_oid,
+        author,
+        review_decision,
+        labels,
+        reviewers,
+        facts,
+        updated_at,
+    })
+}
+
+fn parse_sync_page(
+    value: &Value,
+    scope: &AccountScope,
+    repository: &RepositoryIdentity,
+    cursor: &PullRequestSyncCursor,
+) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
+    let data = required(value, "data")?;
+    let repository_value =
+        required_nullable(data, "repository")?.ok_or_else(|| wire::rejected("repository"))?;
+    let repository_id = wire::count(repository_value, "databaseId")?;
+    if RemoteRepositoryId::from_number(repository_id) != *repository.remote_id() {
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+    }
+    let pull_requests = required(repository_value, "pullRequests")?;
+    let nodes = required(pull_requests, "nodes")?
+        .as_array()
+        .ok_or_else(|| wire::rejected("pullRequests.nodes"))?;
+    if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
+        return Err(wire::rejected("pullRequests.nodes"));
+    }
+    let items = nodes.iter().map(parse_item).collect::<Result<Vec<_>>>()?;
+    let mut seen = BTreeSet::new();
+    for item in &items {
+        if !seen.insert(item.full_database_id.as_i64()) {
+            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
+        }
+    }
+    let page_info = required(pull_requests, "pageInfo")?;
+    let has_next = wire::flag(page_info, "hasNextPage")?;
+    let parsed_cursor = required_nullable(page_info, "endCursor")?
+        .map(|value| {
+            let end_cursor =
+                value.as_str().ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?;
+            if has_next {
+                cursor.next_page(scope, repository.remote_id(), end_cursor)
+            } else {
+                PullRequestSyncCursor::next(scope, repository.remote_id(), end_cursor)
+            }
+        })
+        .transpose()?;
+    let next = if has_next {
+        Some(parsed_cursor.ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?)
+    } else {
+        None
+    };
+    Ok((items, next))
+}

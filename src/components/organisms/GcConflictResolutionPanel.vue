@@ -6,7 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcConflictCaseNotice from '@/components/molecules/GcConflictCaseNotice.vue'
 import GcConflictFileRow from '@/components/molecules/GcConflictFileRow.vue'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
@@ -16,13 +16,19 @@ import {
   CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
 } from '@/constants/conflict'
 import type { ConflictChoiceKind } from '@/constants/conflict'
+import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
+import type { BranchIntegrationRequest } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
+  scopeRepoPath?: string | null
+  sourceWorktreePath?: string | null
+  mergeRequest?: BranchIntegrationRequest | null
+  rebaseRequest?: BranchIntegrationRequest | null
   ourLabel?: string | null
   theirLabel?: string | null
-}>(), { ourLabel: null, theirLabel: null })
+}>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
 const {
@@ -30,9 +36,17 @@ const {
   mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
 } = storeToRefs(store)
 
-const mergingLabel = computed(() => props.ourLabel === null || props.theirLabel === null
-  ? null
-  : CONFLICT_COPY.merging(props.theirLabel, props.ourLabel))
+const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
+  && (props.rebaseRequest !== null || props.mergeRequest !== null))
+
+const mergingLabel = computed(() => {
+  if (props.rebaseRequest !== null) return CONFLICT_COPY.rebasing(
+    integrationBranchName(props.rebaseRequest.sourceRef),
+    integrationBranchName(props.rebaseRequest.targetRef),
+  )
+  return props.ourLabel === null || props.theirLabel === null
+    ? null : CONFLICT_COPY.merging(props.theirLabel, props.ourLabel)
+})
 const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
 const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
   ? CONFLICT_COPY.wholeFile
@@ -56,13 +70,16 @@ function mergedFor(path: string): string {
   return text === undefined ? '' : text
 }
 
-watch(() => props.repoPath, (repoPath) => {
-  if (repoPath === null) {
-    store.reset()
-    return
-  }
-  void store.loadConflicts(repoPath)
-}, { immediate: true })
+watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, props.mergeRequest] as const,
+  ([repoPath, scopeRepoPath, sourceWorktreePath, mergeRequest]) => {
+    if (repoPath === null) {
+      store.reset()
+      return
+    }
+    const admission = scopeRepoPath === null || (sourceWorktreePath === null && mergeRequest === null)
+      ? null : { repoPath: scopeRepoPath, sourceWorktreePath, request: mergeRequest }
+    void store.loadConflicts(repoPath, null, admission)
+  }, { immediate: true })
 </script>
 
 <template>
@@ -71,13 +88,13 @@ watch(() => props.repoPath, (repoPath) => {
       <GcIcon name="warning" size="utility" class="text-amber" />
       <h1 class="shrink-0 text-gc-15 font-semibold tracking-gc-heading text-tx">{{ CONFLICT_COPY.heading }}</h1>
       <p v-if="mergingLabel !== null" data-merging class="min-w-0 truncate font-mono text-gc-12 text-tx2">{{ mergingLabel }}</p>
-      <div class="ml-auto flex shrink-0 items-center gap-gc-8">
+      <div v-if="!readyToContinue" class="ml-auto flex shrink-0 items-center gap-gc-8">
         <span data-resolved-count class="text-gc-12 text-tx2">{{ CONFLICT_COPY.resolvedOf(resolvedCount, conflicts.length) }}</span>
         <GcConflictProgress :resolved="resolvedCount" :total="conflicts.length" />
       </div>
     </header>
     <div class="flex min-h-0 min-w-0 flex-1">
-      <aside :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
+      <aside v-if="!readyToContinue" :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
         <div class="shrink-0 px-gc-12 py-gc-10">
           <GcSectionLabel :label="CONFLICT_COPY.files" />
         </div>
@@ -96,7 +113,10 @@ watch(() => props.repoPath, (repoPath) => {
           <p>{{ CONFLICT_COPY.errorHeading }}</p>
           <p v-if="error">{{ error.code }}: {{ error.message }}</p>
         </div>
-        <EmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
+        <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
+          {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}
+        </p>
+        <GcEmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
         <p v-else-if="selectedRow === null" data-conflict-unselected class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.noSelection }}</p>
         <template v-else>
           <GcConflictCaseNotice :kind="selectedRow.kind" :ancestor-present="selectedRow.conflict.ancestor !== null" :binary="selectedRow.binary" />

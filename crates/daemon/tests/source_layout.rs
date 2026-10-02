@@ -1,0 +1,123 @@
+use proc_macro2::{TokenStream, TokenTree};
+use std::fs;
+use std::path::{Path, PathBuf};
+use syn::visit::Visit;
+use syn::{Attribute, Meta};
+
+const MIN_DAEMON_SOURCE_FILES: usize = 10;
+
+#[derive(Default)]
+struct TestAttributeVisitor {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for TestAttributeVisitor {
+    fn visit_attribute(&mut self, attribute: &'ast Attribute) {
+        let path = attribute.path();
+        if path.segments.last().is_some_and(|segment| segment.ident == "test")
+            || matches!(&attribute.meta, Meta::List(list) if contains_test_ident(list.tokens.clone()))
+        {
+            self.found = true;
+        }
+    }
+}
+
+fn contains_test_ident(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(ident) => ident == "test",
+        TokenTree::Group(group) => contains_test_ident(group.stream()),
+        _ => false,
+    })
+}
+
+fn contains_test_code(source: &str) -> bool {
+    let file = syn::parse_file(source).unwrap();
+    let mut visitor = TestAttributeVisitor::default();
+    visitor.visit_file(&file);
+    visitor.found
+}
+
+fn rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_sources(&path, sources);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            sources.push(path);
+        }
+    }
+}
+
+#[test]
+fn daemon_crates_have_no_test_code_in_source() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut sources = Vec::new();
+    rust_sources(&workspace.join("daemon/src"), &mut sources);
+    rust_sources(&workspace.join("daemon-binding/src"), &mut sources);
+    assert!(sources.len() >= MIN_DAEMON_SOURCE_FILES, "daemon source inventory is incomplete");
+    let offenders = sources
+        .iter()
+        .filter(|path| {
+            let contents = fs::read_to_string(path).unwrap();
+            contains_test_code(&contents)
+        })
+        .collect::<Vec<_>>();
+    assert!(offenders.is_empty(), "test code in daemon sources: {offenders:?}");
+}
+
+#[test]
+fn parsed_attributes_detect_test_code_regardless_of_spacing_or_nesting() {
+    for source in [
+        "#[cfg(test)] mod tests {}",
+        "#[cfg (test)] mod tests {}",
+        "#[cfg(any(test, feature = \"x\"))] mod tests {}",
+        "#[cfg_attr(test, allow(dead_code))] mod tests {}",
+        "#[test] fn check() {}",
+        "#[tokio::test] async fn check() {}",
+    ] {
+        assert!(contains_test_code(source), "missed test attribute: {source}");
+    }
+    assert!(!contains_test_code(
+        "const TEXT: &str = \"#[cfg(test)]\";\n#[cfg(feature = \"x\")] fn run() {}"
+    ));
+}
+
+#[test]
+fn cfg_attr_detects_nested_test_macro_on_source_function() {
+    assert!(contains_test_code("#[cfg_attr(feature = \"x\", tokio::test)] async fn check() {}"));
+}
+
+#[test]
+fn cfg_attr_allows_valid_non_meta_nested_arguments() {
+    assert!(!contains_test_code(
+        "#[cfg_attr(target_arch = \"x86_64\", repr(align(16)))] struct Aligned;"
+    ));
+}
+
+#[test]
+fn daemon_progress_placeholder_comment_is_ticket_only() {
+    let source = include_str!("../src/main.rs");
+    assert!(source.contains("// see NGG-241"));
+    assert!(
+        !source.contains(
+            "// Remote push progress is NGG-241 step 5; sessions poll CommitIndexProgress."
+        )
+    );
+}
+
+#[test]
+fn daemon_drains_sessions_before_stopping_history_index() {
+    let source = include_str!("../src/main.rs");
+    let shutdown = source
+        .split("async fn serve_claimed(")
+        .nth(1)
+        .and_then(|source| source.split("let outcome = serve_listener").nth(1))
+        .and_then(|source| source.split("let cache_drained").next());
+    assert!(shutdown.is_some(), "daemon shutdown sequence is missing");
+    let shutdown = shutdown.unwrap();
+    let drained = shutdown.find("binding.shutdown_and_drain()");
+    let index_joined = shutdown.find("join_history_index(&history_index)");
+    assert!(drained.is_some(), "session drain is missing");
+    assert!(index_joined.is_some(), "history index shutdown is missing");
+    assert!(drained.unwrap() < index_joined.unwrap());
+}

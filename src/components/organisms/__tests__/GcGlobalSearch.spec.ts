@@ -1,0 +1,216 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
+import { GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRepositoryStore } from '@/stores/repository'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+const commands = vi.hoisted(() => ({
+  checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
+
+const main = { ...makeBranch('main', rootCommit.sha), fullName: 'refs/heads/main', isHead: true }
+const topic = makeBranch('topic', 'c'.repeat(40))
+const pullRequest = inboxRow(42, { repositoryFullPath: 'acme/topic' }, 'Add search')
+
+enableAutoUnmount(afterEach)
+afterEach(() => { document.body.innerHTML = '' })
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  localStorage.clear()
+})
+
+function mountSearch() {
+  const wrapper = mount(GcGlobalSearch, { attachTo: document.body, global: { stubs: { teleport: true } } })
+  return wrapper
+}
+
+async function open(wrapper: ReturnType<typeof mountSearch>) {
+  const instance = wrapper.vm as unknown as { show: () => void }
+  instance.show()
+  await flushPromises()
+  await wrapper.vm.$nextTick()
+}
+
+describe('GcGlobalSearch', () => {
+  it('opens the history purge wizard from a matching command search', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo' })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('remove from history')
+    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    expect(results).toHaveLength(1)
+    await results[0]!.trigger('click')
+    expect(useHistoryPurgeStore().repoPath).toBe('/repo')
+  })
+
+  it('shows escaped bidi controls in recent repository results and opens the original path', async () => {
+    const controls = ['\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069']
+    const path = `/qa/${controls.join('')}evil`
+    const escaped = '\\u061C\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2066\\u2067\\u2068\\u2069'
+    useRecentRepositories().recordRepository(path)
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const wrapper = mountSearch()
+    await open(wrapper)
+
+    const result = wrapper.find('[data-ui="global-search.result"]')
+    expect(result.find('span').text()).toBe(`${escaped}evil`)
+    expect(result.find('small').text()).toBe(`/qa/${escaped}evil`)
+    for (const control of controls) expect(result.text()).not.toContain(control)
+
+    await result.trigger('click')
+    await flushPromises()
+    const opened = useWorkspaceStore().repositoryTabFor(path)
+    expect(opened).not.toBeNull()
+    expect(load).toHaveBeenCalledWith(path, opened?.id)
+  })
+
+  it('inherits a responsive class onto its root element instead of dropping it', () => {
+    const wrapper = mount(GcGlobalSearch, {
+      attrs: { class: 'hidden lg:flex' },
+      global: { stubs: { teleport: true } },
+    })
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['hidden', 'lg:flex']))
+  })
+
+  it('keeps an accessible icon trigger that opens and focuses search when its visible label is hidden', async () => {
+    const wrapper = mountSearch()
+    const trigger = wrapper.get('[data-ui="global-search.trigger"]')
+    expect(trigger.attributes('aria-label')).toBe(GLOBAL_SEARCH_COPY.title)
+    expect(trigger.classes()).not.toContain('hidden')
+    expect(trigger.get('span').classes()).toContain('hidden')
+    await trigger.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="global-search.input"]').element)
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('opens and focuses the query input on Cmd+K from anywhere', async () => {
+    const wrapper = mountSearch()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    const input = wrapper.get('[data-ui="global-search.input"]').element as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('opens on Ctrl+K via the shared keyboard shortcut registry', async () => {
+    const wrapper = mountSearch()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+  })
+
+  it('filters repositories, branches/tags and pull requests by query', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', branches: [main, topic] })
+    useRecentRepositories().recordRepository('/other-repo', 1)
+    usePullRequestInboxStore().pages.authored = inboxPage('authored', [pullRequest])
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('topic')
+    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    expect(results).toHaveLength(2)
+    expect(wrapper.text()).toContain('topic')
+    expect(wrapper.text()).not.toContain('other-repo')
+    await wrapper.get('[data-ui="global-search.input"]').setValue('search')
+    expect(wrapper.findAll('[data-ui="global-search.result"]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('#42')
+  })
+
+  it('activates a branch row on Enter the same way the sidebar row does', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('topic')
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Enter' })
+    expect(repository.selectedSha).toBe(topic.targetSha)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('activates the focused result on Enter when another result is active', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    expect(results).toHaveLength(2)
+    expect(results[0]?.attributes('aria-selected')).toBe('true')
+    const focusedResult = results[1]
+    const button = focusedResult?.element as HTMLButtonElement
+    button.focus()
+    expect(document.activeElement).toBe(button)
+
+    await focusedResult?.trigger('keydown', { key: 'Enter' })
+
+    expect(repository.selectedSha).toBe(topic.targetSha)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it.each(['settings', 'home', 'review'] as const)(
+    'returns to the owning repository history from %s before selecting a ref', async (view) => {
+      const workspace = useWorkspaceStore()
+      const owner = workspace.openRepositoryTab('/repo')
+      const repository = useRepositoryStore()
+      repository.$patch({ repoPath: '/repo', loadState: 'ready', branches: [main, topic] })
+      workspace.setRepositoryView(owner, {
+        surface: 'changes', search: 'old filter', graphReveal: null,
+        workingPath: null, workingRowKey: null, diffClosed: true,
+        explorerWidth: 200, inspectorWidth: 200, diffHeight: 200,
+        explorerQuery: '', graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+        explorerCollapsed: false, inspectorCollapsed: false, focused: true,
+      })
+      const shell = useShellStore()
+      if (view === 'review') {
+        workspace.openReviewTab({ connectionId: 'github', remoteId: 'origin', fullPath: 'owner/repo', number: 42 }, 'Review')
+        expect(workspace.activeTabId).not.toBe(owner)
+      }
+      shell.managingWorktrees = true
+      shell.navigate({ view, surface: 'conflicts' })
+      const wrapper = mountSearch()
+      await open(wrapper)
+      await wrapper.get('[data-ui="global-search.input"]').setValue('topic')
+      expect(wrapper.findAll('[data-ui="global-search.result"]')).toHaveLength(1)
+      await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Enter' })
+      expect(workspace.activeTabId).toBe(owner)
+      expect(repository.activeTabId).toBe(owner)
+      expect(shell.activeView).toBe('repository')
+      expect(shell.repositorySurface).toBe('graph')
+      expect(shell.managingWorktrees).toBe(false)
+      expect(workspace.commitRevealRequest).toEqual({
+        tabId: owner, repoPath: '/repo', sha: topic.targetSha, loadGeneration: repository.loadGeneration,
+      })
+      expect(repository.selectedSha).toBe(topic.targetSha)
+    },
+  )
+
+  it('closes on Escape', async () => {
+    const wrapper = mountSearch()
+    await open(wrapper)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('shows "No matches" when nothing is loaded', async () => {
+    const wrapper = mountSearch()
+    await open(wrapper)
+    expect(wrapper.get('[data-ui="global-search.empty"]').text()).toBe(GLOBAL_SEARCH_COPY.noMatches)
+  })
+})

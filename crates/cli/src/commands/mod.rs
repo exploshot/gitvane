@@ -1,0 +1,453 @@
+pub mod branch;
+pub mod checkout;
+pub mod commit;
+pub mod conflicts;
+pub mod diff;
+pub mod graph;
+pub mod history;
+pub mod lease;
+pub mod log;
+pub mod merge;
+pub mod pr;
+pub mod rebase;
+pub mod remote;
+pub mod reset;
+pub mod review;
+pub mod revision;
+pub mod schema;
+pub mod show;
+pub mod stack;
+pub mod stage;
+pub mod stash;
+pub mod status;
+pub mod tag;
+pub mod transport;
+pub mod worktree;
+
+use crate::GlobalArgs;
+use crate::reply::{Failure, Output};
+use crate::target::Target;
+use clap::Subcommand;
+use shared_types::GraphCursor;
+use std::sync::Arc;
+use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
+
+const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
+const STATUS_ABOUT: &str = "Show the working tree status";
+const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
+const LOG_ABOUT: &str = "Show commit history";
+const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
+const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
+const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
+const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
+const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
+const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
+const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
+const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
+const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git pattern";
+const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
+const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
+const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
+const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
+const DIFF_ABOUT: &str = "Show a diff";
+const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
+const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
+const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
+const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
+const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
+const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
+const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
+const REMOTE_ABOUT: &str = "Inspect configured remotes";
+const BRANCH_ABOUT: &str = "Inspect and manage branches";
+const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
+const TAG_ABOUT: &str = "Inspect and manage tags";
+const STASH_ABOUT: &str = "Inspect and manage stashes";
+const STAGE_ABOUT: &str = "Stage one or more paths";
+const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
+const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
+const MERGE_ABOUT: &str = "Start, continue or abort a merge";
+const RESET_ABOUT: &str = "Reset a branch to a commit";
+const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
+const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
+const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
+const FETCH_ABOUT: &str = "Fetch refs from a remote";
+const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
+const PUSH_ABOUT: &str = "Push a local branch or revision, optionally to a named remote branch";
+const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
+const REMOTE_VALUE: &str = "REMOTE";
+const OID_VALUE: &str = "OID";
+const STACK_ABOUT: &str = "Inspect and manage stacked branches";
+const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
+const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
+const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
+const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
+const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum Command {
+    #[command(about = MCP_ABOUT)]
+    Mcp,
+    #[command(about = PR_ABOUT)]
+    Pr {
+        #[command(subcommand)]
+        command: pr::PrCommand,
+    },
+    #[command(about = REVIEW_ABOUT)]
+    Review {
+        #[command(subcommand)]
+        command: review::ReviewCommand,
+    },
+    #[command(about = SCHEMA_ABOUT)]
+    Schema,
+    #[command(about = STATUS_ABOUT)]
+    Status,
+    #[command(about = WORKTREE_ABOUT)]
+    Worktree {
+        #[command(subcommand)]
+        command: worktree::WorktreeCommand,
+    },
+    #[command(about = LOG_ABOUT)]
+    Log {
+        #[arg(
+            long,
+            value_name = "N",
+            help = LOG_LIMIT_HELP,
+            value_parser = log::parse_limit
+        )]
+        limit: Option<u32>,
+        #[arg(
+            long,
+            value_name = "SNAPSHOT:POSITION",
+            help = LOG_CURSOR_HELP,
+            value_parser = log::parse_cursor
+        )]
+        cursor: Option<GraphCursor>,
+        #[arg(long, help = LOG_GRAPH_HELP)]
+        graph: bool,
+        #[arg(long, value_name = "PATTERN", help = LOG_AUTHOR_HELP, value_parser = crate::parse_text)]
+        author: Option<String>,
+        #[arg(long, value_name = "DATE", help = LOG_SINCE_HELP, value_parser = crate::parse_text)]
+        since: Option<String>,
+        #[arg(long, value_name = "DATE", help = LOG_UNTIL_HELP, value_parser = crate::parse_text)]
+        until: Option<String>,
+        #[arg(long, help = LOG_ONELINE_HELP)]
+        oneline: bool,
+        #[arg(value_name = "REF", help = LOG_REF_HELP)]
+        refs: Vec<String>,
+    },
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(help = "Revision to show", value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = GRAPH_ABOUT)]
+    Graph {
+        #[arg(long, value_name = "N", help = GRAPH_LIMIT_HELP, value_parser = log::parse_limit)]
+        limit: Option<u32>,
+        #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = log::parse_cursor)]
+        cursor: Option<GraphCursor>,
+    },
+    #[command(about = HISTORY_ABOUT)]
+    History {
+        #[command(subcommand)]
+        command: history::HistoryCommand,
+    },
+    #[command(about = DIFF_ABOUT)]
+    Diff {
+        #[arg(skip)]
+        literal_first_path: bool,
+        #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
+        staged: bool,
+        #[arg(
+            long,
+            value_name = "SHA",
+            help = DIFF_COMMIT_HELP,
+            value_parser = crate::parse_text,
+            conflicts_with = "range"
+        )]
+        commit: Option<String>,
+        #[arg(
+            long,
+            value_name = "OLD..NEW",
+            help = DIFF_RANGE_HELP,
+            value_parser = diff::parse_range
+        )]
+        range: Option<diff::DiffRange>,
+        #[arg(long, help = DIFF_STAT_HELP, conflicts_with = "name_only")]
+        stat: bool,
+        #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP)]
+        name_only: bool,
+        #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only"])]
+        hunks: bool,
+        #[arg(value_name = "PATH", help = DIFF_PATH_HELP)]
+        paths: Vec<String>,
+    },
+    #[command(about = REMOTE_ABOUT)]
+    Remote {
+        #[command(subcommand)]
+        command: remote::RemoteCommand,
+    },
+    #[command(about = BRANCH_ABOUT)]
+    Branch {
+        #[command(subcommand)]
+        command: branch::BranchCommand,
+    },
+    #[command(about = CHECKOUT_ABOUT)]
+    Checkout {
+        #[arg(help = "Branch or revision to check out", value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = TAG_ABOUT)]
+    Tag {
+        #[command(subcommand)]
+        command: tag::TagCommand,
+    },
+    #[command(about = STASH_ABOUT)]
+    Stash {
+        #[command(subcommand)]
+        command: stash::StashCommand,
+    },
+    #[command(about = STAGE_ABOUT)]
+    Stage {
+        #[command(flatten)]
+        args: stage::PathsArgs,
+        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with = "hunk")]
+        force: bool,
+    },
+    #[command(about = UNSTAGE_ABOUT)]
+    Unstage {
+        #[command(flatten)]
+        args: stage::PathsArgs,
+    },
+    #[command(about = COMMIT_ABOUT)]
+    Commit {
+        #[command(flatten)]
+        args: commit::CommitArgs,
+    },
+    #[command(about = RESET_ABOUT)]
+    Reset {
+        #[command(flatten)]
+        args: reset::ResetArgs,
+    },
+    #[command(about = REVERT_ABOUT)]
+    Revert {
+        #[command(flatten)]
+        args: reset::RevertArgs,
+    },
+    #[command(about = REBASE_ABOUT)]
+    Rebase {
+        #[command(subcommand)]
+        command: rebase::RebaseCommand,
+    },
+    #[command(about = CONFLICTS_ABOUT)]
+    Conflicts {
+        #[command(subcommand)]
+        command: conflicts::ConflictsCommand,
+    },
+    #[command(about = FETCH_ABOUT)]
+    Fetch {
+        #[arg(help = "Remote to fetch from", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        remote_name: String,
+        #[arg(help = "Remove stale remote-tracking references", long)]
+        prune: bool,
+        #[arg(help = "Do not fetch tags", long)]
+        no_tags: bool,
+        #[command(flatten)]
+        token: transport::TokenArgs,
+    },
+    #[command(about = PULL_ABOUT)]
+    Pull {
+        #[arg(help = "How to integrate fetched changes", long)]
+        policy: Option<transport::PullPolicyArg>,
+        #[command(flatten)]
+        token: transport::TokenArgs,
+    },
+    #[command(about = PUSH_ABOUT)]
+    Push {
+        #[arg(help = "Remote to push to", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        remote_name: String,
+        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
+        branch: String,
+        #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
+        set_upstream: bool,
+        #[arg(help = "Delete the branch on the remote", long)]
+        delete: bool,
+        #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
+        expected_remote_oid: Option<String>,
+        #[command(flatten)]
+        token: transport::TokenArgs,
+    },
+    #[command(about = MERGE_ABOUT)]
+    Merge {
+        #[command(subcommand)]
+        command: merge::MergeCommand,
+    },
+    #[command(about = LEASE_ABOUT)]
+    Lease {
+        #[command(subcommand)]
+        command: lease::LeaseCommand,
+    },
+    #[command(about = STACK_ABOUT)]
+    Stack {
+        #[command(subcommand)]
+        command: stack::StackCommand,
+    },
+}
+
+pub async fn stream_log(
+    command: Command,
+    global: &GlobalArgs,
+    emit: impl FnMut(&str) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
+        command
+    else {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    };
+    let target = Target::open(global).await?;
+    let result = log::stream(
+        &target,
+        graph,
+        git_engine::LogFilter { author, since, until },
+        oneline,
+        refs,
+        emit,
+    )
+    .await;
+    let closed = target.close().await;
+    Failure::settle(result, closed)
+}
+
+pub async fn stream_log_json(
+    command: Command,
+    global: &GlobalArgs,
+    emit: impl FnMut(&Output) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
+        command
+    else {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    };
+    let target = Target::open(global).await?;
+    let result = log::stream_json(
+        &target,
+        graph,
+        git_engine::LogFilter { author, since, until },
+        oneline,
+        refs,
+        emit,
+    )
+    .await;
+    let closed = target.close().await;
+    Failure::settle(result, closed)
+}
+
+pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None).await
+}
+
+pub(crate) async fn run_with_placement(
+    command: Command,
+    global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
+    lease: Option<Arc<RepositoryLeaseHandoff>>,
+) -> Result<Output, Failure> {
+    if matches!(&command, Command::Mcp) {
+        return Err(
+            shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
+        );
+    }
+    if let Command::Schema = command {
+        return schema::run();
+    }
+    let target = Target::open_leased(global, lease).await?;
+    let output = dispatch(command, &target, global, placement).await;
+    let closed = target.close().await;
+    Failure::settle(output, closed)
+}
+
+async fn dispatch(
+    command: Command,
+    target: &Target,
+    global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
+    match command {
+        Command::Mcp => {
+            Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
+        }
+        Command::Pr { command } => pr::run(command, target).await,
+        Command::Review { command } => review::run(command, target).await,
+        Command::Schema => schema::run(),
+        Command::Status => status::run(target).await,
+        Command::Worktree { command } => worktree::run(command, target, placement).await,
+        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+            log::run(
+                target,
+                limit,
+                cursor,
+                graph,
+                git_engine::LogFilter { author, since, until },
+                oneline,
+                refs,
+            )
+            .await
+        }
+        Command::Show { revision } => show::run(target, &revision).await,
+        Command::Graph { limit, cursor } => graph::run(target, limit, cursor).await,
+        Command::History { command } => history::run(command, target).await,
+        Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
+            diff::hunks(target, staged, commit, range, paths, literal_first_path).await
+        }
+        Command::Diff {
+            staged,
+            commit,
+            range,
+            stat,
+            name_only,
+            hunks: false,
+            paths,
+            literal_first_path,
+        } => {
+            diff::run(target, staged, commit, range, stat, name_only, paths, literal_first_path)
+                .await
+        }
+        Command::Remote { command } => remote::run(command, target).await,
+        Command::Branch { command } => branch::run(command, target).await,
+        Command::Checkout { revision } => checkout::run(target, revision).await,
+        Command::Tag { command } => tag::run(command, target).await,
+        Command::Stash { command } => stash::run(command, target).await,
+        Command::Stage { args, force } => stage::stage(args, force, target).await,
+        Command::Unstage { args } => stage::unstage(args, target).await,
+        Command::Commit { args } => commit::run(args, target).await,
+        Command::Reset { args } => reset::reset(args, target).await,
+        Command::Revert { args } => reset::revert(args, target).await,
+        Command::Rebase { command } => rebase::run(command, target).await,
+        Command::Conflicts { command } => conflicts::run(command, target).await,
+        Command::Fetch { remote_name, prune, no_tags, token } => {
+            transport::fetch(target, remote_name, prune, no_tags, &token).await
+        }
+        Command::Pull { policy, token } => transport::pull(target, policy, &token).await,
+        Command::Push { remote_name, branch, set_upstream, delete, expected_remote_oid, token } => {
+            transport::push(
+                target,
+                remote_name,
+                branch,
+                set_upstream,
+                delete,
+                expected_remote_oid,
+                &token,
+            )
+            .await
+        }
+        Command::Merge { command } => merge::run(target, command).await,
+        Command::Lease { command } => lease::run(command, target, global).await,
+        Command::Stack { command } => stack::run(command, target).await,
+    }
+}

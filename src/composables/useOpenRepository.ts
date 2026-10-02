@@ -1,34 +1,48 @@
-import { open } from '@tauri-apps/plugin-dialog'
-import { ref } from 'vue'
+import { ref, toRef } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { useRepositoryStore } from '@/stores/repository'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useShellStore } from '@/stores/shell'
-
-const REPOSITORY_VIEW = 'repository'
+import { commands } from '@/types/generated/bindings'
 
 export function useOpenRepository() {
-  const repository = useRepositoryStore()
-  const shell = useShellStore()
-  const opening = ref(false)
+  const { openPath } = useRepositoryNavigation()
+  const opening = toRef(useShellStore(), 'repositoryPickerOpen')
   const error = ref<string | null>(null)
 
-  async function openRepository(): Promise<void> {
+  async function openRepository(expectedPath?: string): Promise<void> {
     if (opening.value) return
     opening.value = true
     error.value = null
 
     try {
-      const path = await open({ directory: true, multiple: false })
-      if (path === null) return
-      if (typeof path !== 'string' || path.length === 0) {
+      const result = await commands.openRepository()
+      if (result.status === 'error') {
+        error.value = result.error.message
+        return
+      }
+      const endpoint = result.data
+      if (endpoint === null) return
+      if (endpoint.kind !== 'local' || endpoint.path.length === 0) {
         error.value = REPOSITORY_COPY.invalidSelection
         return
       }
-      await repository.loadRepository(path)
-      shell.setActiveView(REPOSITORY_VIEW)
+      if (expectedPath !== undefined) {
+        const resolved = await commands.canonicalizeRepositoryPath(expectedPath)
+        if (resolved.status === 'error') {
+          error.value = resolved.error.message
+          return
+        }
+        if (canonicalRepositoryPath(endpoint.path) !== canonicalRepositoryPath(resolved.data)) {
+          error.value = REPOSITORY_COPY.grantPathMismatch
+          return
+        }
+      }
+      await openPath(expectedPath === undefined ? endpoint.path : expectedPath)
     } catch (reason: unknown) {
-      error.value = reason instanceof Error ? reason.message : REPOSITORY_COPY.pickerFailed
+      error.value = errorMessage(reason, REPOSITORY_COPY.pickerFailed)
     } finally {
       opening.value = false
     }

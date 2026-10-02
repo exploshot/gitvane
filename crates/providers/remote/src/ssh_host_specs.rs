@@ -1,0 +1,177 @@
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use shared_errors::SshHostSpecsError as Error;
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label};
+use shared_types::remote_host_specs::{
+    BYTES_PER_KIBIBYTE, RemoteHostSpecs, RemoteHostSpecsRequest,
+};
+use tokio::process::{Child, Command};
+
+use crate::ssh_capture::{
+    self, CONNECT_TIMEOUT_SECONDS, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure,
+};
+use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_port, quote};
+use crate::ssh_spawn::spawn_with_retry_async;
+
+type Result<T> = std::result::Result<T, Error>;
+
+const SCRIPT: &str = include_str!("host_specs.sh");
+pub const PROBE_LIMIT: Duration = Duration::from_secs(15);
+const READ_CHUNK: usize = 1024;
+const STDOUT_LIMIT: usize = 4096;
+const STDERR_LIMIT: usize = 8 * 1024;
+const EXECUTABLE_BITS: u32 = 0o111;
+const SSH_FAILURE_EXIT: i32 = 255;
+const REMOTE_EXIT_UNSUPPORTED: i32 = 70;
+const HEADER: &str = "GITVANE_SPECS_V1";
+
+pub struct SshHostSpecsConfig {
+    pub ssh_binary: PathBuf,
+    pub known_hosts: PathBuf,
+    pub timeout: Duration,
+}
+
+pub async fn probe_host_specs(
+    config: SshHostSpecsConfig,
+    request: &RemoteHostSpecsRequest,
+) -> Result<RemoteHostSpecs> {
+    validate(&config, request)?;
+    let mut command = command(&config, request)?;
+    let mut child = spawn_with_retry_async(|| command.spawn())
+        .await
+        .map_err(|source| io("spawn_ssh_host_specs", source))?;
+    let captured = capture(&mut child, config.timeout).await?;
+    if let Some(error) = failure(captured.status, &captured.stderr) {
+        return Err(error);
+    }
+    parse(&captured.stdout)
+}
+
+async fn capture(child: &mut Child, timeout: Duration) -> Result<CapturedOutput> {
+    let pipes = (child.stdout.take(), child.stderr.take());
+    let (Some(stdout), Some(stderr)) = pipes else {
+        return Err(reap(child, Error::SupervisorStopped).await);
+    };
+    let drained = ssh_capture::capture_child(
+        child,
+        stdout,
+        stderr,
+        STDOUT_LIMIT,
+        STDERR_LIMIT,
+        READ_CHUNK,
+        timeout,
+    )
+    .await;
+    match drained {
+        Ok(captured) if captured.stdout_truncated || captured.stderr_truncated => {
+            Err(Error::OutputTooLarge)
+        }
+        Ok(captured) => Ok(captured),
+        Err(failure) => {
+            let error = match failure {
+                CaptureFailure::Wait(source) => io("wait_ssh_host_specs", source),
+                CaptureFailure::Stdout(source) => io("read_host_specs_stdout", source),
+                CaptureFailure::Stderr(source) => io("read_host_specs_stderr", source),
+                CaptureFailure::Timeout => Error::Timeout,
+                CaptureFailure::Incomplete => Error::CleanupTimeout,
+            };
+            Err(reap(child, error).await)
+        }
+    }
+}
+
+async fn reap(child: &mut Child, primary: Error) -> Error {
+    match ssh_capture::reap(child).await {
+        ReapOutcome::Killed => primary,
+        ReapOutcome::KillFailed(source) => io("kill_ssh_host_specs", source),
+        ReapOutcome::TimedOut => Error::CleanupTimeout,
+    }
+}
+
+fn failure(status: ExitStatus, stderr: &[u8]) -> Option<Error> {
+    match status.code() {
+        Some(0) => None,
+        Some(SSH_FAILURE_EXIT) => Some(match ssh_capture::classify_session_failure(stderr) {
+            SessionFailure::HostKeyUnverified => Error::HostKeyUnverified,
+            SessionFailure::AuthenticationFailed => Error::AuthenticationFailed,
+            SessionFailure::HostUnreachable => Error::HostUnreachable,
+            SessionFailure::SessionFailed => Error::SessionFailed,
+        }),
+        Some(REMOTE_EXIT_UNSUPPORTED) => Some(Error::UnsupportedHost),
+        Some(_) | None => Some(Error::UnexpectedExit),
+    }
+}
+
+fn parse(stdout: &[u8]) -> Result<RemoteHostSpecs> {
+    let text = std::str::from_utf8(stdout).map_err(|_| Error::MalformedOutput)?;
+    let mut lines = text.lines();
+    let header = lines.next().ok_or(Error::MalformedOutput)?;
+    if header != HEADER {
+        return Err(Error::MalformedOutput);
+    }
+    let cpu_line = lines.next().ok_or(Error::MalformedOutput)?;
+    let mem_line = lines.next().ok_or(Error::MalformedOutput)?;
+    let kernel_line = lines.next().ok_or(Error::MalformedOutput)?;
+    if lines.next().is_some() {
+        return Err(Error::MalformedOutput);
+    }
+    let cpu_count: u32 = cpu_line.trim().parse().map_err(|_| Error::MalformedOutput)?;
+    let mem_total_kib: u64 = mem_line.trim().parse().map_err(|_| Error::MalformedOutput)?;
+    let total_memory_bytes =
+        mem_total_kib.checked_mul(BYTES_PER_KIBIBYTE).ok_or(Error::MalformedOutput)?;
+    RemoteHostSpecs::new(cpu_count, total_memory_bytes, kernel_line.trim().to_owned())
+}
+
+fn command(config: &SshHostSpecsConfig, request: &RemoteHostSpecsRequest) -> Result<Command> {
+    let mut command = Command::new(&config.ssh_binary);
+    command.args(HARDENED_SSH_ARGUMENTS);
+    command.arg("-o").arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"));
+    add_port(&mut command, request.port());
+    if let Some(user) = request.user() {
+        command.arg("-l").arg(user);
+    }
+    command
+        .arg("--")
+        .arg(request.host())
+        .arg(format!("sh -c {}", quote(SCRIPT)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    Ok(command)
+}
+
+fn validate(config: &SshHostSpecsConfig, request: &RemoteHostSpecsRequest) -> Result<()> {
+    if !ssh_label(request.host(), HOST_BYTES) {
+        return Err(invalid("host"));
+    }
+    if request.user().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
+        return Err(invalid("user"));
+    }
+    if config.timeout.is_zero() || config.timeout > PROBE_LIMIT {
+        return Err(invalid("timeout"));
+    }
+    ssh_capture::trusted_anchor(&config.known_hosts).map_err(|refusal| unusable(refusal.reason))?;
+    if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
+        return Err(invalid("ssh_binary"));
+    }
+    let metadata =
+        config.ssh_binary.metadata().map_err(|source| io("inspect_ssh_binary", source))?;
+    if metadata.permissions().mode() & EXECUTABLE_BITS == 0 {
+        return Err(invalid("ssh_binary"));
+    }
+    Ok(())
+}
+
+fn invalid(field: &'static str) -> Error {
+    Error::InvalidRequest { field }
+}
+fn unusable(reason: &'static str) -> Error {
+    Error::HostTrustUnusable { reason }
+}
+fn io(operation: &'static str, source: std::io::Error) -> Error {
+    Error::Io { operation, source }
+}

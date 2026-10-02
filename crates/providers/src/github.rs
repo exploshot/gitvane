@@ -1,0 +1,1367 @@
+use serde_json::{Value, json};
+use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::provider::ProviderIssue;
+use shared_types::{
+    MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
+    ViewerTeamsOutcome,
+};
+
+use crate::contract::{
+    capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
+    dto::*,
+    identity::*,
+    time::Timestamp,
+};
+use crate::transport::{
+    ApiClient, GuardedPage, MISSING_NATIVE_STACK,
+    diagnostics::ConnectionFailure,
+    pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
+};
+use crate::wire;
+
+pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
+pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
+const GHES_REST_SUFFIX: &str = "/api/v3";
+const INVALID_GHES_ORIGINS: &str =
+    "GitHub Enterprise API origin must match the web origin with /api/v3";
+pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
+pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
+pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
+const GITHUB_ISSUE_STATE_OPEN: &str = "open";
+const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
+
+pub struct GithubAdapter {
+    client: ApiClient,
+}
+
+enum StackReadback {
+    Available(ProviderStack),
+    Absent,
+    Unavailable,
+}
+
+const STACK_READBACK_HTTP_PREFIX: &str = "HTTP";
+const STACK_READBACK_RATE_LIMITED: &str = "provider rate limit exceeded";
+const STACK_READBACK_INVALID_RESPONSE: &str = "invalid read-back response";
+const STACK_READBACK_TRANSPORT_FAILED: &str = "provider transport failed";
+const STACK_READBACK_FAILED: &str = "stack read-back failed";
+
+fn uncertain_stack_readback<T>(error: &Error) -> WriteOutcome<T> {
+    let cause = match error {
+        Error::ProviderResponse { status_code, .. } => {
+            format!("{STACK_READBACK_HTTP_PREFIX} {status_code}")
+        }
+        Error::RateLimited { .. } => STACK_READBACK_RATE_LIMITED.to_owned(),
+        Error::Validation { .. } => STACK_READBACK_INVALID_RESPONSE.to_owned(),
+        Error::Provider { .. } | Error::Transport { .. } => {
+            STACK_READBACK_TRANSPORT_FAILED.to_owned()
+        }
+        _ => STACK_READBACK_FAILED.to_owned(),
+    };
+    WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {cause}") }
+}
+
+impl GithubAdapter {
+    pub fn new(client: ApiClient) -> Result<Self> {
+        if client.scope().instance().kind() != ProviderKind::GitHub {
+            return Err(wire::rejected("provider kind"));
+        }
+        let instance = client.scope().instance();
+        if instance.deployment() == Deployment::SelfHosted
+            && instance.origin().canonical()
+                != format!("{}{GHES_REST_SUFFIX}", instance.web_origin().canonical())
+        {
+            return Err(wire::rejected(INVALID_GHES_ORIGINS));
+        }
+        Ok(Self { client })
+    }
+
+    pub fn save_credential(
+        &self,
+        store: &dyn crate::contract::auth::ApiCredentialStore,
+    ) -> Result<()> {
+        self.client.save_credential(store)
+    }
+
+    pub fn scope(&self) -> &AccountScope {
+        self.client.scope()
+    }
+
+    pub(crate) fn client(&self) -> &ApiClient {
+        &self.client
+    }
+
+    pub fn capabilities(&self) -> CapabilitySet {
+        let mut supported = vec![
+            Capability::RepositoryDiscovery,
+            Capability::ChangeRequestList,
+            Capability::ChangeRequestDetail,
+            Capability::ChangeRequestDiff,
+            Capability::ForkRelationship,
+            Capability::DraftChangeRequest,
+            Capability::ReviewSummaries,
+            Capability::ReviewSubmission,
+            Capability::InlineComment,
+            Capability::CheckRuns,
+            Capability::CommitStatuses,
+            Capability::ServerVersionReport,
+            Capability::JobLogs,
+            Capability::TeamMembership,
+        ];
+        if self.scope().instance().deployment() == Deployment::Cloud
+            && crate::transport::is_cloud_github_api(self.scope().instance().origin())
+        {
+            supported.push(Capability::ChangeRequestSync);
+            // see NGG-377: Stacks is a cloud preview; probe_native_stacks confirms it per repo.
+            supported.push(Capability::NativeStacks);
+        }
+        CapabilitySet::from_supported(&supported)
+    }
+
+    pub fn capabilities_for_version(&self, version: &ServerVersion) -> Result<CapabilitySet> {
+        match (self.scope().instance().deployment(), version) {
+            (Deployment::Cloud, ServerVersion::Cloud) => Ok(self.capabilities()),
+            (Deployment::SelfHosted, ServerVersion::SelfHosted { .. }) => {
+                if version.at_least(&MINIMUM_GHES_VERSION)?
+                    && !version.at_least(&NEXT_UNVERIFIED_GHES_VERSION)?
+                {
+                    Ok(self.capabilities())
+                } else {
+                    Err(Error::Provider {
+                        provider: self.scope().instance().kind().label().to_owned(),
+                        detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
+                    })
+                }
+            }
+            _ => Err(Error::Provider {
+                provider: self.scope().instance().kind().label().to_owned(),
+                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
+            }),
+        }
+    }
+
+    pub async fn verified_capabilities(&self) -> Result<(ServerVersion, CapabilitySet)> {
+        let version = self.verify_connection().await?;
+        let capabilities = self.capabilities_for_version(&version)?;
+        Ok((version, capabilities))
+    }
+
+    pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
+        self.verify_account().await?;
+        if self.scope().instance().deployment() == Deployment::Cloud {
+            return Ok(crate::contract::capability::ServerVersion::Cloud);
+        }
+        let value = self.client.get(&["meta"]).await?;
+        let release = wire::text(&value, "installed_version")?;
+        let version = ServerVersion::SelfHosted { release };
+        self.capabilities_for_version(&version)?;
+        Ok(version)
+    }
+
+    pub async fn verify_account(&self) -> Result<AccountId> {
+        let value = self.client.get(&["user"]).await?;
+        let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
+        if &account != self.scope().account() {
+            return Err(wire::rejected("authenticated account"));
+        }
+        Ok(account)
+    }
+
+    // see NGG-359: refusals are typed outcomes, transport failures are errors.
+    pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome> {
+        let mut teams = Vec::new();
+        let mut cursor = PageCursor::First;
+        for _ in 0..MAX_VIEWER_TEAM_PAGES {
+            let page =
+                match self.client.guarded_page(&["user", "teams"], &page_query(), cursor).await? {
+                    GuardedPage::Available(page) => page,
+                    GuardedPage::EndpointUnavailable => {
+                        return Ok(unavailable_teams(
+                            PrTeamMembershipUnavailableReason::EndpointUnavailable,
+                        ));
+                    }
+                    GuardedPage::Unauthorized => {
+                        return Ok(unavailable_teams(
+                            PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+                        ));
+                    }
+                };
+            for item in &page.items {
+                let Ok(team) = parse_viewer_team(item) else {
+                    return Ok(unavailable_teams(
+                        PrTeamMembershipUnavailableReason::InvalidTeamResponse,
+                    ));
+                };
+                teams.push(team);
+            }
+            if teams.len() > MAX_VIEWER_TEAMS {
+                return Ok(unavailable_teams(PrTeamMembershipUnavailableReason::TeamLimitExceeded));
+            }
+            match page.cursor() {
+                Some(following) => cursor = following,
+                None => return Ok(ViewerTeamsOutcome::Available(ViewerTeams::new(teams)?)),
+            }
+        }
+        Ok(unavailable_teams(PrTeamMembershipUnavailableReason::TeamLimitExceeded))
+    }
+
+    pub async fn repositories(&self, cursor: PageCursor) -> Result<Page<RepositorySummary>> {
+        let page = self.client.page(&["user", "repos"], &page_query(), cursor).await?;
+        map_page(page, |value| parse_repository(value, self.scope().instance()))
+    }
+
+    pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
+        let (owner, name) = locator.require_flat()?;
+        parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())
+    }
+
+    pub(crate) async fn repository_path(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Result<Vec<String>> {
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
+        let resolved = self.repository(repository.locator()).await?;
+        if resolved.remote_id != *repository.remote_id() {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        self.resolved_repository_path(repository, &resolved)
+    }
+
+    async fn repository_path_once(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
+        let (owner, name) = repository.locator().require_flat()?;
+        let resolved = parse_repository(
+            &self.client.get_once(&["repos", owner, name]).await?,
+            self.scope().instance(),
+        )?;
+        if resolved.remote_id != *repository.remote_id() {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        self.resolved_repository_path(repository, &resolved)
+    }
+
+    fn resolved_repository_path(
+        &self,
+        repository: &RepositoryIdentity,
+        resolved: &RepositorySummary,
+    ) -> Result<Vec<String>> {
+        if self.scope().instance().deployment() == Deployment::Cloud {
+            return Ok(vec!["repositories".into(), repository.remote_id().as_str().into()]);
+        }
+        let locator = RepositoryLocator::parse(&resolved.full_path)?;
+        let (owner, name) = locator.require_flat()?;
+        Ok(vec!["repos".into(), owner.into(), name.into()])
+    }
+
+    pub async fn list_change_requests(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        let mut path = self.repository_path(repository).await?;
+        path.push("pulls".into());
+        let page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
+        map_page(page, |value| {
+            parse_change_request(value, self.scope().instance(), repository.remote_id())
+        })
+    }
+
+    pub async fn list_issues(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ProviderIssue>> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let query = [
+            ("per_page", DEFAULT_PAGE_SIZE.to_string()),
+            ("state", GITHUB_ISSUE_STATE_OPEN.to_owned()),
+        ];
+        let mut cursor = cursor;
+        let mut scanned = 0;
+        loop {
+            let page = self.client.page(&["repos", owner, name, "issues"], &query, cursor).await?;
+            scanned += 1;
+            let mut items = Vec::new();
+            for value in &page.items {
+                if let Some(issue) = crate::provider_issues::github_issue(
+                    value,
+                    self.scope().instance(),
+                    repository.locator(),
+                )? {
+                    items.push(issue);
+                }
+            }
+            if !items.is_empty() || page.next.is_none() || scanned >= MAX_GITHUB_ISSUE_SCAN_PAGES {
+                return Ok(Page {
+                    items,
+                    next: page.next,
+                    rate_limit: page.rate_limit,
+                    visited_pages: page.visited_pages,
+                });
+            }
+            cursor = page.cursor().ok_or_else(|| wire::rejected("issues next page"))?;
+        }
+    }
+
+    pub async fn issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let issue_number = positive_number(number)?;
+        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
+        let issue = crate::provider_issues::github_issue(
+            &value,
+            self.scope().instance(),
+            repository.locator(),
+        )?
+        .ok_or_else(|| wire::rejected("issue is a pull request"))?;
+        if issue.number != number {
+            return Err(wire::rejected("issue number"));
+        }
+        Ok(issue)
+    }
+
+    pub async fn change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".to_string(), positive_number(number)?]);
+        let change = parse_change_request(
+            &self.client.get(&borrow_path(&path)).await?,
+            self.scope().instance(),
+            repository.remote_id(),
+        )?;
+        if change.number != number {
+            return Err(wire::rejected("pull request number"));
+        }
+        Ok(change)
+    }
+
+    async fn change_request_once(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let mut path = self.repository_path_once(repository).await?;
+        path.extend(["pulls".to_string(), positive_number(number)?]);
+        let change = parse_change_request(
+            &self.client.get_once(&borrow_path(&path)).await?,
+            self.scope().instance(),
+            repository.remote_id(),
+        )?;
+        if change.number != number {
+            return Err(wire::rejected("pull request number"));
+        }
+        Ok(change)
+    }
+
+    async fn stack_path_once(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+    ) -> Result<Vec<String>> {
+        let mut path = self.stack_repository_path_once(repository).await?;
+        path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
+        Ok(path)
+    }
+
+    async fn stack_repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        Ok(vec!["repos".into(), owner.into(), name.into()])
+    }
+
+    async fn stack_repository_path_once(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Result<Vec<String>> {
+        self.repository_path_once(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        Ok(vec!["repos".into(), owner.into(), name.into()])
+    }
+
+    async fn get_stack_once(&self, path: &[String]) -> Result<StackReadback> {
+        match self.client.get_once(&borrow_path(path)).await {
+            Ok(value) => Ok(StackReadback::Available(parse_provider_stack(&value)?)),
+            Err(Error::ProviderResponse { status_code: 404, detail, .. })
+                if detail == MISSING_NATIVE_STACK =>
+            {
+                Ok(StackReadback::Absent)
+            }
+            Err(Error::ProviderResponse { status_code: 422, .. }) => Ok(StackReadback::Unavailable),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn changed_files(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<ChangedFile>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
+        map_page(
+            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
+            parse_changed_file,
+        )
+    }
+
+    pub async fn reviews(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<ReviewSummary>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, parse_review)
+    }
+
+    pub async fn review_comments(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<ReviewComment>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "comments".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, parse_comment)
+    }
+
+    pub fn review_threads(&self) -> CapabilityOutcome<Vec<ReviewThread>> {
+        CapabilityOutcome::unavailable(Capability::ReviewThreads)
+    }
+
+    pub async fn check_runs(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend([
+            "commits".into(),
+            wire::commit_oid(head_oid, "head_oid")?,
+            "check-runs".into(),
+        ]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            parse_check(value, head_oid)
+        })
+    }
+
+    pub async fn commit_statuses(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["commits".into(), wire::commit_oid(head_oid, "head_oid")?, "statuses".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            parse_status(value, head_oid)
+        })
+    }
+
+    pub async fn job_log(
+        &self,
+        repository: &RepositoryIdentity,
+        job_id: &str,
+        search_query: Option<&str>,
+    ) -> Result<CapabilityOutcome<JobLog>> {
+        let job_id = wire::positive_number_field(job_id, "job_id")?;
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["actions".into(), "jobs".into(), job_id.clone(), "logs".into()]);
+        match self.client.job_log(&borrow_path(&path), Capability::JobLogs).await? {
+            CapabilityOutcome::Available(body) => {
+                Ok(CapabilityOutcome::Available(JobLog::build(job_id, body, search_query)?))
+            }
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+        }
+    }
+
+    pub async fn submit_review(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        draft: ReviewDraft,
+    ) -> Result<WriteOutcome<ReviewSummary>> {
+        let draft = draft.validated()?;
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != expected_head
+            || draft.commit_oid.as_ref().is_some_and(|oid| oid != &expected_head)
+        {
+            return Err(wire::rejected("review head changed"));
+        }
+        let event = match draft.verdict {
+            ReviewVerdict::Approved => "APPROVE",
+            ReviewVerdict::ChangesRequested => "REQUEST_CHANGES",
+            ReviewVerdict::Commented => "COMMENT",
+            _ => return Err(wire::rejected("review verdict")),
+        };
+        let comments = draft.comments.iter().map(|comment| {
+            if comment.line == 0 { return Err(wire::rejected("comment line")); }
+            let path = wire::repository_relative_path(&comment.path, "comment path")?;
+            Ok(json!({"path":path, "body":comment.body, "line":comment.line,
+                "side":match comment.side { DiffSide::Original => "LEFT", DiffSide::Modified => "RIGHT" }}))
+        }).collect::<Result<Vec<_>>>()?;
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
+        let outcome = self.client.post(&borrow_path(&path),
+            json!({"body":draft.body,"event":event,"commit_id":expected_head,"comments":comments})).await?;
+        map_write(outcome, parse_review)
+    }
+
+    // see NGG-377: PATCH base; re-read the PR and compare rather than retry.
+    pub async fn retarget_base(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
+        let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
+        let current = pre_send(self.change_request(repository, number).await)?;
+        if current.head_oid != expected_head {
+            return pre_send(Err(wire::rejected("review head changed")));
+        }
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.extend(["pulls".into(), pre_send(positive_number(number))?]);
+        let outcome =
+            self.client.patch(&borrow_path(&path), json!({ "base": target_branch })).await?;
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        let verified = match self.change_request_once(repository, number).await {
+            Ok(verified) => verified,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        match confirm_retarget(
+            verified,
+            &expected_head,
+            &target_branch,
+            number,
+            fault,
+            self.scope().instance().kind().label(),
+        ) {
+            Ok(outcome) => Ok(outcome),
+            Err(_) => Ok(WriteOutcome::uncertain()),
+        }
+    }
+
+    // see NGG-378: PATCH body; re-read the PR and compare rather than retry.
+    pub async fn update_description(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        expected_body: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let body = validate_outgoing_description(body)?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        if current.body != expected_body {
+            return Err(description_body_stale(number, self.scope().instance().kind().label()));
+        }
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?]);
+        let outcome = self.client.patch(&borrow_path(&path), json!({ "body": body })).await?;
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        let verified = self.change_request(repository, number).await?;
+        confirm_description(
+            verified,
+            &expected_head,
+            &body,
+            number,
+            fault,
+            self.scope().instance().kind().label(),
+        )
+    }
+
+    // see NGG-377: capability probe (404/422 on GET /stacks means unavailable).
+    pub async fn list_stacks(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<CapabilityOutcome<Page<ProviderStack>>> {
+        if !self.capabilities().supports(Capability::NativeStacks) {
+            return Ok(CapabilityOutcome::unavailable(Capability::NativeStacks));
+        }
+        let mut path = self.stack_repository_path(repository).await?;
+        path.push("stacks".into());
+        let outcome = self
+            .client
+            .stacks_page(
+                &borrow_path(&path),
+                &page_query(),
+                cursor,
+                Capability::NativeStacks,
+                repository.remote_id(),
+            )
+            .await?;
+        match outcome {
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+            CapabilityOutcome::Available(page) => {
+                Ok(CapabilityOutcome::Available(map_page(page, parse_provider_stack)?))
+            }
+        }
+    }
+
+    pub async fn list_all_stacks(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Result<CapabilityOutcome<Vec<ProviderStack>>> {
+        let mut cursor = PageCursor::First;
+        let mut stacks = Vec::new();
+        for page_number in 0..MAX_OBSERVED_NATIVE_STACK_PAGES {
+            match self.list_stacks(repository, cursor).await? {
+                CapabilityOutcome::Unavailable { capability, detail } => {
+                    return Ok(CapabilityOutcome::Unavailable { capability, detail });
+                }
+                CapabilityOutcome::Available(page) => {
+                    let next = page.cursor();
+                    stacks.extend(page.items);
+                    match next {
+                        Some(_) if page_number + 1 == MAX_OBSERVED_NATIVE_STACK_PAGES => {
+                            return Err(native_stack_page_limit_exceeded());
+                        }
+                        Some(next) => cursor = next,
+                        None => return Ok(CapabilityOutcome::Available(stacks)),
+                    }
+                }
+            }
+        }
+        Err(native_stack_page_limit_exceeded())
+    }
+
+    pub async fn get_stack(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+    ) -> Result<CapabilityOutcome<ProviderStack>> {
+        if !self.capabilities().supports(Capability::NativeStacks) {
+            return Ok(CapabilityOutcome::unavailable(Capability::NativeStacks));
+        }
+        let mut path = self.stack_repository_path(repository).await?;
+        path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
+        let outcome =
+            self.client.get_stack_capability(&borrow_path(&path), Capability::NativeStacks).await?;
+        match outcome {
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+            CapabilityOutcome::Available(value) => {
+                Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?))
+            }
+        }
+    }
+
+    // see NGG-377: GitHub Stacks has no cross-fork support; reject up front.
+    pub async fn create_stack(
+        &self,
+        repository: &RepositoryIdentity,
+        pull_requests_bottom_to_top: &[u64],
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        pre_send(self.capabilities().require(Capability::NativeStacks))?;
+        if pull_requests_bottom_to_top.is_empty()
+            || pull_requests_bottom_to_top.len() > MAX_NATIVE_STACK_PULL_REQUESTS
+        {
+            return pre_send(Err(wire::rejected("pull_requests")));
+        }
+        for &number in pull_requests_bottom_to_top {
+            pre_send(self.reject_cross_fork(repository, number).await)?;
+        }
+        let mut path = pre_send(self.stack_repository_path(repository).await)?;
+        path.push("stacks".into());
+        let outcome = self
+            .client
+            .post(&borrow_path(&path), json!({ "pull_requests": pull_requests_bottom_to_top }))
+            .await?;
+        let outcome = map_write(outcome, parse_provider_stack)?;
+        let (written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        let readback_path = match self.stack_path_once(repository, written.number).await {
+            Ok(path) => path,
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        let verified = match self.get_stack_once(&readback_path).await {
+            Ok(StackReadback::Available(stack)) => stack,
+            Ok(StackReadback::Absent | StackReadback::Unavailable) => {
+                return Ok(WriteOutcome::uncertain());
+            }
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        post_send(confirm_native_stack(
+            verified,
+            pull_requests_bottom_to_top,
+            fault,
+            self.scope().instance().kind().label(),
+        ))
+    }
+
+    pub async fn add_to_stack(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+        pull_request_number: u64,
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        pre_send(self.capabilities().require(Capability::NativeStacks))?;
+        pre_send(positive(pull_request_number, "pull request number"))?;
+        pre_send(self.reject_cross_fork(repository, pull_request_number).await)?;
+        let mut path = pre_send(self.stack_repository_path(repository).await)?;
+        path.extend([
+            "stacks".into(),
+            pre_send(positive_stack_number(stack_number))?,
+            "add".into(),
+        ]);
+        let outcome = self
+            .client
+            .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
+            .await?;
+        let outcome = map_write(outcome, parse_provider_stack)?;
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        let readback_path = match self.stack_path_once(repository, stack_number).await {
+            Ok(path) => path,
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        let verified = match self.get_stack_once(&readback_path).await {
+            Ok(StackReadback::Available(stack)) => stack,
+            Ok(StackReadback::Absent | StackReadback::Unavailable) => {
+                return Ok(WriteOutcome::uncertain());
+            }
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        post_send(confirm_native_stack_member_at_top(
+            verified,
+            pull_request_number,
+            fault,
+            self.scope().instance().kind().label(),
+        ))
+    }
+
+    pub async fn unstack(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+        pull_request_number: u64,
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        pre_send(self.capabilities().require(Capability::NativeStacks))?;
+        pre_send(positive(pull_request_number, "pull request number"))?;
+        let mut path = pre_send(self.stack_repository_path(repository).await)?;
+        path.extend([
+            "stacks".into(),
+            pre_send(positive_stack_number(stack_number))?,
+            "unstack".into(),
+        ]);
+        let outcome = self
+            .client
+            .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
+            .await?;
+        let outcome = map_write(outcome, parse_provider_stack)?;
+        let (written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        let readback_path = match self.stack_path_once(repository, stack_number).await {
+            Ok(path) => path,
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        let readback = self.get_stack_once(&readback_path).await;
+        match readback {
+            Ok(StackReadback::Absent) => {
+                let mut absent = written;
+                absent.pull_requests.retain(|item| item.number != pull_request_number);
+                post_send(confirm_unstacked(
+                    absent,
+                    pull_request_number,
+                    fault,
+                    self.scope().instance().kind().label(),
+                ))
+            }
+            Ok(StackReadback::Available(verified)) => post_send(confirm_unstacked(
+                verified,
+                pull_request_number,
+                fault,
+                self.scope().instance().kind().label(),
+            )),
+            Ok(StackReadback::Unavailable) => Ok(WriteOutcome::uncertain()),
+            Err(error) => Ok(uncertain_stack_readback(&error)),
+        }
+    }
+
+    async fn reject_cross_fork(&self, repository: &RepositoryIdentity, number: u64) -> Result<()> {
+        let change_request = self.change_request(repository, number).await?;
+        if change_request.from_fork {
+            return Err(cross_fork_native_stack_rejected(number));
+        }
+        Ok(())
+    }
+}
+
+fn pre_send<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))
+}
+
+fn post_send<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))
+}
+
+const RETARGET_READBACK_MISMATCH: &str =
+    "the provider confirmed the base retarget but the read-back base does not match";
+// see NGG-377 review: a force-push between the head check and the write
+// must never be silently confirmed as a successful retarget.
+const RETARGET_HEAD_MOVED: &str =
+    "the head moved during retarget: the read-back head no longer matches expected_head";
+const CROSS_FORK_NATIVE_STACK: &str =
+    "GitHub native stacks do not support a pull request sourced from a fork";
+const NATIVE_STACK_READBACK_MISMATCH: &str =
+    "the provider confirmed the native stack write but the read-back does not match";
+const NATIVE_STACK_PAGE_LIMIT_EXCEEDED: &str =
+    "the provider native stack list exceeded the observation page limit";
+const DESCRIPTION_READBACK_MISMATCH: &str =
+    "the provider confirmed the description update but the read-back body does not match";
+const DESCRIPTION_HEAD_MOVED: &str =
+    "the head moved during description update: the read-back head no longer matches expected_head";
+const DESCRIPTION_BODY_STALE: &str =
+    "the description changed since it was last read: refresh before writing";
+
+// see NGG-378: shared by GitLab's PUT-based description update.
+pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
+    let checked = wire::outgoing_prose(body, "body")?;
+    crate::stack_markers::assert_markers_well_formed(&checked)?;
+    Ok(checked)
+}
+
+pub(crate) fn description_body_stale(number: u64, provider: &str) -> Error {
+    Error::Provider {
+        provider: provider.to_string(),
+        detail: format!("{DESCRIPTION_BODY_STALE}: change request {number}"),
+    }
+}
+
+// see NGG-378: shared by GitLab's PUT-based description update.
+pub(crate) fn confirm_description(
+    verified: ChangeRequest,
+    expected_head: &str,
+    body: &str,
+    number: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ChangeRequest>> {
+    if !verified.anchors_to(expected_head) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{DESCRIPTION_HEAD_MOVED}: change request {number} expected '{expected_head}', \
+                 found '{}'",
+                verified.head_oid
+            ),
+        });
+    }
+    if verified.body != body {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{DESCRIPTION_READBACK_MISMATCH}: change request {number} description was not \
+                 applied as sent"
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+// see NGG-377: shared by GitLab's PUT-based retarget (crate::github::confirm_retarget).
+pub(crate) fn confirm_retarget(
+    verified: ChangeRequest,
+    expected_head: &str,
+    target_branch: &str,
+    number: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ChangeRequest>> {
+    if !verified.anchors_to(expected_head) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{RETARGET_HEAD_MOVED}: change request {number} expected '{expected_head}', found '{}'",
+                verified.head_oid
+            ),
+        });
+    }
+    if verified.target.ref_name != target_branch {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{RETARGET_READBACK_MISMATCH}: change request {number} expected '{target_branch}', found '{}'",
+                verified.target.ref_name
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+fn cross_fork_native_stack_rejected(number: u64) -> Error {
+    Error::Provider {
+        provider: ProviderKind::GitHub.label().to_string(),
+        detail: format!("{CROSS_FORK_NATIVE_STACK}: pull request {number}"),
+    }
+}
+
+fn positive(number: u64, field: &str) -> Result<String> {
+    if number == 0 {
+        return Err(wire::rejected(field));
+    }
+    Ok(number.to_string())
+}
+
+pub(crate) fn positive_stack_number(number: u64) -> Result<String> {
+    positive(number, "stack number")
+}
+
+pub(crate) fn confirm_native_stack(
+    verified: ProviderStack,
+    expected_bottom_to_top: &[u64],
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ProviderStack>> {
+    let actual = verified.pull_requests.iter().map(|item| item.number).collect::<Vec<_>>();
+    if actual != expected_bottom_to_top {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{NATIVE_STACK_READBACK_MISMATCH}: expected {expected_bottom_to_top:?}, found {actual:?}"
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+pub(crate) fn confirm_unstacked(
+    verified: ProviderStack,
+    removed: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ProviderStack>> {
+    if verified.pull_requests.iter().any(|item| item.number == removed) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{NATIVE_STACK_READBACK_MISMATCH}: pull request {removed} remains in stack {}",
+                verified.number
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+fn confirm_native_stack_member_at_top(
+    verified: ProviderStack,
+    expected_top: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ProviderStack>> {
+    if verified.pull_requests.last().map(|item| item.number) != Some(expected_top) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{NATIVE_STACK_READBACK_MISMATCH}: pull request {expected_top} is not at the stack top"
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+fn native_stack_page_limit_exceeded() -> Error {
+    Error::Provider {
+        provider: ProviderKind::GitHub.label().to_string(),
+        detail: NATIVE_STACK_PAGE_LIMIT_EXCEEDED.to_string(),
+    }
+}
+
+pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {
+    let permissions = match wire::optional_object(value, "permissions")? {
+        Some(value) => RepositoryPermissions {
+            read: wire::flag(value, "pull")?,
+            write: wire::flag(value, "push")?,
+            review: wire::flag(value, "pull")?,
+            administer: wire::flag(value, "admin")?,
+        },
+        None => RepositoryPermissions::default(),
+    };
+    let parent = wire::optional_object(value, "parent")?;
+    let full_path = wire::text(value, "full_name")?;
+    let locator = RepositoryLocator::parse(&full_path)?;
+    let (owner, name) = locator.require_flat()?;
+    Ok(RepositorySummary {
+        remote_id: RemoteRepositoryId::from_number(wire::count(value, "id")?),
+        full_path,
+        default_branch: wire::optional_text(value, "default_branch")?,
+        is_fork: wire::flag(value, "fork")?,
+        upstream: parent
+            .map(|value| wire::count(value, "id").map(RemoteRepositoryId::from_number))
+            .transpose()?,
+        upstream_full_path: parent.map(|value| wire::text(value, "full_name")).transpose()?,
+        permissions,
+        web_url: web_url_within(
+            &wire::text(value, "html_url")?,
+            instance.web_origin(),
+            "html_url",
+            &[owner, name],
+        )?,
+    })
+}
+
+fn branch(value: &Value) -> Result<BranchAnchor> {
+    let repository = wire::optional_object(value, "repo")?;
+    Ok(BranchAnchor {
+        repository_id: repository
+            .map(|repo| wire::count(repo, "id").map(RemoteRepositoryId::from_number))
+            .transpose()?,
+        full_path: repository.map(|repo| wire::text(repo, "full_name")).transpose()?,
+        ref_name: wire::ref_name_field(value, "ref")?,
+        commit_oid: Some(wire::commit_oid_field(value, "sha")?),
+    })
+}
+
+pub fn parse_change_request(
+    value: &Value,
+    instance: &ProviderInstance,
+    repository_id: &RemoteRepositoryId,
+) -> Result<ChangeRequest> {
+    let source = branch(wire::object(value, "head")?)?;
+    let target = branch(wire::object(value, "base")?)?;
+    if target.repository_id.as_ref() != Some(repository_id) {
+        return Err(wire::rejected("pull request repository"));
+    }
+    let head_oid = source.commit_oid.clone().ok_or_else(|| wire::rejected("head.sha"))?;
+    let merged_at = Timestamp::optional_from_field(value, "merged_at")?;
+    let merged = wire::optional_flag(value, "merged")? == Some(true) || merged_at.is_some();
+    let target_path =
+        target.full_path.as_deref().ok_or_else(|| wire::rejected("base.repo.full_name"))?;
+    let target_locator = RepositoryLocator::parse(target_path)?;
+    let (owner, name) = target_locator.require_flat()?;
+    let number = wire::count(value, "number")?;
+    let number_path = number.to_string();
+    let state = match wire::text(value, "state")?.as_str() {
+        "open" => ChangeRequestState::Open,
+        "closed" if merged => ChangeRequestState::Merged,
+        "closed" => ChangeRequestState::Closed,
+        _ => return Err(wire::rejected("state")),
+    };
+    Ok(ChangeRequest {
+        id: wire::count(value, "id")?.to_string(),
+        number,
+        title: wire::text(value, "title")?,
+        body: wire::prose(value, "body")?,
+        state,
+        draft: wire::optional_flag(value, "draft")? == Some(true),
+        author: wire::text(wire::object(value, "user")?, "login")?,
+        from_fork: source.repository_id != target.repository_id,
+        head_oid,
+        base_oid: target.commit_oid.clone(),
+        changed_files: wire::optional_count(value, "changed_files")?,
+        source,
+        target,
+        web_url: web_url_within(
+            &wire::text(value, "html_url")?,
+            instance.web_origin(),
+            "html_url",
+            &[owner, name, GITHUB_PULL_WEB_SEGMENT, &number_path],
+        )?,
+        created_at: Timestamp::from_field(value, "created_at")?,
+        updated_at: Timestamp::from_field(value, "updated_at")?,
+        native_stack: wire::optional_object(value, "stack")?
+            .map(parse_native_stack_membership)
+            .transpose()?,
+    })
+}
+
+fn parse_native_stack_membership(value: &Value) -> Result<NativeStackMembership> {
+    let base = wire::optional_object(value, "base")?;
+    let id = wire::count(value, "id")?;
+    let number = wire::count(value, "number")?;
+    let size = wire::optional_count(value, "size")?;
+    let position = wire::optional_count(value, "position")?;
+    if id == 0
+        || number == 0
+        || size == Some(0)
+        || position == Some(0)
+        || matches!((size, position), (Some(size), Some(position)) if position > size)
+    {
+        return Err(wire::rejected("stack"));
+    }
+    Ok(NativeStackMembership {
+        id,
+        number,
+        base_ref: base
+            .map(|base| wire::optional_text(base, "ref"))
+            .transpose()?
+            .flatten()
+            .map(|name| wire::ref_name(&name, "ref"))
+            .transpose()?,
+        base_oid: base.map(|base| wire::optional_commit_oid(base, "sha")).transpose()?.flatten(),
+        size,
+        position,
+    })
+}
+
+// see NGG-377: GitHub Stacks preview object; pull_requests[] is embedded.
+pub fn parse_provider_stack(value: &Value) -> Result<ProviderStack> {
+    let base = wire::object(value, "base")?;
+    let items = wire::list(value, "pull_requests")?;
+    if items.len() > MAX_NATIVE_STACK_PULL_REQUESTS {
+        return Err(wire::rejected("pull_requests"));
+    }
+    let pull_requests =
+        items.iter().map(parse_stack_pull_request_ref).collect::<Result<Vec<_>>>()?;
+    let number = wire::count(value, "number")?;
+    positive_stack_number(number)?;
+    let stack = ProviderStack {
+        number,
+        base_ref: wire::ref_name_field(base, "ref")?,
+        open: wire::flag(value, "open")?,
+        pull_requests,
+    };
+    Ok(stack)
+}
+
+fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
+    let head = wire::object(value, "head")?;
+    let merged = Timestamp::optional_from_field(value, "merged_at")?.is_some();
+    let state = match wire::text(value, "state")?.as_str() {
+        "open" => StackPullRequestState::Open,
+        "closed" if merged => StackPullRequestState::Merged,
+        "closed" => StackPullRequestState::Closed,
+        _ => return Err(wire::rejected("state")),
+    };
+    Ok(StackPullRequestRef {
+        number: {
+            let number = wire::count(value, "number")?;
+            positive(number, "pull_requests.number")?;
+            number
+        },
+        state,
+        draft: wire::optional_flag(value, "draft")? == Some(true),
+        head_ref: wire::ref_name_field(head, "ref")?,
+        head_oid: wire::commit_oid_field(head, "sha")?,
+    })
+}
+
+pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
+    let kind = match wire::text(value, "status")?.as_str() {
+        "added" => FileChangeKind::Added,
+        "modified" | "changed" => FileChangeKind::Modified,
+        "removed" => FileChangeKind::Removed,
+        "renamed" => FileChangeKind::Renamed,
+        "copied" => FileChangeKind::Copied,
+        _ => return Err(wire::rejected("status")),
+    };
+    let patch = wire::optional_patch(value, "patch")?;
+    Ok(ChangedFile {
+        path: wire::repository_relative_path_field(value, "filename")?,
+        previous_path: wire::optional_repository_relative_path(value, "previous_filename")?,
+        kind,
+        additions: Some(wire::count(value, "additions")?),
+        deletions: Some(wire::count(value, "deletions")?),
+        binary: None,
+        patch,
+    })
+}
+
+pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
+    let verdict = match wire::text(value, "state")?.as_str() {
+        "APPROVED" => ReviewVerdict::Approved,
+        "CHANGES_REQUESTED" => ReviewVerdict::ChangesRequested,
+        "COMMENTED" => ReviewVerdict::Commented,
+        "PENDING" => ReviewVerdict::Pending,
+        "DISMISSED" => ReviewVerdict::Dismissed,
+        _ => return Err(wire::rejected("review state")),
+    };
+    Ok(ReviewSummary {
+        id: wire::count(value, "id")?.to_string(),
+        author: wire::text(wire::object(value, "user")?, "login")?,
+        verdict,
+        body: wire::prose(value, "body")?,
+        commit_oid: wire::optional_commit_oid(value, "commit_id")?,
+        submitted_at: Timestamp::optional_from_field(value, "submitted_at")?,
+    })
+}
+
+pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
+    let head_oid = wire::commit_oid_field(value, "head_sha")?;
+    if head_oid != expected_head {
+        return Err(wire::rejected("check head_sha"));
+    }
+    let status = match wire::text(value, "status")?.as_str() {
+        "queued" | "requested" | "waiting" | "pending" => CheckStatus::Queued,
+        "in_progress" => CheckStatus::Running,
+        "completed" => CheckStatus::Completed,
+        _ => return Err(wire::rejected("check status")),
+    };
+    let conclusion = wire::optional_text(value, "conclusion")?
+        .map(|state| match state.as_str() {
+            "success" => Ok(CheckConclusion::Success),
+            "failure" => Ok(CheckConclusion::Failure),
+            "cancelled" => Ok(CheckConclusion::Cancelled),
+            "skipped" => Ok(CheckConclusion::Skipped),
+            "timed_out" => Ok(CheckConclusion::TimedOut),
+            "action_required" => Ok(CheckConclusion::ActionRequired),
+            "neutral" => Ok(CheckConclusion::Neutral),
+            "stale" => Ok(CheckConclusion::Stale),
+            _ => Err(wire::rejected("check conclusion")),
+        })
+        .transpose()?;
+    Ok(CheckRun {
+        id: wire::count(value, "id")?.to_string(),
+        name: wire::text(value, "name")?,
+        status,
+        conclusion,
+        head_oid,
+        web_url: wire::optional_https_url(value, "html_url")?,
+        started_at: Timestamp::optional_from_field(value, "started_at")?,
+        completed_at: Timestamp::optional_from_field(value, "completed_at")?,
+    })
+}
+
+pub fn parse_status(value: &Value, head_oid: &str) -> Result<CheckRun> {
+    let (status, conclusion) = match wire::text(value, "state")?.as_str() {
+        "pending" => (CheckStatus::Queued, None),
+        "success" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
+        "error" | "failure" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
+        _ => return Err(wire::rejected("commit status")),
+    };
+    Ok(CheckRun {
+        id: wire::count(value, "id")?.to_string(),
+        name: wire::text(value, "context")?,
+        status,
+        conclusion,
+        head_oid: wire::commit_oid(head_oid, "head_oid")?,
+        web_url: wire::optional_https_url(value, "target_url")?,
+        started_at: Timestamp::optional_from_field(value, "created_at")?,
+        completed_at: Timestamp::optional_from_field(value, "updated_at")?,
+    })
+}
+
+fn unavailable_teams(reason: PrTeamMembershipUnavailableReason) -> ViewerTeamsOutcome {
+    ViewerTeamsOutcome::Unavailable(reason)
+}
+
+pub fn parse_viewer_team(value: &Value) -> Result<ViewerTeam> {
+    let organization = wire::object(value, "organization")?;
+    ViewerTeam::new(&wire::text(organization, "login")?, &wire::text(value, "slug")?)
+}
+
+pub(crate) fn page_query() -> Vec<(&'static str, String)> {
+    vec![("per_page", DEFAULT_PAGE_SIZE.to_string())]
+}
+pub(crate) fn borrow_path(path: &[String]) -> Vec<&str> {
+    path.iter().map(String::as_str).collect()
+}
+pub(crate) fn positive_number(number: u64) -> Result<String> {
+    positive(number, "change request number")
+}
+pub(crate) fn map_page<T>(
+    page: Page<Value>,
+    parse: impl Fn(&Value) -> Result<T>,
+) -> Result<Page<T>> {
+    Ok(Page {
+        items: page.items.iter().map(parse).collect::<Result<Vec<_>>>()?,
+        next: page.next,
+        rate_limit: page.rate_limit,
+        visited_pages: page.visited_pages,
+    })
+}
+pub(crate) fn map_write<T>(
+    outcome: WriteOutcome<Value>,
+    parse: impl FnOnce(&Value) -> Result<T>,
+) -> Result<WriteOutcome<T>> {
+    match outcome {
+        WriteOutcome::Confirmed(value) => match parse(&value) {
+            Ok(value) => Ok(WriteOutcome::Confirmed(value)),
+            Err(error) => {
+                Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") })
+            }
+        },
+        WriteOutcome::ConfirmedWithFault { value, fault } => match parse(&value) {
+            Ok(value) => Ok(WriteOutcome::ConfirmedWithFault { value, fault }),
+            Err(error) => {
+                Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") })
+            }
+        },
+        WriteOutcome::Uncertain { detail } => Ok(WriteOutcome::Uncertain { detail }),
+    }
+}
+
+pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
+    let current_line = wire::optional_count(value, "line")?;
+    let line = match current_line {
+        Some(line) => Some(line),
+        None => wire::optional_count(value, "original_line")?,
+    };
+    let commit_oid = match current_line {
+        Some(_) => wire::optional_commit_oid(value, "commit_id")?,
+        None => wire::optional_commit_oid(value, "original_commit_id")?,
+    };
+    let side = match wire::text(value, "side")?.as_str() {
+        "LEFT" => DiffSide::Original,
+        "RIGHT" => DiffSide::Modified,
+        _ => return Err(wire::rejected("comment side")),
+    };
+    Ok(ReviewComment {
+        id: wire::count(value, "id")?.to_string(),
+        author: wire::text(wire::object(value, "user")?, "login")?,
+        body: wire::prose(value, "body")?,
+        created_at: Timestamp::from_field(value, "created_at")?,
+        anchor: Some(CommentAnchor {
+            path: wire::repository_relative_path_field(value, "path")?,
+            side,
+            line,
+            commit_oid,
+        }),
+    })
+}

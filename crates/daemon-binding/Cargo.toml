@@ -1,0 +1,21 @@
+[package]
+name = "daemon-binding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agents = { workspace = true }
+git-engine = { workspace = true }
+workspace-runtime = { workspace = true }
+providers-remote = { path = "../providers/remote" }
+shared-types = { workspace = true }
+shared-errors = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt", "time"] }
+getrandom = { workspace = true }
+
+[dev-dependencies]
+git2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

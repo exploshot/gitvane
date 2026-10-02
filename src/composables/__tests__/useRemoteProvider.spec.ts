@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest'
+
+import { classifyRemoteProvider, hostFromSanitizedRemoteUrl, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
+
+describe('classifyRemoteProvider', () => {
+  it('classifies a GitHub HTTPS origin with URL and host populated', () => {
+    const url = 'https://github.com/exploshot/next-git-gui.git'
+    expect(classifyRemoteProvider(url)).toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a GitHub scp-like SSH origin with URL and host populated', () => {
+    const url = 'git@github.com:exploshot/next-git-gui.git'
+    expect(classifyRemoteProvider(url)).toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a GitHub ssh:// origin with URL and host populated', () => {
+    const url = 'ssh://git@github.com/exploshot/next-git-gui.git'
+    expect(classifyRemoteProvider(url)).toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('falls back to unknown with no host for a null remote URL', () => {
+    expect(classifyRemoteProvider(null)).toEqual({ kind: 'unknown', host: null })
+  })
+
+  it('classifies a non-GitHub host as unknown but still reports the host', () => {
+    expect(classifyRemoteProvider('https://gitlab.example.test/team/project.git'))
+      .toEqual({ kind: 'unknown', host: 'gitlab.example.test' })
+  })
+
+  it('classifies a sanitized scp-like GitHub remote with no userinfo', () => {
+    expect(classifyRemoteProvider('github.com:owner/repo.git'))
+      .toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a sanitized scp-like self-hosted remote as unknown but still reports the host', () => {
+    expect(classifyRemoteProvider('gitlab.example.com:group/sub/repo.git'))
+      .toEqual({ kind: 'unknown', host: 'gitlab.example.com' })
+  })
+
+  it('classifies a GitHub ssh:// origin with a non-default port', () => {
+    expect(classifyRemoteProvider('ssh://git@github.com:22/owner/repo.git'))
+      .toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('does not classify a file remote on a GitHub hostname as GitHub', () => {
+    expect(classifyRemoteProvider('file://github.com/owner/repo.git'))
+      .toEqual({ kind: 'unknown', host: null })
+  })
+})
+
+describe('hostFromSanitizedRemoteUrl', () => {
+  it('extracts the host from an https URL', () => {
+    expect(hostFromSanitizedRemoteUrl('https://github.com/exploshot/next-git-gui.git')).toBe('github.com')
+  })
+
+  it('extracts the host from a scp-like SSH remote', () => {
+    expect(hostFromSanitizedRemoteUrl('git@github.com:exploshot/next-git-gui.git')).toBe('github.com')
+  })
+
+  it('returns null for an unparsable remote URL', () => {
+    expect(hostFromSanitizedRemoteUrl('not-a-remote-url')).toBeNull()
+  })
+
+  it('extracts the host from a sanitized scp-like remote with no userinfo', () => {
+    expect(hostFromSanitizedRemoteUrl('github.com:owner/repo.git')).toBe('github.com')
+  })
+
+  it('extracts the host from a nested scp-like remote path', () => {
+    expect(hostFromSanitizedRemoteUrl('gitlab.example.com:group/sub/repo.git')).toBe('gitlab.example.com')
+  })
+
+  it('extracts the host from an ssh:// remote with a non-default port', () => {
+    expect(hostFromSanitizedRemoteUrl('ssh://git@github.com:22/owner/repo.git')).toBe('github.com')
+  })
+})
+
+describe('repositoryPathFromSanitizedRemoteUrl', () => {
+  const cases = [
+    ['github.com:exploshot/next-git-gui.git', 'exploshot/next-git-gui'],
+    ['git@github.com:exploshot/next-git-gui.git', 'exploshot/next-git-gui'],
+    ['https://github.com/exploshot/next-git-gui.git', 'exploshot/next-git-gui'],
+    ['ssh://git@github.com:22/owner/repo.git/', 'owner/repo'],
+    ['gitlab.example.com:group/sub/repo', 'group/sub/repo'],
+  ] as const
+
+  it('extracts the owner and repository path without the host or .git suffix', () => {
+    const parsed = cases.map(([url]) => ({ path: repositoryPathFromSanitizedRemoteUrl(url), host: hostFromSanitizedRemoteUrl(url) }))
+    const resolved = parsed.filter(entry => entry.path !== null && entry.host !== null)
+    expect(resolved).toHaveLength(cases.length)
+    expect(parsed.map(entry => entry.path)).toEqual(cases.map(([, path]) => path))
+    for (const { path, host } of resolved) expect(path).not.toContain(host)
+  })
+
+  it('returns null when no repository path is present or the URL is unparsable', () => {
+    expect(repositoryPathFromSanitizedRemoteUrl('https://github.com/')).toBeNull()
+    expect(repositoryPathFromSanitizedRemoteUrl('not-a-remote-url')).toBeNull()
+  })
+})

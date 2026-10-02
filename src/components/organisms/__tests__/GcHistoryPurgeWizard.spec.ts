@@ -1,0 +1,182 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
+import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useRepositoryStore } from '@/stores/repository'
+import type { JobId } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(), pushRefspec: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const REPO = '/work/example'
+const PURGE_REMOTE_BUTTON_POPULATION_FLOOR = 1
+const PURGE_CONFIRMATION_LABEL_POPULATION_FLOOR = 1
+const REPORT = {
+  purgeId: 'purge-one', commitsScanned: 4, commitsRewritten: 2, commitsDropped: 1,
+  planFingerprint: 'wizard-plan-fingerprint',
+  blobsRemoved: 1, blobsRedacted: 0, signaturesDropped: 1,
+  refsUpdated: [{ refName: 'refs/heads/main', oldOid: 'a'.repeat(40), newOid: 'b'.repeat(40), backupRef: 'refs/gitvane/purge/purge-one/refs/heads/main' }],
+  remotesContaining: [{ remote: 'origin', branch: 'main', refName: 'refs/remotes/origin/main', oldRemoteOid: 'a'.repeat(40) }],
+}
+
+enableAutoUnmount(afterEach)
+afterEach(() => { document.body.innerHTML = '' })
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.purgeHistory.mockResolvedValue({ status: 'ok', data: REPORT })
+})
+
+function mountWizard() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const repository = useRepositoryStore(pinia)
+  vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+  const store = useHistoryPurgeStore(pinia)
+  store.open(REPO, ['.env'])
+  const wrapper = mount(GcHistoryPurgeWizard, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+  return { wrapper, store }
+}
+
+describe('GcHistoryPurgeWizard', () => {
+  it('enables preview for a secret without a removal path', async () => {
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.paths"]').setValue('')
+    await wrapper.get('[data-ui="history-purge.secrets"]').setValue('abc123')
+
+    expect(wrapper.get('[data-ui="history-purge.preview"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    expect(store.step).toBe('preview')
+    expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({ paths: [] }), expect.anything())
+  })
+
+  it('shows the rotation notice at every step and requires a preview', async () => {
+    const { wrapper, store } = mountWizard()
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
+    expect(wrapper.find('[data-ui="history-purge.preview"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    expect(store.step).toBe('preview')
+    expect(wrapper.text()).toContain(HISTORY_PURGE_COPY.signatures)
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
+  })
+
+  it('requires the typed repository name and a separate finalize confirmation', async () => {
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
+    expect(wrapper.get('[data-ui="history-purge.run"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('other')
+    expect(wrapper.get('[data-ui="history-purge.run"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
+    expect(wrapper.get('[data-ui="history-purge.run"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+    await flushPromises()
+    expect(store.step).toBe('result')
+    expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
+    await wrapper.get('[data-ui="history-purge.finalize-confirm"]').setValue(true)
+    expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('passes the expected remote OID to each confirmed force push', async () => {
+    const { wrapper } = mountWizard()
+    commands.pushRefspec.mockResolvedValue({ status: 'ok', data: {} })
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
+    await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
+    await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+    await flushPromises()
+    const pushButtons = wrapper.findAll('button').filter(button => button.text() === 'origin/main')
+    expect(pushButtons).toHaveLength(1)
+    await pushButtons[0]!.trigger('click')
+    const confirmation = wrapper.findAll('label').find(label => label.text().includes(HISTORY_PURGE_COPY.forcePushConfirm))
+    expect(confirmation).toBeDefined()
+    await confirmation!.find('input').setValue(true)
+    const confirmButton = wrapper.findAll('button').find(button => button.text() === HISTORY_PURGE_COPY.forcePush)
+    expect(confirmButton).toBeDefined()
+    await confirmButton!.trigger('click')
+    await flushPromises()
+    expect(commands.pushRefspec).toHaveBeenCalledWith(REPO, {
+      remoteName: 'origin', sourceBranch: 'main', destinationBranch: 'main', expectedRemoteOid: REPORT.remotesContaining[0]!.oldRemoteOid,
+    })
+  })
+
+  it('keeps a late force-push result out of the next purge session', async () => {
+    let finishPush: ((value: unknown) => void) | undefined
+    commands.pushRefspec.mockImplementationOnce(() => new Promise(resolve => { finishPush = resolve }))
+    const { wrapper, store } = mountWizard()
+    const finishPurge = async () => {
+      await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
+      await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
+      await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+      await flushPromises()
+    }
+    const selectAndConfirmRemote = async () => {
+      const remoteButtons = wrapper.findAll('button').filter(button => button.text() === 'origin/main')
+      expect(remoteButtons.length).toBeGreaterThanOrEqual(PURGE_REMOTE_BUTTON_POPULATION_FLOOR)
+      const remote = remoteButtons[0]
+      expect(remote).toBeDefined()
+      await remote!.trigger('click')
+      const confirmationLabels = wrapper.findAll('label')
+        .filter(label => label.text().includes(HISTORY_PURGE_COPY.forcePushConfirm))
+      expect(confirmationLabels.length).toBeGreaterThanOrEqual(PURGE_CONFIRMATION_LABEL_POPULATION_FLOOR)
+      const checkbox = confirmationLabels[0]
+      expect(checkbox).toBeDefined()
+      await checkbox!.find('input').setValue(true)
+    }
+
+    await finishPurge()
+    await selectAndConfirmRemote()
+    const forcePushButtons = wrapper.findAll('button')
+      .filter(button => button.text() === HISTORY_PURGE_COPY.forcePush)
+    expect(forcePushButtons.length).toBeGreaterThanOrEqual(PURGE_REMOTE_BUTTON_POPULATION_FLOOR)
+    const pushButton = forcePushButtons[0]
+    expect(pushButton).toBeDefined()
+    await pushButton!.trigger('click')
+    store.close()
+    store.open(REPO, ['.env'])
+    await flushPromises()
+    await finishPurge()
+    await selectAndConfirmRemote()
+    finishPush?.({ status: 'ok', data: {} })
+    await flushPromises()
+
+    const nextSessionButtons = wrapper.findAll('button').filter(button => button.text() === 'origin/main')
+    expect(nextSessionButtons.length).toBeGreaterThanOrEqual(PURGE_REMOTE_BUTTON_POPULATION_FLOOR)
+    const nextSessionRemote = nextSessionButtons[0]
+    expect(nextSessionRemote?.attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows commit progress and a cancel action while purge runs', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: REPORT })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.cancelJob.mockImplementation(async ({ job }: { job: JobId }) => ({ status: 'ok', data: {
+      job, phase: { kind: 'cancelled', reason: 'requestedByUser', point: 'safePoint' }, completedUnits: 2, totalUnits: 4,
+    } }))
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
+    await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
+    await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+    expect(wrapper.find('[data-ui="history-purge.cancel"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="history-purge.cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="history-purge.progress"]').text()).toContain('2 / 4')
+    expect(commands.cancelJob).toHaveBeenCalledWith({ job: store.purgeJob, reason: 'requestedByUser' })
+    finish?.({ status: 'error', error: { code: 'cancelled', message: 'Cancelled' } })
+    await flushPromises()
+  })
+})

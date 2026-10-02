@@ -118,7 +118,17 @@ describe('GcConflictResolutionPanel rendering', () => {
     const notice = wrapper.get('[data-conflict-case]')
     expect(notice.attributes('data-case')).toBe('addAdd')
     expect(notice.text()).toContain(CONFLICT_COPY.cases.addAdd)
-    expect(notice.text()).toContain(CONFLICT_COPY.absent.ancestor)
+    expect(notice.text()).toContain(CONFLICT_COPY.caseDetails.addAdd)
+    expect(notice.text()).not.toContain(CONFLICT_COPY.absent.ancestor)
+  })
+
+  it('describes a rebase with its source and target branches', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ rebaseRequest: {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase',
+    } })
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.rebasing('feature', 'main'))
   })
 
   it('announces a modify/delete conflict and marks the incoming side deleted', async () => {
@@ -201,6 +211,26 @@ describe('GcConflictResolutionPanel submission', () => {
     expect(commands.resolveMergeConflicts).not.toHaveBeenCalled()
   })
 
+  it('shows the next rebase step after applying the last resolutions', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ rebaseRequest: {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase',
+    } })
+    await resolveAll(wrapper)
+    commands.getMergeConflicts.mockResolvedValueOnce({ status: 'ok', data: [] })
+    await wrapper.get('[data-submit]').trigger('click')
+    await flushPromises()
+    expect(commands.resolveMergeConflicts).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-conflict-ready]').text()).toBe('All conflicts resolved. Continue rebase to finish.')
+    expect(wrapper.find('[data-conflict-empty]').exists()).toBe(false)
+    expect(wrapper.find('[data-resolved-count]').exists()).toBe(false)
+    expect(wrapper.find('aside').exists()).toBe(false)
+    await wrapper.setProps({ rebaseRequest: null })
+    expect(wrapper.get('[data-conflict-empty]').text()).toContain(CONFLICT_COPY.empty)
+    expect(wrapper.find('[data-conflict-ready]').exists()).toBe(false)
+  })
+
   it('submits one resolution per conflicted file', async () => {
     const { wrapper } = await mountPanel()
     await resolveAll(wrapper)
@@ -233,6 +263,22 @@ describe('GcConflictResolutionPanel submission', () => {
 })
 
 describe('GcConflictResolutionPanel states', () => {
+  it('recognizes a recovered rebase with no remaining conflicts', async () => {
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = mount(GcConflictResolutionPanel, {
+      props: { repoPath: REPO, rebaseRequest: {
+        sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+        expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase',
+      } },
+      global: { plugins: [createPinia()] },
+    })
+    await flushPromises()
+    expect(commands.getMergeConflicts).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-conflict-ready]').text()).toBe('All conflicts resolved. Continue rebase to finish.')
+    expect(wrapper.find('[data-resolved-count]').exists()).toBe(false)
+    expect(wrapper.find('[data-conflict-empty]').exists()).toBe(false)
+  })
+
   it('reports a load failure instead of an empty file list', async () => {
     commands.getMergeConflicts.mockResolvedValue({ status: 'error', error: failure })
     const pinia = createPinia()

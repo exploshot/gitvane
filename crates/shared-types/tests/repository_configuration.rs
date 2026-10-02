@@ -1,0 +1,500 @@
+use shared_errors::RepositoryConfigurationRejection as Rejection;
+use shared_types::repository_configuration::{
+    ConfigurationRule, ConfigurationScope, MAX_BRANCH_PATTERN_BYTES, MAX_IDENTIFIER_BYTES,
+    MAX_REVISION_BYTES, McpDecision, McpPolicy, McpPolicyEntry,
+    REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration, ResolutionContext,
+    SkillReference, branch_pattern_matches, resolve_configuration,
+};
+
+const SERVER: &str = "filesystem";
+const TOOL: &str = "read.file";
+const WORKTREE_IDENTITY: &str = "directory:16777232:9876543";
+const OTHER_WORKTREE_IDENTITY: &str = "directory:16777232:1234567";
+const IDENTIFIER_REJECTION_FLOOR: usize = 7;
+const BRANCH_PATTERN_REJECTION_FLOOR: usize = 12;
+const BRANCH_PATTERN_ACCEPTANCE_FLOOR: usize = 5;
+const MCP_REJECTION_FLOOR: usize = 4;
+const MATCH_CASE_FLOOR: usize = 8;
+
+fn rule(id: &str, value: &str) -> ConfigurationRule {
+    ConfigurationRule { id: id.to_owned(), enabled: true, value: value.to_owned() }
+}
+
+fn disabled_rule(id: &str) -> ConfigurationRule {
+    ConfigurationRule { id: id.to_owned(), enabled: false, value: String::new() }
+}
+
+fn skill(id: &str, enabled: bool) -> SkillReference {
+    SkillReference { id: id.to_owned(), enabled, revision: None }
+}
+
+fn entry(server: &str, tool: &str, decision: McpDecision) -> McpPolicyEntry {
+    McpPolicyEntry { server: server.to_owned(), tool: tool.to_owned(), decision }
+}
+
+fn policy(entries: Vec<McpPolicyEntry>) -> McpPolicy {
+    McpPolicy { default_decision: McpDecision::Deny, entries }
+}
+
+fn layer(
+    scope: ConfigurationScope,
+    rules: Vec<ConfigurationRule>,
+    skills: Vec<SkillReference>,
+    entries: Vec<McpPolicyEntry>,
+) -> RepositoryConfiguration {
+    RepositoryConfiguration::new(scope, rules, skills, policy(entries))
+        .unwrap_or_else(|error| panic!("layer rejected: {error}"))
+}
+
+fn branch(pattern: &str) -> ConfigurationScope {
+    ConfigurationScope::BranchPattern { pattern: pattern.to_owned() }
+}
+
+fn worktree(identity: &str) -> ConfigurationScope {
+    ConfigurationScope::Worktree { worktree_identity: identity.to_owned() }
+}
+
+fn on_branch(name: &str) -> ResolutionContext {
+    ResolutionContext { branch_name: Some(name.to_owned()), worktree_identity: None }
+}
+
+#[test]
+fn a_repository_layer_alone_is_the_effective_configuration() {
+    let layers = vec![layer(
+        ConfigurationScope::Repository,
+        vec![rule("format", "rustfmt")],
+        vec![skill("review", true)],
+        vec![entry(SERVER, TOOL, McpDecision::Allow)],
+    )];
+    assert_eq!(layers.len(), 1);
+
+    let effective = resolve_configuration(&layers, &ResolutionContext::default())
+        .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+
+    assert_eq!(effective.schema_version, REPOSITORY_CONFIGURATION_SCHEMA_VERSION);
+    assert_eq!(effective.applied_scopes, vec![ConfigurationScope::Repository]);
+    assert_eq!(effective.rules, vec![rule("format", "rustfmt")]);
+    assert_eq!(effective.skills, vec![skill("review", true)]);
+    assert!(effective.permits(SERVER, TOOL));
+}
+
+#[test]
+fn a_more_specific_scope_replaces_an_inherited_rule_and_may_disable_a_skill() {
+    let layers = vec![
+        layer(
+            ConfigurationScope::Repository,
+            vec![rule("format", "rustfmt"), rule("lint", "clippy")],
+            vec![skill("review", true), skill("conflict", true)],
+            Vec::new(),
+        ),
+        layer(
+            branch("release/*"),
+            vec![rule("format", "rustfmt-strict")],
+            vec![skill("review", false)],
+            Vec::new(),
+        ),
+        layer(
+            worktree(WORKTREE_IDENTITY),
+            vec![rule("lint", "clippy-pedantic")],
+            Vec::new(),
+            Vec::new(),
+        ),
+    ];
+    assert_eq!(layers.len(), 3);
+
+    let context = ResolutionContext {
+        branch_name: Some("release/2.0".to_owned()),
+        worktree_identity: Some(WORKTREE_IDENTITY.to_owned()),
+    };
+    let effective = resolve_configuration(&layers, &context)
+        .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+
+    assert_eq!(effective.applied_scopes.len(), 3);
+    assert_eq!(
+        effective.applied_scopes,
+        vec![ConfigurationScope::Repository, branch("release/*"), worktree(WORKTREE_IDENTITY)]
+    );
+    assert_eq!(effective.rules.len(), 2);
+    assert_eq!(
+        effective.rules,
+        vec![rule("format", "rustfmt-strict"), rule("lint", "clippy-pedantic")]
+    );
+    assert_eq!(effective.skills, vec![skill("conflict", true), skill("review", false)]);
+}
+
+#[test]
+fn a_branch_pattern_that_does_not_match_the_context_contributes_nothing() {
+    let layers = vec![
+        layer(ConfigurationScope::Repository, vec![rule("format", "rustfmt")], Vec::new(), vec![]),
+        layer(branch("release/*"), vec![rule("format", "release-only")], Vec::new(), vec![]),
+        layer(
+            worktree(OTHER_WORKTREE_IDENTITY),
+            vec![rule("format", "other-worktree")],
+            Vec::new(),
+            vec![],
+        ),
+    ];
+    assert_eq!(layers.len(), 3);
+
+    let effective = resolve_configuration(&layers, &on_branch("main"))
+        .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+
+    assert_eq!(effective.applied_scopes, vec![ConfigurationScope::Repository]);
+    assert_eq!(effective.rules, vec![rule("format", "rustfmt")]);
+}
+
+#[test]
+fn the_longer_literal_prefix_wins_between_two_matching_branch_patterns() {
+    let broad = layer(branch("release/*"), vec![rule("format", "broad")], Vec::new(), vec![]);
+    let narrow = layer(branch("release/2.*"), vec![rule("format", "narrow")], Vec::new(), vec![]);
+    let orderings = vec![vec![broad.clone(), narrow.clone()], vec![narrow.clone(), broad.clone()]];
+    assert_eq!(orderings.len(), 2);
+
+    for layers in &orderings {
+        assert_eq!(layers.len(), 2);
+        let effective = resolve_configuration(layers, &on_branch("release/2.0"))
+            .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+        assert_eq!(effective.applied_scopes, vec![branch("release/*"), branch("release/2.*")]);
+        assert_eq!(effective.rules, vec![rule("format", "narrow")]);
+    }
+}
+
+#[test]
+fn a_disabled_rule_in_a_narrower_scope_replaces_the_inherited_entry() {
+    let layers = vec![
+        layer(ConfigurationScope::Repository, vec![rule("format", "rustfmt")], Vec::new(), vec![]),
+        layer(branch("wip/*"), vec![disabled_rule("format")], Vec::new(), vec![]),
+    ];
+    assert_eq!(layers.len(), 2);
+
+    let effective = resolve_configuration(&layers, &on_branch("wip/ngg-133"))
+        .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+
+    assert_eq!(effective.rules.len(), 1);
+    assert!(!effective.rules[0].enabled);
+    assert_eq!(effective.rules[0].value, "");
+}
+
+#[test]
+fn an_unmentioned_server_and_tool_pair_is_denied_by_default() {
+    let layers = vec![layer(ConfigurationScope::Repository, vec![], vec![], vec![])];
+    assert_eq!(layers.len(), 1);
+
+    let effective = resolve_configuration(&layers, &ResolutionContext::default())
+        .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+
+    assert_eq!(effective.mcp_policy.default_decision, McpDecision::Deny);
+    assert!(effective.mcp_policy.entries.is_empty());
+    assert!(!effective.permits(SERVER, TOOL));
+    assert!(!effective.permits("unknown", "anything"));
+}
+
+#[test]
+fn a_deny_at_any_scope_survives_an_allow_in_a_narrower_scope() {
+    let cases = vec![
+        (
+            vec![
+                layer(
+                    ConfigurationScope::Repository,
+                    vec![],
+                    vec![],
+                    vec![entry(SERVER, TOOL, McpDecision::Deny)],
+                ),
+                layer(
+                    worktree(WORKTREE_IDENTITY),
+                    vec![],
+                    vec![],
+                    vec![entry(SERVER, TOOL, McpDecision::Allow)],
+                ),
+            ],
+            false,
+        ),
+        (
+            vec![
+                layer(
+                    ConfigurationScope::Repository,
+                    vec![],
+                    vec![],
+                    vec![entry(SERVER, TOOL, McpDecision::Allow)],
+                ),
+                layer(
+                    worktree(WORKTREE_IDENTITY),
+                    vec![],
+                    vec![],
+                    vec![entry(SERVER, TOOL, McpDecision::Deny)],
+                ),
+            ],
+            false,
+        ),
+        (
+            vec![
+                layer(ConfigurationScope::Repository, vec![], vec![], vec![]),
+                layer(
+                    worktree(WORKTREE_IDENTITY),
+                    vec![],
+                    vec![],
+                    vec![entry(SERVER, TOOL, McpDecision::Allow)],
+                ),
+            ],
+            true,
+        ),
+    ];
+    assert_eq!(cases.len(), 3);
+
+    let context = ResolutionContext {
+        branch_name: None,
+        worktree_identity: Some(WORKTREE_IDENTITY.to_owned()),
+    };
+    for (layers, expected) in &cases {
+        let effective = resolve_configuration(layers, &context)
+            .unwrap_or_else(|error| panic!("resolution rejected: {error}"));
+        assert_eq!(
+            effective.permits(SERVER, TOOL),
+            *expected,
+            "scopes {:?} resolved the wrong decision",
+            effective.applied_scopes
+        );
+    }
+}
+
+#[test]
+fn two_layers_sharing_a_scope_are_refused() {
+    let layers = vec![
+        layer(branch("release/*"), vec![rule("format", "one")], Vec::new(), vec![]),
+        layer(branch("release/*"), vec![rule("format", "two")], Vec::new(), vec![]),
+    ];
+    assert_eq!(layers.len(), 2);
+
+    match resolve_configuration(&layers, &on_branch("release/2.0")) {
+        Err(Rejection::DuplicateScope) => {}
+        other => panic!("expected DuplicateScope, got {other:?}"),
+    }
+}
+
+#[test]
+fn every_rejected_identifier_is_refused_and_a_valid_one_is_accepted() {
+    let long_identifier = "a".repeat(MAX_IDENTIFIER_BYTES + 1);
+    let rejected = vec![
+        String::new(),
+        "-leading".to_owned(),
+        ".leading".to_owned(),
+        "has space".to_owned(),
+        "has/slash".to_owned(),
+        "has;semicolon".to_owned(),
+        "nonascii-\u{e9}".to_owned(),
+        long_identifier,
+    ];
+    assert!(
+        rejected.len() >= IDENTIFIER_REJECTION_FLOOR,
+        "{} identifier cases; the floor is {IDENTIFIER_REJECTION_FLOOR}",
+        rejected.len()
+    );
+
+    let mut refused = 0usize;
+    for candidate in &rejected {
+        let attempt = RepositoryConfiguration::new(
+            ConfigurationScope::Repository,
+            vec![rule(candidate, "value")],
+            Vec::new(),
+            policy(Vec::new()),
+        );
+        match attempt {
+            Err(Rejection::InvalidIdentifier { field }) => {
+                assert_eq!(field, "rules.id");
+                refused += 1;
+            }
+            other => panic!("identifier {candidate:?} was not refused: {other:?}"),
+        }
+    }
+    assert_eq!(refused, rejected.len());
+
+    RepositoryConfiguration::new(
+        ConfigurationScope::Repository,
+        vec![rule("valid.rule_id-1", "value")],
+        Vec::new(),
+        policy(Vec::new()),
+    )
+    .unwrap_or_else(|error| panic!("a valid identifier was refused: {error}"));
+}
+
+#[test]
+fn every_rejected_branch_pattern_is_refused_and_valid_patterns_are_accepted() {
+    let long_pattern = "a".repeat(MAX_BRANCH_PATTERN_BYTES + 1);
+    let rejected = vec![
+        String::new(),
+        "/leading".to_owned(),
+        "trailing/".to_owned(),
+        "-leading".to_owned(),
+        "double..dot".to_owned(),
+        "double//slash".to_owned(),
+        "tilde~1".to_owned(),
+        "caret^".to_owned(),
+        "colon:name".to_owned(),
+        "question?".to_owned(),
+        "bracket[x]".to_owned(),
+        "back\\slash".to_owned(),
+        "has space".to_owned(),
+        "*/*/*/*/*".to_owned(),
+        long_pattern,
+    ];
+    assert!(
+        rejected.len() >= BRANCH_PATTERN_REJECTION_FLOOR,
+        "{} branch pattern cases; the floor is {BRANCH_PATTERN_REJECTION_FLOOR}",
+        rejected.len()
+    );
+
+    let mut refused = 0usize;
+    for candidate in &rejected {
+        let attempt = RepositoryConfiguration::new(
+            branch(candidate),
+            Vec::new(),
+            Vec::new(),
+            policy(Vec::new()),
+        );
+        match attempt {
+            Err(Rejection::InvalidBranchPattern) => refused += 1,
+            other => panic!("branch pattern {candidate:?} was not refused: {other:?}"),
+        }
+    }
+    assert_eq!(refused, rejected.len());
+
+    let accepted = ["main", "feature/*", "release/1.*", "*", "wip/ngg-133-*"];
+    assert!(
+        accepted.len() >= BRANCH_PATTERN_ACCEPTANCE_FLOOR,
+        "{} accepted patterns; the floor is {BRANCH_PATTERN_ACCEPTANCE_FLOOR}",
+        accepted.len()
+    );
+    for pattern in accepted {
+        RepositoryConfiguration::new(branch(pattern), Vec::new(), Vec::new(), policy(Vec::new()))
+            .unwrap_or_else(|error| panic!("valid pattern {pattern} was refused: {error}"));
+    }
+}
+
+#[test]
+fn branch_pattern_matching_is_anchored_at_both_ends() {
+    let cases = [
+        ("main", "main", true),
+        ("main", "mainline", false),
+        ("main", "remote/main", false),
+        ("feature/*", "feature/login", true),
+        ("feature/*", "feature/", true),
+        ("feature/*", "features/login", false),
+        ("release/1.*", "release/1.2.3", true),
+        ("release/1.*", "release/2.0", false),
+        ("*", "anything", true),
+        ("wip/*-133", "wip/ngg-133", true),
+    ];
+    assert!(
+        cases.len() >= MATCH_CASE_FLOOR,
+        "{} match cases; the floor is {MATCH_CASE_FLOOR}",
+        cases.len()
+    );
+    for (pattern, name, expected) in cases {
+        assert_eq!(
+            branch_pattern_matches(pattern, name),
+            expected,
+            "pattern {pattern} against branch {name}"
+        );
+    }
+}
+
+#[test]
+fn the_mcp_policy_refuses_wildcards_a_permissive_default_and_repeated_selectors() {
+    let cases: Vec<(McpPolicy, Rejection)> = vec![
+        (policy(vec![entry("*", TOOL, McpDecision::Allow)]), Rejection::McpWildcardRejected),
+        (policy(vec![entry(SERVER, "*", McpDecision::Allow)]), Rejection::McpWildcardRejected),
+        (
+            McpPolicy {
+                default_decision: McpDecision::Allow,
+                entries: vec![entry(SERVER, TOOL, McpDecision::Deny)],
+            },
+            Rejection::McpDefaultMustDeny,
+        ),
+        (
+            policy(vec![
+                entry(SERVER, TOOL, McpDecision::Allow),
+                entry(SERVER, TOOL, McpDecision::Deny),
+            ]),
+            Rejection::DuplicateEntry { field: "mcpPolicy.entries" },
+        ),
+    ];
+    assert!(
+        cases.len() >= MCP_REJECTION_FLOOR,
+        "{} mcp policy cases; the floor is {MCP_REJECTION_FLOOR}",
+        cases.len()
+    );
+
+    let mut refused = 0usize;
+    for (candidate, expected) in cases {
+        match RepositoryConfiguration::new(
+            ConfigurationScope::Repository,
+            Vec::new(),
+            Vec::new(),
+            candidate,
+        ) {
+            Err(rejection) => {
+                assert_eq!(rejection, expected);
+                refused += 1;
+            }
+            Ok(_) => panic!("an invalid mcp policy was accepted"),
+        }
+    }
+    assert_eq!(refused, MCP_REJECTION_FLOOR);
+}
+
+#[test]
+fn a_wire_payload_carrying_an_unsupported_schema_version_is_refused() {
+    let payload = serde_json::json!({
+        "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION + 1,
+        "scope": { "kind": "repository" },
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+    });
+    let decoded = serde_json::from_value::<RepositoryConfiguration>(payload);
+    assert!(decoded.is_err(), "an unsupported schema version was accepted");
+}
+
+#[test]
+fn a_wire_payload_carrying_a_permissive_default_is_refused_at_deserialization() {
+    let payload = serde_json::json!({
+        "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+        "scope": { "kind": "repository" },
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "allow", "entries": [] },
+    });
+    let decoded = serde_json::from_value::<RepositoryConfiguration>(payload);
+    assert!(decoded.is_err(), "a permissive mcp default crossed the wire");
+}
+
+#[test]
+fn a_skill_revision_is_an_identifier_bounded_to_its_own_limit() {
+    let pinned = SkillReference {
+        id: "review".to_owned(),
+        enabled: true,
+        revision: Some("v1.2.3".to_owned()),
+    };
+    RepositoryConfiguration::new(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        vec![pinned],
+        policy(Vec::new()),
+    )
+    .unwrap_or_else(|error| panic!("a valid revision was refused: {error}"));
+
+    let overlong = SkillReference {
+        id: "review".to_owned(),
+        enabled: true,
+        revision: Some("a".repeat(MAX_REVISION_BYTES + 1)),
+    };
+    match RepositoryConfiguration::new(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        vec![overlong],
+        policy(Vec::new()),
+    ) {
+        Err(Rejection::ValueTooLarge { field }) => assert_eq!(field, "skills.revision"),
+        other => panic!("an overlong revision was not refused: {other:?}"),
+    }
+}

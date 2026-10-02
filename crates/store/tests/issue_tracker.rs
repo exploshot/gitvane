@@ -1,0 +1,245 @@
+#![cfg(unix)]
+
+use diesel::prelude::*;
+use diesel::sql_types::{Binary, Text};
+use serde_json::json;
+use shared_types::{
+    MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection,
+};
+use store::*;
+
+fn connection(id: &str) -> TrackerConnection {
+    TrackerConnection {
+        connection_id: id.into(),
+        base_url: "https://tracker.example/youtrack/".into(),
+        label: "Work tracker".into(),
+    }
+}
+fn binding(path: &std::path::Path, id: &str, prefixes: &[&str]) -> RepositoryTrackerBinding {
+    RepositoryTrackerBinding {
+        repository_path: path.to_string_lossy().into_owned(),
+        connection_id: id.into(),
+        prefixes: prefixes.iter().map(|p| (*p).into()).collect(),
+    }
+}
+fn sql_store(root: &std::path::Path) -> SqlStore {
+    open_app_sql_store(root).unwrap()
+}
+
+#[test]
+fn tracker_bindings_isolate_repository_account_and_host() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let sql = sql_store(root.path());
+    let first_connection = connection("first-account");
+    let mut second_connection = connection("second-account");
+    second_connection.base_url = "https://other.example/youtrack/".into();
+    put_tracker_connection(&sql, &first_connection).unwrap();
+    put_tracker_connection(&sql, &second_connection).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&first, "first-account", &["NGG"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&second, "second-account", &["NGG"])).unwrap();
+    let first_bindings = get_repository_tracker_bindings(&sql, &first).unwrap();
+    let second_bindings = get_repository_tracker_bindings(&sql, &second).unwrap();
+    assert_eq!(first_bindings.len(), 1);
+    assert_eq!(second_bindings.len(), 1);
+    assert_eq!(first_bindings[0].connection_id, first_connection.connection_id);
+    assert_eq!(second_bindings[0].connection_id, second_connection.connection_id);
+    assert_ne!(
+        get_tracker_connection(&sql, &first_bindings[0].connection_id).unwrap(),
+        get_tracker_connection(&sql, &second_bindings[0].connection_id).unwrap()
+    );
+}
+fn insert_raw(root: &std::path::Path, table: &str, key: &str, payload: &[u8]) {
+    let mut sql = open_migrated(&sql_database_path(root)).unwrap();
+    diesel::sql_query(format!("INSERT INTO {table} (record_key, payload) VALUES (?1, ?2) ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload")).bind::<Text, _>(key).bind::<Binary, _>(payload).execute(&mut sql).unwrap();
+}
+
+#[test]
+fn sqlite_connections_enforce_canonical_origins_and_retargeting_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let sql = sql_store(root.path());
+    let original = connection("work");
+    put_tracker_connection(&sql, &original).unwrap();
+    let mut renamed = original.clone();
+    renamed.label = "Renamed tracker".into();
+    put_tracker_connection(&sql, &renamed).unwrap();
+    let mut retargeted = original;
+    retargeted.base_url = "https://other.example/".into();
+    assert!(put_tracker_connection(&sql, &retargeted).is_err());
+    assert_eq!(get_tracker_connection(&sql, "work").unwrap(), Some(renamed));
+    for base in [
+        "http://tracker.example/",
+        "https://user:secret@tracker.example/",
+        "https://tracker.example/?token=x",
+        "https://tracker.example/no-slash",
+        "https://tracker.example/a/../b/",
+    ] {
+        let mut invalid = connection("invalid");
+        invalid.base_url = base.into();
+        assert!(put_tracker_connection(&sql, &invalid).is_err());
+    }
+}
+
+#[test]
+fn bindings_require_connections_keep_repository_identity_and_prefix_rules() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&repository, &alias).unwrap();
+    let sql = sql_store(root.path());
+    assert!(
+        put_repository_tracker_binding(&sql, &binding(&repository, "first", &["NGG"])).is_err()
+    );
+    put_tracker_connection(&sql, &connection("first")).unwrap();
+    put_tracker_connection(&sql, &connection("second")).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&alias, "first", &["NGG"])).unwrap();
+    assert!(
+        put_repository_tracker_binding(&sql, &binding(&repository, "second", &["NGG"])).is_err()
+    );
+    put_repository_tracker_binding(&sql, &binding(&repository, "second", &["OTHER"])).unwrap();
+    let found = get_repository_tracker_bindings(&sql, &repository).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|value| value.repository_path == repository.to_string_lossy()));
+    for prefixes in [vec!["NGG", "NGG"], vec!["_NGG"], vec!["ngg"], vec![]] {
+        assert!(
+            put_repository_tracker_binding(&sql, &binding(&repository, "first", &prefixes))
+                .is_err()
+        );
+    }
+    std::fs::rename(&repository, root.path().join("old")).unwrap();
+    std::fs::create_dir(&repository).unwrap();
+    assert!(get_repository_tracker_bindings(&sql, &repository).unwrap().is_empty());
+}
+
+#[test]
+fn corrupt_future_and_secret_tracker_records_fail_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let sql = sql_store(root.path());
+    put_tracker_connection(&sql, &connection("work")).unwrap();
+    drop(sql);
+    let mut secret = serde_json::to_value(connection("work")).unwrap();
+    secret["token"] = json!("do-not-persist");
+    let mut secret_bytes = vec![TRACKER_ENCODING_VERSION];
+    secret_bytes.extend(serde_json::to_vec(&secret).unwrap());
+    for bytes in [
+        vec![],
+        vec![TRACKER_ENCODING_VERSION + 1],
+        secret_bytes,
+        vec![TRACKER_ENCODING_VERSION; TRACKER_RECORD_BUDGET_BYTES + 1],
+    ] {
+        insert_raw(root.path(), "durable_tracker_connections", "work", &bytes);
+        let sql = sql_store(root.path());
+        assert!(get_tracker_connection(&sql, "work").is_err());
+        assert!(list_tracker_connections(&sql).is_err());
+        drop(sql);
+    }
+}
+
+#[test]
+fn decoded_bindings_reject_missing_references_and_duplicate_prefixes() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let sql = sql_store(root.path());
+    put_tracker_connection(&sql, &connection("first")).unwrap();
+    put_tracker_connection(&sql, &connection("second")).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&repository, "first", &["NGG"])).unwrap();
+    drop(sql);
+    let identity = RepositoryIdentity::from_directory(&repository).unwrap();
+    let key = format!("{}|second", identity.as_str());
+    let record = json!({"repositoryIdentity": identity.as_str(), "binding": binding(&repository, "second", &["NGG"])});
+    let mut payload = vec![TRACKER_ENCODING_VERSION];
+    payload.extend(serde_json::to_vec(&record).unwrap());
+    insert_raw(root.path(), "durable_tracker_bindings", &key, &payload);
+    let sql = sql_store(root.path());
+    assert!(get_repository_tracker_bindings(&sql, &repository).is_err());
+    drop(sql);
+    insert_raw(root.path(), "durable_tracker_connections", "first", &[99]);
+    assert!(get_repository_tracker_bindings(&sql_store(root.path()), &repository).is_err());
+}
+
+#[test]
+fn connection_capacity_updates_existing_but_refuses_new_and_cascade_is_atomic() {
+    let root = tempfile::tempdir().unwrap();
+    let sql = sql_store(root.path());
+    for index in 0..TRACKER_CONNECTION_LIMIT {
+        put_tracker_connection(&sql, &connection(&format!("connection-{index}"))).unwrap();
+    }
+    assert!(put_tracker_connection(&sql, &connection("overflow")).is_err());
+    let mut updated = connection("connection-0");
+    updated.label = "Renamed".into();
+    put_tracker_connection(&sql, &updated).unwrap();
+    assert_eq!(get_tracker_connection(&sql, "connection-0").unwrap(), Some(updated));
+    drop(sql);
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let sql = sql_store(root.path());
+    put_tracker_connection(&sql, &connection("removed")).unwrap();
+    put_tracker_connection(&sql, &connection("retained")).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&first, "removed", &["NGG"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&second, "retained", &["OTHER"])).unwrap();
+    remove_tracker_connection(&sql, "removed").unwrap();
+    assert!(get_tracker_connection(&sql, "removed").unwrap().is_none());
+    assert!(get_repository_tracker_bindings(&sql, &first).unwrap().is_empty());
+    assert_eq!(get_repository_tracker_bindings(&sql, &second).unwrap().len(), 1);
+}
+
+#[test]
+fn removing_one_binding_preserves_another_connection_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let sql = sql_store(root.path());
+    put_tracker_connection(&sql, &connection("first")).unwrap();
+    put_tracker_connection(&sql, &connection("second")).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&repository, "first", &["FIRST"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&repository, "second", &["SECOND"])).unwrap();
+    remove_repository_tracker_binding(&sql, &repository, "first").unwrap();
+    let remaining = get_repository_tracker_bindings(&sql, &repository).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].connection_id, "second");
+}
+
+#[test]
+fn corrupt_binding_aborts_cascade_and_prefix_limit_applies_to_stored_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let sql = sql_store(root.path());
+    put_tracker_connection(&sql, &connection("work")).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&repository, "work", &["NGG"])).unwrap();
+    drop(sql);
+    insert_raw(root.path(), "durable_tracker_bindings", "malformed", b"bad");
+    let sql = sql_store(root.path());
+    assert!(remove_tracker_connection(&sql, "work").is_err());
+    assert!(get_tracker_connection(&sql, "work").unwrap().is_some());
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let sql = sql_store(root.path());
+    put_tracker_connection(&sql, &connection("first")).unwrap();
+    put_tracker_connection(&sql, &connection("second")).unwrap();
+    let mut one = binding(&repository, "first", &[]);
+    one.prefixes = (0..9).map(|i| format!("FIRST{i}")).collect();
+    let mut two = binding(&repository, "second", &[]);
+    two.prefixes = (0..9).map(|i| format!("SECOND{i}")).collect();
+    put_repository_tracker_binding(&sql, &one).unwrap();
+    assert!(put_repository_tracker_binding(&sql, &two).is_err());
+    two.prefixes.truncate(MAX_REPOSITORY_ISSUE_PREFIXES - one.prefixes.len());
+    put_repository_tracker_binding(&sql, &two).unwrap();
+    assert_eq!(
+        get_repository_tracker_bindings(&sql, &repository)
+            .unwrap()
+            .iter()
+            .map(|b| b.prefixes.len())
+            .sum::<usize>(),
+        MAX_REPOSITORY_ISSUE_PREFIXES
+    );
+}

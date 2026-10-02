@@ -1,0 +1,677 @@
+pub use git_engine::{CredentialSource, RepositoryCredentials};
+pub mod dependency_insights;
+mod jobs;
+pub mod managed_review;
+use crate::error::IpcError;
+use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
+pub use jobs::{GitScheduler, JobContext, MutationInterruption, SchedulerLimits};
+use serde::Serialize;
+use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
+use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, RepositoryIdentity};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use tauri::Emitter;
+use workspace_runtime::credential_settlement::{
+    settle_credentials, settle_credentials_off_runtime,
+};
+use workspace_runtime::repository_scope::RepositoryAdmission;
+pub use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, RestoredGrant, ScopeEntry, repository_identity_from_directory,
+};
+
+const CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT: &str =
+    "custom mutation publication returned no result";
+const CUSTOM_MUTATION_OPERATION_REPEATED: &str = "custom mutation operation invoked more than once";
+const CREDENTIAL_HELPER_WARNING: &str = "git credential helper warning";
+const CREDENTIAL_WARNING_EVENT: &str = "git-credential-warning";
+const CREDENTIAL_WARNING_ALREADY_INITIALIZED: &str =
+    "git credential warning channel is already initialized";
+const REVIEW_FETCH_PATH_NOT_UTF8: &str = "review repository path is not valid UTF-8";
+
+static CREDENTIAL_WARNING_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn initialize_credential_warnings(app: tauri::AppHandle) -> shared_errors::Result<()> {
+    CREDENTIAL_WARNING_APP.set(app).map_err(|_| shared_errors::Error::Validation {
+        reason: CREDENTIAL_WARNING_ALREADY_INITIALIZED.to_owned(),
+    })
+}
+
+fn shared_repository_scope() -> &'static Arc<RepositoryScope> {
+    static SCOPE: OnceLock<Arc<RepositoryScope>> = OnceLock::new();
+    SCOPE.get_or_init(|| Arc::new(RepositoryScope::default()))
+}
+
+pub fn repository_scope() -> &'static RepositoryScope {
+    shared_repository_scope().as_ref()
+}
+
+pub(crate) fn repository_scope_handle() -> Arc<RepositoryScope> {
+    Arc::clone(shared_repository_scope())
+}
+
+pub fn grant_repository_to_scope(
+    identity: RepositoryIdentity,
+    canonical: &Path,
+    granted: GrantSource,
+) -> shared_errors::Result<()> {
+    repository_scope().grant_repository_identity(identity, canonical, granted)
+}
+pub fn restore_repository_grant(
+    recorded_identity: &str,
+    canonical: &Path,
+) -> shared_errors::Result<RestoredGrant> {
+    repository_scope().restore_repository_grant(recorded_identity, canonical)
+}
+pub fn remove_repository_grant(identity: &str) -> shared_errors::Result<bool> {
+    repository_scope().remove_repository_grant(identity)
+}
+pub fn granted_repository_identities() -> shared_errors::Result<Vec<String>> {
+    repository_scope().granted_repository_identities()
+}
+
+pub(crate) fn admitted_worktree_for_common_directory(
+    common_directory: &Path,
+) -> shared_errors::Result<PathBuf> {
+    admitted_worktree_in_scope(repository_scope(), common_directory)
+}
+
+fn admitted_worktree_in_scope(
+    scope: &RepositoryScope,
+    common_directory: &Path,
+) -> shared_errors::Result<PathBuf> {
+    scope.admitted_worktree_for_common_directory(common_directory)
+}
+
+fn log_scope_result<T>(path: &Path, result: shared_errors::Result<T>) -> shared_errors::Result<T> {
+    #[cfg(debug_assertions)]
+    if matches!(&result, Err(shared_errors::Error::RepositoryNotInSession { .. })) {
+        eprintln!("repository scope refused (grant validation failed): {}", path.display());
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = path;
+    result
+}
+
+pub use workspace_runtime::jobs::GitOperationKind;
+
+pub(crate) fn scheduler() -> &'static GitScheduler {
+    static SCHEDULER: OnceLock<GitScheduler> = OnceLock::new();
+    SCHEDULER.get_or_init(GitScheduler::default)
+}
+
+pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
+{
+    require_read_kind(kind)?;
+    scheduler().run(kind, None, None, move |_| operation()).await
+}
+
+pub async fn run_persistence_write<T>(
+    operation: impl Future<Output = shared_errors::Result<T>>,
+) -> Result<T, IpcError> {
+    operation.await.map_err(IpcError::from)
+}
+
+#[derive(Serialize)]
+struct AdmissionIdentity {
+    local: PathBuf,
+    canonical: PathBuf,
+    common: PathBuf,
+    #[serde(skip)]
+    admission: RepositoryAdmission,
+}
+
+async fn identity(repo_path: String) -> Result<AdmissionIdentity, IpcError> {
+    identity_on(scheduler(), repo_path, GitOperationKind::Read).await
+}
+
+async fn identity_on(
+    scheduler: &GitScheduler,
+    repo_path: String,
+    kind: GitOperationKind,
+) -> Result<AdmissionIdentity, IpcError> {
+    scheduler
+        .run(kind, None, None, move |_| {
+            let local = match parse_repository_endpoint(&repo_path)? {
+                RepositoryEndpoint::Local { path } => path,
+                RepositoryEndpoint::Remote { .. } => {
+                    return Err(shared_errors::Error::RepositoryEndpointUnsupported {
+                        scheme: REMOTE_SCHEME,
+                    });
+                }
+            };
+            let admission = log_scope_result(&local, repository_scope().admit(&local))?;
+            Ok(AdmissionIdentity {
+                local: admission.local().to_path_buf(),
+                canonical: admission.canonical().to_path_buf(),
+                common: admission.common().to_path_buf(),
+                admission,
+            })
+        })
+        .await
+}
+
+pub async fn run_repository_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
+{
+    repository_operation_on(scheduler(), repo_path, kind, move |_| operation()).await
+}
+
+// see NGG-344: the admitted common dir is the repository identity a caller
+// may persist; a second canonicalize would key a worktree, not its repository.
+pub async fn run_repository_identity_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
+    repository_operation_on(scheduler(), repo_path, kind, operation).await
+}
+
+pub async fn run_repository_workdir_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
+    require_read_kind(kind)?;
+    let AdmissionIdentity { common, admission, .. } =
+        identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
+    scheduler()
+        .run(kind, Some(common), None, move |_| {
+            log_scope_result(
+                admission.local(),
+                repository_scope().validate_repository_admission(&admission),
+            )?;
+            admission.with_workdir_binding(operation)
+        })
+        .await
+}
+
+async fn repository_operation_on<T, F>(
+    scheduler: &GitScheduler,
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
+    require_read_kind(kind)?;
+    let admission_kind = if kind == GitOperationKind::IndexedRead {
+        GitOperationKind::IndexedRead
+    } else {
+        GitOperationKind::Read
+    };
+    let AdmissionIdentity { common: identity, admission, .. } =
+        identity_on(scheduler, repo_path, admission_kind).await?;
+    let repository_identity = identity.clone();
+    scheduler
+        .run(kind, Some(identity), None, move |_| {
+            log_scope_result(
+                admission.local(),
+                repository_scope().validate_repository_admission(&admission),
+            )?;
+            admission.with_binding(|| operation(repository_identity))
+        })
+        .await
+}
+
+pub async fn run_repository_job<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    job: JobId,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
+    require_read_kind(kind)?;
+    let AdmissionIdentity { common: identity, admission, .. } = identity(repo_path).await?;
+    scheduler()
+        .run(kind, Some(identity.clone()), Some(job), move |context| {
+            log_scope_result(
+                admission.local(),
+                repository_scope().validate_repository_admission(&admission),
+            )?;
+            admission.with_binding(|| operation(context))
+        })
+        .await
+}
+
+pub fn poll_job(job: &JobId) -> Result<JobProgress, IpcError> {
+    scheduler().poll(job).map_err(IpcError::from)
+}
+pub fn cancel_job(request: &JobCancelRequest) -> Result<JobProgress, IpcError> {
+    scheduler().cancel(request).map_err(IpcError::from)
+}
+pub fn shutdown_jobs() -> Result<(), IpcError> {
+    scheduler().shutdown().map_err(IpcError::from)
+}
+
+pub async fn shutdown_jobs_and_drain() -> Result<(), IpcError> {
+    scheduler().shutdown_and_drain().await.map_err(IpcError::from)
+}
+
+pub(crate) struct HistoryAdmission(Arc<AdmissionIdentity>);
+impl HistoryAdmission {
+    pub(crate) fn runtime_admission(
+        &self,
+    ) -> shared_errors::Result<workspace_runtime::history_index::HistoryAdmission> {
+        workspace_runtime::history_index::HistoryAdmission::new(
+            repository_scope_handle(),
+            Arc::new(self.0.admission.clone()),
+            workspace_runtime::history_index::HistoryOwner::in_process(),
+        )
+    }
+    pub(crate) fn checkpoint(&self) -> shared_errors::Result<()> {
+        let admission = &self.0.admission;
+        log_scope_result(
+            admission.local(),
+            repository_scope().validate_repository_admission(admission),
+        )
+    }
+}
+pub(crate) async fn admit_history(repo_path: String) -> Result<HistoryAdmission, IpcError> {
+    identity(repo_path).await.map(|identity| HistoryAdmission(Arc::new(identity)))
+}
+
+pub(crate) async fn run_admitted_history_status<F>(
+    admission: HistoryAdmission,
+    operation: F,
+) -> Result<shared_types::HistoryIndexStatus, IpcError>
+where
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<shared_types::HistoryIndexStatus>
+        + Send
+        + 'static,
+{
+    admitted_history_status_on(scheduler(), admission, operation).await
+}
+
+async fn admitted_history_status_on<F>(
+    scheduler: &GitScheduler,
+    admission: HistoryAdmission,
+    operation: F,
+) -> Result<shared_types::HistoryIndexStatus, IpcError>
+where
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<shared_types::HistoryIndexStatus>
+        + Send
+        + 'static,
+{
+    let retained = HistoryAdmission(Arc::clone(&admission.0));
+    scheduler
+        .run(GitOperationKind::Read, Some(admission.0.common.clone()), None, move |context| {
+            context.checkpoint()?;
+            retained.checkpoint()?;
+            let status = operation(admission)?;
+            retained.checkpoint()?;
+            context.checkpoint()?;
+            Ok(status)
+        })
+        .await
+}
+
+pub(crate) async fn run_history_query<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<T> + Send + 'static,
+{
+    require_read_kind(kind)?;
+    let admitted = HistoryAdmission(Arc::new(identity_on(scheduler(), repo_path, kind).await?));
+    let retained = HistoryAdmission(Arc::clone(&admitted.0));
+    scheduler()
+        .run(kind, Some(admitted.0.common.clone()), None, move |context| {
+            context.checkpoint()?;
+            retained.checkpoint()?;
+            let result = operation(admitted)?;
+            retained.checkpoint()?;
+            context.checkpoint()?;
+            Ok(result)
+        })
+        .await
+}
+
+pub async fn run_repository_read(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    operation: workspace_runtime::reads::ReadOperation,
+    services: workspace_runtime::reads::ReadServices,
+    job: Option<JobId>,
+) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
+    let path = match parse_repository_endpoint(&repo_path)? {
+        RepositoryEndpoint::Local { path } => path,
+        RepositoryEndpoint::Remote { .. } => {
+            return remote_routing::read_job(route, &repo_path, operation, job).await;
+        }
+    };
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
+    scheduler().run_read(repository_scope_handle(), path, operation, services, job).await
+}
+
+pub async fn run_repository_mutation(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    operation: workspace_runtime::mutations::MutationOperation,
+    job: Option<JobId>,
+) -> Result<workspace_runtime::mutations::MutationResult, IpcError> {
+    let path = match parse_repository_endpoint(&repo_path)? {
+        RepositoryEndpoint::Local { path } => path,
+        RepositoryEndpoint::Remote { .. } => {
+            return remote_routing::mutation(route, &repo_path, operation, job).await;
+        }
+    };
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
+    let owner = crate::desktop_workers::current()?;
+    scheduler().run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
+}
+
+pub async fn run_custom_repository_mutation<T, F>(
+    repo_path: String,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+{
+    custom_repository_mutation_on(
+        scheduler(),
+        repo_path,
+        GitOperationKind::Mutation,
+        || {},
+        move |path, _, checkpoint| operation(path, checkpoint),
+    )
+    .await
+}
+
+pub async fn run_custom_repository_identity_mutation<T, F>(
+    repo_path: String,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+{
+    custom_repository_mutation_on(
+        scheduler(),
+        repo_path,
+        GitOperationKind::Mutation,
+        || {},
+        operation,
+    )
+    .await
+}
+
+pub async fn run_repository_review_commit_fetch(
+    repo_path: String,
+    request: git_engine::ReviewCommitFetch,
+    credentials: Arc<dyn RepositoryCredentials>,
+) -> Result<Vec<String>, IpcError> {
+    custom_repository_mutation_on(
+        scheduler(),
+        repo_path,
+        GitOperationKind::TransportMutation,
+        || {},
+        move |path, _, checkpoint| {
+            checkpoint()?;
+            let repo_path = path.to_str().ok_or_else(|| shared_errors::Error::Validation {
+                reason: REVIEW_FETCH_PATH_NOT_UTF8.to_owned(),
+            })?;
+            with_repository_credentials(credentials.as_ref(), &path, |source| {
+                git_engine::fetch_missing_review_commits(repo_path, &request, source)
+            })
+        },
+    )
+    .await
+}
+
+async fn custom_repository_mutation_on<T, A, F>(
+    scheduler: &GitScheduler,
+    repo_path: String,
+    kind: GitOperationKind,
+    admitted: A,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    A: FnOnce() + Send + 'static,
+    F: FnOnce(PathBuf, PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+{
+    let AdmissionIdentity { common, admission, .. } =
+        identity_on(scheduler, repo_path, GitOperationKind::Read).await?;
+    admitted();
+    let owner = crate::desktop_workers::current()?;
+    let gate = owner.gate();
+    let scope = repository_scope_handle();
+    let admission = Arc::new(admission);
+    scheduler
+        .run(kind, Some(common), None, move |context| {
+            log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+            context.checkpoint()?;
+            let guard = workspace_runtime::mutations::MutationAdmission::acquire(
+                gate.as_ref(),
+                Arc::clone(&admission),
+            )?;
+            let mut outcome = None;
+            let mut operation = Some(operation);
+            workspace_runtime::mutations::MutationGuard::execute_with_publication(
+                guard,
+                &mut |publication| {
+                    let checkpoint = || {
+                        log_scope_result(
+                            admission.local(),
+                            scope.validate_repository_admission(&admission),
+                        )?;
+                        context.checkpoint()?;
+                        publication()
+                    };
+                    checkpoint()?;
+                    let operation =
+                        operation.take().ok_or_else(|| shared_errors::Error::Validation {
+                            reason: CUSTOM_MUTATION_OPERATION_REPEATED.to_owned(),
+                        })?;
+                    outcome = Some(admission.with_binding(|| {
+                        operation(
+                            admission.canonical().to_path_buf(),
+                            admission.common().to_path_buf(),
+                            &checkpoint,
+                        )
+                    })?);
+                    Ok(())
+                },
+            )?;
+            outcome.ok_or_else(|| shared_errors::Error::Validation {
+                reason: CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT.to_owned(),
+            })
+        })
+        .await
+}
+
+// see NGG-374: arbitrary-closure admit/validate/gate dance, since restack
+// apply/continue/skip/abort need a store-backed journal mid-mutation that
+// `run_repository_mutation`'s fixed `MutationOperation` enum cannot carry.
+pub async fn run_repository_stack_mutation<T, F>(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    job: Option<JobId>,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
+    stack_mutation(route, repo_path, job, MutationInterruption::Unsupported, operation).await
+}
+
+pub async fn run_resumable_repository_stack_mutation<T, F>(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    job: Option<JobId>,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
+    stack_mutation(route, repo_path, job, MutationInterruption::ResumableAtSafePoint, operation)
+        .await
+}
+
+async fn stack_mutation<T, F>(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    job: Option<JobId>,
+    interruption: MutationInterruption,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
+    let AdmissionIdentity { admission, .. } =
+        identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
+    let owner = crate::desktop_workers::current()?;
+    let local = admission.local().to_path_buf();
+    let outcome = workspace_runtime::stack_mutation::execute_guarded_stack_mutation(
+        &scheduler().runtime_clone(),
+        repository_scope_handle(),
+        Arc::new(admission),
+        owner.gate(),
+        interruption,
+        job,
+        operation,
+    )
+    .await;
+    log_scope_result(&local, outcome).map_err(IpcError::from)
+}
+
+pub(crate) fn local_job_known(job: &JobId) -> shared_errors::Result<bool> {
+    match scheduler().poll(job) {
+        Ok(_) => Ok(true),
+        Err(shared_errors::Error::JobNotFound { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn run_repository_transport(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    operation: workspace_runtime::transport::TransportOperation,
+    credentials: std::sync::Arc<dyn RepositoryCredentials>,
+    job: Option<JobId>,
+) -> Result<workspace_runtime::transport::TransportResult, IpcError> {
+    let path = match parse_repository_endpoint(&repo_path)? {
+        RepositoryEndpoint::Local { path } => path,
+        RepositoryEndpoint::Remote { .. } => {
+            return remote_routing::repository_transport(route, &repo_path, operation, job).await;
+        }
+    };
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
+    let owner = crate::desktop_workers::current()?;
+    let source = credentials.for_repository(&path);
+    let result = scheduler()
+        .run_transport(
+            repository_scope_handle(),
+            path,
+            operation,
+            std::sync::Arc::clone(&source),
+            job,
+            owner.gate(),
+        )
+        .await;
+    let settlement = settle_credentials_off_runtime(source, result).await;
+    report_credential_warning(settlement.warning);
+    settlement.result.map_err(IpcError::from)
+}
+
+pub fn with_repository_credentials<T>(
+    credentials: &dyn RepositoryCredentials,
+    repository: &Path,
+    operation: impl FnOnce(&dyn CredentialSource) -> shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    let source = credentials.for_repository(repository);
+    let result = operation(source.as_ref());
+    settle_repository_credentials(source.as_ref(), result)
+}
+
+pub fn settle_repository_credentials<T>(
+    source: &dyn CredentialSource,
+    result: shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    let settlement = settle_credentials(source, result);
+    report_credential_warning(settlement.warning);
+    settlement.result
+}
+
+pub(crate) fn report_credential_warning(warning: Option<String>) {
+    if let Some(warning) = warning {
+        if let Some(app) = CREDENTIAL_WARNING_APP.get() {
+            if let Err(error) = app.emit(CREDENTIAL_WARNING_EVENT, &warning) {
+                eprintln!("{CREDENTIAL_HELPER_WARNING}: {error}");
+            }
+            return;
+        }
+        eprintln!("{CREDENTIAL_HELPER_WARNING}: {warning}");
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/indexed_read_dispatch.rs"]
+mod indexed_read_dispatch_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/history_status_dispatch.rs"]
+mod history_status_dispatch_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/admitted_worktree_lookup.rs"]
+mod admitted_worktree_lookup_tests;
+
+const LEGACY_READ_ONLY: &str = "legacy repository dispatch accepts only read operations";
+fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
+    match kind {
+        GitOperationKind::Read
+        | GitOperationKind::IndexedRead
+        | GitOperationKind::Refresh
+        | GitOperationKind::HeavyRead
+        | GitOperationKind::BackgroundRead => Ok(()),
+        GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+            Err(shared_errors::Error::Validation { reason: LEGACY_READ_ONLY.to_owned() })
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/desktop_mutations.rs"]
+mod desktop_mutation_tests;
+
+pub(crate) fn history_scheduler() -> workspace_runtime::jobs::GitScheduler {
+    scheduler().runtime_clone()
+}

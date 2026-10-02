@@ -1,0 +1,101 @@
+import { ref } from 'vue'
+
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_SCHEMA_VERSION } from '@/constants/remoteConnect'
+import { commands } from '@/types/generated/bindings'
+import type { IpcErrorCode, RemoteDirectoryListing, RemoteDirectoryRequest } from '@/types/generated/bindings'
+import { toIpcError } from '@/utils/ipcError'
+
+export interface RemoteHostCoordinates {
+  host: string
+  user: string | null
+  port: number
+}
+
+export type RemoteDirectoryBrowserState = 'idle' | 'loading' | 'loaded' | 'error'
+
+export const REMOTE_DIRECTORY_CACHE_LIMIT = 64
+
+function cacheKey(coordinates: RemoteHostCoordinates, path: string): string {
+  return `${coordinates.host}\u0000${coordinates.user ?? ''}\u0000${coordinates.port}\u0000${path}`
+}
+
+export function useRemoteDirectoryBrowser() {
+  const state = ref<RemoteDirectoryBrowserState>('idle')
+  const listing = ref<RemoteDirectoryListing | null>(null)
+  const errorMessage = ref<string | null>(null)
+  const errorCode = ref<IpcErrorCode | null>(null)
+
+  const cache = new Map<string, RemoteDirectoryListing>()
+  let requestSequence = 0
+
+  function cacheListing(key: string, value: RemoteDirectoryListing): void {
+    cache.delete(key)
+    cache.set(key, value)
+    if (cache.size > REMOTE_DIRECTORY_CACHE_LIMIT) {
+      const oldestKey = cache.keys().next().value
+      if (oldestKey !== undefined) cache.delete(oldestKey)
+    }
+  }
+
+  function reset(): void {
+    requestSequence += 1
+    listing.value = null
+    state.value = 'idle'
+    errorMessage.value = null
+    errorCode.value = null
+  }
+
+  async function list(
+    coordinates: RemoteHostCoordinates,
+    path: string,
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<void> {
+    const sequence = ++requestSequence
+    const key = cacheKey(coordinates, path)
+    const cached = cache.get(key)
+    if (cached !== undefined && options.forceRefresh !== true) {
+      cache.delete(key)
+      cache.set(key, cached)
+      listing.value = cached
+      state.value = 'loaded'
+      errorMessage.value = null
+      errorCode.value = null
+      return
+    }
+    listing.value = null
+    state.value = 'loading'
+    errorMessage.value = null
+    errorCode.value = null
+    const request: RemoteDirectoryRequest = {
+      schemaVersion: REMOTE_CONNECT_SCHEMA_VERSION,
+      host: coordinates.host,
+      user: coordinates.user,
+      port: coordinates.port,
+      path,
+    }
+    let result: Awaited<ReturnType<typeof commands.listRemoteDirectory>>
+    try {
+      result = await commands.listRemoteDirectory(request)
+    } catch (reason) {
+      if (sequence !== requestSequence) return
+      const failure = toIpcError(reason, REMOTE_CONNECT_COPY.pickerFailureFallback)
+      state.value = 'error'
+      errorMessage.value = failure.message
+      errorCode.value = failure.code
+      return
+    }
+    if (sequence !== requestSequence) return
+    if (result.status === 'error') {
+      state.value = 'error'
+      errorMessage.value = result.error.message
+      errorCode.value = result.error.code
+      return
+    }
+    cacheListing(key, result.data)
+    cacheListing(cacheKey(coordinates, result.data.path), result.data)
+    listing.value = result.data
+    state.value = 'loaded'
+  }
+
+  return { state, listing, errorMessage, errorCode, list, reset }
+}

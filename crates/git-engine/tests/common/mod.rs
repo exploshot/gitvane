@@ -1,4 +1,8 @@
 pub mod bare_remote;
+#[cfg(unix)]
+pub mod script_fixture;
+#[cfg(unix)]
+pub mod terminal_sync;
 
 use std::{
     ffi::OsStr,
@@ -36,7 +40,21 @@ pub fn test_signature() -> Signature<'static> {
 }
 
 pub fn write_file(repo_path: &Path, relative: &str, content: &str) {
-    std::fs::write(repo_path.join(relative), content).unwrap();
+    let target = repo_path.join(relative);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(target, content).unwrap();
+}
+
+pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
+    let hooks = repo.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-push");
+    #[cfg(unix)]
+    script_fixture::write_executable(&hook, script);
+    #[cfg(not(unix))]
+    std::fs::write(&hook, script).unwrap();
+    repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    hook
 }
 
 pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {

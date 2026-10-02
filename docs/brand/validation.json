@@ -1,0 +1,91 @@
+{
+  "svgCount": 8,
+  "palette": {
+    "teal": "#20BDBB",
+    "violet": "#8052FF",
+    "ink": "#19212D",
+    "paper": "#FFFFFF",
+    "tile": "#111821"
+  },
+  "sourceFont": "../../src/assets/fonts/ibm-plex-sans-latin-700-normal.woff2",
+  "markExports": [
+    {
+      "size": 16,
+      "channels": 4,
+      "transparentPixels": 174,
+      "opaquePixels": 20,
+      "antialiasedPixels": 62
+    },
+    {
+      "size": 24,
+      "channels": 4,
+      "transparentPixels": 412,
+      "opaquePixels": 61,
+      "antialiasedPixels": 103
+    },
+    {
+      "size": 32,
+      "channels": 4,
+      "transparentPixels": 757,
+      "opaquePixels": 133,
+      "antialiasedPixels": 134
+    },
+    {
+      "size": 48,
+      "channels": 4,
+      "transparentPixels": 1754,
+      "opaquePixels": 341,
+      "antialiasedPixels": 209
+    },
+    {
+      "size": 64,
+      "channels": 4,
+      "transparentPixels": 3169,
+      "opaquePixels": 659,
+      "antialiasedPixels": 268
+    },
+    {
+      "size": 128,
+      "channels": 4,
+      "transparentPixels": 12968,
+      "opaquePixels": 2878,
+      "antialiasedPixels": 538
+    },
+    {
+      "size": 256,
+      "channels": 4,
+      "transparentPixels": 52444,
+      "opaquePixels": 12013,
+      "antialiasedPixels": 1079
+    },
+    {
+      "size": 512,
+      "channels": 4,
+      "transparentPixels": 210898,
+      "opaquePixels": 49080,
+      "antialiasedPixels": 2166
+    },
+    {
+      "size": 1024,
+      "channels": 4,
+      "transparentPixels": 845779,
+      "opaquePixels": 198462,
+      "antialiasedPixels": 4335
+    }
+  ],
+  "appIcon": {
+    "size": 1024,
+    "channels": 4,
+    "topLeftAlpha": 0,
+    "centerAlpha": 255
+  },
+  "icoSizes": [
+    16,
+    32,
+    48,
+    64,
+    128,
+    256
+  ],
+  "icnsCreated": true
+}

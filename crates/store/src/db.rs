@@ -1,29 +1,99 @@
-use std::fmt::Display;
+use std::fs::File;
 use std::path::Path;
 
 use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
-use crate::schema::{COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY};
+use crate::error::store_err;
+use crate::schema::{
+    ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE, CACHE_IDENTITY_TABLE,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_INDEX_BYTES, COMMIT_INDEX_LAYOUT, COMMIT_INDEX_META,
+    COMMIT_INDEX_PIN_COVERAGE, COMMIT_INDEX_PIN_LAYOUT, COMMIT_INDEX_POSITIONS, COMMIT_INDEX_ROWS,
+    COMMIT_NODE_CACHE_TABLE, META_TABLE, PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE,
+    REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE,
+    TRACKER_CONNECTIONS_TABLE, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
+};
 
 pub type StoreHandle = Database;
 
-const STORE_FILE_NAME: &str = "state.redb";
+pub(crate) enum CacheFileStatus {
+    Open(StoreHandle),
+    Active,
+    Invalid,
+}
+
+const SCHEMA_VERSION_INITIAL: u32 = 1;
+const SCHEMA_VERSION_CACHE_KEY_REBUILD: u32 = 2;
+const SCHEMA_VERSION_WORKTREE_VIEW_STATE: u32 = 3;
+const SCHEMA_VERSION_DURABLE_WORKSPACE: u32 = 4;
+const SCHEMA_VERSION_IMMUTABLE_NODES: u32 = 5;
+const SCHEMA_VERSION_PROVIDER_PROFILES: u32 = 6;
+const SCHEMA_VERSION_AUTHORIZED_REPOSITORIES: u32 = 7;
+const SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT: u32 = 8;
+const SCHEMA_VERSION_REPOSITORY_CONFIGURATION: u32 = 9;
+const SCHEMA_VERSION_ACCOUNT_REGISTRY: u32 = 10;
+const SCHEMA_VERSION_ISSUE_TRACKERS: u32 = 11;
+const SCHEMA_VERSION_CACHE_ONLY: u32 = 12;
+const SCHEMA_VERSION_COMMIT_INDEX_V2: u32 = 13;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
     "nonempty store has no schema version; recovery requires review";
+const LEGACY_DURABLE_MIGRATION_OPERATION: &str = "legacy_durable_migration";
+const LEGACY_DURABLE_MIGRATION_DETAIL: &str =
+    "legacy durable state must be imported into SQLite before cache schema upgrade";
 
-pub fn open_app_store(app_data_dir: &Path) -> Result<StoreHandle, Error> {
-    std::fs::create_dir_all(app_data_dir)
-        .map_err(store_err("create_directory", META_TABLE.name()))?;
-    open_or_create(&app_data_dir.join(STORE_FILE_NAME))
+pub fn open_in_memory() -> Result<StoreHandle, Error> {
+    let database = Database::builder()
+        .create_with_backend(redb::backends::InMemoryBackend::new())
+        .map_err(store_err("create_in_memory", META_TABLE.name()))?;
+    ensure_schema_version(&database)?;
+    Ok(database)
 }
 
 pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     let database = Database::create(path).map_err(store_err("create", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
     Ok(database)
+}
+
+pub(crate) fn open_file(file: File) -> Result<StoreHandle, Error> {
+    Database::builder().create_file(file).map_err(store_err("open", META_TABLE.name()))
+}
+
+pub(crate) fn try_open_file(file: File) -> Result<CacheFileStatus, Error> {
+    match Database::builder().create_file(file) {
+        Ok(database) => Ok(CacheFileStatus::Open(database)),
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => Ok(CacheFileStatus::Active),
+        Err(redb::DatabaseError::Storage(redb::StorageError::Corrupted(_))) => {
+            Ok(CacheFileStatus::Invalid)
+        }
+        Err(redb::DatabaseError::UpgradeRequired(_)) => Ok(CacheFileStatus::Invalid),
+        Err(redb::DatabaseError::Storage(redb::StorageError::Io(error)))
+            if is_foreign_content(&error) =>
+        {
+            Ok(CacheFileStatus::Invalid)
+        }
+        Err(error) => Err(store_err("open", META_TABLE.name())(error)),
+    }
+}
+
+fn is_foreign_content(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof)
+}
+
+pub(crate) fn open_cache_file(file: File) -> Result<StoreHandle, Error> {
+    let database = open_file(file)?;
+    ensure_schema_version(&database)?;
+    Ok(database)
+}
+
+pub(crate) fn ensure_cache_schema(database: &Database) -> Result<(), Error> {
+    ensure_schema_version(database)
+}
+
+pub fn open_for_durable_migration(path: &Path) -> Result<StoreHandle, Error> {
+    Database::create(path).map_err(store_err("create", META_TABLE.name()))
 }
 
 fn ensure_schema_version(database: &Database) -> Result<(), Error> {
@@ -41,11 +111,10 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     let version_found = {
         let table =
             write_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
-        let version = table
+        table
             .get(SCHEMA_VERSION_KEY)
             .map_err(store_err("get", META_TABLE.name()))?
-            .map(|guard| guard.value());
-        version
+            .map(|guard| guard.value())
     };
 
     match version_found {
@@ -58,40 +127,187 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
             });
         }
         Some(found) if found == SCHEMA_VERSION => {}
+        Some(found) if found <= SCHEMA_VERSION_ISSUE_TRACKERS => {
+            return Err(Error::Store {
+                operation: LEGACY_DURABLE_MIGRATION_OPERATION,
+                table: META_TABLE.name().to_string(),
+                detail: LEGACY_DURABLE_MIGRATION_DETAIL.to_string(),
+            });
+        }
         Some(found) => migrate(&write_txn, found, SCHEMA_VERSION)?,
     }
 
     write_txn
         .open_table(COMMIT_GRAPH_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
-
+    write_txn
+        .open_table(COMMIT_NODE_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(CACHE_IDENTITY_TABLE)
+        .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
+    crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
 }
 
 fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error> {
-    match (from, to) {
-        (found, expected) if found == expected => Ok(()),
-        (1, 2) => {
-            let removed = write_txn
-                .delete_table(COMMIT_GRAPH_CACHE_TABLE)
-                .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
-            if !removed {
-                return Err(Error::Store {
-                    operation: "delete_table",
-                    table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
-                    detail: "commit graph cache table is missing for schema migration".to_string(),
-                });
+    let mut reached = from;
+    while reached < to {
+        reached = match reached {
+            SCHEMA_VERSION_INITIAL => migrate_to_cache_key_rebuild(write_txn)?,
+            SCHEMA_VERSION_CACHE_KEY_REBUILD => migrate_to_worktree_view_state(write_txn)?,
+            SCHEMA_VERSION_WORKTREE_VIEW_STATE => migrate_to_durable_workspace(write_txn)?,
+            SCHEMA_VERSION_DURABLE_WORKSPACE => migrate_to_immutable_nodes(write_txn)?,
+            SCHEMA_VERSION_IMMUTABLE_NODES => migrate_to_provider_profiles(write_txn)?,
+            SCHEMA_VERSION_PROVIDER_PROFILES => migrate_to_authorized_repositories(write_txn)?,
+            SCHEMA_VERSION_AUTHORIZED_REPOSITORIES => {
+                migrate_to_remote_deployment_consent(write_txn)?
             }
-            write_txn
-                .open_table(COMMIT_GRAPH_CACHE_TABLE)
-                .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
-            set_schema_version(write_txn, to)
-        }
-        (found, expected) => {
-            Err(Error::Migration { version_found: found, version_expected: expected })
-        }
+            SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT => {
+                migrate_to_repository_configuration(write_txn)?
+            }
+            SCHEMA_VERSION_REPOSITORY_CONFIGURATION => migrate_to_account_registry(write_txn)?,
+            SCHEMA_VERSION_ACCOUNT_REGISTRY => {
+                create_tracker_tables(write_txn)?;
+                SCHEMA_VERSION_ISSUE_TRACKERS
+            }
+            SCHEMA_VERSION_ISSUE_TRACKERS => SCHEMA_VERSION_CACHE_ONLY,
+            SCHEMA_VERSION_CACHE_ONLY => {
+                write_txn
+                    .open_table(CACHE_IDENTITY_TABLE)
+                    .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
+                SCHEMA_VERSION_COMMIT_INDEX_V2
+            }
+            SCHEMA_VERSION_COMMIT_INDEX_V2 => {
+                write_txn
+                    .delete_table(COMMIT_INDEX_ROWS)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_ROWS.name()))?;
+                write_txn
+                    .delete_table(COMMIT_INDEX_META)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_META.name()))?;
+                write_txn
+                    .delete_table(COMMIT_INDEX_BYTES)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_BYTES.name()))?;
+                write_txn
+                    .delete_table(COMMIT_INDEX_POSITIONS)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_POSITIONS.name()))?;
+                write_txn
+                    .delete_table(COMMIT_INDEX_LAYOUT)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_LAYOUT.name()))?;
+                write_txn
+                    .delete_table(COMMIT_INDEX_PIN_LAYOUT)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_PIN_LAYOUT.name()))?;
+                write_txn
+                    .delete_table(COMMIT_INDEX_PIN_COVERAGE)
+                    .map_err(store_err("delete_table", COMMIT_INDEX_PIN_COVERAGE.name()))?;
+                SCHEMA_VERSION
+            }
+            _ => {
+                return Err(Error::Migration { version_found: from, version_expected: to });
+            }
+        };
     }
+    if reached != to {
+        return Err(Error::Migration { version_found: from, version_expected: to });
+    }
+    set_schema_version(write_txn, to)
+}
+
+pub(crate) fn prepare_legacy_durable_schema(
+    write_txn: &WriteTransaction,
+    from: u32,
+) -> Result<(), Error> {
+    if from > SCHEMA_VERSION_ISSUE_TRACKERS {
+        return Err(Error::Migration { version_found: from, version_expected: SCHEMA_VERSION });
+    }
+    if from < SCHEMA_VERSION_ISSUE_TRACKERS {
+        migrate(write_txn, from, SCHEMA_VERSION_ISSUE_TRACKERS)?;
+    }
+    write_txn
+        .open_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(COMMIT_NODE_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
+    crate::cache_retention::initialize(write_txn)?;
+    Ok(())
+}
+
+fn migrate_to_cache_key_rebuild(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    let removed = write_txn
+        .delete_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    if !removed {
+        return Err(Error::Store {
+            operation: "delete_table",
+            table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
+            detail: "commit graph cache table is missing for schema migration".to_string(),
+        });
+    }
+    write_txn
+        .open_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_CACHE_KEY_REBUILD)
+}
+
+fn migrate_to_worktree_view_state(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(WORKTREE_VIEW_STATE_TABLE)
+        .map_err(store_err("open_table", WORKTREE_VIEW_STATE_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_WORKTREE_VIEW_STATE)
+}
+
+fn migrate_to_durable_workspace(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(APP_SETTINGS_TABLE)
+        .map_err(store_err("open_table", APP_SETTINGS_TABLE.name()))?;
+    write_txn
+        .open_table(WORKSPACE_SESSION_TABLE)
+        .map_err(store_err("open_table", WORKSPACE_SESSION_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_DURABLE_WORKSPACE)
+}
+
+fn migrate_to_immutable_nodes(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .delete_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_IMMUTABLE_NODES)
+}
+
+fn migrate_to_provider_profiles(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(PROVIDER_PROFILES_TABLE)
+        .map_err(store_err("open_table", PROVIDER_PROFILES_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_PROVIDER_PROFILES)
+}
+
+fn migrate_to_authorized_repositories(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(AUTHORIZED_REPOSITORY_TABLE)
+        .map_err(store_err("open_table", AUTHORIZED_REPOSITORY_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_AUTHORIZED_REPOSITORIES)
+}
+
+fn migrate_to_remote_deployment_consent(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
+        .map_err(store_err("open_table", REMOTE_DEPLOYMENT_CONSENT_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT)
+}
+
+fn migrate_to_repository_configuration(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(REPOSITORY_CONFIGURATION_TABLE)
+        .map_err(store_err("open_table", REPOSITORY_CONFIGURATION_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_REPOSITORY_CONFIGURATION)
+}
+
+fn migrate_to_account_registry(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(ACCOUNT_REGISTRY_TABLE)
+        .map_err(store_err("open_table", ACCOUNT_REGISTRY_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_ACCOUNT_REGISTRY)
 }
 
 fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), Error> {
@@ -101,7 +317,12 @@ fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), 
     Ok(())
 }
 
-fn store_err<E: Display>(operation: &'static str, table: &str) -> impl FnOnce(E) -> Error {
-    let table = table.to_string();
-    move |err| Error::Store { operation, table, detail: err.to_string() }
+fn create_tracker_tables(write_txn: &WriteTransaction) -> Result<(), Error> {
+    write_txn
+        .open_table(TRACKER_CONNECTIONS_TABLE)
+        .map_err(store_err("open_table", TRACKER_CONNECTIONS_TABLE.name()))?;
+    write_txn
+        .open_table(TRACKER_BINDINGS_TABLE)
+        .map_err(store_err("open_table", TRACKER_BINDINGS_TABLE.name()))?;
+    Ok(())
 }

@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import { computed, inject } from 'vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { issueReferences } from '@/composables/issueReferences'
+import type { IssueReference } from '@/composables/issueReferences'
+import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+const props = defineProps<{ text: string; reference?: IssueReference }>()
+const hover = inject(ISSUE_HOVER_CONTEXT, null)
+const references = computed(() => hover === null ? [] : props.reference === undefined
+  ? issueReferences(props.text, hover.bindings.value, hover.provider.value)
+  : [{ ...props.reference, start: 0, end: props.text.length }])
+const parts = computed(() => {
+  const result: { text: string; reference?: IssueReference }[] = []
+  let offset = 0
+  for (const reference of references.value) {
+    result.push({ text: props.text.slice(offset, reference.start) }, { text: props.text.slice(reference.start, reference.end), reference })
+    offset = reference.end
+  }
+  result.push({ text: props.text.slice(offset) })
+  return result
+})
+function enter(reference: IssueReference | undefined, event: Event): void {
+  if (reference && event.currentTarget instanceof HTMLElement) hover?.enter(reference, event.currentTarget)
+}
+function rowEnter(event: Event): void { enter(references.value[0], event) }
+function keydown(event: KeyboardEvent, reference: IssueReference): void {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); enter(reference, event) }
+  hover?.focusCard(event)
+}
+defineExpose({ enter: rowEnter, leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), dismiss: () => hover?.dismiss(), focusCard: (event: KeyboardEvent) => hover?.focusCard(event) })
+</script>
+<template>
+  <span class="issue-text">
+    <template v-for="(part, index) in parts" :key="index">
+      <button v-if="part.reference" class="issue-pill" type="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${copy.open} ${part.text}`"
+        :aria-expanded="hover?.active(part.reference)" :aria-controls="hover?.active(part.reference) ? hover.id : undefined"
+        @mouseenter.stop="enter(part.reference, $event)" @mouseleave="hover?.leave($event)" @focus="enter(part.reference, $event)"
+        @blur="hover?.leave($event)" @click.stop="enter(part.reference, $event)" @keydown="keydown($event, part.reference)">{{ part.text }}</button>
+      <template v-else>{{ part.text }}</template>
+    </template>
+  </span>
+</template>
+<style scoped>
+.issue-pill { pointer-events: auto; display: inline; border-radius: 4px; padding: 1px 3px; color: var(--gc-ac2); background: var(--gc-acbg); font: inherit; cursor: pointer; }
+.issue-pill:hover, .issue-pill:focus-visible { outline: 1px solid var(--gc-ac); }
+</style>

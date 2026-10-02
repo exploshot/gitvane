@@ -1,0 +1,281 @@
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::path::{Component, Path};
+
+use git2::{ObjectType, Repository, Tree, TreeWalkMode, TreeWalkResult};
+use shared_errors::Error;
+
+use crate::diff::resolve_tree;
+use crate::mode_evidence::is_blob_mode;
+use crate::repository::{git_err, open_repository};
+
+pub const MAX_BLOB_TEXT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_MANIFEST_BLOB_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_MANIFEST_TREE_ENTRIES_WALKED: usize = 50_000;
+pub const MAX_MANIFEST_TREE_DEPTH: usize = 32;
+pub const MAX_MANIFEST_MATCHES: usize = 64;
+pub const VENDORED_TREE_DIRECTORY_NAMES: [&str; 3] = ["node_modules", "vendor", "target"];
+
+const BLOB_TOO_LARGE: &str = "anchor source blob exceeds the reconciliation read budget";
+const MANIFEST_BLOB_TOO_LARGE: &str = "manifest blob exceeds the read size cap";
+const TREE_ENTRY_NOT_BLOB: &str = "anchor source tree entry is not a blob";
+const PATH_NOT_REPOSITORY_RELATIVE: &str =
+    "anchor source path is not a repository-relative path without traversal";
+const MANIFEST_MATCHES_BUDGET_EXCEEDED: &str =
+    "revision tree listing exceeded the maximum manifest matches";
+const MANIFEST_PATH_NOT_UTF8: &str = "revision tree entry name is not valid UTF-8";
+
+const PATH_SEPARATOR: u8 = b'/';
+const WINDOWS_PATH_SEPARATOR: u8 = b'\\';
+const NUL_BYTE: u8 = b'\0';
+const PERCENT_ESCAPE: u8 = b'%';
+const HEX_RADIX: u32 = 16;
+const CURRENT_DIRECTORY_SEGMENT: &[u8] = b".";
+const PARENT_DIRECTORY_SEGMENT: &[u8] = b"..";
+const TREE_DEPTH_SEPARATOR: char = '/';
+
+fn hex_digit(byte: u8) -> Option<u32> {
+    char::from(byte).to_digit(HEX_RADIX)
+}
+
+fn escaped_byte(segment: &[u8]) -> Option<(u8, &[u8])> {
+    let (marker, rest) = segment.split_first()?;
+    if *marker != PERCENT_ESCAPE {
+        return None;
+    }
+    let (high, rest) = rest.split_first()?;
+    let (low, rest) = rest.split_first()?;
+    let value = hex_digit(*high)? * HEX_RADIX + hex_digit(*low)?;
+    Some((u8::try_from(value).ok()?, rest))
+}
+
+fn percent_decoded(segment: &[u8]) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(segment.len());
+    let mut remaining = segment;
+    while let Some((literal, tail)) = remaining.split_first() {
+        match escaped_byte(remaining) {
+            Some((byte, unescaped_tail)) => {
+                decoded.push(byte);
+                remaining = unescaped_tail;
+            }
+            None => {
+                decoded.push(*literal);
+                remaining = tail;
+            }
+        }
+    }
+    decoded
+}
+
+fn is_unsafe_segment(segment: &[u8]) -> bool {
+    let decoded = percent_decoded(segment);
+    decoded.is_empty()
+        || decoded == CURRENT_DIRECTORY_SEGMENT
+        || decoded == PARENT_DIRECTORY_SEGMENT
+        || decoded.contains(&PATH_SEPARATOR)
+        || decoded.contains(&WINDOWS_PATH_SEPARATOR)
+        || decoded.contains(&NUL_BYTE)
+}
+
+fn repository_relative_path(candidate: &str) -> Result<&Path, Error> {
+    let unsafe_segment =
+        candidate.as_bytes().split(|byte| *byte == PATH_SEPARATOR).any(is_unsafe_segment);
+    let path = Path::new(candidate);
+    let unsafe_component =
+        path.components().any(|component| !matches!(component, Component::Normal(_)));
+    if unsafe_segment || unsafe_component {
+        return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
+    }
+    Ok(path)
+}
+
+pub struct RevisionBlobSource {
+    repository: Repository,
+    tree_resolutions: Cell<usize>,
+}
+
+impl RevisionBlobSource {
+    pub fn open(repo_path: &str) -> Result<Self, Error> {
+        Ok(Self { repository: open_repository(repo_path)?, tree_resolutions: Cell::new(0) })
+    }
+
+    pub fn revision(&self, commit_oid: &str) -> Result<RevisionBlobReader<'_>, Error> {
+        let tree = resolve_tree(&self.repository, commit_oid)?;
+        self.tree_resolutions.set(self.tree_resolutions.get() + 1);
+        Ok(RevisionBlobReader { repository: &self.repository, tree })
+    }
+
+    pub fn tree_resolution_count(&self) -> usize {
+        self.tree_resolutions.get()
+    }
+}
+
+pub struct RevisionBlobReader<'source> {
+    repository: &'source Repository,
+    tree: Tree<'source>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionTreeListing {
+    pub paths: Vec<String>,
+    pub truncation: RevisionTreeListingTruncation,
+    pub entries_walked: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionTreeListingTruncation {
+    Complete,
+    EntriesWalkedBudgetExceeded,
+    DepthBudgetPruned,
+}
+
+impl RevisionBlobReader<'_> {
+    pub fn read_blob_text(&self, repo_relative_path: &str) -> Result<Option<String>, Error> {
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        let entry = match self.tree.get_path(relative_path) {
+            Ok(entry) => entry,
+            Err(err)
+                if matches!(
+                    err.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(git_err("anchor_source_tree_path", err)),
+        };
+        let mode = entry.filemode();
+        if !is_blob_mode(mode) {
+            return Ok(None);
+        }
+        let object = entry
+            .to_object(self.repository)
+            .map_err(|err| git_err("anchor_source_tree_entry_object", err))?;
+        let blob = match object.as_blob() {
+            Some(blob) => blob,
+            None => return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() }),
+        };
+        if blob.is_binary() {
+            return Ok(None);
+        }
+        if blob.content().len() > MAX_BLOB_TEXT_BYTES {
+            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
+        }
+        Ok(Some(String::from_utf8_lossy(blob.content()).into_owned()))
+    }
+
+    pub fn list_blob_paths_by_name(
+        &self,
+        file_names: &BTreeSet<String>,
+    ) -> Result<RevisionTreeListing, Error> {
+        let mut matched_paths = Vec::new();
+        let mut visited: usize = 0;
+        let mut entries_budget_exceeded = false;
+        let mut depth_budget_pruned = false;
+        let mut failure: Option<Error> = None;
+        let walked = self.tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+            if entry.kind() == Some(ObjectType::Tree) {
+                match entry.name() {
+                    Ok(name) => {
+                        if VENDORED_TREE_DIRECTORY_NAMES.contains(&name) {
+                            return TreeWalkResult::Skip;
+                        }
+                    }
+                    Err(_) => {
+                        failure =
+                            Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                        return TreeWalkResult::Abort;
+                    }
+                }
+            }
+            if root.matches(TREE_DEPTH_SEPARATOR).count() > MAX_MANIFEST_TREE_DEPTH {
+                depth_budget_pruned = true;
+                return TreeWalkResult::Skip;
+            }
+            visited += 1;
+            if visited > MAX_MANIFEST_TREE_ENTRIES_WALKED {
+                entries_budget_exceeded = true;
+                return TreeWalkResult::Abort;
+            }
+            if entry.kind() != Some(ObjectType::Blob) {
+                return TreeWalkResult::Ok;
+            }
+            let mode = entry.filemode();
+            if !is_blob_mode(mode) {
+                return TreeWalkResult::Ok;
+            }
+            let name = match entry.name() {
+                Ok(name) => name,
+                Err(_) => {
+                    failure =
+                        Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                    return TreeWalkResult::Abort;
+                }
+            };
+            if !file_names.contains(name) {
+                return TreeWalkResult::Ok;
+            }
+            let path = format!("{root}{name}");
+            if let Err(error) = repository_relative_path(&path) {
+                failure = Some(error);
+                return TreeWalkResult::Abort;
+            }
+            matched_paths.push(path);
+            if matched_paths.len() > MAX_MANIFEST_MATCHES {
+                failure = Some(Error::Validation {
+                    reason: MANIFEST_MATCHES_BUDGET_EXCEEDED.to_string(),
+                });
+                return TreeWalkResult::Abort;
+            }
+            TreeWalkResult::Ok
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        match walked {
+            Ok(()) => {}
+            Err(_) if entries_budget_exceeded => {}
+            Err(err) => return Err(git_err("anchor_source_manifest_tree_walk", err)),
+        }
+        matched_paths.sort();
+        let truncation = if entries_budget_exceeded {
+            RevisionTreeListingTruncation::EntriesWalkedBudgetExceeded
+        } else if depth_budget_pruned {
+            RevisionTreeListingTruncation::DepthBudgetPruned
+        } else {
+            RevisionTreeListingTruncation::Complete
+        };
+        Ok(RevisionTreeListing { paths: matched_paths, truncation, entries_walked: visited })
+    }
+
+    pub fn read_blob_bytes(&self, repo_relative_path: &str) -> Result<Option<Vec<u8>>, Error> {
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        let entry = match self.tree.get_path(relative_path) {
+            Ok(entry) => entry,
+            Err(err)
+                if matches!(
+                    err.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(git_err("anchor_source_manifest_blob_path", err)),
+        };
+        let mode = entry.filemode();
+        if !is_blob_mode(mode) {
+            return Ok(None);
+        }
+        let object = entry
+            .to_object(self.repository)
+            .map_err(|err| git_err("anchor_source_manifest_blob_object", err))?;
+        let blob = match object.as_blob() {
+            Some(blob) => blob,
+            None => return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() }),
+        };
+        if blob.content().len() > MAX_MANIFEST_BLOB_BYTES {
+            return Err(Error::Validation { reason: MANIFEST_BLOB_TOO_LARGE.to_string() });
+        }
+        Ok(Some(blob.content().to_vec()))
+    }
+}

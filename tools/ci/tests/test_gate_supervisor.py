@@ -1,0 +1,364 @@
+import importlib.util
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import subprocess
+import signal
+import os
+import time
+import shutil
+import threading
+
+
+SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
+SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
+
+
+class Arguments:
+    def __init__(self, **values):
+        self.__dict__.update(values)
+
+
+class GateSupervisorTests(unittest.TestCase):
+    def test_both_gate_targets_use_preflight_and_supervisor(self):
+        make = (SOURCE.parents[2] / 'Makefile').read_text()
+        targets = {}
+        for name in ('verify-fast', 'verify'):
+            marker = f'\n{name}: gate-lock-acquire\n'
+            self.assertIn(marker, make)
+            targets[name] = make.split(marker, 1)[1].split('\n\n', 1)[0]
+        self.assertEqual(len(targets), 2)
+        for recipe in targets.values():
+            self.assertIn('gate.py preflight', recipe)
+            self.assertIn('|| exit 1', recipe.split('gate.py preflight', 1)[1].split('gate.py run', 1)[0])
+            self.assertIn('gate.py run', recipe)
+            self.assertIn('$(GATE_DAGGER_RUN) verify', recipe)
+
+    def test_verify_fast_preserves_green_evidence_and_streams_output(self):
+        make = (SOURCE.parents[2] / 'Makefile').read_text()
+        fast = make.split('\nverify-fast: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
+        self.assertNotIn('rm -f .gate.log .gate.sha', fast)
+        self.assertIn('gate.py run --stream', fast)
+        self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1500', make)
+        self.assertIn('GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)', make)
+        self.assertIn('ifeq ($(DAGGER_ENGINE),)\nDAGGER_LOCAL_DEFAULT := yes', make)
+        self.assertIn('unexport DOCKER_HOST\nDAGGER_DOCKER_HOST :=', make)
+        self.assertIn('DAGGER_CALL := nix develop --command dagger call --progress plain', make)
+        self.assertIn('DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m ci', make)
+        self.assertIn('rm -f "$(GATE_RAW_LOG).fast.verdict"', fast)
+
+    def test_stalled_full_gate_keeps_raw_log(self):
+        make = (SOURCE.parents[2] / 'Makefile').read_text()
+        verify = make.split('\nverify: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
+        stalled = verify.split("= 'GATE STALLED' ]; then", 1)[1].split('fi;', 1)[0]
+        self.assertNotIn('rm -f "$(GATE_RAW_LOG)"', stalled)
+
+    def test_cleanup_targets_use_releasable_token(self):
+        make = (SOURCE.parents[2] / 'Makefile').read_text()
+        targets = ('daemon-bundle', 'remote-live-testbin',
+                   'tauri-macos-experimental-build', 'tauri-bundle')
+        self.assertEqual(len(targets), 4)
+        self.assertIn('export GATE_LOCK_TOKEN', make)
+        self.assertIn('gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
+        for target in targets:
+            recipe = make.split(f'\n{target}: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
+            self.assertIn('gate-lock-release', recipe)
+
+    def test_remote_live_export_releases_lock_on_success(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(SOURCE.parents[2] / 'Makefile', root / 'Makefile')
+            gate_copy = root / 'tools/ci/gate.py'
+            gate_copy.parent.mkdir(parents=True)
+            shutil.copyfile(SOURCE, gate_copy)
+            binary = root / 'bin'
+            binary.mkdir()
+            nix = binary / 'nix'
+            nix.write_text('#!/bin/sh\nexit 99\n')
+            nix.chmod(0o700)
+            exporter = root / 'exporter'
+            exporter.write_text(
+                f'#!{sys.executable}\n'
+                'import pathlib,sys\n'
+                'path=next(arg.split("=",1)[1] for arg in sys.argv if arg.startswith("--path="))\n'
+                'pathlib.Path(path).write_text("fixture")\n')
+            exporter.chmod(0o700)
+            lock = root / 'gate.lock'
+            result = subprocess.run(
+                ['make', 'remote-live-testbin', f'DAGGER_RUN={exporter}',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
+                 'GATE_RAW_LOG=unused'],
+                cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(lock.exists())
+            self.assertEqual((root / 'dist/live-remote/live_remote').read_text(), 'fixture')
+
+    def test_stream_copies_child_output_to_raw_and_terminal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=1, stream=True,
+                             command=[sys.executable, '-c', 'print("fixture output", flush=True)'])
+            with mock.patch.object(gate.sys.stdout.buffer, 'write') as terminal:
+                self.assertEqual(gate.run(args), 0)
+            self.assertEqual(args.raw.read_text(), 'fixture output\n')
+            terminal.assert_called()
+
+    def test_successful_nix_ping_passes(self):
+        with mock.patch.object(gate.Path, 'is_socket', return_value=True):
+            with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)):
+                self.assertIsNone(gate.nix_check())
+
+    def test_socket_failure_names_socket(self):
+        with mock.patch.object(gate.Path, 'is_socket', return_value=False):
+            self.assertIn('socket', gate.nix_check())
+
+    def test_nix_protocol_failure_names_recovery(self):
+        with mock.patch.object(gate.Path, 'is_socket', return_value=True):
+            with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=1)):
+                failure = gate.nix_check()
+        self.assertIn('protocol probe failed', failure)
+        self.assertIn(gate.NIX_RECOVERY, failure)
+
+    def test_nix_protocol_timeout_names_recovery(self):
+        with mock.patch.object(gate.Path, 'is_socket', return_value=True):
+            with mock.patch.object(gate.subprocess, 'run',
+                                   side_effect=subprocess.TimeoutExpired('nix', gate.PROBE_DEFAULT_SECONDS)):
+                self.assertIn(gate.NIX_RECOVERY, gate.nix_check())
+
+    def test_probe_timeout_uses_environment_override(self):
+        with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '12'}):
+            with mock.patch.object(gate.Path, 'is_socket', return_value=True):
+                with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                    self.assertIsNone(gate.nix_check())
+        self.assertEqual(run.call_args.kwargs['timeout'], 12)
+
+    def test_local_docker_probe_uses_environment_timeout(self):
+        with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '12'}):
+            with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                    self.assertIsNone(gate.engine_check('', ''))
+        self.assertEqual(run.call_args.kwargs['timeout'], 12)
+
+    def test_preflight_writes_red_first_line(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / 'gate.log'
+            args = Arguments(engine='docker-image://engine', docker_host='', log=log)
+            with mock.patch.object(gate, 'nix_check', return_value='Nix daemon absent; recover: restart'):
+                self.assertEqual(gate.preflight(args), 1)
+            self.assertEqual(log.read_text().splitlines()[0], gate.RED)
+
+    def test_unreachable_container_engine_names_recovery(self):
+        result = mock.Mock(returncode=1, stdout='')
+        with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+            with mock.patch.object(gate.subprocess, 'run', return_value=result):
+                failure = gate.engine_check('docker-container://engine', '')
+        self.assertIn('Dagger engine unreachable', failure)
+        self.assertIn('docker info', failure)
+
+    def test_timed_out_engine_is_named(self):
+        with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+            with mock.patch.object(gate.subprocess, 'run',
+                                   side_effect=subprocess.TimeoutExpired('docker info', 5)):
+                failure = gate.engine_check('docker-container://engine', '')
+        self.assertIn('Dagger engine unreachable', failure)
+        self.assertIn('docker info', failure)
+
+    def test_empty_engine_probes_local_docker_after_nix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = Arguments(engine='', docker_host='', log=Path(temporary) / 'gate.log')
+            with mock.patch.object(gate, 'hook_index_check', return_value=None):
+                with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
+                    with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                        with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                            self.assertEqual(gate.preflight(args), 0)
+            nix.assert_called_once_with()
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], ['docker', 'info'])
+
+    def test_empty_engine_reports_local_docker_failure(self):
+        with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+            with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=1)):
+                failure = gate.engine_check('', '')
+        self.assertIn('local Docker', failure)
+
+    def test_dead_owner_lock_is_recovered(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            (lock / 'pid').write_text('4321\n')
+            with mock.patch.object(gate, 'alive', return_value=False):
+                self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
+            self.assertFalse(lock.exists())
+
+    def test_live_owner_lock_is_retained(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            (lock / 'pid').write_text('4321\n')
+            with mock.patch.object(gate, 'alive', return_value=True):
+                self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+            self.assertTrue(lock.exists())
+
+    def test_live_orphan_group_keeps_dead_owner_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.record_group(lock, 'first', 9876)
+            with mock.patch.object(gate, 'alive', return_value=False):
+                with mock.patch.object(gate, 'group_alive', return_value=True):
+                    self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+                with mock.patch.object(gate, 'group_alive', return_value=False):
+                    self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
+            self.assertFalse(lock.exists())
+
+    def test_stale_recovery_waits_for_real_orphan_group_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                     start_new_session=True)
+            try:
+                gate.record_group(lock, 'first', child.pid)
+                with mock.patch.object(gate, 'alive', return_value=False):
+                    self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+                    os.killpg(child.pid, signal.SIGTERM)
+                    child.wait(timeout=5)
+                    self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
+            finally:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=5)
+
+    def test_group_registration_requires_current_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            with self.assertRaises(ValueError):
+                gate.record_group(lock, 'second', 9876)
+            self.assertFalse(gate.group_file(lock).exists())
+
+    def test_only_current_owner_releases_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            self.assertEqual(gate.release(Arguments(lock=lock, token='second')), 1)
+            self.assertTrue(lock.exists())
+            self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 0)
+            self.assertFalse(lock.exists())
+
+    def test_release_refuses_live_child_group(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.record_group(lock, 'first', 9876)
+            with mock.patch.object(gate, 'group_alive', return_value=True):
+                self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 1)
+            self.assertTrue(lock.exists())
+            with mock.patch.object(gate, 'group_alive', return_value=False):
+                self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 0)
+            self.assertFalse(lock.exists())
+
+    def test_stale_recovery_does_not_remove_new_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='old'))
+            def race(_pid):
+                (lock / 'pid').write_text('9876 new\n')
+                return False
+            with mock.patch.object(gate, 'alive', side_effect=race):
+                self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+            self.assertEqual((lock / 'pid').read_text(), '9876 new\n')
+
+    def test_signal_stops_child_before_supervisor_exits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            child = root / 'child.pid'
+            command = 'import os,time,pathlib; pathlib.Path(os.environ["CHILD_PID"]).write_text(str(os.getpid())); time.sleep(30)'
+            process = subprocess.Popen([sys.executable, str(SOURCE), 'run',
+                                        '--log', str(root / 'gate.log'),
+                                        '--raw', str(root / 'gate.raw.log'),
+                                        '--silence-seconds', '30',
+                                        '--', sys.executable, '-c', command],
+                                       env={**os.environ, 'CHILD_PID': str(child)})
+            try:
+                for _ in range(100):
+                    if child.exists():
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(child.exists())
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=5), 128 + signal.SIGTERM)
+                self.assertFalse(gate.alive(int(child.read_text())))
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+    def test_signal_handler_is_installed_before_spawn(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=1, stream=False, command=['fixture'])
+            def interrupted_spawn(*_args, **_kwargs):
+                signal.raise_signal(signal.SIGTERM)
+                raise OSError('fixture launch failure')
+            with mock.patch.object(gate.subprocess, 'Popen', side_effect=interrupted_spawn):
+                self.assertEqual(gate.run(args), 1)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+
+    def test_signal_handler_does_not_wait_while_poll_is_locked(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=1, stream=False, command=['fixture'])
+            poll_lock = threading.Lock()
+            process = mock.Mock(pid=123, stdout=io.BufferedReader(io.BytesIO(b'')),
+                                returncode=-signal.SIGTERM)
+            def poll():
+                with poll_lock:
+                    signal.raise_signal(signal.SIGTERM)
+                return None
+            def wait(timeout=None):
+                self.assertFalse(poll_lock.locked())
+                return -signal.SIGTERM
+            process.poll.side_effect = poll
+            process.wait.side_effect = wait
+            with mock.patch.object(gate.subprocess, 'Popen', return_value=process):
+                with mock.patch.object(gate.os, 'killpg'):
+                    self.assertEqual(gate.run(args), 128 + signal.SIGTERM)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+
+    def test_silent_process_is_stopped_and_marked_stalled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.1, stream=False,
+                             command=[sys.executable, '-c', 'import time; time.sleep(30)'])
+            with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
+                with mock.patch('sys.stderr') as stderr:
+                    self.assertEqual(gate.run(args), 1)
+            stderr.write.assert_called()
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
+
+    def test_growing_log_survives_silence_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = 'import time; [print(i, flush=True) or time.sleep(0.08) for i in range(5)]'
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.2, stream=False, command=[sys.executable, '-c', script])
+            with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
+                self.assertEqual(gate.run(args), 0)
+            self.assertFalse(args.log.exists())

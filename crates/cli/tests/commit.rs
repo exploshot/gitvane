@@ -1,0 +1,169 @@
+use crate::common;
+
+use common::{AUTHOR, EMAIL, gv_in, json_in, repository};
+use std::ffi::OsStr;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const ISOLATED_HOME: &str = "isolated-home";
+const NEW_FILE: &str = "extra.txt";
+const MESSAGE: &str = "add extra file";
+const AMENDED_MESSAGE: &str = "add extra file, amended";
+
+fn configure_identity(repo: &git2::Repository) {
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+}
+
+fn stage_new_file(path: &Path, repo: &git2::Repository, name: &str, content: &str) {
+    fs::write(path.join(name), content).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(name)).unwrap();
+    index.write().unwrap();
+}
+
+fn json_without_identity<I, S>(repository: &Path, arguments: I) -> (i32, serde_json::Value)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let isolated = repository.join(ISOLATED_HOME);
+    fs::create_dir_all(&isolated).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(arguments)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .env("HOME", &isolated)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("XDG_CONFIG_HOME")
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+#[test]
+fn commit_rejects_missing_message_flag() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["commit"]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn commit_rejects_empty_message_at_clap_layer() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", ""]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn commit_refuses_without_configured_identity() {
+    let fixture = repository();
+    let (exit, reply) = json_without_identity(&fixture.path, ["commit", "-m", MESSAGE]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn commit_whitespace_only_message_is_refused_by_git_engine_as_internal() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", " "]);
+    assert_eq!(exit, 1);
+    common::assert_failure(&reply, "commit", "internal");
+}
+
+#[test]
+fn commit_creates_commit_from_staged_tree() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "commit", "createCommit");
+    let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
+    let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
+    assert_eq!(commit.message().unwrap(), format!("{MESSAGE}\n"));
+    assert_eq!(commit.parent_id(0).unwrap(), fixture.head);
+}
+
+#[test]
+fn commit_refuses_when_nothing_is_staged() {
+    let stock = repository();
+    let gv = repository();
+    for fixture in [&stock, &gv] {
+        configure_identity(&fixture.repo);
+    }
+    let stock_result = Command::new("git")
+        .args(["commit", "-m", MESSAGE])
+        .current_dir(&stock.path)
+        .output()
+        .unwrap();
+    assert!(!stock_result.status.success());
+    let (exit, reply) = json_in(&gv.path, ["commit", "-m", MESSAGE]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(String::from_utf8_lossy(&stock_result.stdout).contains("nothing to commit"));
+    assert!(reply["message"].as_str().unwrap().contains("no changes"));
+    assert_eq!(stock.repo.head().unwrap().target(), Some(stock.head));
+    assert_eq!(gv.repo.head().unwrap().target(), Some(gv.head));
+}
+
+#[test]
+fn commit_amend_replaces_head_message_and_tree() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", AMENDED_MESSAGE, "--amend"]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "commit", "amendCommit");
+    let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
+    assert_ne!(new_oid, fixture.head.to_string());
+    let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
+    assert_eq!(commit.message().unwrap(), format!("{AMENDED_MESSAGE}\n"));
+    assert_eq!(commit.parent_count(), 0);
+    let tree = commit.tree().unwrap();
+    assert!(tree.get_path(Path::new(NEW_FILE)).is_ok());
+}
+
+#[test]
+fn commit_prints_human_readable_text() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let output = gv_in(&fixture.path, ["commit", "-m", MESSAGE]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("Created commit "), "{stdout}");
+}
+
+#[test]
+fn commit_prints_successful_hook_output_on_stderr_like_git() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const HOOK_STDOUT: &str = "hook stdout marker";
+    const HOOK_STDERR: &str = "hook stderr marker";
+    const HOOK_SCRIPT: &str =
+        "#!/bin/sh\nprintf 'hook stdout marker\\n'\nprintf 'hook stderr marker\\n' >&2\n";
+
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let hook = fixture.repo.path().join("hooks/pre-commit");
+    fs::write(&hook, HOOK_SCRIPT).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = gv_in(&fixture.path, ["commit", "-m", MESSAGE]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stdout.contains(HOOK_STDOUT), "{stdout}");
+    assert!(stderr.contains(HOOK_STDOUT), "{stderr}");
+    assert!(stderr.contains(HOOK_STDERR), "{stderr}");
+}

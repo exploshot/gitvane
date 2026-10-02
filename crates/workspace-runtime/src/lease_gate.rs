@@ -1,0 +1,351 @@
+use crate::mutations::{MutationAdmission, MutationGuard};
+use crate::repository_leases::{
+    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseHandoff,
+    RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
+};
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use agents::{
+    LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
+    RepositoryLeaseBackend, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryMutationPermit,
+    WorktreeAuthority, WorktreeHandle,
+};
+use shared_errors::Error;
+use std::any::Any;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const RUNTIME_LEASE_OWNER: &str = "runtime";
+const RUNTIME_LEASE_TASK: &str = "mutation";
+const UNKNOWN_LEASE_OWNER: &str = "unknown";
+const ESTABLISHING_LEASE_TASK: &str = "establishing";
+const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
+const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
+
+pub struct LeaseMutationAdmission {
+    scope: Arc<RepositoryScope>,
+    leases: Arc<LeaseService>,
+    handoff: Option<Arc<RepositoryLeaseHandoff>>,
+    #[cfg(feature = "lease-test-support")]
+    hook: Option<Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>>,
+}
+impl LeaseMutationAdmission {
+    pub fn new(scope: Arc<RepositoryScope>, leases: Arc<LeaseService>) -> Self {
+        Self {
+            scope,
+            leases,
+            handoff: None,
+            #[cfg(feature = "lease-test-support")]
+            hook: None,
+        }
+    }
+    pub fn with_handoff(mut self, handoff: Arc<RepositoryLeaseHandoff>) -> Self {
+        self.handoff = Some(handoff);
+        self
+    }
+    #[cfg(feature = "lease-test-support")]
+    pub fn with_test_hook(
+        mut self,
+        hook: Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>,
+    ) -> Self {
+        self.hook = Some(hook);
+        self
+    }
+    pub fn admit_worktree(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<WorktreeHandle, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let repository_path = admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: "worktree path is not UTF-8".to_owned() })?;
+        let advisory_directory = git_engine::worktree_metadata_directory(repository_path)?;
+        let registered = Arc::clone(&admission);
+        self.leases
+            .register_worktree(Arc::new(PinnedAuthority {
+                scope: Arc::clone(&self.scope),
+                admission,
+                advisory_directory,
+            }))
+            .map_err(|error| map_lease_error(&registered, error))
+    }
+
+    pub fn acquire_worker_lease(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        owner: &str,
+        task: &str,
+    ) -> Result<RepositoryLocalLeasePermit, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let backend =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        backend
+            .try_acquire(repository_lease_request(&admission, owner, task)?)
+            .map_err(|error| map_lease_error(&admission, error))
+    }
+}
+struct PinnedAuthority {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    advisory_directory: PathBuf,
+}
+impl WorktreeAuthority for PinnedAuthority {
+    fn canonical_path(&self) -> &Path {
+        self.admission.canonical()
+    }
+    fn common_repository_path(&self) -> &Path {
+        self.admission.common()
+    }
+    fn advisory_directory(&self) -> Option<&Path> {
+        Some(&self.advisory_directory)
+    }
+    fn validate(&self) -> Result<(), LeaseError> {
+        self.scope
+            .validate_repository_admission(&self.admission)
+            .map_err(|_| LeaseError::AuthorityRefused)
+    }
+}
+struct Guard {
+    admission: Arc<RepositoryAdmission>,
+    reservation: RepositoryMutationPermit,
+    permit: RepositoryLocalLeasePermit,
+}
+struct LeasePanicSettlement {
+    payload: Box<dyn Any + Send>,
+    cleanup: Error,
+}
+impl Drop for LeasePanicSettlement {
+    fn drop(&mut self) {
+        let _ = (&self.payload, &self.cleanup);
+    }
+}
+#[cfg(feature = "lease-test-support")]
+pub fn lease_panic_cleanup(payload: &(dyn Any + Send)) -> Option<&Error> {
+    payload.downcast_ref::<LeasePanicSettlement>().map(|settlement| &settlement.cleanup)
+}
+#[cfg(feature = "lease-test-support")]
+pub fn lease_panic_payload_is<T: Any>(payload: &(dyn Any + Send)) -> bool {
+    payload
+        .downcast_ref::<LeasePanicSettlement>()
+        .is_some_and(|settlement| settlement.payload.is::<T>())
+}
+impl MutationGuard for Guard {
+    fn checkpoint(&self) -> Result<(), Error> {
+        self.reservation.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
+    }
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let Guard { admission, reservation, permit } = *self;
+        let result = permit.release().map_err(|error| map_lease_error(&admission, error));
+        drop(reservation);
+        result
+    }
+    fn execute_with_publication(
+        self: Box<Self>,
+        operation: &mut super::mutations::MutationPublicationOperation<'_>,
+    ) -> Result<(), Error> {
+        let Guard { admission, reservation, permit } = *self;
+        let result = {
+            match permit.enter_publication() {
+                Ok(publication) => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        operation(&|| {
+                            reservation
+                                .checkpoint()
+                                .map_err(|error| map_lease_error(&admission, error))?;
+                            publication
+                                .checkpoint()
+                                .map_err(|error| map_lease_error(&admission, error))
+                        })
+                    }));
+                    let released =
+                        publication.release().map_err(|error| map_lease_error(&admission, error));
+                    match (result, released) {
+                        (Ok(Ok(())), Ok(())) => Ok(Ok(Ok(()))),
+                        (Ok(Ok(())), Err(error)) => Ok(Ok(Err(error))),
+                        (Ok(Err(error)), Ok(())) => Ok(Ok(Err(error))),
+                        (Ok(Err(primary)), Err(cleanup)) => Ok(Ok(Err(Error::LeaseSettlement {
+                            operation: "repository_mutation",
+                            primary: Box::new(primary),
+                            cleanup: Box::new(cleanup),
+                        }))),
+                        (Err(payload), Ok(())) => Ok(Err(payload)),
+                        (Err(payload), Err(cleanup)) => {
+                            let settlement: Box<dyn Any + Send> =
+                                Box::new(LeasePanicSettlement { payload, cleanup });
+                            Ok(Err(settlement))
+                        }
+                    }
+                }
+                Err(entry) => Err(entry),
+            }
+        };
+        let released = permit.release().map_err(|error| map_lease_error(&admission, error));
+        drop(reservation);
+        match (result, released) {
+            (Err(entry), Ok(())) => Err(map_lease_error(&admission, entry)),
+            (Err(entry), Err(cleanup)) => Err(Error::LeaseSettlement {
+                operation: "repository_mutation",
+                primary: Box::new(map_lease_error(&admission, entry)),
+                cleanup: Box::new(cleanup),
+            }),
+            (Ok(Ok(Ok(()))), Ok(())) => Ok(()),
+            (Ok(Ok(Err(error))), Ok(())) => Err(error),
+            (Ok(Ok(Err(error))), Err(cleanup)) => Err(Error::LeaseSettlement {
+                operation: "repository_mutation",
+                primary: Box::new(error),
+                cleanup: Box::new(cleanup),
+            }),
+            (Ok(Ok(Ok(()))), Err(cleanup)) => Err(cleanup),
+            (Ok(Err(payload)), Err(cleanup)) => {
+                std::panic::resume_unwind(Box::new(LeasePanicSettlement { payload, cleanup }))
+            }
+            (Ok(Err(payload)), Ok(())) => std::panic::resume_unwind(payload),
+        }
+    }
+}
+impl MutationAdmission for LeaseMutationAdmission {
+    fn acquire(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let worktree = self.admit_worktree(Arc::clone(&admission))?;
+        let reservation = self
+            .leases
+            .reserve_repository(&worktree)
+            .map_err(|error| map_lease_error(&admission, error))?;
+        let backend =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        #[cfg(feature = "lease-test-support")]
+        let backend = match &self.hook {
+            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
+            None => backend,
+        };
+        let inherited = match &self.handoff {
+            Some(handoff) => {
+                Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
+            }
+            None => handoff_environment()?,
+        };
+        let permit = match inherited {
+            Some((descriptor, fence, common)) => backend
+                .inherit(descriptor, fence, &common)
+                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?,
+            None => {
+                let started = Instant::now();
+                loop {
+                    match backend.try_acquire(lease_request(&admission)?) {
+                        Ok(permit) => break permit,
+                        Err(error)
+                            if retry_runtime_lease(&error)
+                                && started.elapsed() < MUTATION_LEASE_WAIT =>
+                        {
+                            std::thread::sleep(MUTATION_LEASE_RETRY);
+                        }
+                        Err(error) => return Err(map_lease_error(&admission, error)),
+                    }
+                }
+            }
+        };
+        Ok(Box::new(Guard { admission, reservation, permit }))
+    }
+}
+fn retry_runtime_lease(error: &LeaseError) -> bool {
+    match error {
+        LeaseError::Occupied => true,
+        LeaseError::RepositoryLeaseOccupied { owner, task_id } => {
+            owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK
+        }
+        _ => false,
+    }
+}
+fn handoff_environment() -> Result<Option<(i32, u64, PathBuf)>, Error> {
+    let descriptor = std::env::var_os(HANDOFF_FD_ENV);
+    let fence = std::env::var_os(HANDOFF_FENCE_ENV);
+    let common = std::env::var_os(HANDOFF_COMMON_ENV);
+    match (descriptor, fence, common) {
+        (None, None, None) => Ok(None),
+        (Some(descriptor), Some(fence), Some(common)) => {
+            let descriptor = descriptor
+                .to_str()
+                .ok_or(Error::RepositoryLeaseHandoffRefused)?
+                .parse::<i32>()
+                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?;
+            let fence = fence
+                .to_str()
+                .ok_or(Error::RepositoryLeaseHandoffRefused)?
+                .parse::<u64>()
+                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?;
+            Ok(Some((descriptor, fence, PathBuf::from(common))))
+        }
+        _ => Err(Error::RepositoryLeaseHandoffRefused),
+    }
+}
+fn lease_request(admission: &RepositoryAdmission) -> Result<RepositoryLeaseAcquire, Error> {
+    repository_lease_request(admission, RUNTIME_LEASE_OWNER, RUNTIME_LEASE_TASK)
+}
+pub(crate) fn repository_lease_request(
+    admission: &RepositoryAdmission,
+    owner: &str,
+    task: &str,
+) -> Result<RepositoryLeaseAcquire, Error> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
+    let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let lease_id =
+        LeaseId::from_hex(&identity).map_err(|error| map_lease_error(admission, error))?;
+    let holder = RepositoryLeaseHolder::new(lease_id, owner.to_owned(), task.to_owned())
+        .map_err(|error| map_lease_error(admission, error))?;
+    RepositoryLeaseAcquire::new(
+        admission.common().to_path_buf(),
+        admission.canonical().to_path_buf(),
+        holder,
+    )
+    .map_err(|error| map_lease_error(admission, error))
+}
+pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error {
+    match error {
+        LeaseError::OccupiedByAgent { worktree, owner, task_id } => {
+            Error::WorktreeOccupiedByAgent {
+                worktree_path: worktree.display().to_string(),
+                owner,
+                task_id,
+            }
+        }
+        LeaseError::RepositoryLeaseOccupied { owner, task_id } => Error::WorktreeOccupiedByAgent {
+            worktree_path: admission.canonical().display().to_string(),
+            owner,
+            task_id,
+        },
+        LeaseError::Occupied => Error::WorktreeOccupiedByAgent {
+            worktree_path: admission.canonical().display().to_string(),
+            owner: UNKNOWN_LEASE_OWNER.to_owned(),
+            task_id: ESTABLISHING_LEASE_TASK.to_owned(),
+        },
+        LeaseError::AuthorityRefused => {
+            Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
+        }
+        LeaseError::StateUnavailable => Error::RepositoryLeaseStateUnavailable,
+        LeaseError::RepositoryLeaseClosed { lease_id, fence } => {
+            Error::RepositoryLeaseClosed { lease_id, fence }
+        }
+        LeaseError::RepositoryLeasePending { lease_id, fence } => {
+            Error::RepositoryLeasePending { lease_id, fence }
+        }
+        error @ (LeaseError::Fenced | LeaseError::RepositoryLeaseFenced { .. }) => {
+            Error::RepositoryLeaseFenced { reason: error }
+        }
+        LeaseError::RepositoryLeaseMalformedControlRecord { reason } => {
+            Error::RepositoryLeaseMalformedControlRecord { reason }
+        }
+        LeaseError::NotFound => Error::RepositoryLeaseNotFound,
+        LeaseError::ForeignOwner => Error::RepositoryLeaseForeignOwner,
+        LeaseError::Capacity => Error::RepositoryLeaseCapacity,
+        LeaseError::InvalidInput => Error::RepositoryLeaseInvalidInput,
+        LeaseError::InvalidClock => Error::RepositoryLeaseInvalidClock,
+        LeaseError::GenerationExhausted => Error::RepositoryLeaseGenerationExhausted,
+        LeaseError::RandomUnavailable => Error::RepositoryLeaseRandomUnavailable,
+    }
+}

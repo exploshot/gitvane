@@ -1,0 +1,9 @@
+packages:
+  - '.'
+ignoreScripts: true
+verifyStoreIntegrity: true
+saveExact: true
+patchedDependencies:
+  '@hypothesi/tauri-mcp-server@0.13.0': patches/server-auth.patch
+verifyDepsBeforeRun: error
+pmOnFail: error

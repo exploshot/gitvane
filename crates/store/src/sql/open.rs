@@ -1,0 +1,88 @@
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::Mutex;
+
+use diesel::prelude::*;
+use shared_errors::Result;
+
+use crate::secure_fs::{create_private_file, restrict_existing_file, restrict_optional_file};
+use crate::sql::connection::establish;
+#[cfg(unix)]
+use crate::sql::error::sql_err;
+use crate::sql::error::sql_failure;
+use crate::sql::migrate::apply_migrations;
+use crate::sql::tables::SQL_DATABASE_SUBJECT;
+
+pub const SQL_DATABASE_FILE_NAME: &str = "state.sqlite3";
+pub const WAL_SIDECAR_SUFFIX: &str = "-wal";
+pub const SHM_SIDECAR_SUFFIX: &str = "-shm";
+#[cfg(unix)]
+const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
+const MIGRATION_LOCK_OPERATION: &str = "sql_migration_lock";
+#[cfg(unix)]
+const MIGRATION_LOCK_POISONED: &str = "in-process migration lock is poisoned";
+#[cfg(not(unix))]
+const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requires unix";
+#[cfg(unix)]
+static MIGRATION_MUTEX: Mutex<()> = Mutex::new(());
+
+pub fn sql_database_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(SQL_DATABASE_FILE_NAME)
+}
+
+pub fn open_migrated(path: &Path) -> Result<SqliteConnection> {
+    with_migration_lock(path, || open_migrated_unlocked(path))
+}
+
+pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
+    create_private_file(path)?;
+    let mut connection = establish(path)?;
+    restrict_existing_file(path)?;
+    restrict_sidecars(path)?;
+    apply_migrations(&mut connection)?;
+    restrict_sidecars(path)?;
+    Ok(connection)
+}
+
+#[cfg(unix)]
+pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let guard = MIGRATION_MUTEX.lock().map_err(|_| {
+        sql_failure(
+            MIGRATION_LOCK_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            MIGRATION_LOCK_POISONED.to_string(),
+        )
+    })?;
+    let lock_path = sidecar_path(path, MIGRATION_LOCK_SUFFIX);
+    create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let result = work();
+    drop(lock);
+    drop(guard);
+    result
+}
+
+#[cfg(not(unix))]
+pub(crate) fn with_migration_lock<T>(_: &Path, _work: impl FnOnce() -> Result<T>) -> Result<T> {
+    Err(sql_failure(
+        MIGRATION_LOCK_OPERATION,
+        SQL_DATABASE_SUBJECT,
+        MIGRATION_LOCK_UNSUPPORTED.to_string(),
+    ))
+}
+
+pub(crate) fn restrict_sidecars(path: &Path) -> Result<()> {
+    restrict_optional_file(&sidecar_path(path, WAL_SIDECAR_SUFFIX))?;
+    restrict_optional_file(&sidecar_path(path, SHM_SIDECAR_SUFFIX))
+}
+
+pub fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut rendered = path.as_os_str().to_os_string();
+    rendered.push(suffix);
+    PathBuf::from(rendered)
+}

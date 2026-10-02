@@ -1,0 +1,475 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
+use providers::transport::{
+    origin::InstanceOrigin,
+    pagination::{Page, PageCursor},
+};
+use shared_errors::Error;
+use shared_types::provider::*;
+
+pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
+
+pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
+    store::validate_provider_profile(profile)?;
+    let scope = identity::AccountScope::new(
+        identity::ProviderInstance::new(
+            profile.account.kind,
+            profile.account.deployment,
+            InstanceOrigin::parse(&profile.account.api_origin)?,
+            InstanceOrigin::parse(&profile.account.web_origin)?,
+        ),
+        identity::AccountId::new(&profile.account.account_id)?,
+    );
+    if scope.id() != profile.account.connection_id {
+        return Err(Error::Validation { reason: PROFILE_IDENTITY_CHANGED.to_owned() });
+    }
+    Ok(scope)
+}
+
+pub trait ProviderCommandConnection: Send + Sync {
+    fn scope(&self) -> &identity::AccountScope;
+    fn can_review(&self) -> bool;
+    fn repository<'a>(
+        &'a self,
+        locator: &'a identity::RepositoryLocator,
+    ) -> ProviderFuture<'a, domain::RepositorySummary>;
+    fn issues<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, Page<ProviderIssue>>;
+    fn issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, ProviderIssue>;
+    fn request<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, domain::ChangeRequest>;
+    fn files<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, ProviderFilePage>;
+    fn comments<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, ProviderCommentPage>;
+    fn checks<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        request: &'a domain::ChangeRequest,
+        cursor: PageCursor,
+        statuses: bool,
+    ) -> ProviderFuture<'a, ProviderCheckPage>;
+    fn approvals<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, CapabilityOutcome<()>>;
+    fn job_log<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        check_id: &'a str,
+        search_query: Option<&'a str>,
+    ) -> ProviderFuture<'a, domain::JobLog>;
+}
+
+pub trait ProviderCommandSource: Send + Sync {
+    fn connection<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>>;
+    fn registered_account_id<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> ProviderFuture<'a, store::RecordId>;
+    fn cached_repository_path(
+        &self,
+        account_id: store::RecordId,
+        remote_id: String,
+    ) -> ProviderFuture<'_, String>;
+    fn require_registered_account<'a>(
+        &'a self,
+        connection_id: &'a str,
+        account_id: &'a store::RecordId,
+    ) -> ProviderFuture<'a, ()>;
+    fn submit_review(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        verdict: domain::ReviewVerdict,
+        body: String,
+    ) -> ProviderFuture<'_, ProviderReviewReceipt>;
+}
+
+pub const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is not cached";
+const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
+const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
+const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
+const REVIEW_DETAIL_NUMBER_INVALID: &str = "Pull request detail number is invalid";
+const PROVIDER_REPOSITORY_PATH_CHANGED: &str = "Provider returned a different repository";
+const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
+const GITHUB_PULL_REQUEST_PATH: &str = "pull";
+const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
+const GITLAB_BROWSER_SEPARATOR: &str = "-";
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_string() }
+}
+
+fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
+    match cursor {
+        None => Ok(PageCursor::First),
+        Some(cursor) => PageCursor::from_next(&cursor),
+    }
+}
+
+pub fn repository_identity(
+    scope: &identity::AccountScope,
+    repository: &ProviderRepository,
+) -> Result<identity::RepositoryIdentity, Error> {
+    if repository.connection_id != scope.id() {
+        return Err(invalid("Repository belongs to another provider account"));
+    }
+    Ok(identity::RepositoryIdentity::new(
+        scope.clone(),
+        identity::RemoteRepositoryId::new(&repository.remote_id)?,
+        identity::RepositoryLocator::parse(&repository.full_path)?,
+    ))
+}
+
+pub fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> ProviderRepository {
+    ProviderRepository {
+        connection_id: connection_id.into(),
+        remote_id: value.remote_id.as_str().into(),
+        full_path: value.full_path,
+        web_url: value.web_url,
+        can_write: value.permissions.write,
+    }
+}
+
+fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
+    ProviderChangeRequest {
+        id: value.id,
+        number: value.number,
+        title: value.title,
+        body: value.body,
+        state: match value.state {
+            domain::ChangeRequestState::Open => ProviderRequestState::Open,
+            domain::ChangeRequestState::Closed => ProviderRequestState::Closed,
+            domain::ChangeRequestState::Merged => ProviderRequestState::Merged,
+            domain::ChangeRequestState::Locked => ProviderRequestState::Locked,
+        },
+        draft: value.draft,
+        author: value.author,
+        source_branch: value.source.ref_name,
+        target_branch: value.target.ref_name,
+        head_oid: value.head_oid,
+        base_oid: value.base_oid,
+        changed_files: value.changed_files,
+        from_fork: value.from_fork,
+        web_url: value.web_url,
+        updated_at: value.updated_at.as_str().into(),
+    }
+}
+
+fn job_log_dto(value: domain::JobLog) -> ProviderJobLog {
+    ProviderJobLog {
+        check_id: value.check_id,
+        lines: value
+            .lines
+            .into_iter()
+            .map(|line| ProviderJobLogLine { number: line.number, text: line.text })
+            .collect(),
+        truncated: value.truncated,
+        byte_length: value.byte_length,
+        ansi_stripped: value.ansi_stripped,
+        search_hits: value
+            .search_hits
+            .into_iter()
+            .map(|hit| ProviderJobLogSearchHit { line: hit.line, column: hit.column })
+            .collect(),
+        search_hits_truncated: value.search_hits_truncated,
+    }
+}
+
+pub async fn map_provider_repository_impl(
+    source: &impl ProviderCommandSource,
+    connection_id: String,
+    full_path: String,
+) -> Result<ProviderRepository, Error> {
+    let connection = source.connection(&connection_id).await?;
+    let locator = identity::RepositoryLocator::parse(&full_path)?;
+    let summary = connection.repository(&locator).await?;
+    if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
+        return Err(invalid(PROVIDER_REPOSITORY_PATH_CHANGED));
+    }
+    Ok(repository_dto(&connection_id, summary))
+}
+
+pub async fn list_provider_issues_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    cursor: Option<String>,
+) -> Result<ProviderIssuePage, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let page = connection.issues(&identity, page_cursor(cursor)?).await?;
+    let records = page.items.iter().map(providers::issue_sources::provider).collect();
+    Ok(ProviderIssuePage {
+        items: page.items,
+        records,
+        next_cursor: page.next.map(|url| url.to_string()),
+    })
+}
+
+pub async fn get_provider_issue_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderIssue, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    connection.issue(&identity, number).await
+}
+
+pub async fn provider_issue_browser_url_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<String, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let mapped = connection.repository(identity.locator()).await?;
+    if mapped.remote_id != *identity.remote_id() || mapped.full_path != repository.full_path {
+        return Err(invalid("Issue repository identity changed"));
+    }
+    providers::provider_issues::issue_browser_url(
+        connection.scope().instance(),
+        identity.locator(),
+        number,
+    )
+}
+
+pub fn validate_change_request_browser_url(
+    origin: &InstanceOrigin,
+    raw: &str,
+) -> Result<String, Error> {
+    if raw.is_empty()
+        || raw.len() > providers::transport::origin::MAX_REQUEST_URL_BYTES
+        || raw.chars().any(char::is_control)
+    {
+        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
+    }
+    let url = url::Url::parse(raw).map_err(|_| invalid(BROWSER_REVIEW_URL_INVALID))?;
+    Ok(origin.accept(&url)?.to_string())
+}
+
+pub fn change_request_browser_url(
+    instance: &identity::ProviderInstance,
+    locator: &identity::RepositoryLocator,
+    number: u64,
+) -> Result<String, Error> {
+    if number < MIN_BROWSER_REVIEW_NUMBER {
+        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+    }
+    let mut segments: Vec<&str> = locator.namespace().iter().map(String::as_str).collect();
+    segments.push(locator.name());
+    if instance.kind() == ProviderKind::GitLab {
+        segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
+    } else {
+        locator.require_flat()?;
+        segments.push(GITHUB_PULL_REQUEST_PATH);
+    }
+    let number = number.to_string();
+    segments.push(&number);
+    Ok(instance.web_origin().resolve(&segments, &[])?.to_string())
+}
+
+pub async fn change_request_browser_url_impl(
+    source: &impl ProviderCommandSource,
+    connection_id: String,
+    remote_id: String,
+    number: u64,
+) -> Result<String, Error> {
+    if number < MIN_BROWSER_REVIEW_NUMBER {
+        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+    }
+    let remote_id = identity::RemoteRepositoryId::new(&remote_id)?;
+    let connection = source.connection(&connection_id).await?;
+    let account_id = source.registered_account_id(&connection_id).await?;
+    let full_path =
+        source.cached_repository_path(account_id.clone(), remote_id.as_str().to_owned()).await?;
+    let repository = identity::RepositoryIdentity::new(
+        connection.scope().clone(),
+        remote_id,
+        identity::RepositoryLocator::parse(&full_path)?,
+    );
+    let request = connection.request(&repository, number).await?;
+    if request.number != number {
+        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
+    }
+    let url =
+        change_request_browser_url(connection.scope().instance(), repository.locator(), number)?;
+    source.require_registered_account(&connection_id, &account_id).await?;
+    Ok(url)
+}
+
+pub async fn get_provider_review_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderReviewDetail, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let repository = repository_identity(connection.scope(), &repository)?;
+    let request = connection.request(&repository, number).await?;
+    if request.number != number {
+        return Err(invalid(REVIEW_DETAIL_NUMBER_INVALID));
+    }
+    let (files, comments, checks, statuses) = tokio::join!(
+        connection.files(&repository, number, PageCursor::First),
+        connection.comments(&repository, number, PageCursor::First),
+        connection.checks(&repository, &request, PageCursor::First, false),
+        connection.checks(&repository, &request, PageCursor::First, true),
+    );
+    let mut diagnostics = Vec::new();
+    let files = match files {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Files: {error}"));
+            ProviderFilePage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let comments = match comments {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Comments: {error}"));
+            ProviderCommentPage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let checks = match checks {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Checks: {error}"));
+            ProviderCheckPage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let statuses = match statuses {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Commit statuses: {error}"));
+            ProviderCheckPage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let actions = if !connection.can_review() {
+        Vec::new()
+    } else {
+        match connection.scope().instance().kind() {
+            identity::ProviderKind::GitHub => vec![
+                ProviderReviewAction::Comment,
+                ProviderReviewAction::Approve,
+                ProviderReviewAction::RequestChanges,
+            ],
+            identity::ProviderKind::GitLab => match connection.approvals(&repository, number).await
+            {
+                Ok(CapabilityOutcome::Available(_)) => {
+                    vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+                }
+                Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                    diagnostics.push(format!("Approvals: {detail}"));
+                    vec![ProviderReviewAction::Comment]
+                }
+                Err(error) => {
+                    diagnostics.push(format!("Approvals: {error}"));
+                    vec![ProviderReviewAction::Comment]
+                }
+            },
+        }
+    };
+    Ok(ProviderReviewDetail {
+        request: request_dto(request),
+        files,
+        comments,
+        checks,
+        statuses,
+        actions,
+        diagnostics,
+    })
+}
+
+pub async fn load_provider_review_page_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+    expected_head: String,
+    section: ProviderReviewSection,
+    cursor: String,
+) -> Result<ProviderReviewPage, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let repository = repository_identity(connection.scope(), &repository)?;
+    let request = connection.request(&repository, number).await?;
+    if request.number != number {
+        return Err(invalid(REVIEW_PAGE_NUMBER_INVALID));
+    }
+    if request.head_oid != expected_head {
+        return Err(invalid("The review head changed. Refresh before loading more."));
+    }
+    let cursor = page_cursor(Some(cursor))?;
+    let page = match section {
+        ProviderReviewSection::Files => {
+            ProviderReviewPage::Files(connection.files(&repository, number, cursor).await?)
+        }
+        ProviderReviewSection::Comments => {
+            ProviderReviewPage::Comments(connection.comments(&repository, number, cursor).await?)
+        }
+        ProviderReviewSection::Checks => ProviderReviewPage::Checks(
+            connection.checks(&repository, &request, cursor, false).await?,
+        ),
+        ProviderReviewSection::Statuses => ProviderReviewPage::Statuses(
+            connection.checks(&repository, &request, cursor, true).await?,
+        ),
+    };
+    Ok(page)
+}
+
+pub async fn submit_provider_review_impl(
+    source: &impl ProviderCommandSource,
+    request: ProviderReviewSubmit,
+) -> Result<ProviderReviewReceipt, Error> {
+    let verdict = match request.action {
+        ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
+        ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
+        ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
+    };
+    source
+        .submit_review(
+            request.repository,
+            request.number,
+            request.expected_head,
+            verdict,
+            request.body,
+        )
+        .await
+}
+
+pub async fn get_provider_job_log_impl(
+    source: &impl ProviderCommandSource,
+    request: ProviderJobLogRequest,
+) -> Result<ProviderJobLog, Error> {
+    let connection = source.connection(&request.repository.connection_id).await?;
+    let repository = repository_identity(connection.scope(), &request.repository)?;
+    let log =
+        connection.job_log(&repository, &request.check_id, request.search_query.as_deref()).await?;
+    Ok(job_log_dto(log))
+}

@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { BUTTON_VARIANTS } from '@/constants/shell'
+import { ref } from 'vue'
+
+import { BUTTON_SIZES, BUTTON_VARIANTS } from '@/constants/shell'
 
 withDefaults(defineProps<{
   variant?: keyof typeof BUTTON_VARIANTS
+  size?: keyof typeof BUTTON_SIZES
   disabled?: boolean
-}>(), { variant: 'secondary', disabled: false })
+}>(), { variant: 'secondary', size: 'default', disabled: false })
+
+const button = ref<HTMLButtonElement | null>(null)
+
+defineExpose({ focus: () => button.value?.focus() })
 </script>
 
 <template>
   <button
+    ref="button"
     type="button"
     :disabled="disabled"
-    :class="BUTTON_VARIANTS[variant]"
-    class="inline-flex h-gc-34 shrink-0 items-center justify-center gap-gc-7 rounded-gc-8 border px-gc-15 text-gc-13 font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed"
+    :class="[BUTTON_VARIANTS[variant], BUTTON_SIZES[size]]"
+    class="inline-flex shrink-0 items-center justify-center border font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed"
   >
     <slot />
   </button>

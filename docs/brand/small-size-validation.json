@@ -1,0 +1,20 @@
+{
+  "records": [
+    {
+      "size": 24,
+      "alphaThreshold": 64,
+      "expectedConnectedComponents": 1,
+      "actualConnectedComponents": 1,
+      "nodeCenterAlpha": 1
+    },
+    {
+      "size": 32,
+      "alphaThreshold": 64,
+      "expectedConnectedComponents": 1,
+      "actualConnectedComponents": 1,
+      "nodeCenterAlpha": 0
+    }
+  ],
+  "icoFrames": 6,
+  "icnsHeaderAndLengthValid": true
+}

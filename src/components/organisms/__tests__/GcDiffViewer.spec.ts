@@ -1,20 +1,27 @@
+import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
+import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
-const { getDiff } = vi.hoisted(() => ({ getDiff: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getDiff } }))
+const { listDiffFiles, getDiffFile, listBranchIntegrationSessions } = vi.hoisted(() => ({
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  listBranchIntegrationSessions: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, listBranchIntegrationSessions } }))
 enableAutoUnmount(afterEach)
 
-beforeEach(() => { getDiff.mockReset() })
+beforeEach(() => { listDiffFiles.mockReset(); getDiffFile.mockReset(); installLazyFileResponses(listDiffFiles, getDiffFile) })
 
 function mountViewer() {
   const pinia = createPinia()
@@ -24,8 +31,80 @@ function mountViewer() {
 }
 
 describe('GcDiffViewer', () => {
-  it.each(DIFF_TARGET_KINDS)('selects and renders %s through getDiff', async (kind) => {
-    getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+  it('keeps the selected viewport mounted and scrolled throughout a background comparison refresh', async () => {
+    const source = diffFile.hunks[0]!
+    const file = { ...diffFile, hunks: [{ ...source, lines: Array.from({ length: 2_000 }, (_, index) => ({ ...source.lines[0]!, oldLineno: index + 1, newLineno: index + 1 })) }] }
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffFiles = [file]
+    store.diffFileSummaries = summaries([file])
+    store.workingDiffPath = file.newPath
+    store.diffLoadState = 'ready'
+    await nextTick()
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * 100
+    await viewport.trigger('scroll')
+    let resolve!: (result: unknown) => void
+    listDiffFiles.mockReturnValue(new Promise(done => { resolve = done }))
+    const refresh = store.loadDiff(true)
+    await nextTick()
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport.element)
+    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
+    resolve({ status: 'ok', data: [{ ...file, hunks: [{ ...source, lines: file.hunks[0]!.lines.slice() }] }] })
+    await refresh
+    await nextTick()
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport.element)
+    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
+  })
+
+  it('mounts only the chosen file and retains its selection across diff refreshes', async () => {
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection', lines: { kind: 'wholeHunk' as const } } })) }
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffLoadState = 'ready'
+    store.diffFiles = [diffFile]
+    store.diffFileSummaries = summaries([diffFile, second])
+    store.workingDiffPath = diffFile.newPath
+    getDiffFile.mockImplementation(async (_repo, _target, path) => ({ status: 'ok', data: path === 'second.ts' ? second : diffFile }))
+    await nextTick()
+    const options = wrapper.findAll('[data-diff-file-select] option')
+    expect(options.length).toBeGreaterThan(0)
+    expect(options).toHaveLength(store.diffFileSummaries.length)
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
+    expect(wrapper.findAll('article')).toHaveLength(1)
+    await wrapper.get('[data-diff-file-select]').setValue('second.ts')
+    await flushPromises()
+    expect(wrapper.getComponent(GcVirtualDiff).props('hunks')).toEqual(second.hunks)
+    expect(wrapper.get('article').text()).toContain('second.ts')
+    store.diffFiles = []
+    store.diffLoadState = 'loading'
+    await nextTick()
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(0)
+    store.diffFiles = [second]
+    store.diffLoadState = 'ready'
+    await nextTick()
+    expect(wrapper.getComponent(GcVirtualDiff).props('hunks')).toEqual(second.hunks)
+  })
+
+  it('bounds rows for a large selected file while leaving other files unrendered', async () => {
+    const firstHunk = diffFile.hunks[0]!
+    const big = { ...diffFile, hunks: [{ ...firstHunk, lines: Array.from({ length: 20_000 }, () => firstHunk.lines[0]!) }] }
+    const files = Array.from({ length: 50 }, (_, index) => ({ ...big, oldPath: `file-${index}.ts`, newPath: `file-${index}.ts` }))
+    const { store, wrapper } = mountViewer()
+    store.diffFiles = [files[0]!]
+    store.diffFileSummaries = summaries(files)
+    store.workingDiffPath = files[0]!.newPath
+    store.diffLoadState = 'ready'
+    await nextTick()
+    const lines = wrapper.findAllComponents(GcDiffLine)
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.length).toBeLessThan(firstHunk.lines.length * files.length)
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
+    expect(wrapper.findAll('[data-diff-file-select] option')).toHaveLength(files.length)
+  })
+
+  it.each(DIFF_TARGET_KINDS)('selects and renders %s through listDiffFiles', async (kind) => {
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     const options = wrapper.findAll('option')
@@ -40,47 +119,48 @@ describe('GcDiffViewer', () => {
     }
     await wrapper.get('button').trigger('click')
     await flushPromises()
-    expect(getDiff).toHaveBeenCalledTimes(1)
-    expect(getDiff).toHaveBeenCalledWith('/repo', kind === 'treeToTree'
-      ? { kind, old_sha: 'old-sha', new_sha: 'new-sha' } : { kind })
-    const hunks = wrapper.findAllComponents(GcDiffHunk)
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(listDiffFiles).toHaveBeenCalledWith('/repo', kind === 'treeToTree'
+      ? { kind, oldSha: 'old-sha', newSha: 'new-sha' } : { kind })
+    const hunks = wrapper.findAllComponents(GcVirtualDiff)
     expect(hunks.length).toBeGreaterThan(0)
-    expect(hunks).toHaveLength(diffFile.hunks.length)
+    expect(hunks).toHaveLength(1)
+    expect(hunks[0]!.props('hunks')).toEqual(diffFile.hunks)
     expect(wrapper.text()).toContain(diffFile.newPath)
     expect(wrapper.text()).toContain('removed')
   })
 
   it('renders a typed IPC failure distinctly from an empty diff', async () => {
     const error = { code: 'diff', message: 'Cannot resolve revision' }
-    getDiff.mockResolvedValue({ status: 'error', error })
+    listDiffFiles.mockResolvedValue({ status: 'error', error })
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     await store.loadDiff()
-    expect(getDiff).toHaveBeenCalledTimes(1)
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[role="alert"]').text()).toContain(error.code)
     expect(wrapper.get('[role="alert"]').text()).toContain(error.message)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })
 
   it('renders an empty successful comparison distinctly from an error', async () => {
-    getDiff.mockResolvedValue({ status: 'ok', data: [] })
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     await store.loadDiff()
-    expect(getDiff).toHaveBeenCalledTimes(1)
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-diff-empty]').text()).toBe(DIFF_COPY.empty)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('shows an explicit binary notice instead of hunks or an empty state', async () => {
-    getDiff.mockResolvedValue({ status: 'ok', data: [{ ...diffFile, binary: true, hunks: [] }] })
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [{ ...diffFile, binary: true, hunks: [] }] })
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     await store.loadDiff()
-    expect(getDiff).toHaveBeenCalledTimes(1)
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.find('article').exists()).toBe(true)
     expect(wrapper.get('[data-diff-binary]').text()).toBe(DIFF_COPY.binary)
-    expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(false)
+    expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })
 
@@ -92,7 +172,7 @@ describe('GcDiffViewer', () => {
 
   it('clears rendered files while a refreshed diff is loading', async () => {
     let resolve!: (value: unknown) => void
-    getDiff.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
       .mockReturnValueOnce(new Promise((done) => { resolve = done }))
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
@@ -107,20 +187,29 @@ describe('GcDiffViewer', () => {
   })
 
   it('renders metadata-only files without labelling the comparison empty', async () => {
-    getDiff.mockResolvedValue({ status: 'ok', data: [{ ...diffFile, hunks: [] }] })
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [{ ...diffFile, hunks: [] }] })
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     await store.loadDiff()
-    expect(getDiff).toHaveBeenCalledTimes(1)
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.get('article').text()).toContain(DIFF_COPY.noHunks)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })
 
-  it('mounts the diff alongside repository status', () => {
-    const wrapper = mount(RepositoryView, {
+  it('opens the explicit comparison tool and restores repository status on return', async () => {
+    const wrapper = mount(GcRepositoryView, {
       global: { plugins: [createPinia()], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
     })
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
+    expect(wrapper.find('[data-repository-surface="compare"]').exists()).toBe(false)
+    useShellStore().navigate({ view: 'repository', surface: 'compare' })
+    await nextTick()
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(true)
+    expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(false)
+    await wrapper.get('[data-repository-surface="graph"]').trigger('click')
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
   })
 })

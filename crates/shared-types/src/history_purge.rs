@@ -1,0 +1,84 @@
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum PathMatcher {
+    Exact { path: Vec<u8> },
+    Directory { path: Vec<u8> },
+    Glob { pattern: Vec<u8> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum RefScope {
+    All,
+    Explicit { refs: Vec<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum SecretPattern {
+    Literal { bytes: Vec<u8> },
+    Regex { pattern: Vec<u8> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PruneEmpty {
+    Drop,
+    Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PurgeRequest {
+    pub paths: Vec<PathMatcher>,
+    pub refs: RefScope,
+    pub replace_text: Vec<SecretPattern>,
+    pub prune_empty: PruneEmpty,
+    pub dry_run: bool,
+    pub add_to_gitignore: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_plan_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefChange {
+    pub ref_name: String,
+    pub old_oid: String,
+    pub new_oid: String,
+    pub backup_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteRef {
+    pub remote: String,
+    pub branch: String,
+    pub ref_name: String,
+    pub old_remote_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PurgeReport {
+    pub purge_id: String,
+    pub plan_fingerprint: Option<String>,
+    pub commits_scanned: usize,
+    pub commits_rewritten: usize,
+    pub commits_dropped: usize,
+    pub blobs_removed: usize,
+    pub blobs_redacted: usize,
+    pub refs_updated: Vec<RefChange>,
+    pub signatures_dropped: usize,
+    pub remotes_containing: Vec<RemoteRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PurgeManifest {
+    pub purge_id: String,
+    pub refs: Vec<RefChange>,
+    pub request: PurgeRequest,
+    pub timestamp_unix_seconds: i64,
+    pub signed_commit_count: usize,
+}

@@ -1,0 +1,71 @@
+import { UI_LOCALE } from '@/constants/locale'
+
+export type BackgroundTaskKind =
+  | 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing'
+  | 'localPullRequests' | 'issues'
+  | 'pr-load' | 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals'
+  | 'review-analysis' | 'review-analysis-page'
+
+export const BACKGROUND_TASK_REVEAL_MS = 400
+export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
+export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
+export const BACKGROUND_TASK_FAILURE_LIMIT = 5
+export const BACKGROUND_TASK_PERCENT = 100
+
+const SECONDS_PER_MINUTE = 60
+const MILLISECONDS_PER_SECOND = 1_000
+const SECOND_DIGITS = 2
+
+function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
+  switch (kind) {
+    case 'refresh': return 'Refreshing repository'
+    case 'diff': return 'Refreshing diff'
+    case 'fetch': return subject === null ? 'Fetching' : `Fetching ${subject}`
+    case 'pull': return subject === null ? 'Pulling' : `Pulling ${subject}`
+    case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
+    case 'indexing': return 'Indexing history'
+    case 'localPullRequests': return 'Loading local pull requests'
+    case 'issues': return subject === null ? 'Loading issues' : `Loading issues for ${subject}`
+    case 'pr-load': return 'Refreshing pull request'
+    case 'pr-files': return 'Loading pull request files'
+    case 'pr-comments': return 'Loading pull request comments'
+    case 'pr-checks': return 'Loading pull request checks'
+    case 'pr-approvals': return 'Loading pull request approvals'
+    case 'review-analysis': return 'Analyzing pull request'
+    case 'review-analysis-page': return 'Loading review stack'
+  }
+}
+
+export const BACKGROUND_TASK_COPY = {
+  label: taskLabel,
+  failed: (kind: BackgroundTaskKind, subject: string | null) => `${taskLabel(kind, subject)} failed`,
+  more: (count: number) => `+${count}`,
+  failureCount: (count: number) => `${count} failed`,
+  trigger: 'Background tasks',
+  heading: 'Background tasks',
+  running: 'Running',
+  failures: 'Recent failures',
+  idle: 'No background tasks',
+  finished: 'Background tasks finished',
+  cancel: 'Cancel',
+  cancelling: 'Cancelling…',
+  retry: 'Retry',
+  retryElsewhere: 'Switch to this repository and wait for running commands to finish to retry.',
+  dismiss: 'Dismiss',
+  unknownFailure: 'The background task failed.',
+  cancelTask: (label: string) => `Cancel ${label}`,
+  retryTask: (label: string) => `Retry ${label}`,
+  dismissTask: (label: string) => `Dismiss ${label}`,
+  progress: (label: string) => `${label} progress`,
+  percent: (value: number) => `${value}%`,
+  count: (completed: number, total: number | null) => total === null
+    ? completed.toLocaleString(UI_LOCALE) : `${completed.toLocaleString(UI_LOCALE)} / ${total.toLocaleString(UI_LOCALE)}`,
+  elapsed: (milliseconds: number) => {
+    const seconds = Math.max(0, Math.floor(milliseconds / MILLISECONDS_PER_SECOND))
+    const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+    const remainder = seconds % SECONDS_PER_MINUTE
+    return minutes === 0 ? `${seconds}s` : `${minutes}m ${String(remainder).padStart(SECOND_DIGITS, '0')}s`
+  },
+  announceRunning: (label: string, others: number) => others === 0 ? label : `${label}, ${others} more`,
+  announceFailure: (label: string, message: string) => `${label}: ${message}`,
+} as const

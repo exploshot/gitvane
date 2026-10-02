@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use git2::{BranchType, Oid, Repository};
 
-use super::{commit_all, scratch_repo_path, test_signature, write_file};
+use super::{commit_all, install_pre_push_hook, scratch_repo_path, test_signature, write_file};
 
 pub const ORIGIN: &str = "origin";
 pub const MAIN_BRANCH: &str = "main";
@@ -18,7 +18,7 @@ pub const DIRTY_CONTENT: &str = "uncommitted change\n";
 pub const LOCAL_MESSAGE: &str = "local commit";
 const INITIAL_MESSAGE: &str = "initial commit";
 const REMOTE_MESSAGE: &str = "remote commit";
-const BARE_DIRECTORY: &str = "remote.git";
+pub const BARE_DIRECTORY: &str = "remote.git";
 const CLONE_DIRECTORY: &str = "local";
 const FILE_MODE: i32 = 0o100644;
 
@@ -69,10 +69,11 @@ impl BareRemoteFixture {
         remote.set_head(MAIN_REF).unwrap();
         let local = Repository::clone(bare_path.to_str().unwrap(), root.path.join(CLONE_DIRECTORY))
             .unwrap();
+        install_pre_push_hook(&local, "#!/bin/sh\nexit 0\n");
         {
             let tracking =
                 local.find_branch(MAIN_BRANCH, BranchType::Local).unwrap().upstream().unwrap();
-            assert_eq!(tracking.get().name(), Some(TRACKING_REF));
+            assert_eq!(tracking.get().name().unwrap(), TRACKING_REF);
         }
         Self { remote, local, root }
     }

@@ -37,13 +37,14 @@ describe('CommitGraphView', () => {
 
   it('renders the error heading and typed IPC error from the store', async () => {
     const { store, wrapper } = mountGraphView()
-    store.$patch({ loadState: 'error', error: REPOSITORY_ERROR })
+    store.$patch({ repoPath: '/repo', loadState: 'error', error: REPOSITORY_ERROR })
     await nextTick()
 
     expect(wrapper.get('p.font-medium').text()).toBe(REPOSITORY_COPY.errorHeading)
     expect(wrapper.get('p.font-medium').element.parentElement?.parentElement?.classList.contains('text-red')).toBe(true)
     expect(wrapper.get('p.text-gc-11_5').classes()).toContain('text-red')
-    expect(wrapper.get('p.text-gc-11_5').text()).toBe(`${REPOSITORY_ERROR.code}: ${REPOSITORY_ERROR.message}`)
+    expect(wrapper.get('p.text-gc-11_5').text()).toBe(REPOSITORY_ERROR.message)
+    expect(wrapper.get('[data-ui="graph.retry"]').text()).toBe(REPOSITORY_COPY.retry)
   })
 
   it('renders empty graph copy after an empty repository becomes ready', async () => {

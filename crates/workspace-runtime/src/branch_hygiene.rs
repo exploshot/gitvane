@@ -1,0 +1,212 @@
+use crate::mutations::MutationOperation;
+use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
+use shared_errors::Result as SharedResult;
+use shared_types::{
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchWorktreeCleanliness,
+    MergeCleanup,
+};
+use std::fmt;
+use std::future::Future;
+
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchCleanupSkipReason {
+    Head,
+    Base,
+    MainWorktree,
+    CurrentWorktree,
+    Locked,
+    Dirty,
+    Ignored,
+    StatusUnavailable,
+    MultipleWorktrees,
+    TipUnavailable,
+    Refused(String),
+}
+
+impl fmt::Display for BranchCleanupSkipReason {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self {
+            Self::Head => "HEAD",
+            Self::Base => "base",
+            Self::MainWorktree => "main worktree",
+            Self::CurrentWorktree => "current worktree",
+            Self::Locked => "locked",
+            Self::Dirty => "dirty",
+            Self::Ignored => "ignored",
+            Self::StatusUnavailable => "status unavailable",
+            Self::MultipleWorktrees => "multiple worktrees",
+            Self::TipUnavailable => "tip unavailable",
+            Self::Refused(reason) => reason,
+        };
+        formatter.write_str(reason)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchCleanupDecision {
+    Remove {
+        branch_name: String,
+        tip_oid: String,
+        verdict: Box<BranchHygieneVerdict>,
+        worktree_path: Option<String>,
+    },
+    Skip {
+        branch_name: String,
+        reason: BranchCleanupSkipReason,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchCleanupAction {
+    Skip { branch_name: String, reason: BranchCleanupSkipReason },
+    WouldRemoveWorktree { worktree_path: String },
+    WouldRemoveBranch { branch_name: String },
+    RemovedWorktree { worktree_path: String },
+    RemovedBranch { branch_name: String },
+}
+
+pub struct BranchCleanupRun<E> {
+    pub actions: Vec<BranchCleanupAction>,
+    pub error: Option<E>,
+}
+
+pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneReport> {
+    git_engine::classify_local_branches(
+        repo_path,
+        base_ref,
+        git_engine::BranchHygieneLimits::standard(),
+    )
+}
+
+pub fn cleanup_plan(report: &BranchHygieneReport) -> Vec<BranchCleanupDecision> {
+    let mut decisions: Vec<_> = report
+        .entries
+        .iter()
+        .filter(|entry| is_removable_verdict(&entry.verdict))
+        .map(|entry| cleanup_decision(entry, &report.base_ref_name))
+        .collect();
+    if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        && !report.entries.iter().any(|entry| entry.branch_name == base_branch)
+    {
+        decisions.push(BranchCleanupDecision::Skip {
+            branch_name: base_branch.to_owned(),
+            reason: BranchCleanupSkipReason::Base,
+        });
+    }
+    decisions
+}
+
+pub async fn execute_cleanup<F, Fut, E, R>(
+    report: &BranchHygieneReport,
+    dry_run: bool,
+    mut mutate: F,
+    refusal_reason: R,
+) -> BranchCleanupRun<E>
+where
+    F: FnMut(MutationOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
+    R: Fn(&E) -> Option<BranchCleanupSkipReason>,
+{
+    let mut actions = Vec::new();
+    for decision in cleanup_plan(report) {
+        match decision {
+            BranchCleanupDecision::Skip { branch_name, reason } => {
+                actions.push(BranchCleanupAction::Skip { branch_name, reason });
+            }
+            BranchCleanupDecision::Remove { branch_name, tip_oid, verdict, worktree_path } => {
+                if dry_run {
+                    if let Some(path) = worktree_path {
+                        actions
+                            .push(BranchCleanupAction::WouldRemoveWorktree { worktree_path: path });
+                    }
+                    actions.push(BranchCleanupAction::WouldRemoveBranch { branch_name });
+                    continue;
+                }
+                let operation = MutationOperation::CleanupBranch {
+                    candidate: MergeCleanupCandidate { branch_name: branch_name.clone(), tip_oid },
+                    condition: BranchCleanupCondition::Hygiene {
+                        base_ref: report.base_ref.clone(),
+                        base_tip_oid: report.base_tip_oid.clone(),
+                        verdict,
+                    },
+                };
+                match mutate(operation).await {
+                    Ok(outcome) => {
+                        if let Some(path) = outcome.worktree_removed {
+                            actions
+                                .push(BranchCleanupAction::RemovedWorktree { worktree_path: path });
+                        }
+                        if outcome.branch_deleted {
+                            actions.push(BranchCleanupAction::RemovedBranch { branch_name });
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(reason) = refusal_reason(&error) {
+                            actions.push(BranchCleanupAction::Skip { branch_name, reason });
+                        } else {
+                            return BranchCleanupRun { actions, error: Some(error) };
+                        }
+                    }
+                }
+            }
+        }
+    }
+    BranchCleanupRun { actions, error: None }
+}
+
+fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCleanupDecision {
+    let reason = if entry.is_head {
+        Some(BranchCleanupSkipReason::Head)
+    } else if format!("{LOCAL_BRANCH_REF_PREFIX}{}", entry.branch_name) == base_ref_name {
+        Some(BranchCleanupSkipReason::Base)
+    } else if entry.worktrees.iter().any(|worktree| worktree.is_main) {
+        Some(BranchCleanupSkipReason::MainWorktree)
+    } else if entry.worktrees.iter().any(|worktree| worktree.is_current) {
+        Some(BranchCleanupSkipReason::CurrentWorktree)
+    } else if entry.worktrees.iter().any(|worktree| worktree.locked) {
+        Some(BranchCleanupSkipReason::Locked)
+    } else if entry
+        .worktrees
+        .iter()
+        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Dirty)
+    {
+        Some(BranchCleanupSkipReason::Dirty)
+    } else if entry
+        .worktrees
+        .iter()
+        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Ignored)
+    {
+        Some(BranchCleanupSkipReason::Ignored)
+    } else if entry.worktrees.iter().any(|worktree| {
+        worktree.cleanliness == BranchWorktreeCleanliness::Unavailable && !worktree.prunable
+    }) {
+        Some(BranchCleanupSkipReason::StatusUnavailable)
+    } else if entry.worktrees.len() > 1 {
+        Some(BranchCleanupSkipReason::MultipleWorktrees)
+    } else if entry.tip_oid.is_none() {
+        Some(BranchCleanupSkipReason::TipUnavailable)
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return BranchCleanupDecision::Skip { branch_name: entry.branch_name.clone(), reason };
+    }
+    match &entry.tip_oid {
+        Some(tip_oid) => BranchCleanupDecision::Remove {
+            branch_name: entry.branch_name.clone(),
+            tip_oid: tip_oid.clone(),
+            verdict: Box::new(entry.verdict.clone()),
+            worktree_path: entry.worktrees.first().map(|worktree| worktree.path.clone()),
+        },
+        None => BranchCleanupDecision::Skip {
+            branch_name: entry.branch_name.clone(),
+            reason: BranchCleanupSkipReason::TipUnavailable,
+        },
+    }
+}
+
+fn is_removable_verdict(verdict: &BranchHygieneVerdict) -> bool {
+    matches!(verdict, BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. })
+}

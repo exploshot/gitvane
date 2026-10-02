@@ -1,0 +1,1191 @@
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use agents::{
+    LeaseError, LeaseResult, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeasePermit, RepositoryLeaseStatus,
+};
+use rustix::fs::{
+    AtFlags, FileType, FlockOperation, Mode, OFlags, flock, fstat, open, openat, renameat, unlinkat,
+};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const LOCK: &str = "gitvane-lease.lock";
+const ARBITER: &str = "gitvane-lease-arbiter";
+const ARBITER_ATTEMPTS: usize = 50;
+const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
+const ROTATING_LOCK: &str = "gitvane-lease-rotating";
+const CONTROL: &str = "gitvane-lease-control";
+const DROP_UNLOCK_FAILURE: &str = "repository lease drop unlock failed";
+#[cfg(feature = "lease-test-support")]
+const CONTENDED_MARKER_ENV: &str = "GITVANE_TEST_LEASE_CONTENDED_MARKER";
+fn mode() -> Mode {
+    Mode::RUSR | Mode::WUSR
+}
+const LOCK_SLOT: usize = 2048;
+const HEADER: usize = 512;
+const FRAME: usize = 8192;
+const LOCK_FORMAT: u16 = 1;
+const CONTROL_FORMAT: u16 = 1;
+const FRAME_FORMAT: u16 = 1;
+pub const HANDOFF_FD_ENV: &str = "GITVANE_LEASE_FD";
+pub const HANDOFF_FENCE_ENV: &str = "GITVANE_LEASE_FENCE";
+pub const HANDOFF_COMMON_ENV: &str = "GITVANE_LEASE_COMMON";
+
+pub struct RepositoryLeaseHandoff {
+    descriptor: File,
+    fence: u64,
+    common: PathBuf,
+}
+impl RepositoryLeaseHandoff {
+    pub fn descriptor(&self) -> i32 {
+        self.descriptor.as_raw_fd()
+    }
+    pub fn fence(&self) -> u64 {
+        self.fence
+    }
+    pub fn common(&self) -> &Path {
+        &self.common
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Id {
+    dev: u64,
+    ino: u64,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+enum Stage {
+    NoControl,
+    Bound(Id),
+    Established(Id),
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LockState {
+    format: u16,
+    version: u16,
+    sequence: u64,
+    instance: String,
+    lock: Id,
+    stage: Stage,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ControlHeader {
+    format: u16,
+    version: u16,
+    instance: String,
+    lock: Id,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    format: u16,
+    version: u16,
+    sequence: u64,
+    instance: String,
+    record: RepositoryLeaseControlRecord,
+}
+
+#[cfg(feature = "lease-test-support")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepositoryLeaseTestPhase {
+    BeforeLockCreate,
+    LockCreated,
+    NoControlSlotWrittenBeforeFileSync,
+    NoControlFileSyncedBeforeDirectorySync,
+    NoControlWritten,
+    ControlCreated,
+    ControlBoundSlotWrittenBeforeFileSync,
+    ControlBoundFileSyncedBeforeDirectorySync,
+    ControlBoundWritten,
+    ControlHeaderFrameWrittenBeforeFileSync,
+    ControlWritten,
+    EstablishedSlotWrittenBeforeFileSync,
+    EstablishedFileSyncedBeforeDirectorySync,
+    EstablishedWritten,
+    BeforeInactiveFrameWrite,
+    InactiveFrameWrittenBeforeFileSync,
+    InactiveFrameWritten,
+    BeforeReleaseFrameWrite,
+    BeforeDropReleaseFrameWrite,
+    BeforeReleaseUnlock,
+    BeforeBreakUnlock,
+    RepositoryLockAcquired,
+    BeforeRotationRegularCheck,
+    BeforeRotationFileId,
+    BeforeRotationControlId,
+    BeforeRotationSlotWrite,
+    BeforeRotationFileSync,
+    BeforeRotationRename,
+}
+#[cfg(feature = "lease-test-support")]
+pub trait RepositoryLeaseTestHook: Send + Sync {
+    fn reached(&self, phase: RepositoryLeaseTestPhase);
+    fn drop_release_failure(&self, _error: &LeaseError) {}
+    fn drop_unlock_failure(&self) -> Option<LeaseError> {
+        None
+    }
+    fn drop_unlock_report(&self, _error: &LeaseError) {}
+    fn rotation_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
+        None
+    }
+    fn release_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
+        None
+    }
+    fn publication_unlock_failure(&self) -> Option<LeaseError> {
+        None
+    }
+}
+
+pub struct RepositoryLocalLeaseBackend {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    canonical: PathBuf,
+    common: PathBuf,
+    directory: Arc<File>,
+    directory_id: Id,
+    #[cfg(feature = "lease-test-support")]
+    hook: Option<Arc<dyn RepositoryLeaseTestHook>>,
+}
+impl RepositoryLocalLeaseBackend {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+    ) -> shared_errors::Result<Self> {
+        scope.validate_repository_admission(&admission)?;
+        let directory: File = open(
+            admission.common(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| shared_errors::Error::Validation {
+            reason: "repository lease directory unavailable".to_owned(),
+        })?
+        .into();
+        let directory_id = id(&directory).map_err(|_| shared_errors::Error::Validation {
+            reason: "repository lease directory unavailable".to_owned(),
+        })?;
+        scope.validate_repository_admission(&admission)?;
+        let current: File = open(
+            admission.common(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| shared_errors::Error::Validation {
+            reason: "repository lease directory unavailable".to_owned(),
+        })?
+        .into();
+        if id(&current).map_err(|_| shared_errors::Error::Validation {
+            reason: "repository lease directory unavailable".to_owned(),
+        })? != directory_id
+        {
+            return Err(shared_errors::Error::Validation {
+                reason: "repository lease directory identity changed".to_owned(),
+            });
+        }
+        Ok(Self {
+            canonical: admission.canonical().to_path_buf(),
+            common: admission.common().to_path_buf(),
+            scope,
+            admission,
+            directory: Arc::new(directory),
+            directory_id,
+            #[cfg(feature = "lease-test-support")]
+            hook: None,
+        })
+    }
+    #[cfg(feature = "lease-test-support")]
+    pub fn with_test_hook(mut self, hook: Arc<dyn RepositoryLeaseTestHook>) -> Self {
+        self.hook = Some(hook);
+        self
+    }
+    pub fn current_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
+        self.validate()?;
+        let _arbiter = arbiter(self)?;
+        let Some((lock, state)) = optional_lock(self)? else {
+            return Ok(None);
+        };
+        if !matches!(state.stage, Stage::Established(_)) {
+            return Ok(None);
+        }
+        let mut control = existing_control(self)?;
+        recover_broken_header(&lock, &state, &mut control)?;
+        established(&lock, &state, &control)?;
+        Ok(Some(frame(&control, &state.instance, state.lock)?.record))
+    }
+    pub(crate) fn retire_broken(&self, lease_id: &str) -> LeaseResult<()> {
+        self.validate()?;
+        let _arbiter = arbiter(self)?;
+        let (lock, state) = existing_lock(self)?;
+        let mut control = existing_control(self)?;
+        established(&lock, &state, &control)?;
+        flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+        let old = frame(&control, &state.instance, state.lock)?;
+        if old.record.holder().lease_id().to_hex() == lease_id
+            && old.record.status() == RepositoryLeaseStatus::Broken
+        {
+            let record = RepositoryLeaseControlRecord::new(
+                old.record.holder().clone(),
+                old.record.worktree_path().to_path_buf(),
+                old.record.fence(),
+                RepositoryLeaseStatus::Released,
+            )?;
+            write_frame(&mut control, old, record, self)?;
+        }
+        flock(&control, FlockOperation::Unlock).map_err(io)
+    }
+    fn validate(&self) -> LeaseResult<()> {
+        self.scope
+            .validate_repository_admission(&self.admission)
+            .map_err(|_| LeaseError::AuthorityRefused)
+    }
+    fn check_request(&self, request: &RepositoryLeaseAcquire) -> LeaseResult<()> {
+        self.validate()?;
+        if request.common_repository_path() == self.common
+            && request.worktree_path() == self.canonical
+        {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
+    }
+    fn copy(&self) -> Self {
+        Self {
+            scope: self.scope.clone(),
+            admission: self.admission.clone(),
+            canonical: self.canonical.clone(),
+            common: self.common.clone(),
+            directory: self.directory.clone(),
+            directory_id: self.directory_id,
+            #[cfg(feature = "lease-test-support")]
+            hook: self.hook.clone(),
+        }
+    }
+    #[cfg(feature = "lease-test-support")]
+    fn phase(&self, phase: RepositoryLeaseTestPhase) {
+        if let Some(hook) = &self.hook {
+            hook.reached(phase);
+        }
+    }
+    #[cfg(feature = "lease-test-support")]
+    fn rotation_checkpoint(&self, phase: RepositoryLeaseTestPhase) -> LeaseResult<()> {
+        self.phase(phase);
+        match self.hook.as_ref().and_then(|hook| hook.rotation_failure(phase)) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+pub struct RepositoryLocalLeasePermit {
+    backend: RepositoryLocalLeaseBackend,
+    grant: RepositoryLeaseGrant,
+    lock: File,
+    control: File,
+    instance: String,
+    lock_id: Id,
+    inherited: bool,
+    record_closed: bool,
+}
+impl RepositoryLocalLeasePermit {
+    fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
+        flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
+        if lock_rotated(&self.control, &self.instance, self.lock_id)? {
+            return Err(fenced(&self.grant));
+        }
+        let old = frame(&self.control, &self.instance, self.lock_id)?;
+        if old.record != *self.grant.record()
+            || old.record.status() != RepositoryLeaseStatus::Active
+        {
+            return Err(fenced(&self.grant));
+        }
+        let next = RepositoryLeaseControlRecord::new(
+            old.record.holder().clone(),
+            old.record.worktree_path().to_path_buf(),
+            old.record.fence(),
+            RepositoryLeaseStatus::Released,
+        )?;
+        #[cfg(feature = "lease-test-support")]
+        if notify {
+            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
+        }
+        #[cfg(feature = "lease-test-support")]
+        let release_phase = if notify {
+            RepositoryLeaseTestPhase::BeforeReleaseFrameWrite
+        } else {
+            RepositoryLeaseTestPhase::BeforeDropReleaseFrameWrite
+        };
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) =
+            self.backend.hook.as_ref().and_then(|hook| hook.release_failure(release_phase))
+        {
+            return Err(error);
+        }
+        #[cfg(not(feature = "lease-test-support"))]
+        let _ = notify;
+        write_frame(&mut self.control, old, next, &self.backend)?;
+        self.record_closed = true;
+        #[cfg(feature = "lease-test-support")]
+        if notify {
+            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
+            if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
+                hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseUnlock)
+            }) {
+                return Err(error);
+            }
+        }
+        flock(&self.control, FlockOperation::Unlock).map_err(io)
+    }
+    pub fn handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
+        let handoff = self.in_process_handoff()?;
+        rustix::io::fcntl_setfd(&handoff.descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
+        Ok(handoff)
+    }
+    pub fn in_process_handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
+        self.backend.validate()?;
+        let descriptor = self.lock.try_clone().map_err(state)?;
+        Ok(RepositoryLeaseHandoff {
+            descriptor,
+            fence: self.grant.record().fence().get(),
+            common: self.backend.common.clone(),
+        })
+    }
+}
+impl Drop for RepositoryLocalLeasePermit {
+    fn drop(&mut self) {
+        if !self.inherited
+            && !self.record_closed
+            && let Err(error) = self.close_record(false)
+        {
+            eprintln!("repository lease drop release failed: {error}");
+            #[cfg(feature = "lease-test-support")]
+            if let Some(hook) = &self.backend.hook {
+                hook.drop_release_failure(&error);
+            }
+        }
+        unlock_during_drop(&self.control, &self.backend);
+        if !self.inherited {
+            unlock_during_drop(&self.lock, &self.backend);
+        }
+    }
+}
+fn unlock_during_drop(file: &File, backend: &RepositoryLocalLeaseBackend) {
+    let result = {
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) = backend.hook.as_ref().and_then(|hook| hook.drop_unlock_failure()) {
+            Err(error)
+        } else {
+            flock(file, FlockOperation::Unlock).map_err(io)
+        }
+        #[cfg(not(feature = "lease-test-support"))]
+        {
+            let _ = backend;
+            flock(file, FlockOperation::Unlock).map_err(io)
+        }
+    };
+    if let Err(error) = result {
+        eprintln!("{DROP_UNLOCK_FAILURE}: {error}");
+        #[cfg(feature = "lease-test-support")]
+        if let Some(hook) = &backend.hook {
+            hook.drop_unlock_report(&error);
+        }
+    }
+}
+pub struct RepositoryLocalPublicationPermit<'a> {
+    permit: &'a RepositoryLocalLeasePermit,
+    active: bool,
+}
+impl Drop for RepositoryLocalPublicationPermit<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            unlock_during_drop(&self.permit.control, &self.permit.backend);
+        }
+    }
+}
+impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
+    fn checkpoint(&self) -> LeaseResult<()> {
+        self.permit.backend.validate()?;
+        let (current_lock, _) = existing_lock(&self.permit.backend)?;
+        if id(&current_lock)? != self.permit.lock_id {
+            return Err(fenced(&self.permit.grant));
+        }
+        match flock(&current_lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                flock(&current_lock, FlockOperation::Unlock).map_err(io)?;
+                return Err(fenced(&self.permit.grant));
+            }
+            Err(error) if error == Errno::WOULDBLOCK => {}
+            Err(error) => return Err(io(error)),
+        }
+        let frame = frame(&self.permit.control, &self.permit.instance, self.permit.lock_id)?;
+        if frame.record == *self.permit.grant.record()
+            && frame.record.status() == RepositoryLeaseStatus::Active
+        {
+            Ok(())
+        } else {
+            Err(fenced(&self.permit.grant))
+        }
+    }
+    fn release(mut self) -> LeaseResult<()> {
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) =
+            self.permit.backend.hook.as_ref().and_then(|hook| hook.publication_unlock_failure())
+        {
+            return Err(error);
+        }
+        flock(&self.permit.control, FlockOperation::Unlock).map_err(io)?;
+        self.active = false;
+        Ok(())
+    }
+}
+impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
+    type Publication<'a>
+        = RepositoryLocalPublicationPermit<'a>
+    where
+        Self: 'a;
+    fn grant(&self) -> &RepositoryLeaseGrant {
+        &self.grant
+    }
+    fn enter_publication(&self) -> LeaseResult<Self::Publication<'_>> {
+        self.backend.validate()?;
+        match flock(&self.control, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(error) if error == Errno::WOULDBLOCK => return Err(pending(&self.grant)),
+            Err(error) => return Err(io(error)),
+        }
+        let guard = RepositoryLocalPublicationPermit { permit: self, active: true };
+        guard.checkpoint()?;
+        Ok(guard)
+    }
+    fn release(mut self) -> LeaseResult<()> {
+        if self.inherited {
+            return Ok(());
+        }
+        let validation = self.backend.validate();
+        let close = self.close_record(true);
+        let release = match close {
+            Ok(()) => flock(&self.lock, FlockOperation::Unlock).map_err(io),
+            Err(error) => Err(error),
+        };
+        match validation {
+            Ok(()) => release,
+            Err(error) => Err(error),
+        }
+    }
+}
+impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
+    type Permit = RepositoryLocalLeasePermit;
+    fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit> {
+        self.check_request(&request)?;
+        let _arbiter = arbiter(self)?;
+        let (mut lock, state) = lock_state(self, request.holder().lease_id().to_hex())?;
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                #[cfg(feature = "lease-test-support")]
+                self.phase(RepositoryLeaseTestPhase::RepositoryLockAcquired);
+            }
+            Err(error) if error == Errno::WOULDBLOCK => {
+                #[cfg(feature = "lease-test-support")]
+                if let Some(path) = std::env::var_os(CONTENDED_MARKER_ENV) {
+                    std::fs::write(path, b"").map_err(|_| LeaseError::StateUnavailable)?;
+                }
+                if !matches!(&state.stage, Stage::Established(_)) {
+                    return Err(LeaseError::Occupied);
+                }
+                let mut control = existing_control(self)?;
+                recover_broken_header(&lock, &state, &mut control)?;
+                established(&lock, &state, &control)?;
+                let incumbent = frame(&control, &state.instance, state.lock)?;
+                if incumbent.record.status() != RepositoryLeaseStatus::Active {
+                    if incumbent.record.status() != RepositoryLeaseStatus::Broken {
+                        return Err(LeaseError::Occupied);
+                    }
+                    flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+                    let current = frame(&control, &state.instance, state.lock)?;
+                    if current.record.status() != RepositoryLeaseStatus::Broken {
+                        return Err(LeaseError::Occupied);
+                    }
+                    rotate_broken_lock(self, &state, &mut control)?;
+                    flock(&control, FlockOperation::Unlock).map_err(io)?;
+                    drop(lock);
+                    let (replacement, replacement_state) = existing_lock(self)?;
+                    lock = replacement;
+                    flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io)?;
+                    return self.acquire_held(request, lock, replacement_state);
+                }
+                return Err(LeaseError::RepositoryLeaseOccupied {
+                    owner: incumbent.record.holder().owner().to_owned(),
+                    task_id: incumbent.record.holder().task_id().to_owned(),
+                });
+            }
+            Err(error) => return Err(io(error)),
+        }
+        self.acquire_held(request, lock, state)
+    }
+    fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
+        self.validate()?;
+        if common != self.common {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        let _arbiter = arbiter(self)?;
+        let (lock, state) = existing_lock(self)?;
+        let mut control = existing_control(self)?;
+        recover_broken_header(&lock, &state, &mut control)?;
+        established(&lock, &state, &control)?;
+        Ok(frame(&control, &state.instance, state.lock)?.record)
+    }
+    fn break_lease(&self, grant: &RepositoryLeaseGrant) -> LeaseResult<()> {
+        self.validate()?;
+        if grant.common_repository_path() != self.common {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        let _arbiter = arbiter(self).map_err(|error| match error {
+            LeaseError::Occupied => pending(grant),
+            error => error,
+        })?;
+        let (lock, state) = existing_lock(self)?;
+        let mut control = existing_control(self)?;
+        established(&lock, &state, &control)?;
+        match flock(&control, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(error) if error == Errno::WOULDBLOCK => return Err(pending(grant)),
+            Err(error) => return Err(io(error)),
+        }
+        let old = frame(&control, &state.instance, state.lock)?;
+        if old.record != *grant.record() || old.record.status() != RepositoryLeaseStatus::Active {
+            return Err(fenced(grant));
+        }
+        let record = RepositoryLeaseControlRecord::new(
+            old.record.holder().clone(),
+            old.record.worktree_path().to_path_buf(),
+            old.record.fence(),
+            RepositoryLeaseStatus::Broken,
+        )?;
+        write_frame(&mut control, old, record, self)?;
+        rotate_broken_lock(self, &state, &mut control)?;
+        #[cfg(feature = "lease-test-support")]
+        self.phase(RepositoryLeaseTestPhase::BeforeBreakUnlock);
+        flock(&control, FlockOperation::Unlock).map_err(io)
+    }
+}
+impl RepositoryLocalLeaseBackend {
+    fn acquire_held(
+        &self,
+        request: RepositoryLeaseAcquire,
+        lock: File,
+        state: LockState,
+    ) -> LeaseResult<RepositoryLocalLeasePermit> {
+        let held = lock.try_clone().map_err(|_| LeaseError::StateUnavailable)?;
+        match self.acquire_locked(request, lock, state) {
+            Ok(permit) => Ok(permit),
+            Err(error) => {
+                flock(&held, FlockOperation::Unlock).map_err(io)?;
+                Err(error)
+            }
+        }
+    }
+    fn acquire_locked(
+        &self,
+        request: RepositoryLeaseAcquire,
+        mut lock: File,
+        state: LockState,
+    ) -> LeaseResult<RepositoryLocalLeasePermit> {
+        let (mut control, initialized, state) = control_state(self, &mut lock, state)?;
+        if initialized {
+            recover_broken_header(&lock, &state, &mut control)?;
+            established(&lock, &state, &control)?;
+        }
+        flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+        let old =
+            if initialized { Some(frame(&control, &state.instance, state.lock)?) } else { None };
+        let fence = match old.as_ref() {
+            Some(frame) => {
+                frame.record.fence().get().checked_add(1).ok_or(LeaseError::GenerationExhausted)?
+            }
+            None => 1,
+        };
+        let record = RepositoryLeaseControlRecord::new(
+            request.holder().clone(),
+            request.worktree_path().to_path_buf(),
+            RepositoryLeaseFence::new(fence)?,
+            RepositoryLeaseStatus::Active,
+        )?;
+        if let Some(old) = old {
+            #[cfg(feature = "lease-test-support")]
+            self.phase(RepositoryLeaseTestPhase::BeforeInactiveFrameWrite);
+            write_frame(&mut control, old, record.clone(), self)?;
+            #[cfg(feature = "lease-test-support")]
+            self.phase(RepositoryLeaseTestPhase::InactiveFrameWritten);
+        } else {
+            initial_control(&mut control, &state, record.clone(), self)?;
+            #[cfg(feature = "lease-test-support")]
+            self.phase(RepositoryLeaseTestPhase::ControlWritten);
+            self.directory.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
+            establish(&mut lock, &state, &self.directory, self)?;
+            #[cfg(feature = "lease-test-support")]
+            self.phase(RepositoryLeaseTestPhase::EstablishedWritten);
+        }
+        flock(&control, FlockOperation::Unlock).map_err(io)?;
+        Ok(RepositoryLocalLeasePermit {
+            backend: self.copy(),
+            grant: RepositoryLeaseGrant::new(self.common.clone(), record)?,
+            lock,
+            control,
+            instance: state.instance,
+            lock_id: state.lock,
+            inherited: false,
+            record_closed: false,
+        })
+    }
+}
+impl RepositoryLocalLeaseBackend {
+    pub fn inherit(
+        &self,
+        descriptor: i32,
+        fence: u64,
+        common: &Path,
+    ) -> LeaseResult<RepositoryLocalLeasePermit> {
+        self.validate()?;
+        if common != self.common || fence == 0 || descriptor < 0 {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        let duplicated = unsafe { libc::fcntl(descriptor, libc::F_DUPFD_CLOEXEC, 0) };
+        if duplicated < 0 {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        let lock = unsafe { File::from_raw_fd(duplicated) };
+        let (independent, state) = existing_lock(self)?;
+        if id(&lock)? != id(&independent)? {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        match flock(&independent, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                flock(&independent, FlockOperation::Unlock).map_err(io)?;
+                return Err(LeaseError::Fenced);
+            }
+            Err(error) if error == Errno::WOULDBLOCK => {}
+            Err(error) => return Err(io(error)),
+        }
+        flock(&lock, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| LeaseError::AuthorityRefused)?;
+        let control = existing_control(self)?;
+        established(&independent, &state, &control)?;
+        let record = frame(&control, &state.instance, state.lock)?.record;
+        if record.status() != RepositoryLeaseStatus::Active || record.fence().get() != fence {
+            return Err(LeaseError::Fenced);
+        }
+        let grant = RepositoryLeaseGrant::new(self.common.clone(), record)?;
+        Ok(RepositoryLocalLeasePermit {
+            backend: self.copy(),
+            grant,
+            lock,
+            control,
+            instance: state.instance,
+            lock_id: state.lock,
+            inherited: true,
+            record_closed: false,
+        })
+    }
+}
+fn arbiter(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
+    let file: File = openat(
+        &*backend.directory,
+        ARBITER,
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?
+    .into();
+    regular(&file)?;
+    for _ in 0..ARBITER_ATTEMPTS {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(error) if error == Errno::WOULDBLOCK => std::thread::sleep(ARBITER_RETRY),
+            Err(error) => return Err(io(error)),
+        }
+    }
+    Err(LeaseError::Occupied)
+}
+fn recover_broken_header(
+    lock_file: &File,
+    lock_state: &LockState,
+    control: &mut File,
+) -> LeaseResult<()> {
+    let header: ControlHeader = get(control, 0, HEADER)?;
+    if header.lock == lock_state.lock {
+        return Ok(());
+    }
+    let frame: Frame = select(control, HEADER, FRAME)?;
+    let control_id = id(control)?;
+    if header.format != CONTROL_FORMAT
+        || header.version != CONTROL_FORMAT
+        || header.instance != lock_state.instance
+        || frame.format != FRAME_FORMAT
+        || frame.version != FRAME_FORMAT
+        || frame.instance != lock_state.instance
+        || frame.record.status() != RepositoryLeaseStatus::Broken
+        || lock_state.lock != id(lock_file)?
+        || !matches!(&lock_state.stage, Stage::Established(expected) if *expected == control_id)
+    {
+        return Err(malformed());
+    }
+    flock(&*control, FlockOperation::LockExclusive).map_err(io)?;
+    put(
+        control,
+        0,
+        HEADER,
+        &ControlHeader {
+            format: CONTROL_FORMAT,
+            version: CONTROL_FORMAT,
+            instance: lock_state.instance.clone(),
+            lock: lock_state.lock,
+        },
+    )?;
+    control.sync_all().map_err(state)?;
+    flock(control, FlockOperation::Unlock).map_err(io)
+}
+fn rotate_broken_lock(
+    backend: &RepositoryLocalLeaseBackend,
+    lock_state: &LockState,
+    control: &mut File,
+) -> LeaseResult<()> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|_| LeaseError::RandomUnavailable)?;
+    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let temporary = format!("{ROTATING_LOCK}-{suffix}");
+    let file: File = openat(
+        &*backend.directory,
+        temporary.as_str(),
+        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?
+    .into();
+    let prepared = (|| -> LeaseResult<Id> {
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRegularCheck)?;
+        regular(&file)?;
+        let mut replacement = file;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationFileId)?;
+        let replacement_id = id(&replacement)?;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationControlId)?;
+        let control_id = id(control)?;
+        let next = LockState {
+            format: LOCK_FORMAT,
+            version: LOCK_FORMAT,
+            sequence: 1,
+            instance: lock_state.instance.clone(),
+            lock: replacement_id,
+            stage: Stage::Established(control_id),
+        };
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationSlotWrite)?;
+        put(&mut replacement, 0, LOCK_SLOT, &next)?;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationFileSync)?;
+        replacement.sync_all().map_err(state)?;
+        #[cfg(feature = "lease-test-support")]
+        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRename)?;
+        renameat(&*backend.directory, temporary.as_str(), &*backend.directory, LOCK).map_err(io)?;
+        Ok(replacement_id)
+    })();
+    let replacement_id = match prepared {
+        Ok(replacement_id) => replacement_id,
+        Err(error) => {
+            unlinkat(&*backend.directory, temporary.as_str(), AtFlags::empty()).map_err(io)?;
+            return Err(error);
+        }
+    };
+    backend.directory.sync_all().map_err(state)?;
+    put(
+        control,
+        0,
+        HEADER,
+        &ControlHeader {
+            format: CONTROL_FORMAT,
+            version: CONTROL_FORMAT,
+            instance: lock_state.instance.clone(),
+            lock: replacement_id,
+        },
+    )?;
+    control.sync_all().map_err(state)
+}
+fn lock_state(
+    backend: &RepositoryLocalLeaseBackend,
+    instance: String,
+) -> LeaseResult<(File, LockState)> {
+    match openat(
+        &*backend.directory,
+        LOCK,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    ) {
+        Ok(file) => {
+            let file: File = file.into();
+            regular(&file)?;
+            let state = lock(&file)?;
+            if state.lock != id(&file)? {
+                return Err(malformed());
+            }
+            Ok((file.try_clone().map_err(|_| LeaseError::StateUnavailable)?, state))
+        }
+        Err(error) if error == Errno::NOENT => {
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::BeforeLockCreate);
+            let file = openat(
+                &*backend.directory,
+                LOCK,
+                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                mode(),
+            )
+            .map_err(io)?;
+            let mut file: File = file.into();
+            regular(&file)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::LockCreated);
+            let state = LockState {
+                format: LOCK_FORMAT,
+                version: LOCK_FORMAT,
+                sequence: 1,
+                instance,
+                lock: id(&file)?,
+                stage: Stage::NoControl,
+            };
+            put(&mut file, 0, LOCK_SLOT, &state)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::NoControlSlotWrittenBeforeFileSync);
+            file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::NoControlFileSyncedBeforeDirectorySync);
+            backend.directory.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::NoControlWritten);
+            Ok((file, state))
+        }
+        Err(error) => Err(io(error)),
+    }
+}
+fn existing_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<(File, LockState)> {
+    optional_lock(backend)?.ok_or(LeaseError::StateUnavailable)
+}
+fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(File, LockState)>> {
+    let file = match openat(
+        &*backend.directory,
+        LOCK,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    ) {
+        Ok(file) => file,
+        Err(error) if error == Errno::NOENT => return Ok(None),
+        Err(error) => return Err(io(error)),
+    };
+    let file: File = file.into();
+    regular(&file)?;
+    let state = lock(&file)?;
+    if state.lock == id(&file)? { Ok(Some((file, state))) } else { Err(malformed()) }
+}
+fn control_state(
+    backend: &RepositoryLocalLeaseBackend,
+    lock_file: &mut File,
+    state: LockState,
+) -> LeaseResult<(File, bool, LockState)> {
+    match state.stage {
+        Stage::Established(expected) => {
+            let control = existing_control(backend)?;
+            if id(&control)? == expected { Ok((control, true, state)) } else { Err(malformed()) }
+        }
+        Stage::NoControl => {
+            let file = openat(
+                &*backend.directory,
+                CONTROL,
+                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                mode(),
+            )
+            .map_err(io)?;
+            let file: File = file.into();
+            regular(&file)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::ControlCreated);
+            let next = LockState {
+                format: LOCK_FORMAT,
+                version: LOCK_FORMAT,
+                sequence: state.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?,
+                instance: state.instance.clone(),
+                lock: state.lock,
+                stage: Stage::Bound(id(&file)?),
+            };
+            next_lock(lock_file, &state, &next)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::ControlBoundSlotWrittenBeforeFileSync);
+            lock_file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::ControlBoundFileSyncedBeforeDirectorySync);
+            backend.directory.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
+            #[cfg(feature = "lease-test-support")]
+            backend.phase(RepositoryLeaseTestPhase::ControlBoundWritten);
+            Ok((file, false, next))
+        }
+        Stage::Bound(expected) => {
+            let control = existing_control(backend)?;
+            if id(&control)? == expected { Ok((control, false, state)) } else { Err(malformed()) }
+        }
+    }
+}
+fn existing_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
+    let file = openat(
+        &*backend.directory,
+        CONTROL,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?;
+    let file: File = file.into();
+    regular(&file)?;
+    Ok(file)
+}
+fn establish(
+    lock_file: &mut File,
+    state: &LockState,
+    directory: &File,
+    _backend: &RepositoryLocalLeaseBackend,
+) -> LeaseResult<()> {
+    let expected = match &state.stage {
+        Stage::Bound(value) => *value,
+        _ => return Err(malformed()),
+    };
+    let next = LockState {
+        format: LOCK_FORMAT,
+        version: LOCK_FORMAT,
+        sequence: state.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?,
+        instance: state.instance.clone(),
+        lock: state.lock,
+        stage: Stage::Established(expected),
+    };
+    next_lock(lock_file, state, &next)?;
+    #[cfg(feature = "lease-test-support")]
+    _backend.phase(RepositoryLeaseTestPhase::EstablishedSlotWrittenBeforeFileSync);
+    lock_file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
+    #[cfg(feature = "lease-test-support")]
+    _backend.phase(RepositoryLeaseTestPhase::EstablishedFileSyncedBeforeDirectorySync);
+    directory.sync_all().map_err(|_| LeaseError::StateUnavailable)
+}
+fn established(lock_file: &File, state: &LockState, control: &File) -> LeaseResult<()> {
+    match &state.stage {
+        Stage::Established(expected)
+            if *expected == id(control)? && state.lock == id(lock_file)? =>
+        {
+            let header: ControlHeader = get(control, 0, HEADER)?;
+            if header.format == CONTROL_FORMAT
+                && header.version == CONTROL_FORMAT
+                && header.instance == state.instance
+                && header.lock == state.lock
+            {
+                Ok(())
+            } else {
+                Err(malformed())
+            }
+        }
+        _ => Err(malformed()),
+    }
+}
+fn initial_control(
+    file: &mut File,
+    state: &LockState,
+    record: RepositoryLeaseControlRecord,
+    _backend: &RepositoryLocalLeaseBackend,
+) -> LeaseResult<()> {
+    put(
+        file,
+        0,
+        HEADER,
+        &ControlHeader {
+            format: CONTROL_FORMAT,
+            version: CONTROL_FORMAT,
+            instance: state.instance.clone(),
+            lock: state.lock,
+        },
+    )?;
+    put(
+        file,
+        HEADER,
+        FRAME,
+        &Frame {
+            format: FRAME_FORMAT,
+            version: FRAME_FORMAT,
+            sequence: 1,
+            instance: state.instance.clone(),
+            record,
+        },
+    )?;
+    #[cfg(feature = "lease-test-support")]
+    _backend.phase(RepositoryLeaseTestPhase::ControlHeaderFrameWrittenBeforeFileSync);
+    file.sync_all().map_err(|_| LeaseError::StateUnavailable)
+}
+fn lock(file: &File) -> LeaseResult<LockState> {
+    let state: LockState = select(file, 0, LOCK_SLOT)?;
+    if state.format == LOCK_FORMAT && state.version == LOCK_FORMAT {
+        Ok(state)
+    } else {
+        Err(malformed())
+    }
+}
+fn lock_rotated(file: &File, instance: &str, lock: Id) -> LeaseResult<bool> {
+    let header: ControlHeader = get(file, 0, HEADER)?;
+    Ok(header.format == CONTROL_FORMAT
+        && header.version == CONTROL_FORMAT
+        && header.instance == instance
+        && header.lock != lock)
+}
+fn frame(file: &File, instance: &str, lock: Id) -> LeaseResult<Frame> {
+    let header: ControlHeader = get(file, 0, HEADER)?;
+    if header.format != CONTROL_FORMAT
+        || header.version != CONTROL_FORMAT
+        || header.instance != instance
+        || header.lock != lock
+    {
+        return Err(malformed());
+    }
+    let frame: Frame = select(file, HEADER, FRAME)?;
+    if frame.format == FRAME_FORMAT && frame.version == FRAME_FORMAT && frame.instance == instance {
+        Ok(frame)
+    } else {
+        Err(malformed())
+    }
+}
+fn next_lock(file: &mut File, old: &LockState, next: &LockState) -> LeaseResult<()> {
+    put(file, if old.sequence.is_multiple_of(2) { 0 } else { LOCK_SLOT }, LOCK_SLOT, next)
+}
+fn write_frame(
+    file: &mut File,
+    old: Frame,
+    record: RepositoryLeaseControlRecord,
+    _backend: &RepositoryLocalLeaseBackend,
+) -> LeaseResult<()> {
+    let next = Frame {
+        format: FRAME_FORMAT,
+        version: FRAME_FORMAT,
+        sequence: old.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?,
+        instance: old.instance,
+        record,
+    };
+    put(file, HEADER + if old.sequence.is_multiple_of(2) { 0 } else { FRAME }, FRAME, &next)?;
+    #[cfg(feature = "lease-test-support")]
+    _backend.phase(RepositoryLeaseTestPhase::InactiveFrameWrittenBeforeFileSync);
+    file.sync_all().map_err(state)
+}
+fn select<T>(file: &File, start: usize, size: usize) -> LeaseResult<T>
+where
+    T: for<'a> Deserialize<'a> + Serialize,
+{
+    let a = get(file, start, size);
+    let b = get(file, start + size, size);
+    select_slots(a, b)
+}
+fn select_slots<T>(a: LeaseResult<T>, b: LeaseResult<T>) -> LeaseResult<T>
+where
+    T: Serialize,
+{
+    let a = match a {
+        Ok(value) => Some(value),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => None,
+        Err(error) => return Err(error),
+    };
+    let b = match b {
+        Ok(value) => Some(value),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => None,
+        Err(error) => return Err(error),
+    };
+    match (a, b) {
+        (Some(a), None) => Ok(a),
+        (None, Some(b)) => Ok(b),
+        (Some(a), Some(b)) => {
+            let av = serde_json::to_value(&a).map_err(|_| malformed())?["sequence"]
+                .as_u64()
+                .ok_or_else(malformed)?;
+            let bv = serde_json::to_value(&b).map_err(|_| malformed())?["sequence"]
+                .as_u64()
+                .ok_or_else(malformed)?;
+            if av >= bv { Ok(a) } else { Ok(b) }
+        }
+        (None, None) => Err(malformed()),
+    }
+}
+#[cfg(feature = "test-support")]
+pub fn select_journal_slots_for_test(
+    a: LeaseResult<serde_json::Value>,
+    b: LeaseResult<serde_json::Value>,
+) -> LeaseResult<serde_json::Value> {
+    select_slots(a, b)
+}
+fn put<T: Serialize>(file: &mut File, offset: usize, size: usize, value: &T) -> LeaseResult<()> {
+    let payload = serde_json::to_vec(value).map_err(|_| malformed())?;
+    if payload.len() > size - 36 {
+        return Err(malformed());
+    }
+    let mut bytes = vec![0; size];
+    bytes[..4].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    bytes[4..4 + payload.len()].copy_from_slice(&payload);
+    bytes[4 + payload.len()..36 + payload.len()].copy_from_slice(&Sha256::digest(&payload));
+    file.write_all_at(&bytes, offset as u64).map_err(state)
+}
+fn get<T: for<'a> Deserialize<'a>>(file: &File, offset: usize, size: usize) -> LeaseResult<T> {
+    let mut bytes = vec![0; size];
+    file.read_exact_at(&mut bytes, offset as u64).map_err(|error| match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => malformed(),
+        _ => state(error),
+    })?;
+    let length = u32::from_be_bytes(bytes[..4].try_into().map_err(|_| malformed())?) as usize;
+    if length > size - 36 {
+        return Err(malformed());
+    }
+    let payload = &bytes[4..4 + length];
+    if bytes[4 + length..36 + length] != Sha256::digest(payload).as_slice()[..] {
+        return Err(malformed());
+    }
+    serde_json::from_slice(payload).map_err(|_| malformed())
+}
+fn id(file: &File) -> LeaseResult<Id> {
+    let stat = fstat(file).map_err(io)?;
+    Ok(Id { dev: stat.st_dev as u64, ino: stat.st_ino as u64 })
+}
+fn regular(file: &File) -> LeaseResult<()> {
+    if FileType::from_raw_mode(fstat(file).map_err(io)?.st_mode) == FileType::RegularFile {
+        Ok(())
+    } else {
+        Err(malformed())
+    }
+}
+fn state<T>(_error: T) -> LeaseError {
+    LeaseError::StateUnavailable
+}
+fn io(_error: Errno) -> LeaseError {
+    LeaseError::StateUnavailable
+}
+fn malformed() -> LeaseError {
+    LeaseError::RepositoryLeaseMalformedControlRecord {
+        reason: "repository lease state is malformed",
+    }
+}
+fn fenced(grant: &RepositoryLeaseGrant) -> LeaseError {
+    LeaseError::RepositoryLeaseFenced {
+        lease_id: grant.record().holder().lease_id().to_hex(),
+        fence: grant.record().fence().get(),
+    }
+}
+fn pending(grant: &RepositoryLeaseGrant) -> LeaseError {
+    LeaseError::RepositoryLeasePending {
+        lease_id: grant.record().holder().lease_id().to_hex(),
+        fence: grant.record().fence().get(),
+    }
+}

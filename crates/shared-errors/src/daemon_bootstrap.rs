@@ -1,0 +1,37 @@
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonBootstrapError {
+    #[error("bootstrap input exceeds its byte limit")]
+    InputTooLarge,
+    #[error("bootstrap secret frame is invalid")]
+    InvalidFrame,
+    #[error("bootstrap request or receipt is invalid")]
+    InvalidMessage,
+    #[error("bootstrap schema is unsupported")]
+    UnsupportedSchema,
+    #[error("bootstrap path or session identifier is invalid")]
+    InvalidPath,
+    #[error("bootstrap repository list is invalid")]
+    InvalidRepositories,
+    #[error("bootstrap socket path exceeds the supported byte limit")]
+    SocketPathTooLong,
+    #[error("bootstrap SSH_AUTH_SOCK is absent or differs from the configured host agent socket")]
+    HostAgentEnvironmentMismatch,
+    #[error("bootstrap artifact validation failed: {0}")]
+    Artifact(#[from] crate::DaemonArtifactError),
+    #[error("bootstrap artifact does not match this executable or target")]
+    ExecutableMismatch,
+    #[error("bootstrap resource ownership, mode, or type is unsafe")]
+    UnsafeResource,
+    #[error("bootstrap destination already exists with conflicting state")]
+    Conflict,
+    #[error("daemon connection task failed: {reason}")]
+    ConnectionTaskFailed { reason: String },
+    #[error("bootstrap operation {operation} failed: {source}")]
+    Io { operation: &'static str, source: std::io::Error },
+    #[error("bootstrap failed ({primary}); cleanup also failed ({cleanup})")]
+    CleanupFailed {
+        #[source]
+        primary: Box<DaemonBootstrapError>,
+        cleanup: Box<DaemonBootstrapError>,
+    },
+}

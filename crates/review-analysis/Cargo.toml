@@ -1,0 +1,20 @@
+[package]
+name = "review-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "review_analysis"
+path = "src/lib.rs"
+
+[dependencies]
+git-engine = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+sha2 = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+git2 = { workspace = true, features = ["vendored-libgit2"] }
+tempfile = { workspace = true }

@@ -1,0 +1,669 @@
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { expectNoClippingAncestor } from '@/tests/harness/invariants'
+
+const commands = vi.hoisted(() => ({
+  registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
+  listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
+
+const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  vi.resetAllMocks()
+  navigation.openPath.mockResolvedValue(undefined)
+  commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+  // see NGG-273: a debounced directory-picker fetch can fire after a test's
+  // assertions run - give it a safe default so a background timer never
+  // throws on an unmocked call.
+  commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
+})
+afterEach(() => { document.body.innerHTML = '' })
+
+function mountDialog() {
+  const pinia = createPinia()
+  return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+}
+
+async function openDialog(wrapper: ReturnType<typeof mountDialog>) {
+  await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
+  await flushPromises()
+}
+
+async function openManualEntry(wrapper: ReturnType<typeof mountDialog>) {
+  await openDialog(wrapper)
+  await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+}
+
+async function fillManual(wrapper: ReturnType<typeof mountDialog>, overrides: Partial<Record<'host' | 'user' | 'port' | 'path' | 'label', string | number>> = {}) {
+  const fields = { host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'gitvane', ...overrides }
+  await wrapper.get('[data-ui="remote-connect.host"]').setValue(fields.host)
+  await wrapper.get('[data-ui="remote-connect.user"]').setValue(fields.user)
+  await wrapper.get('[data-ui="remote-connect.port"]').setValue(fields.port)
+  await wrapper.get('[data-ui="remote-connect.path"]').setValue(fields.path)
+  await wrapper.get('[data-ui="remote-connect.label"]').setValue(fields.label)
+}
+
+async function openAndFill(wrapper: ReturnType<typeof mountDialog>, overrides: Partial<Record<'host' | 'user' | 'port' | 'path' | 'label', string | number>> = {}) {
+  await openManualEntry(wrapper)
+  await fillManual(wrapper, overrides)
+}
+
+describe('GcRemoteConnectDialog manual entry', () => {
+  it('keeps the NGG-272 host focus note within the comment rule', () => {
+    const componentPath = resolve(process.cwd(), 'src/components/organisms/GcRemoteConnectDialog.vue')
+    const lines = readFileSync(componentPath, 'utf-8').split(/\r?\n/)
+    const start = lines.findIndex(line => line.includes('// see NGG-272'))
+    expect(start).toBeGreaterThanOrEqual(0)
+    let end = start
+    while (end < lines.length && lines[end]?.trimStart().startsWith('//')) end++
+    const commentLines = lines.slice(start, end)
+    expect(commentLines.length).toBeGreaterThanOrEqual(1)
+    expect(commentLines.length).toBeLessThanOrEqual(3)
+    const overlongLines = commentLines.filter(line => line.length > 80)
+    expect(commentLines.length).toBeGreaterThanOrEqual(1)
+    expect(overlongLines).toEqual([])
+  })
+
+  it('keeps the repository path form available and explains an empty catalog', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [],
+      },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="remote-connect.catalog-empty"]').text()).toBe(REMOTE_CONNECT_COPY.catalogEmpty)
+    expect(wrapper.find('[data-ui="remote-connect.path"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
+    expect(navigation.openPath).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/another-project')
+    expect((wrapper.get('[data-ui="remote-connect.path"]').element as HTMLInputElement).value)
+      .toBe('/home/ada/another-project')
+  })
+
+  it('lets a manually entered alias inherit its configured SSH port', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'fixture' } })
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('configured-box')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'configured-box', user: null, port: SSH_CONFIG_PORT,
+    }))
+  })
+
+  it('stays reachable as a secondary route once the host list has loaded', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }] },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    expect(wrapper.find('[data-ui="remote-connect.host-option"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="remote-connect.manual-entry"]').trigger('click')
+    expect(wrapper.find('[data-ui="remote-connect.host"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connect.user"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connect.port"]').exists()).toBe(true)
+  })
+
+  it('rejects an oversized host locally and never dispatches connect', async () => {
+    const wrapper = mountDialog()
+    await openAndFill(wrapper, { host: 'a'.repeat(300) })
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="remote-connect.error"]').text().length).toBeGreaterThan(0)
+  })
+
+  it('rejects a repository path with a traversal segment locally', async () => {
+    const wrapper = mountDialog()
+    await openAndFill(wrapper, { path: '/home/ada/../etc' })
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(true)
+  })
+
+  it('dispatches connect with a valid draft and opens the returned endpoint as a new tab', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'box-96core', user: null, port: 22, repository: { label: 'gitvane', path: '/home/ada/project' },
+    }))
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
+  })
+
+  it('surfaces the typed RemoteConnectFailure copy for the failure code, not a generic message', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-connect.error"]').text()).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
+  })
+
+  it('shows each wrapped primary failure before cleanup and its leftover staging path', async () => {
+    const cases = [
+      { producer: 'ssh_connect', code: 'hostKeyChanged', phase: 'capability' },
+      { producer: 'ssh_staging', code: 'authenticationRefused', phase: 'upload' },
+      { producer: 'ssh_launcher', code: 'processExited', phase: 'launch' },
+      { producer: 'ssh_bootstrap', code: 'timedOut', phase: 'preparation' },
+      { producer: 'ssh_tunnel', code: 'hostKeyUnverified', phase: 'launch' },
+      { producer: 'remote_connections', code: 'invalidCatalog', phase: 'catalog' },
+    ] as const
+    expect(cases).toHaveLength(6)
+    for (const { producer, code, phase } of cases) {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.connect.mockResolvedValue({
+        status: 'error',
+        error: {
+          code: 'remote_connect', message: 'raw SSH diagnostic',
+          remoteConnect: {
+            schemaVersion: 2, code, phase, exitCode: null, cleanupCode: 'timedOut',
+            stagingPath: '/home/fixture/.gitvane-stage-abc',
+          },
+        },
+      })
+      const wrapper = mountDialog()
+      await openAndFill(wrapper)
+      await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+      await flushPromises()
+      const message = wrapper.get('[data-ui="remote-connect.error"]').text()
+      expect(message.startsWith(REMOTE_CONNECT_FAILURE_COPY[code]), producer).toBe(true)
+      expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+      expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.timedOut)
+      expect(message, producer).toContain('/home/fixture/.gitvane-stage-abc')
+      expect(message, producer).not.toContain('raw SSH diagnostic')
+      wrapper.unmount()
+    }
+  })
+
+  it('shows platform and artifact guidance for an unsupportedHost connect failure', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw capability detail', remoteConnect: { schemaVersion: 2, code: 'unsupportedHost', phase: 'capability', exitCode: null, cleanupCode: null, stagingPath: null } },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    const error = wrapper.get('[data-ui="remote-connect.error"]').text()
+    expect(error).toBe(REMOTE_CONNECT_FAILURE_COPY.unsupportedHost)
+    expect(error).toContain('arm64 macOS')
+    expect(error).toContain('matching remote daemon')
+    expect(error).not.toContain('only to 64-bit Linux')
+  })
+
+  // see NGG-62: marc reported no visual feedback while connecting - the
+  // submit control must go busy in flight and clear on every outcome.
+  it('marks the submit control busy while connecting and clears it on success', async () => {
+    const pinia = createPinia()
+    const connections = useRemoteConnectionsStore(pinia)
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect: (value: unknown) => void = () => {}
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const wrapper = mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+    await openAndFill(wrapper)
+    const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    // see NGG-984: registerWindow's own microtask can outrace a single
+    // flushPromises on a contended runner - poll for the busy state instead.
+    await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
+    const submit = wrapper.get('[data-ui="remote-connect.submit"]')
+    await vi.waitFor(() => { expect((submit.element as HTMLButtonElement).disabled).toBe(true) })
+    expect(submit.attributes('aria-busy')).toBe('true')
+    resolveConnect({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    await submitted
+    await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
+  })
+
+  it('clears the busy submit control after a failed connect attempt', async () => {
+    const pinia = createPinia()
+    const connections = useRemoteConnectionsStore(pinia)
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect: (value: unknown) => void = () => {}
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const wrapper = mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+    await openAndFill(wrapper)
+    const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
+    resolveConnect({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
+    })
+    await submitted
+    await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
+    const submit = wrapper.get('[data-ui="remote-connect.submit"]')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(false)
+    expect(submit.attributes('aria-busy')).toBe('false')
+  })
+})
+
+describe('GcRemoteConnectDialog host list states', () => {
+  it('lets SSH resolve earlier wildcard user and port directives for a selected alias', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'configured-box', hostname: 'box.example.test', user: 'stanza-user', port: 2222 }] },
+    })
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'fixture' } })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'configured-box', user: null, port: SSH_CONFIG_PORT,
+    }))
+  })
+
+  it('shows a distinct loading state while the ssh config is being read', async () => {
+    let resolveHosts: (value: unknown) => void = () => {}
+    commands.listSshConfigHosts.mockReturnValue(new Promise((resolve) => { resolveHosts = resolve }))
+    const wrapper = mountDialog()
+    await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
+    await flushPromises()
+    const loading = wrapper.get('[data-ui="remote-connect.hosts-loading"]')
+    expect(loading.attributes('role')).toBe('status')
+    expect(loading.text()).toBe(REMOTE_CONNECT_COPY.hostsLoading)
+    expect(wrapper.find('[data-ui="remote-connect.hosts-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.hosts-empty"]').exists()).toBe(false)
+    resolveHosts({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+    await flushPromises()
+  })
+
+  it('shows a read-failure state that is visibly distinct from the empty state', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'error', error: { code: 'ssh_config', message: 'permission denied reading ~/.ssh/config' },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    const failure = wrapper.get('[data-ui="remote-connect.hosts-error"]')
+    expect(failure.attributes('role')).toBe('alert')
+    expect(failure.text()).toContain('permission denied reading ~/.ssh/config')
+    expect(failure.text()).not.toBe(REMOTE_CONNECT_COPY.hostsEmpty)
+    expect(wrapper.find('[data-ui="remote-connect.hosts-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.host-option"]').exists()).toBe(false)
+  })
+
+  it('shows a readable-but-empty state distinct from the read-failure state', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    const empty = wrapper.get('[data-ui="remote-connect.hosts-empty"]')
+    expect(empty.text()).toBe(REMOTE_CONNECT_COPY.hostsEmpty)
+    expect(wrapper.find('[data-ui="remote-connect.hosts-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.host-option"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.manual-entry"]').exists()).toBe(true)
+  })
+
+  it('lists configured hosts and lets arrow/Home/End keys reach every option', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1,
+        hosts: [
+          { alias: 'alpha', hostname: 'alpha.example.com', user: null, port: null },
+          { alias: 'beta', hostname: 'beta.example.com', user: 'ada', port: 2222 },
+          { alias: 'gamma', hostname: null, user: null, port: null },
+        ],
+      },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    const options = wrapper.findAll('[data-ui="remote-connect.host-option"]')
+    expect(options).toHaveLength(3)
+    const elements = options.map(option => option.element as HTMLElement)
+    elements[0]?.focus()
+    expect(document.activeElement).toBe(elements[0])
+    await wrapper.get('[data-ui="remote-connect.host-list"]').trigger('keydown', { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(elements[1])
+    await wrapper.get('[data-ui="remote-connect.host-list"]').trigger('keydown', { key: 'End' })
+    expect(document.activeElement).toBe(elements[2])
+    await wrapper.get('[data-ui="remote-connect.host-list"]').trigger('keydown', { key: 'Home' })
+    expect(document.activeElement).toBe(elements[0])
+  })
+
+  it('connects through the selected SSH alias with SSH resolving its user and port', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }] },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-connect.selected-host"]').text()).toContain('box')
+    expect(wrapper.find('[data-ui="remote-connect.host"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.user"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.port"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/srv/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'box', user: null, port: SSH_CONFIG_PORT, repository: { label: 'gitvane', path: '/srv/project' },
+    }))
+  })
+
+  it('lets SSH resolve a selected alias port from wildcard or Match settings', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'build-host', hostname: 'internal-host.example', user: null, port: null }] },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/srv/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'build-host', port: SSH_CONFIG_PORT,
+    }))
+  })
+
+  it('rejects an over-cap alias carried in by a prefilled host and never dispatches connect', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'a'.repeat(300), hostname: 'host.example.com', user: null, port: null }] },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/srv/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(commands.connect).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="remote-connect.error"]').text().length).toBeGreaterThan(0)
+  })
+})
+
+describe('GcRemoteConnectDialog label auto-fill', () => {
+  it('derives an untouched label from the path and updates it as the path changes', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/sample-workspace')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('sample-workspace')
+
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/other-repo')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('other-repo')
+  })
+
+  it('never clobbers a label the user typed, even after the path changes again', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/sample-workspace')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('my custom name')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/other-repo')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('my custom name')
+  })
+
+  it('resumes auto-fill once the label is cleared back to empty', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/sample-workspace')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('my custom name')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/other-repo')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('other-repo')
+  })
+})
+
+// see NGG-273: stubbed teleport was observed remounting the path field
+// (losing its open picker) mid-click - mount with real Teleport instead
+// and query the live document, matching GcTopBar.spec.ts's convention.
+describe('GcRemoteConnectDialog directory picker wiring', () => {
+  function mountDialogTeleported() {
+    const pinia = createPinia()
+    return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+  }
+
+  function teleported<T extends Element = Element>(selector: string): DOMWrapper<T> {
+    return new DOMWrapper<T>(document.querySelector<T>(selector))
+  }
+
+  async function openManualEntryTeleported(wrapper: ReturnType<typeof mountDialogTeleported>): Promise<void> {
+    await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
+    await flushPromises()
+    await teleported('[data-ui="remote-connect.manual-entry"]').trigger('click')
+  }
+
+  it('reaches the browse picker from the manual path step, disabled until a host is typed', async () => {
+    const wrapper = mountDialogTeleported()
+    await openManualEntryTeleported(wrapper)
+    expect(teleported<HTMLButtonElement>('[data-ui="remote-connect.directory-browse"]').element.disabled).toBe(true)
+    await teleported('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await flushPromises()
+    expect(teleported<HTMLButtonElement>('[data-ui="remote-connect.directory-browse"]').element.disabled).toBe(false)
+    commands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
+    })
+    await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box-96core', path: '~' }))
+  })
+
+  it('reaches the browse picker from the selected-host details step using that host', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }] },
+    })
+    const wrapper = mountDialogTeleported()
+    await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
+    await flushPromises()
+    await teleported('[data-ui="remote-connect.host-option"]').trigger('click')
+    await flushPromises()
+    commands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
+    })
+    await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box', user: null, port: SSH_CONFIG_PORT, path: '~' }))
+  })
+
+  it('opens the picker inside the real modal chrome without any overflow-hidden ancestor clipping it', async () => {
+    const wrapper = mountDialogTeleported()
+    await openManualEntryTeleported(wrapper)
+    await teleported('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await flushPromises()
+    commands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
+    })
+    await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    const picker = document.querySelector('[data-ui="remote-connect.directory-picker"]')
+    if (picker === null) throw new Error('picker is not rendered')
+    expectNoClippingAncestor(picker, document.body)
+  })
+})
+
+// see NGG-277: the approval modal this dialog opens on consentMissing /
+// consentArtifactUnapproved, wired end to end through the real store.
+describe('GcRemoteConnectDialog consent recovery', () => {
+  const CONSENT_REQUEST = {
+    schemaVersion: 1, host: 'box-96core', user: null, port: 22,
+    remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
+    remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
+    artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
+    runsAsInvokingSshUser: true, stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
+  }
+  const SUCCESS_CATALOG = {
+    status: 'ok' as const,
+    data: {
+      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+    },
+  }
+
+  async function failWithConsentCode(wrapper: ReturnType<typeof mountDialog>, code: 'consentMissing' | 'consentArtifactUnapproved') {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code, phase: null, exitCode: null, cleanupCode: null, stagingPath: null } },
+    })
+    await openAndFill(wrapper, { host: 'box-96core' })
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+  }
+
+  it('offers approval right there on consentMissing instead of dead-ending', async () => {
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    expect(wrapper.get('[data-ui="remote-connect.error"]').text()).toBe(REMOTE_CONNECT_FAILURE_COPY.consentMissing)
+    expect(wrapper.get('[data-ui="remote-connect.review-consent"]').text()).toBe(REMOTE_CONNECT_COPY.reviewApproval)
+  })
+
+  it('does not offer an approval action for a failure code consent cannot resolve', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="remote-connect.review-consent"]').exists()).toBe(false)
+  })
+
+  it('renders the DTO in the modal and distinguishes consentArtifactUnapproved from a first-time consentMissing', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentArtifactUnapproved')
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1, host: 'box-96core', user: null, port: 22 })
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe('box-96core')
+    expect(wrapper.get('[data-ui="remote-consent.intro"]').text()).toBe(REMOTE_CONSENT_COPY.reapprovalIntro)
+    expect(wrapper.get('[data-ui="remote-consent.intro"]').text()).not.toBe(REMOTE_CONSENT_COPY.firstApprovalIntro)
+  })
+
+  it('approving grants consent for the exact failed target, then retries connect in the same flow', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, host: 'box-96core', user: null, port: 22, artifacts: CONSENT_REQUEST.artifacts, grantedAtUnixSeconds: 1_700_000_000 },
+    })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
+    expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
+  })
+
+  it('grants the resolved SSH destination shown in the approval dialog', async () => {
+    const resolved = { ...CONSENT_REQUEST, host: 'server-a.example.test', user: 'operator', port: 2222 }
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: resolved })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: {
+        schemaVersion: 1, host: resolved.host, user: resolved.user, port: resolved.port,
+        artifacts: resolved.artifacts, grantedAtUnixSeconds: 1_700_000_000,
+      },
+    })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    commands.connect.mockResolvedValueOnce(SUCCESS_CATALOG)
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(resolved.host)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(resolved)
+  })
+
+  it('declining calls no grant, connects nothing further and returns to the dialog', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="remote-connect.error"]').text()).toBe(REMOTE_CONNECT_FAILURE_COPY.consentMissing)
+  })
+
+  it('Escape declines the consent modal without approving or connecting', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: CONSENT_REQUEST })
+    const wrapper = mountDialog()
+    await failWithConsentCode(wrapper, 'consentMissing')
+    await wrapper.get('[data-ui="remote-connect.review-consent"]').trigger('click')
+    await flushPromises()
+    const consentDialog = wrapper.find('[role="alertdialog"]')
+    expect(consentDialog.exists()).toBe(true)
+    await consentDialog.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(commands.connect).toHaveBeenCalledTimes(1)
+  })
+})

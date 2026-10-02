@@ -1,18 +1,29 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+  loadRecentRepositories: vi.fn(),
+  replaceRecentRepositories: vi.fn(),
+}))
 
-const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus } = vi.hoisted(() => ({
+vi.mock('@/types/generated/bindings', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/types/generated/bindings')>()
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories } }
+})
+
+const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
   fetchRepositoryStatus: vi.fn(),
+  fetchRepositoryChangeTokenSeed: vi.fn(),
 }))
 
 vi.mock('@/composables/useRepository', () => ({
   fetchCommitGraph,
   fetchBranches,
   fetchRepositoryStatus,
+  fetchRepositoryChangeTokenSeed,
 }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -23,7 +34,10 @@ beforeEach(() => {
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
   fetchRepositoryStatus.mockReset()
+  fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
   vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() })
+  loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
 })
 
 afterEach(() => {
@@ -34,14 +48,6 @@ afterEach(() => {
 describe('useShellStore', () => {
   it('starts at home', () => {
     const shell = useShellStore()
-    expect(shell.activeView).toBe('home')
-  })
-
-  it('changes the active view', () => {
-    const shell = useShellStore()
-    shell.setActiveView('agents')
-    expect(shell.activeView).toBe('agents')
-    shell.setActiveView('home')
     expect(shell.activeView).toBe('home')
   })
 
@@ -60,7 +66,7 @@ describe('useShellStore', () => {
     const path = '/ready-repo'
     const openedAt = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(openedAt)
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } })
     const loading = repository.loadRepository(path)
@@ -68,8 +74,10 @@ describe('useShellStore', () => {
     expect(localStorage.setItem).not.toHaveBeenCalled()
     await loading
     expect(repository.loadState).toBe('ready')
-    expect(localStorage.setItem).toHaveBeenCalledTimes(1)
-    expect(localStorage.setItem).toHaveBeenCalledWith(RECENT_REPOSITORIES_KEY, JSON.stringify([{ path, openedAt }]))
+    const recent = (await import('@/composables/useRecentRepositories')).useRecentRepositories()
+    await recent.flush()
+    expect(replaceRecentRepositories).toHaveBeenCalledWith('development', [{ path, openedAt }])
+    expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
   it('does not record failed loads', async () => {
@@ -78,8 +86,10 @@ describe('useShellStore', () => {
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } })
     const repository = useRepositoryStore()
     await repository.loadRepository('/missing')
-    expect(repository.loadState).toBe('error')
+    expect(repository.loadState).toBe('ready')
+    expect(repository.graphLoadError).toEqual({ code: 'repo', message: 'Not a repository' })
     expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
+    expect(replaceRecentRepositories).not.toHaveBeenCalled()
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 })

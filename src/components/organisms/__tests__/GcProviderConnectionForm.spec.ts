@@ -1,0 +1,213 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
+import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { useProvidersStore } from '@/stores/providers'
+import type { ProviderSignInStatus } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  getProviderOauthAvailability: vi.fn(), cancelProviderSignIn: vi.fn(), openProviderSignInVerification: vi.fn(),
+}))
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: clipboard.writeText }))
+enableAutoUnmount(afterEach)
+
+function mockClipboard(writeText = vi.fn().mockResolvedValue(undefined)) {
+  clipboard.writeText.mockImplementation(writeText)
+  return writeText
+}
+
+function deviceStatus(overrides: Partial<ProviderSignInStatus> = {}): ProviderSignInStatus {
+  return { attemptId: 'fixture', kind: 'gitHub', state: 'waiting', verificationUrl: 'https://github.com/login/device',
+    userCode: 'ABCD-1234', expiresInSeconds: 60, pollIntervalSeconds: 5, account: null, failure: null, ...overrides }
+}
+
+function setup() {
+  const pinia = createPinia()
+  const store = useProvidersStore(pinia)
+  const start = vi.spyOn(store, 'startSignIn').mockResolvedValue()
+  const wrapper = mount(GcProviderConnectionForm, { props: { busy: false }, global: { plugins: [pinia] } })
+  return { wrapper, store, start }
+}
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.getProviderOauthAvailability.mockResolvedValue({ status: 'ok', data: { providers: [
+    { kind: 'gitHub', configured: true, configurationError: null, clientIdVariable: 'GITVANE_GITHUB_CLIENT_ID', scopes: ['repo', 'read:user'], readOnlyScopes: ['repo', 'read:user'], grant: 'deviceCode' },
+    { kind: 'gitLab', configured: true, configurationError: null, clientIdVariable: 'GITVANE_GITLAB_CLIENT_ID', scopes: ['api'], readOnlyScopes: ['read_api'], grant: 'authorizationCodePkce' },
+  ] } })
+})
+
+describe('provider browser connection form', () => {
+  it('defaults to browser actions with manual credentials collapsed and scopes explicit', async () => {
+    const { wrapper, start } = setup()
+    await flushPromises()
+    const advanced = wrapper.get('details.provider-advanced')
+    expect(advanced.attributes('open')).toBeUndefined()
+    expect(advanced.get('summary').text()).toBe(copy.advanced)
+    await wrapper.get('.provider-scope select').setValue('readOnly')
+    await wrapper.findAll('button').find(button => button.text() === copy.signInGithub)!.trigger('click')
+    expect(start).toHaveBeenLastCalledWith('gitHub', 'full')
+    await wrapper.findAll('button').find(button => button.text() === copy.signInGitlab)!.trigger('click')
+    expect(start).toHaveBeenLastCalledWith('gitLab', 'readOnly')
+    expect(wrapper.emitted('connect')).toBeUndefined()
+  })
+
+  it('explains unavailable registration without presenting token entry as the default', async () => {
+    commands.getProviderOauthAvailability.mockResolvedValue({ status: 'ok', data: { providers: [
+      { kind: 'gitHub', configured: false, configurationError: 'GitHub client identifier is invalid', clientIdVariable: 'GITVANE_GITHUB_CLIENT_ID', scopes: ['repo', 'read:user'], readOnlyScopes: [], grant: 'deviceCode' },
+    ] } })
+    const { wrapper, start } = setup()
+    await flushPromises()
+    expect(wrapper.text()).toContain(copy.signInUnavailable)
+    expect(wrapper.text()).toContain('GitHub client identifier is invalid')
+    expect(wrapper.get('details.provider-advanced').attributes('open')).toBeUndefined()
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('blocks manual credential submission during an active browser flow and escapes provider text', async () => {
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = { attemptId: 'fixture', kind: 'gitHub', state: 'waiting', verificationUrl: 'https://github.com/login/device',
+      userCode: '<img src=x onerror=alert(1)>', expiresInSeconds: 60, pollIntervalSeconds: 5, account: null, failure: null }
+    await flushPromises()
+    expect(wrapper.get('input[type="password"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.provider-code').text()).toBe('<img src=x onerror=alert(1)>')
+    expect(wrapper.find('.provider-code img').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('connect')).toBeUndefined()
+    commands.cancelProviderSignIn.mockResolvedValue({ status: 'ok', data: { ...store.signIn, state: 'cancelled' } })
+  })
+
+  it('copies the device code to the clipboard exactly once per code', async () => {
+    const writeText = mockClipboard()
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledOnce()
+    expect(writeText).toHaveBeenCalledWith('ABCD-1234')
+    expect(wrapper.get('.provider-code-status').text()).toBe(copy.signInCopied)
+
+    store.signIn = deviceStatus({ expiresInSeconds: 55 })
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledOnce()
+
+    store.signIn = deviceStatus({ userCode: 'WXYZ-5678', expiresInSeconds: 60 })
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith('WXYZ-5678')
+  })
+
+  it('copies the code again from the keyboard-reachable manual copy control', async () => {
+    const writeText = mockClipboard()
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledOnce()
+    const copyButton = wrapper.findAll('button').find((button) => button.text() === copy.signInCopyCode)
+    expect(copyButton).toBeDefined()
+    expect(copyButton!.attributes('type')).toBe('button')
+    await copyButton!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith('ABCD-1234')
+    expect(wrapper.get('.provider-code-status').text()).toBe(copy.signInCopied)
+  })
+
+  it('surfaces a failed clipboard copy without touching the sign-in status', async () => {
+    const writeText = mockClipboard(vi.fn().mockRejectedValueOnce(new Error('denied')))
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledOnce()
+    expect(wrapper.get('.provider-code-status').text()).toBe(copy.signInCopyFailed)
+    expect(store.signIn?.state).toBe('waiting')
+  })
+
+  it('counts the expiry down live between poll ticks', async () => {
+    mockClipboard()
+    vi.useFakeTimers()
+    try {
+      const { wrapper, store } = setup()
+      await flushPromises()
+      store.signIn = deviceStatus({ expiresInSeconds: 10 })
+      await flushPromises()
+      expect(wrapper.get('.provider-expires').text()).toBe(`${copy.signInExpires} 10${copy.signInSeconds}`)
+      await vi.advanceTimersByTimeAsync(3000)
+      await nextTick()
+      expect(wrapper.get('.provider-expires').text()).toBe(`${copy.signInExpires} 7${copy.signInSeconds}`)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['cancelled', 'expired', 'denied', 'failed'] as const)(
+    'clears the countdown interval once the attempt reaches state %s',
+    async (state) => {
+      mockClipboard()
+      vi.useFakeTimers()
+      try {
+        const { store } = setup()
+        await flushPromises()
+        store.signIn = deviceStatus({ expiresInSeconds: 30 })
+        await flushPromises()
+        expect(vi.getTimerCount()).toBe(1)
+        store.signIn = deviceStatus({ state, expiresInSeconds: 30 })
+        await flushPromises()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('offers a keyboard-reachable control that reopens the verification page for the attempt', async () => {
+    mockClipboard()
+    commands.openProviderSignInVerification.mockResolvedValue({ status: 'ok', data: null })
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    const openButton = wrapper.findAll('button').find((button) => button.text() === copy.signInOpenVerification)
+    expect(openButton).toBeDefined()
+    expect(openButton!.attributes('type')).toBe('button')
+    await openButton!.trigger('click')
+    await flushPromises()
+    expect(commands.openProviderSignInVerification).toHaveBeenCalledWith('fixture')
+    expect(wrapper.find('.provider-verification-failed').exists()).toBe(false)
+  })
+
+  it('shows the failure text honestly when reopening the verification page is refused', async () => {
+    mockClipboard()
+    commands.openProviderSignInVerification.mockResolvedValue({
+      status: 'error', error: { code: 'validation', message: 'the system browser could not be opened' },
+    })
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    const openButton = wrapper.findAll('button').find((button) => button.text() === copy.signInOpenVerification)
+    await openButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.provider-verification-failed').text()).toBe('the system browser could not be opened')
+  })
+
+  it('offers a retry once the code expires and starts a fresh device authorization', async () => {
+    const { wrapper, store, start } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus({ state: 'expired', failure: { code: 'expired', message: 'The code expired.' } })
+    await flushPromises()
+    expect(wrapper.find('.provider-expired').exists()).toBe(true)
+    expect(wrapper.find('.provider-expires').exists()).toBe(false)
+    const retry = wrapper.findAll('button').find((button) => button.text() === copy.signInRetry)
+    expect(retry).toBeDefined()
+    await retry!.trigger('click')
+    expect(start).toHaveBeenLastCalledWith('gitHub', 'full')
+  })
+})

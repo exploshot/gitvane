@@ -9,12 +9,22 @@ node_modules
 src/types/generated
 .gate.log
 .gate.sha
+.gate.yt-poll/
 dist
 .direnv
 ci/node_modules
 ci/dist
 src-tauri/target
 src-tauri/gen
+src-tauri/tauri.macos.conf.json
 
 
 /qa/output/
+
+.pnpm-store/
+.DS_Store
+
+.claude/worktrees/
+
+.scratch/
+src-tauri/binaries/gitvane-structural-helper-*

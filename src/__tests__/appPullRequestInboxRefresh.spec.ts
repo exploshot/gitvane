@@ -1,0 +1,80 @@
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { expect, it, vi } from 'vitest'
+
+import App from '@/App.vue'
+import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useShellStore } from '@/stores/shell'
+import { inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
+
+const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), changed: null as null | ((value: { payload: unknown }) => void) }))
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
+
+vi.mock('@/types/generated/bindings', () => ({
+  commands: { getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }) },
+  PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
+  ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 },
+}))
+vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...(await importOriginal<typeof import('@tauri-apps/api/core')>()), isTauri: () => true }))
+vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...(await importOriginal<typeof import('@tauri-apps/api/event')>()), listen: event.listen }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: vi.fn().mockResolvedValue(() => undefined) }) }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
+vi.mock('@/composables/useRepositoryAutoRefresh', () => ({ useRepositoryAutoRefresh: vi.fn() }))
+vi.mock('@/composables/useRemoteConnectionsWindow', () => ({ useRemoteConnectionsWindow: vi.fn() }))
+vi.mock('@/composables/useLocalCloneWindow', () => ({ useLocalCloneWindow: vi.fn() }))
+vi.mock('@/composables/useCredentialWarnings', () => ({ useCredentialWarnings: vi.fn() }))
+vi.mock('@/composables/useSessionPersistence', () => ({ useSessionPersistence: vi.fn(), restoreSession: vi.fn() }))
+vi.mock('@/composables/usePullRequestFactRefresh', () => ({ usePullRequestFactRefresh: () => Promise.resolve() }))
+vi.mock('@/composables/useProviderAccountsBootstrap', () => ({ bootstrapProviderAccounts: vi.fn() }))
+
+it('reloads a selected repository PR view while the inbox is unmounted', async () => {
+  const pinia = createPinia()
+  const shell = useShellStore(pinia)
+  const dashboard = usePullRequestDashboardStore(pinia)
+  const inbox = usePullRequestInboxStore(pinia)
+  const views = useSavedPrViewsStore(pinia)
+  const view = customView()
+  const row = inboxRow(1)
+  shell.navigate({ view: 'repository', surface: 'pullRequests' })
+  dashboard.activeView = { accountId: view.providerAccountId, filter: view.filter }
+  views.providerAccountId = view.providerAccountId
+  views.views = [view]
+  views.selectedViewId = view.id
+  inbox.nextPollAt = Date.now() + PR_INBOX_POLL.floorMs
+  const load = vi.spyOn(inbox, 'load').mockResolvedValue(undefined)
+  savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+    rows: [{ pullRequest: row.pullRequest, repositoryRemoteId: row.repositoryRemoteId, repositoryFullPath: row.repositoryFullPath }],
+    truncated: false,
+  })
+  savedViewApi.previewSavedPrViewMatches.mockResolvedValue(matchPreview({ matched: 1 }))
+  event.listen.mockImplementation((name: string, handler: (value: { payload: unknown }) => void) => {
+    if (name === PR_INBOX_CHANGED_EVENT) event.changed = handler
+    return Promise.resolve(event.unlisten)
+  })
+
+  const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('pullRequests')
+    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(false)
+    expect(event.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
+    expect(event.changed).not.toBeNull()
+
+    event.changed?.({ payload: { connectionIds: [row.connectionId] } })
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(dashboard.viewRows).toHaveLength(1)
+    expect(dashboard.items).toEqual([row.pullRequest])
+    expect(views.matchCounts[view.id]?.matched).toBe(dashboard.items.length)
+  } finally {
+    wrapper.unmount()
+    expect(event.unlisten).toHaveBeenCalledTimes(1)
+    vi.restoreAllMocks()
+  }
+})

@@ -1,0 +1,323 @@
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+use crate::views;
+use clap::Args;
+use providers::token_credentials::EnvFileCredentialSource;
+use shared_errors::Error;
+use shared_errors::ErrorClass;
+use shared_types::{
+    BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRefusalReason,
+    PullRequest, PullStatus, RefKind,
+};
+use std::path::PathBuf;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
+
+const FETCH_COMMAND: &str = "fetch";
+const PULL_COMMAND: &str = "pull";
+const PUSH_COMMAND: &str = "push";
+const PUSH_DELETE_COMMAND: &str = "push.delete";
+const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
+const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
+const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
+const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
+const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
+const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
+
+enum UpstreamSetupOutcome {
+    Skipped,
+    Configured(Option<String>),
+    FetchAdvisory(Failure),
+}
+
+#[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
+pub struct TokenArgs {
+    #[arg(help = "Read an access token from this environment variable", long, value_name = "VAR", value_parser = crate::parse_text, conflicts_with = "token_file")]
+    pub token_env: Option<String>,
+    #[arg(help = "Read an access token from this file", long, value_name = "PATH", value_parser = crate::parse_path, conflicts_with = "token_env")]
+    pub token_file: Option<PathBuf>,
+}
+
+impl TokenArgs {
+    pub fn selected(&self) -> bool {
+        self.token_env.is_some() || self.token_file.is_some()
+    }
+
+    pub fn source(
+        &self,
+        remote: git_engine::RemoteIdentity,
+        intent: git_engine::RemoteIntent,
+    ) -> Result<EnvFileCredentialSource, Failure> {
+        match (&self.token_env, &self.token_file) {
+            (Some(name), None) => Ok(EnvFileCredentialSource::from_env(remote, intent, name)?),
+            (None, Some(path)) => Ok(EnvFileCredentialSource::from_file(remote, intent, path)?),
+            (None, None) => {
+                Err(Error::Validation { reason: TOKEN_SOURCE_MISSING.to_owned() }.into())
+            }
+            (Some(_), Some(_)) => {
+                Err(Error::Validation { reason: TOKEN_FLAGS_CONFLICT.to_owned() }.into())
+            }
+        }
+    }
+
+    pub fn provider_token(
+        &self,
+        profile: &shared_types::provider::ProviderProfile,
+    ) -> Result<Option<providers::contract::auth::ApiToken>, Failure> {
+        if !self.selected() {
+            return Ok(None);
+        }
+        let remote = git_engine::RemoteIdentity::parse(&profile.account.web_origin)?;
+        Ok(Some(
+            self.source(remote.clone(), git_engine::RemoteIntent::Fetch)?
+                .provider_token_for(&remote)?,
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PullPolicyArg {
+    FastForwardOnly,
+    Merge,
+    Rebase,
+}
+
+impl From<PullPolicyArg> for PullPolicy {
+    fn from(value: PullPolicyArg) -> Self {
+        match value {
+            PullPolicyArg::FastForwardOnly => PullPolicy::FastForwardOnly,
+            PullPolicyArg::Merge => PullPolicy::Merge,
+            PullPolicyArg::Rebase => PullPolicy::Rebase,
+        }
+    }
+}
+
+pub async fn fetch(
+    target: &Target,
+    remote: String,
+    prune: bool,
+    no_tags: bool,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let configured =
+        target.read(ReadOperation::ConfiguredFetchRefspecs { remote_name: remote.clone() }).await?;
+    let ReadResult::ConfiguredFetchRefspecs(refspecs) = configured else {
+        return Err(result_mismatch(FETCH_COMMAND));
+    };
+    if refspecs.is_empty() {
+        return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
+    }
+    let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
+    let response = target.transport(TransportOperation::Fetch { request }, token).await?;
+    let result = &response.result;
+    let TransportResult::Fetch(outcome) = result else {
+        return Err(result_mismatch(FETCH_COMMAND));
+    };
+    Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
+}
+
+pub async fn pull(
+    target: &Target,
+    policy: Option<PullPolicyArg>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let (policy, policy_missing) = match policy {
+        Some(policy) => (policy.into(), false),
+        None => {
+            let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
+            let ReadResult::ConfiguredPullPolicy(configured_policy) = configured else {
+                return Err(result_mismatch(PULL_COMMAND));
+            };
+            match configured_policy {
+                Some(policy) => (policy, false),
+                None => (PullPolicy::FastForwardOnly, true),
+            }
+        }
+    };
+    let request = PullRequest { policy };
+    let response = target.transport(TransportOperation::Pull { request }, token).await?;
+    let result = &response.result;
+    let TransportResult::Pull(outcome) = result else {
+        return Err(result_mismatch(PULL_COMMAND));
+    };
+    if policy_missing
+        && outcome.status == PullStatus::Refused
+        && outcome.refusal_reason == Some(PullRefusalReason::Diverged)
+    {
+        return Err(Error::Validation { reason: PULL_POLICY_REQUIRED.to_owned() }.into());
+    }
+    let output =
+        Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning);
+    match outcome.status {
+        PullStatus::UpToDate
+        | PullStatus::FastForwarded
+        | PullStatus::Merged
+        | PullStatus::Rebased => Ok(output),
+        PullStatus::Refused | PullStatus::Cancelled => {
+            Ok(output.with_exit_class(ErrorClass::Refused))
+        }
+        PullStatus::Paused => Ok(output.with_exit_class(ErrorClass::Conflict)),
+    }
+}
+
+pub async fn push(
+    target: &Target,
+    remote: String,
+    branch: String,
+    set_upstream: bool,
+    delete: bool,
+    expected_remote_oid: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    match delete {
+        true => delete_remote_branch(target, remote, branch, expected_remote_oid, token).await,
+        false => publish(target, remote, branch, set_upstream, expected_remote_oid, token).await,
+    }
+}
+
+async fn publish(
+    target: &Target,
+    remote: String,
+    branch: String,
+    set_upstream: bool,
+    expected_remote_oid: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let (source_branch, destination_branch) = match branch.split_once(':') {
+        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
+            (source.to_owned(), destination.to_owned())
+        }
+        Some(_) => {
+            return Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into());
+        }
+        None => (branch.clone(), branch),
+    };
+    let operation = TransportOperation::PushRefspec {
+        request: shared_types::PushRefspecRequest {
+            remote_name: remote.clone(),
+            source_branch: source_branch.clone(),
+            destination_branch: destination_branch.clone(),
+            expected_remote_oid,
+        },
+    };
+    let response = target.transport(operation, token).await?;
+    let result = &response.result;
+    let TransportResult::PushRefspec(outcome) = result else {
+        return Err(result_mismatch(PUSH_COMMAND));
+    };
+    let source_branch_name = match source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        Some(name) => name,
+        None => &source_branch,
+    };
+    let upstream_warning = async {
+        if set_upstream && source_names_a_local_branch(target, source_branch_name).await? {
+            set_branch_upstream_after_push(
+                target,
+                &remote,
+                source_branch_name,
+                &outcome.branch_name,
+                token,
+            )
+            .await
+        } else {
+            Ok(UpstreamSetupOutcome::Skipped)
+        }
+    }
+    .await;
+    let output = Output::new(PUSH_COMMAND, result, views::push(outcome))?;
+    let upstream_warning = match upstream_warning {
+        Ok(UpstreamSetupOutcome::Skipped) => None,
+        Ok(UpstreamSetupOutcome::Configured(warning)) => warning,
+        Ok(UpstreamSetupOutcome::FetchAdvisory(failure)) => {
+            Some(format!("{UPSTREAM_FETCH_ADVISORY}: {}", failure.message()))
+        }
+        Err(failure) => {
+            return Ok(output
+                .with_warning(response.warning)
+                .with_partial_failure(Failure::PushUpstream { source: Box::new(failure) }));
+        }
+    };
+    let warning = match (response.warning, upstream_warning) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (Some(first), None) => Some(first),
+        (None, Some(second)) => Some(second),
+        (None, None) => None,
+    };
+    Ok(output.with_warning(warning))
+}
+
+async fn source_names_a_local_branch(
+    target: &Target,
+    source_branch: &str,
+) -> Result<bool, Failure> {
+    let result = target.read(ReadOperation::Branches {}).await?;
+    let ReadResult::Branches(branches) = &result else {
+        return Err(result_mismatch(PUSH_COMMAND));
+    };
+    Ok(branches
+        .iter()
+        .any(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == source_branch))
+}
+
+async fn set_branch_upstream_after_push(
+    target: &Target,
+    remote: &str,
+    source_branch: &str,
+    destination_branch: &str,
+    token: &TokenArgs,
+) -> Result<UpstreamSetupOutcome, Failure> {
+    let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{destination_branch}");
+    let refspec = format!("+{LOCAL_BRANCH_PREFIX}{destination_branch}:{tracking_ref}");
+    let response = target
+        .transport(
+            TransportOperation::Fetch {
+                request: FetchRequest {
+                    remote_name: remote.to_owned(),
+                    refspecs: vec![refspec],
+                    prune: false,
+                    download_tags: false,
+                },
+            },
+            token,
+        )
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(failure) => return Ok(UpstreamSetupOutcome::FetchAdvisory(failure)),
+    };
+    let result = target
+        .mutate(MutationOperation::SetBranchUpstream {
+            request: BranchUpstreamRequest {
+                branch_name: source_branch.to_owned(),
+                upstream_ref: tracking_ref,
+            },
+        })
+        .await?;
+    let MutationResult::SetBranchUpstream(()) = result else {
+        return Err(result_mismatch(SET_UPSTREAM_COMMAND));
+    };
+    Ok(UpstreamSetupOutcome::Configured(response.warning))
+}
+
+async fn delete_remote_branch(
+    target: &Target,
+    remote: String,
+    branch: String,
+    expected_remote_oid: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let request =
+        DeleteRemoteBranchRequest { remote_name: remote, branch_name: branch, expected_remote_oid };
+    let response =
+        target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
+    let result = &response.result;
+    let TransportResult::DeleteRemoteBranch(outcome) = result else {
+        return Err(result_mismatch(PUSH_DELETE_COMMAND));
+    };
+    Ok(Output::new(PUSH_DELETE_COMMAND, result, views::push_delete(outcome))?
+        .with_warning(response.warning))
+}

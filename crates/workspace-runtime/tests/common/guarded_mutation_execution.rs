@@ -1,0 +1,43 @@
+use agents::{LeaseService, SystemLeaseClock};
+use shared_errors::Error;
+use shared_types::JobId;
+use std::path::PathBuf;
+use std::sync::Arc;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::{
+    MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
+};
+use workspace_runtime::repository_scope::RepositoryScope;
+
+const LEASE_CAPACITY: usize = 2;
+
+fn gate(scope: Arc<RepositoryScope>) -> Result<Arc<dyn MutationAdmission>, Error> {
+    let leases = Arc::new(
+        LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .map_err(|reason| Error::Validation { reason: reason.to_string() })?,
+    );
+    Ok(Arc::new(LeaseMutationAdmission::new(scope, leases)))
+}
+
+pub async fn execute_mutation(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: PathBuf,
+    operation: MutationOperation,
+    job: Option<JobId>,
+) -> Result<MutationResult, Error> {
+    let admission = Arc::new(scope.admit(&path)?);
+    let gate = gate(scope.clone())?;
+    execute_admitted_guarded_mutation(
+        scope,
+        scheduler,
+        admission,
+        operation,
+        job,
+        gate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    )
+    .await
+}

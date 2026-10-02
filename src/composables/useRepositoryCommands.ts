@@ -1,0 +1,242 @@
+import { computed, onScopeDispose, ref, unref, watch } from 'vue'
+
+import { errorMessage } from '@/utils/ipcError'
+import { isRecord as record } from '@/composables/validation'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { isPullOutcome } from '@/composables/usePullOutcome'
+import { pushWarningMessages } from '@/composables/pushWarnings'
+import { TOAST_SUCCESS_MS } from '@/constants/toasts'
+import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
+import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
+
+const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const isRefUpdate = (value: unknown): boolean => record(value)
+  && typeof value.refName === 'string' && validOid(value.oldOid) && validOid(value.newOid)
+const isFetchOutcome = (value: unknown, remoteName: string): value is FetchOutcome => record(value)
+  && value.remoteName === remoteName && Array.isArray(value.updates) && value.updates.every(isRefUpdate)
+const isPushOutcome = (value: unknown, remoteName: string, branchName: string): value is PushOutcome => record(value)
+  && value.remoteName === remoteName && value.branchName === branchName && validOid(value.localOid)
+  && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
+
+export function useRepositoryCommands() {
+  const repository = useRepositoryStore()
+  const tasks = useBackgroundTasksStore()
+  const pending = ref(false)
+  const error = ref<string | null>(null)
+  const notice = ref<string | null>(null)
+  const commitOutput = ref<string[]>([])
+  const remotes = ref<RemoteEntry[]>([])
+  const remotesLoading = ref(false)
+  const pullOutcome = ref<PullOutcome | null>(null)
+  const pullJob = ref<JobId | null>(null)
+  const fetchOutcome = ref<FetchOutcome | null>(null)
+  const pushOutcome = ref<PushOutcome | null>(null)
+  const pushWarnings = ref<string[]>([])
+  const pullQueryKey = `pull:${crypto.randomUUID()}`
+  let epoch = 0
+  let remoteRequest = 0
+  const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
+    || repository.branchCheckoutPending || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
+  const stagedCount = computed(() => repository.status?.entries.filter(entry => !['unmodified', 'ignored', 'untracked', 'conflicted'].includes(entry.indexStatus)).length ?? 0)
+  const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
+    && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
+  watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
+    fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
+  })
+  watch(notice, (message, _previous, onCleanup) => {
+    if (message === null || pullOutcome.value?.status === 'refused') return
+    const timer = setTimeout(() => { notice.value = null }, TOAST_SUCCESS_MS)
+    onCleanup(() => clearTimeout(timer))
+  })
+  watch(() => repository.refreshRevision, () => {
+    if (pullOutcome.value?.status !== 'refused') notice.value = null
+    if (error.value === copy.refreshFailed) error.value = null
+  }, { flush: 'sync' })
+  onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
+
+  function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }
+
+  function resultOutcome(result: Result<unknown, IpcError>): BackgroundTaskOutcome {
+    return result.status === 'error' ? taskFailed(result.error.message) : TASK_SETTLED
+  }
+  function pullOutcomeOf(result: Result<PullOutcome, IpcError>): BackgroundTaskOutcome {
+    if (result.status === 'error') return taskFailed(result.error.message)
+    if (!isPullOutcome(result.data)) return taskFailed(copy.invalid)
+    const { status, refusalReason } = result.data
+    if (status === 'cancelled') return TASK_ABANDONED
+    if (status === 'refused') return taskFailed(refusalReason === null ? PULL_STATUS_COPY.refused : PULL_REFUSAL_COPY[refusalReason])
+    return TASK_SETTLED
+  }
+  function tracked<T>(
+    start: Omit<BackgroundTaskStart, 'repoPath'>, action: (path: string) => Promise<Result<T, IpcError>>, again: () => void,
+    outcome: (result: Result<T, IpcError>) => BackgroundTaskOutcome = resultOutcome,
+  ) {
+    return (path: string): Promise<Result<T, IpcError>> => tasks.track({ ...start, repoPath: path }, () => action(path), {
+      outcome,
+      retry: { available: () => repository.repoPath === path && !busy.value, run: again },
+    })
+  }
+
+  async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
+    if (busy.value) return false
+    const scope = repository.activeTabId
+    const original = repository.resolveTab(scope)
+    if (original === null || original.state.repoPath === null) return false
+    const path = original.state.repoPath
+    const generation = original.handles.loadGeneration
+    const requestEpoch = epoch
+    let lockReleased = false
+    const current = () => {
+      const slice = repository.resolveTab(scope)
+      return slice !== null && slice.state.repoPath === path && slice.handles.loadGeneration === generation ? slice : null
+    }
+    repository.cancelRepositoryRefresh(scope)
+    original.state.stagingPending[REPOSITORY_COMMAND_LOCK] = true
+    pending.value = true; clearFeedback()
+    try {
+      const result = await action(path)
+      const slice = current()
+      if (slice === null) return false
+      delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      lockReleased = true
+      if (result.status === 'error') {
+        if (epoch === requestEpoch) error.value = result.error.message
+        return false
+      }
+      if (!validate(result.data)) {
+        if (epoch === requestEpoch) error.value = copy.invalid
+        return false
+      }
+      if (epoch === requestEpoch) onValid?.(result.data)
+      const revision = repository.refreshRevision
+      const refreshed = await repository.refreshRepository(scope)
+      if (epoch !== requestEpoch || current() === null) return false
+      if (!refreshed && repository.refreshRevision === revision) { error.value = copy.refreshFailed; return true }
+      notice.value = copy.completed
+      return true
+    } catch (reason: unknown) {
+      if (epoch === requestEpoch) error.value = errorMessage(reason, copy.error)
+      return false
+    } finally {
+      const slice = current()
+      if (slice !== null && !lockReleased) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      if (epoch === requestEpoch) pending.value = false
+    }
+  }
+
+  async function loadRemotes(): Promise<void> {
+    const path = repository.repoPath
+    if (path === null) return
+    const requestEpoch = epoch
+    const request = ++remoteRequest
+    remotesLoading.value = true; error.value = null
+    try {
+      const result = await commands.listRemotes(path)
+      if (requestEpoch !== epoch || request !== remoteRequest) return
+      if (result.status === 'error') { error.value = result.error.message; return }
+      if (!Array.isArray(result.data) || !result.data.every(item => record(item) && typeof item.name === 'string' && typeof item.sanitizedUrl === 'string')) {
+        error.value = copy.invalid; return
+      }
+      remotes.value = result.data
+    } catch (reason: unknown) {
+      if (requestEpoch === epoch && request === remoteRequest) error.value = errorMessage(reason, copy.error)
+    } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
+  }
+  function invalid(): Promise<boolean> { error.value = copy.invalidInput; return Promise.resolve(false) }
+  // see NGG-136: the receipt reports a confirmed backend commit even when the
+  // originating tab is gone; execute keeps its own epoch guards for the view.
+  function commit(message: string, name: string, email: string, amend = false, onCommitted?: (commitOid: string) => void): Promise<boolean> {
+    if (!message.trim() || !name.trim() || !email.trim() || (!amend && stagedCount.value === 0) || amend && !repository.status?.headSha) return invalid()
+    commitOutput.value = []
+    const date = new Date()
+    const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null, noVerify: false }
+    return execute(async path => {
+      const result = await (amend ? commands.amendCommit(path, request) : commands.createCommit(path, request))
+      if (result.status === 'ok' && record(result.data) && validOid(result.data.commitOid)) onCommitted?.(result.data.commitOid)
+      return result
+    }, data => record(data) && validOid(data.commitOid), data => {
+      if (!record(data)) return
+      commitOutput.value = [data.stdout, data.stderr].filter((value): value is string => typeof value === 'string' && value.length > 0)
+    })
+  }
+  function createBranch(branchName: string, startPoint: string): Promise<boolean> {
+    if (!branchName.trim() || !startPoint.trim()) return invalid()
+    return execute(path => commands.createBranch(path, { branchName: branchName.trim(), startPoint: startPoint.trim() }), data => data === null)
+  }
+  function deleteBranch(branchName: string): Promise<boolean> {
+    if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
+    return execute(path => commands.deleteBranch(path, { branchName }), data => data === null)
+  }
+  function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
+    if (!remotes.value.some(remote => remote.name === remoteName)) return invalid()
+    const requestEpoch = epoch
+    fetchOutcome.value = null
+    return execute(tracked({ kind: 'fetch', subject: remoteName },
+      path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }),
+      () => { void fetch(remoteName, prune, downloadTags) }), data => {
+      if (!isFetchOutcome(data, remoteName)) return false
+      if (requestEpoch === epoch) fetchOutcome.value = data
+      return true
+    })
+  }
+  function push(remoteName: string): Promise<boolean> {
+    const branchName = repository.currentBranch?.name
+    if (branchName === undefined || !remotes.value.some(remote => remote.name === remoteName)) return invalid()
+    const requestEpoch = epoch
+    pushOutcome.value = null
+    pushWarnings.value = []
+    return execute(tracked({ kind: 'push', subject: remoteName },
+      path => commands.pushBranch(path, { remoteName, branchName, force: false }),
+      () => { void push(remoteName) }), data => {
+      const warnings = pushWarningMessages(data)
+      if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
+      if (requestEpoch === epoch) {
+        pushOutcome.value = data
+        pushWarnings.value = warnings
+      }
+      return true
+    })
+  }
+  async function pull(policy: PullPolicy): Promise<boolean> {
+    if (policy !== 'fastForwardOnly' && policy !== 'merge' && policy !== 'rebase') return invalid()
+    if (busy.value) return false
+    const requestEpoch = epoch
+    pullOutcome.value = null
+    try {
+      const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, cancel: () => { void cancelPull() } },
+        async path => {
+          const job = await issueJobId(pullQueryKey)
+          pullJob.value = job
+          return commands.pullBranch(path, { policy }, job)
+        },
+        () => { void pull(policy) }, pullOutcomeOf), data => {
+        if (!isPullOutcome(data)) return false
+        if (requestEpoch === epoch) pullOutcome.value = data
+        return true
+      })
+      const outcome = unref(pullOutcome)
+      if (requestEpoch !== epoch || outcome === null) return false
+      if (completed) notice.value = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
+      return completed && outcome.status !== 'refused' && outcome.status !== 'cancelled'
+    } finally { if (requestEpoch === epoch) pullJob.value = null }
+  }
+  async function cancelPull(): Promise<void> {
+    const job = pullJob.value
+    if (job === null) return
+    const requestEpoch = epoch
+    try {
+      const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
+      if (requestEpoch !== epoch) return
+      if (result.status === 'error') error.value = result.error.message
+      else notice.value = copy.cancellingPull
+    } catch (reason: unknown) {
+      if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
+    }
+  }
+  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+}

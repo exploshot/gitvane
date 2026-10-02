@@ -1,0 +1,939 @@
+use shared_types::StashListing;
+use shared_types::SubtreeListing;
+use shared_types::history_purge::PurgeManifest;
+use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
+use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
+use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};
+use shared_types::{
+    SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use git_engine::GitEnvironmentPolicy;
+use serde::{Deserialize, Serialize};
+use shared_errors::Error;
+use shared_types::{
+    BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
+    DiffTarget, GraphPage, GraphPageRequest, GraphSeedFilter, JobId, RepositoryStatus,
+    WorkingFileRead,
+};
+
+use crate::graph_cache::GraphCacheService;
+use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
+use crate::jobs::{GitOperationKind, GitScheduler};
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+
+const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
+const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
+const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
+const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
+const RESULT_MISMATCH: &str = "repository read response does not match its operation";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "operation",
+    content = "parameters",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ReadOperation {
+    CommitIndexStatus {
+        seed_filter: Option<GraphSeedFilter>,
+        retry_failed: bool,
+    },
+    CommitIndexProgress {
+        snapshot: String,
+    },
+    CommitRange {
+        snapshot: String,
+        start: u64,
+        count: u32,
+        pinned_sha: Option<String>,
+    },
+    CommitPosition {
+        snapshot: String,
+        sha: String,
+    },
+    Remotes {},
+    RemoteShow {
+        name: String,
+    },
+    ConfiguredFetchRefspecs {
+        remote_name: String,
+    },
+    ConfiguredPullPolicy {},
+    CommitPatch {
+        commit_oid: String,
+    },
+    BuildRebase {
+        upstream_oid: String,
+        head_oid: String,
+    },
+    ParseRebase {
+        plan: RebasePlan,
+    },
+    MergeConflicts {},
+    StructuralMergePaths {},
+    RebaseRecoveries {},
+    NativeRebaseInProgress {},
+
+    Worktrees {},
+    WorktreeState {
+        worktree_path: String,
+    },
+    WorktreeStates {
+        paths: Vec<String>,
+    },
+    Submodules {},
+    SubmoduleInspection {
+        submodule_path: String,
+    },
+    Subtrees {},
+    Stashes {},
+    HistoryPurges {},
+    StashShowConfig {},
+    StashShowPatch {
+        old_sha: Option<String>,
+        new_sha: String,
+        untracked_sha: Option<String>,
+    },
+
+    CommitIdentity {},
+    DestructivePreview {
+        operation: DestructiveOperation,
+    },
+
+    CommitGraph {
+        seed_filter: Option<GraphSeedFilter>,
+    },
+    Branches {},
+    Tags {},
+    ResolveRevision {
+        revision: String,
+    },
+    ResolveMergeBase {
+        base_sha: String,
+        head_sha: String,
+    },
+    Status {},
+    StatusSnapshot {
+        paths: Vec<String>,
+    },
+    ChangeToken {},
+    Diff {
+        target: DiffTarget,
+    },
+    WorktreeWipDiff {
+        target_ref: String,
+    },
+    DiffFiles {
+        target: DiffTarget,
+        #[serde(default)]
+        tracked_only: bool,
+    },
+    DiffStats {
+        target: DiffTarget,
+        paths: Vec<String>,
+        #[serde(default)]
+        tracked_only: bool,
+    },
+    DiffFile {
+        target: DiffTarget,
+        path: String,
+    },
+    DiffPath {
+        target: DiffTarget,
+        path: String,
+    },
+    DiffContext {
+        request: DiffContextRequest,
+    },
+    WorkingFile {
+        path: String,
+    },
+    GraphPage {
+        request: GraphPageRequest,
+    },
+    LogPage {
+        request: GraphPageRequest,
+        positive_refs: Vec<String>,
+        #[serde(default)]
+        filter: git_engine::LogFilter,
+        graph: bool,
+        oneline: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ReadResult {
+    CommitIndexStatus(HistoryIndexStatus),
+    CommitIndexProgress(HistoryIndexStatus),
+    CommitRange(CommitRange),
+    CommitPosition(Option<u64>),
+    Remotes(Vec<RemoteEntry>),
+    RemoteShow(git_engine::RemoteShowOutcome),
+    ConfiguredFetchRefspecs(Vec<String>),
+    ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
+    BuildRebase(RebasePlan),
+    ParseRebase(RebasePlan),
+    MergeConflicts(Vec<MergeConflict>),
+    StructuralMergePaths(Vec<String>),
+    RebaseRecoveries(RebaseRecoveryListing),
+    NativeRebaseInProgress(bool),
+
+    Worktrees(Vec<Worktree>),
+    WorktreeState(WorktreeState),
+    WorktreeStates(Vec<WorktreeStateRead>),
+    Submodules(SubmoduleListing),
+    SubmoduleInspection(SubmoduleInspection),
+    Subtrees(SubtreeListing),
+    Stashes(StashListing),
+    HistoryPurges(Vec<PurgeManifest>),
+    StashShowConfig(git_engine::StashShowConfig),
+    StashShowPatch(String),
+    CommitPatch(String),
+
+    CommitIdentity(Option<CommitIdentity>),
+    DestructivePreview(OperationConsequence),
+
+    CommitGraph(Arc<Vec<CommitNode>>),
+    Branches(Vec<BranchRef>),
+    Tags(Vec<String>),
+    ResolveRevision(String),
+    ResolveMergeBase(String),
+    Status(RepositoryStatus),
+    StatusSnapshot(git_engine::StatusSnapshot),
+    ChangeToken(String),
+    Diff(Vec<DiffFile>),
+    DiffFiles(Vec<DiffFileSummary>),
+    DiffStats(Vec<DiffFileStats>),
+    DiffFile(DiffFile),
+    DiffPath(Vec<DiffFile>),
+    DiffContext(Vec<DiffLine>),
+    WorkingFile(WorkingFileRead),
+    GraphPage(GraphPage),
+    LogPage { page: GraphPage, text: Option<String> },
+}
+
+impl shared_types::remote_protocol::RpcOperation for ReadOperation {
+    fn method(&self) -> shared_types::remote_protocol::RpcMethod {
+        shared_types::remote_protocol::RpcMethod::RepositoryRead
+    }
+}
+
+impl ReadOperation {
+    pub fn command_name(&self) -> &'static str {
+        match self {
+            Self::CommitIndexStatus { .. } => "get_commit_index_status",
+            Self::CommitIndexProgress { .. } => "get_commit_index_progress",
+            Self::CommitRange { .. } => "get_commit_range",
+            Self::CommitPosition { .. } => "get_commit_position",
+            Self::Remotes { .. } => "list_remotes",
+            Self::RemoteShow { .. } => "show_remote",
+            Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
+            Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
+            Self::CommitPatch { .. } => "create_patch_from_commit",
+            Self::BuildRebase { .. } => "build_rebase_plan",
+            Self::ParseRebase { .. } => "parse_rebase_plan",
+            Self::MergeConflicts { .. } => "get_merge_conflicts",
+            Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
+            Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
+            Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
+            Self::Worktrees { .. } => "list_worktrees",
+            Self::WorktreeState { .. } => "get_worktree_state",
+            Self::WorktreeStates { .. } => "get_worktree_states",
+            Self::Submodules { .. } => "list_submodules",
+            Self::SubmoduleInspection { .. } => "inspect_submodule",
+            Self::Subtrees { .. } => "list_subtrees",
+            Self::Stashes { .. } => "list_stashes",
+            Self::HistoryPurges { .. } => "list_history_purges",
+            Self::StashShowConfig { .. } => "stash_show_config",
+            Self::StashShowPatch { .. } => "stash_show_patch",
+            Self::CommitIdentity { .. } => "get_commit_identity",
+            Self::DestructivePreview { .. } => "preview_destructive_operation",
+            Self::CommitGraph { .. } => "get_commit_graph",
+            Self::Branches { .. } => "list_branches",
+            Self::Tags { .. } => "list_tags",
+            Self::ResolveRevision { .. } => "resolve_revision",
+            Self::ResolveMergeBase { .. } => "resolve_merge_base",
+            Self::Status { .. } => "get_repository_status",
+            Self::StatusSnapshot { .. } => "get_status_snapshot",
+            Self::ChangeToken { .. } => "get_repository_change_token",
+            Self::Diff { .. } => "get_diff",
+            Self::WorktreeWipDiff { .. } => "get_worktree_wip_diff",
+            Self::DiffFiles { .. } => "list_diff_files",
+            Self::DiffStats { .. } => "get_diff_file_stats",
+            Self::DiffFile { .. } => "get_diff_file",
+            Self::DiffPath { .. } => "get_diff_path",
+            Self::DiffContext { .. } => "get_diff_context",
+            Self::WorkingFile { .. } => "read_working_file",
+            Self::GraphPage { .. } => "get_commit_graph_page",
+            Self::LogPage { .. } => "get_log_page",
+        }
+    }
+
+    fn kind(&self) -> GitOperationKind {
+        match self {
+            Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
+            Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
+                GitOperationKind::IndexedRead
+            }
+            Self::Remotes { .. } => GitOperationKind::Read,
+            Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
+            Self::ConfiguredFetchRefspecs { .. } | Self::ConfiguredPullPolicy {} => {
+                GitOperationKind::Read
+            }
+            Self::BuildRebase { .. } => GitOperationKind::Read,
+            Self::ParseRebase { .. } => GitOperationKind::Read,
+            Self::MergeConflicts { .. } => GitOperationKind::Read,
+            Self::StructuralMergePaths { .. } => GitOperationKind::Read,
+            Self::RebaseRecoveries { .. } => GitOperationKind::Read,
+            Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
+            Self::Worktrees { .. } => GitOperationKind::Read,
+            Self::WorktreeState { .. } => GitOperationKind::Read,
+            Self::WorktreeStates { .. } => GitOperationKind::Read,
+            Self::Submodules { .. } => GitOperationKind::Read,
+            Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
+            Self::Subtrees { .. } => GitOperationKind::HeavyRead,
+            Self::Stashes { .. } => GitOperationKind::Read,
+            Self::HistoryPurges { .. } => GitOperationKind::Read,
+            Self::StashShowConfig { .. } => GitOperationKind::Read,
+            Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
+            Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
+            Self::CommitIdentity { .. } => GitOperationKind::Read,
+            Self::DestructivePreview { .. } => GitOperationKind::Read,
+            Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
+            Self::Branches { .. } => GitOperationKind::Read,
+            Self::Tags { .. } => GitOperationKind::Read,
+            Self::ResolveRevision { .. } => GitOperationKind::Read,
+            Self::ResolveMergeBase { .. } => GitOperationKind::Read,
+            Self::Status { .. } => GitOperationKind::Read,
+            Self::StatusSnapshot { .. } => GitOperationKind::Read,
+            Self::ChangeToken { .. } => GitOperationKind::Refresh,
+            Self::Diff { .. } => GitOperationKind::HeavyRead,
+            Self::WorktreeWipDiff { .. } => GitOperationKind::HeavyRead,
+            Self::DiffFiles { .. } => GitOperationKind::HeavyRead,
+            Self::DiffStats { .. } => GitOperationKind::Read,
+            Self::DiffFile { .. } => GitOperationKind::HeavyRead,
+            Self::DiffPath { .. } => GitOperationKind::HeavyRead,
+            Self::DiffContext { .. } => GitOperationKind::HeavyRead,
+            Self::WorkingFile { .. } => GitOperationKind::Read,
+            Self::GraphPage { .. } => GitOperationKind::HeavyRead,
+            Self::LogPage { .. } => GitOperationKind::HeavyRead,
+        }
+    }
+}
+
+impl ReadResult {
+    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
+        into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
+        into_commit_range => CommitRange: CommitRange,
+        into_commit_position => CommitPosition: Option<u64>,
+        into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
+        into_build_rebase_plan => BuildRebase: RebasePlan,
+        into_parse_rebase_plan => ParseRebase: RebasePlan,
+        into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
+        into_structural_merge_paths => StructuralMergePaths: Vec<String>,
+        into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
+        into_native_rebase_in_progress => NativeRebaseInProgress: bool,
+        into_list_worktrees => Worktrees: Vec<Worktree>,
+        into_get_worktree_state => WorktreeState: WorktreeState,
+        into_get_worktree_states => WorktreeStates: Vec<WorktreeStateRead>,
+        into_list_submodules => Submodules: SubmoduleListing,
+        into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
+        into_list_subtrees => Subtrees: SubtreeListing,
+        into_list_stashes => Stashes: StashListing,
+        into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
+        into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
+        into_stash_show_patch => StashShowPatch: String,
+        into_create_patch_from_commit => CommitPatch: String,
+        into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
+        into_preview_destructive_operation => DestructivePreview: OperationConsequence,
+        into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
+        into_branches => Branches: Vec<BranchRef>,
+        into_tags => Tags: Vec<String>,
+        into_resolve_merge_base => ResolveMergeBase: String,
+        into_status => Status: RepositoryStatus,
+        into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
+        into_change_token => ChangeToken: String,
+        into_diff => Diff: Vec<DiffFile>,
+        into_diff_files => DiffFiles: Vec<DiffFileSummary>,
+        into_diff_stats => DiffStats: Vec<DiffFileStats>,
+        into_diff_file => DiffFile: DiffFile,
+        into_diff_path => DiffPath: Vec<DiffFile>,
+        into_diff_context => DiffContext: Vec<DiffLine>,
+        into_working_file => WorkingFile: WorkingFileRead,
+        into_graph_page => GraphPage: GraphPage,
+    );
+
+    pub fn matches(&self, operation: &ReadOperation) -> bool {
+        matches!(
+            (self, operation),
+            (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+                | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
+                | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
+                | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
+                | (Self::Remotes(_), ReadOperation::Remotes {})
+                | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
+                | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
+                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
+                | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
+                | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
+                | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
+                | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
+                | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
+                | (Self::NativeRebaseInProgress(_), ReadOperation::NativeRebaseInProgress { .. })
+                | (Self::Worktrees(_), ReadOperation::Worktrees { .. })
+                | (Self::WorktreeState(_), ReadOperation::WorktreeState { .. })
+                | (Self::WorktreeStates(_), ReadOperation::WorktreeStates { .. })
+                | (Self::Submodules(_), ReadOperation::Submodules { .. })
+                | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
+                | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
+                | (Self::Stashes(_), ReadOperation::Stashes { .. })
+                | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
+                | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
+                | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
+                | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
+                | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
+                | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
+                | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
+                | (Self::Branches(_), ReadOperation::Branches { .. })
+                | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
+                | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
+                | (Self::Status(_), ReadOperation::Status { .. })
+                | (Self::StatusSnapshot(_), ReadOperation::StatusSnapshot { .. })
+                | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
+                | (Self::Diff(_), ReadOperation::Diff { .. })
+                | (Self::Diff(_), ReadOperation::WorktreeWipDiff { .. })
+                | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
+                | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
+                | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
+                | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
+                | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
+                | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
+                | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
+                | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
+        )
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ReadServices {
+    pub graph_cache: Option<Arc<GraphCacheService>>,
+    pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
+    pub history_index: Option<Arc<HistoryIndexService>>,
+}
+
+#[derive(Serialize)]
+struct AdmittedRepository {
+    canonical: PathBuf,
+    #[serde(skip)]
+    admission: Arc<RepositoryAdmission>,
+}
+
+pub struct ReadAuthority {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    owner: HistoryOwner,
+}
+impl ReadAuthority {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        owner: HistoryOwner,
+    ) -> Self {
+        Self { scope, admission, owner }
+    }
+    fn canonical_path(&self) -> Result<&str, Error> {
+        self.admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })
+    }
+    fn history_admission(&self) -> Result<HistoryAdmission, Error> {
+        HistoryAdmission::new(
+            Arc::clone(&self.scope),
+            Arc::clone(&self.admission),
+            self.owner.clone(),
+        )
+    }
+}
+
+fn admission_kind(kind: GitOperationKind) -> GitOperationKind {
+    match kind {
+        GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
+        GitOperationKind::Refresh => GitOperationKind::Refresh,
+        GitOperationKind::HeavyRead => GitOperationKind::HeavyRead,
+        GitOperationKind::Read
+        | GitOperationKind::BackgroundRead
+        | GitOperationKind::Mutation
+        | GitOperationKind::TransportMutation => GitOperationKind::Read,
+    }
+}
+
+pub async fn execute_read(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    operation: ReadOperation,
+    job: Option<JobId>,
+    environment: GitEnvironmentPolicy,
+) -> Result<ReadResult, Error> {
+    operation.validate_indexed_history()?;
+    let admission_scope = Arc::clone(&scope);
+    let admitted = scheduler
+        .run(admission_kind(operation.kind()), None, None, move |_| {
+            let admission = admission_scope.admit(&path)?;
+            Ok(AdmittedRepository {
+                canonical: admission.canonical().to_path_buf(),
+                admission: Arc::new(admission),
+            })
+        })
+        .await?;
+    let common = admitted.admission.common().to_path_buf();
+    let authority =
+        ReadAuthority::new(scope, Arc::clone(&admitted.admission), HistoryOwner::in_process());
+    scheduler
+        .run(operation.kind(), Some(common), job, move |context| {
+            authority.scope.validate_repository_admission(&authority.admission)?;
+            context.checkpoint()?;
+            let path = authority.canonical_path()?;
+            authority.admission.with_binding(|| {
+                dispatch_read(path, operation, &services, &authority, environment, &|| {
+                    context.checkpoint()
+                })
+            })
+        })
+        .await
+}
+
+pub async fn execute_admitted_read<F>(
+    authority: ReadAuthority,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    operation: ReadOperation,
+    job: Option<JobId>,
+    environment: GitEnvironmentPolicy,
+    checkpoint: F,
+) -> Result<ReadResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+{
+    operation.validate_indexed_history()?;
+    let common = authority.admission.common().to_path_buf();
+    scheduler
+        .run(operation.kind(), Some(common), job, move |context| {
+            authority.scope.validate_repository_admission(&authority.admission)?;
+            checkpoint()?;
+            context.checkpoint()?;
+            let path = authority.canonical_path()?;
+            let result = authority.admission.with_binding(|| {
+                dispatch_read(path, operation, &services, &authority, environment, &|| {
+                    checkpoint()?;
+                    context.checkpoint()
+                })
+            })?;
+            checkpoint()?;
+            context.checkpoint()?;
+            Ok(result)
+        })
+        .await
+}
+
+fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, Error> {
+    services
+        .history_index
+        .as_ref()
+        .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_string() })
+}
+
+fn validated(result: ReadResult, request: &ReadOperation) -> Result<ReadResult, Error> {
+    result.validate_indexed_history(request)?;
+    Ok(result)
+}
+
+fn dispatch_read(
+    path: &str,
+    operation: ReadOperation,
+    services: &ReadServices,
+    authority: &ReadAuthority,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+) -> Result<ReadResult, Error> {
+    match operation {
+        ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
+            let request =
+                ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };
+            let status = history_index(services)?.start_admitted_history(
+                path.to_owned(),
+                seed_filter,
+                authority.history_admission()?,
+                retry_failed,
+            )?;
+            validated(ReadResult::CommitIndexStatus(status), &request)
+        }
+        ReadOperation::CommitIndexProgress { snapshot } => {
+            let request = ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
+            let status =
+                history_index(services)?.progress(&authority.history_admission()?, &snapshot)?;
+            validated(ReadResult::CommitIndexProgress(status), &request)
+        }
+        ReadOperation::CommitRange { snapshot, start, count, pinned_sha } => {
+            let request = ReadOperation::CommitRange {
+                snapshot: snapshot.clone(),
+                start,
+                count,
+                pinned_sha: pinned_sha.clone(),
+            };
+            let range = history_index(services)?.range(
+                &authority.history_admission()?,
+                &snapshot,
+                start,
+                count,
+                pinned_sha.as_deref(),
+            )?;
+            validated(ReadResult::CommitRange(range), &request)
+        }
+        ReadOperation::CommitPosition { snapshot, sha } => {
+            let request =
+                ReadOperation::CommitPosition { snapshot: snapshot.clone(), sha: sha.clone() };
+            let position = history_index(services)?.position(
+                &authority.history_admission()?,
+                &snapshot,
+                &sha,
+                checkpoint,
+            )?;
+            validated(ReadResult::CommitPosition(position), &request)
+        }
+        ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::RemoteShow { name } => {
+            git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
+        }
+        ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
+            git_engine::configured_fetch_refspecs(path, &remote_name, environment)
+                .map(ReadResult::ConfiguredFetchRefspecs)
+        }
+        ReadOperation::ConfiguredPullPolicy {} => {
+            git_engine::configured_pull_policy(path, environment)
+                .map(ReadResult::ConfiguredPullPolicy)
+        }
+        ReadOperation::BuildRebase { upstream_oid, head_oid } => {
+            git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
+                .map(ReadResult::BuildRebase)
+        }
+        ReadOperation::ParseRebase { plan } => {
+            git_engine::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)
+        }
+        ReadOperation::MergeConflicts {} => {
+            git_engine::get_merge_conflicts(path).map(ReadResult::MergeConflicts)
+        }
+        ReadOperation::StructuralMergePaths {} => {
+            git_engine::structurally_resolved_merge_paths(path)
+                .map(ReadResult::StructuralMergePaths)
+        }
+        ReadOperation::RebaseRecoveries {} => {
+            git_engine::list_rebase_recoveries(path).map(ReadResult::RebaseRecoveries)
+        }
+        ReadOperation::NativeRebaseInProgress {} => {
+            git_engine::native_rebase_in_progress(path).map(ReadResult::NativeRebaseInProgress)
+        }
+
+        ReadOperation::Worktrees {} => git_engine::list_worktrees(path).map(ReadResult::Worktrees),
+        ReadOperation::WorktreeState { worktree_path } => {
+            let state = git_engine::get_worktree_state(path, &worktree_path)?;
+            if !state.worktree.prunable {
+                let resolved = Path::new(&state.worktree.path);
+                if resolved != authority.admission.canonical() {
+                    authority
+                        .scope
+                        .grant_linked_worktree(authority.admission.common(), resolved)?;
+                }
+            }
+            Ok(ReadResult::WorktreeState(state))
+        }
+        ReadOperation::WorktreeStates { paths } => {
+            let states = git_engine::get_worktree_states(path, &paths)?;
+            let linked: Vec<&Path> = states
+                .iter()
+                .filter_map(|read| read.state.as_ref())
+                .filter(|state| !state.worktree.prunable)
+                .map(|state| Path::new(&state.worktree.path))
+                .filter(|resolved| *resolved != authority.admission.canonical())
+                .collect();
+            authority.scope.grant_linked_worktrees(
+                authority.admission.canonical(),
+                authority.admission.common(),
+                &linked,
+            )?;
+            Ok(ReadResult::WorktreeStates(states))
+        }
+        ReadOperation::Submodules {} => {
+            git_engine::list_submodules(path, checkpoint).map(ReadResult::Submodules)
+        }
+        ReadOperation::SubmoduleInspection { submodule_path } => {
+            git_engine::inspect_submodule(path, &submodule_path, checkpoint)
+                .map(ReadResult::SubmoduleInspection)
+        }
+        ReadOperation::Subtrees {} => {
+            git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
+        }
+        ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::HistoryPurges {} => {
+            git_engine::history_purge::list_history_purges(Path::new(path))
+                .map(ReadResult::HistoryPurges)
+        }
+        ReadOperation::StashShowConfig {} => {
+            git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)
+        }
+        ReadOperation::StashShowPatch { old_sha, new_sha, untracked_sha } => {
+            git_engine::stash_show_patch(
+                path,
+                old_sha.as_deref(),
+                &new_sha,
+                untracked_sha.as_deref(),
+            )
+            .map(ReadResult::StashShowPatch)
+        }
+
+        ReadOperation::CommitIdentity {} => {
+            git_engine::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
+        }
+        ReadOperation::CommitPatch { commit_oid } => {
+            git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
+        }
+        ReadOperation::DestructivePreview { operation } => {
+            git_engine::preview_destructive_operation(path, &operation)
+                .map(ReadResult::DestructivePreview)
+        }
+
+        ReadOperation::CommitGraph { seed_filter } => {
+            let cache = services
+                .graph_cache
+                .as_ref()
+                .ok_or_else(|| Error::Ipc { detail: GRAPH_CACHE_UNAVAILABLE.to_string() })?;
+            let snapshot =
+                git_engine::capture_commit_graph_refs_filtered(path, seed_filter.as_ref())?;
+            Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
+        }
+        ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::ResolveRevision { revision } => {
+            git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
+        }
+        ReadOperation::ResolveMergeBase { base_sha, head_sha } => {
+            git_engine::resolve_merge_base(path, &base_sha, &head_sha)
+                .map(ReadResult::ResolveMergeBase)
+        }
+        ReadOperation::Status {} => {
+            Ok(ReadResult::Status(git_engine::get_repository_status(path)?))
+        }
+        ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
+            git_engine::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
+        )),
+        ReadOperation::ChangeToken {} => {
+            Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))
+        }
+        ReadOperation::Diff { target } => {
+            Ok(ReadResult::Diff(git_engine::get_diff_with_checkpoint(path, &target, checkpoint)?))
+        }
+        ReadOperation::WorktreeWipDiff { target_ref } => Ok(ReadResult::Diff(
+            git_engine::get_worktree_wip_diff_with_checkpoint(path, &target_ref, checkpoint)?,
+        )),
+        ReadOperation::DiffFiles { target, tracked_only } => Ok(ReadResult::DiffFiles(
+            git_engine::list_diff_files_filtered(path, &target, tracked_only)?,
+        )),
+        ReadOperation::DiffStats { target, paths, tracked_only } => {
+            Ok(ReadResult::DiffStats(git_engine::get_diff_file_stats_with_checkpoint(
+                path,
+                &target,
+                &paths,
+                tracked_only,
+                checkpoint,
+            )?))
+        }
+        ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
+            git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
+        )),
+        ReadOperation::DiffPath { target, path: file } => Ok(ReadResult::DiffPath(
+            git_engine::get_diff_path_with_checkpoint(path, &target, &file, checkpoint)?,
+        )),
+        ReadOperation::DiffContext { request } => {
+            Ok(ReadResult::DiffContext(git_engine::get_diff_context(path, &request)?))
+        }
+        ReadOperation::WorkingFile { path: file } => {
+            Ok(ReadResult::WorkingFile(git_engine::read_working_file(path, &file)?))
+        }
+        ReadOperation::GraphPage { request } => {
+            let pages = services
+                .graph_pages
+                .as_ref()
+                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            graph_page(path, &request, pages, environment, checkpoint).map(ReadResult::GraphPage)
+        }
+        ReadOperation::LogPage { request, positive_refs, filter, graph, oneline } => {
+            let pages = services
+                .graph_pages
+                .as_ref()
+                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let page = log_page(
+                path,
+                &request,
+                &positive_refs,
+                &filter,
+                graph,
+                pages,
+                environment,
+                checkpoint,
+            )?;
+            let text = if graph {
+                let hidden = request
+                    .seed_filter
+                    .as_ref()
+                    .map_or(&[][..], |selection| selection.hidden_refs.as_slice());
+                Some(git_engine::render_graph_page(
+                    path,
+                    request.cursor.as_ref(),
+                    &page,
+                    oneline,
+                    hidden,
+                    &filter,
+                    git_engine::GraphPageLimits::default().parent_walk_options(environment),
+                )?)
+            } else if oneline {
+                let hidden = request
+                    .seed_filter
+                    .as_ref()
+                    .map_or(&[][..], |filter| filter.hidden_refs.as_slice());
+                if page.nodes.is_empty() {
+                    Some(String::new())
+                } else {
+                    let row = page
+                        .layout
+                        .first()
+                        .ok_or_else(|| Error::Validation {
+                            reason: "log page has no layout".to_owned(),
+                        })?
+                        .row;
+                    let anchored = positive_refs.len() <= 1
+                        && hidden.is_empty()
+                        && filter.author.is_none()
+                        && filter.since.is_none()
+                        && filter.until.is_none()
+                        && page.opening_rails.len() <= 1;
+                    let render_refs = if anchored {
+                        std::slice::from_ref(&page.nodes[0].sha)
+                    } else {
+                        positive_refs.as_slice()
+                    };
+                    let commits =
+                        page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
+                    Some(git_engine::render_stock_log(
+                        path,
+                        git_engine::StockLogOptions {
+                            graph: false,
+                            oneline,
+                            skip: if anchored { 0 } else { row },
+                            commits: &commits,
+                        },
+                        render_refs,
+                        hidden,
+                        &filter,
+                        environment,
+                    )?)
+                }
+            } else {
+                None
+            };
+            Ok(ReadResult::LogPage { page, text })
+        }
+    }
+}
+
+fn graph_page(
+    path: &str,
+    request: &GraphPageRequest,
+    pages: &Mutex<git_engine::GraphPageStore>,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+) -> Result<GraphPage, Error> {
+    let mut worker = {
+        let pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        pages.detached_desktop_graph_store(request)?
+    };
+    let page = worker.desktop_graph_page(path, request, environment, checkpoint)?;
+    let mut pages =
+        pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+    pages.publish_desktop_graph_page(worker, request, &page)?;
+    Ok(page)
+}
+
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
+fn log_page(
+    path: &str,
+    request: &GraphPageRequest,
+    positive_refs: &[String],
+    filter: &git_engine::LogFilter,
+    graph: bool,
+    pages: &Mutex<git_engine::GraphPageStore>,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+) -> Result<GraphPage, Error> {
+    if graph {
+        let portable =
+            git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
+        return portable.streamed_log_page(
+            path,
+            request,
+            positive_refs,
+            filter,
+            true,
+            environment,
+            checkpoint,
+        );
+    }
+    {
+        let pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        if pages.is_portable() {
+            return pages.streamed_log_page(
+                path,
+                request,
+                positive_refs,
+                filter,
+                graph,
+                environment,
+                checkpoint,
+            );
+        }
+    }
+    if request.cursor.is_none() {
+        let session = git_engine::GraphPageSession::capture_for_log(
+            path,
+            git_engine::GraphPageLimits::default(),
+            request.limit,
+            request.seed_filter.as_ref(),
+            git_engine::LogPageSelection { positive_refs, filter, graph },
+            environment,
+            checkpoint,
+        )?;
+        let mut pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        pages.insert(session, request.limit)
+    } else {
+        let mut pages =
+            pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+        pages.log_page(path, request, positive_refs, filter, graph, environment)
+    }
+}
+
+#[path = "indexed_history_contract.rs"]
+mod indexed_history_contract;

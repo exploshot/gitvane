@@ -1,0 +1,69 @@
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const TOKEN_BYTES: usize = 32;
+const TOKEN_NAME: &str = "token";
+const GRANT: &str = "main";
+const TOKEN_REJECTION_DEADLINE: Duration = Duration::from_secs(2);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+fn remote_status(runtime: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.args(["--remote", runtime.to_str().unwrap(), "--grant", GRANT, "--json", "status"]);
+    command
+}
+
+#[test]
+fn daemon_token_requires_exact_length() {
+    let runtime = tempfile::tempdir().unwrap();
+    for (length, expected_code, expected_error) in [
+        (TOKEN_BYTES - 1, 2, "validation"),
+        (TOKEN_BYTES, 8, "remote_transport"),
+        (TOKEN_BYTES + 1, 2, "validation"),
+    ] {
+        std::fs::write(runtime.path().join(TOKEN_NAME), vec![71; length]).unwrap();
+        let output = remote_status(runtime.path()).output().unwrap();
+        assert_eq!(output.status.code(), Some(expected_code), "length {length}");
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["code"], expected_error, "length {length}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn oversized_daemon_token_is_rejected_without_waiting_for_eof() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let runtime = tempfile::tempdir().unwrap();
+    let token = runtime.path().join(TOKEN_NAME);
+    let path = CString::new(token.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let mut writer = OpenOptions::new().read(true).write(true).open(&token).unwrap();
+    writer.write_all(&[71; TOKEN_BYTES + 1]).unwrap();
+
+    let mut child = remote_status(runtime.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + TOKEN_REJECTION_DEADLINE;
+    let finished_before_eof = loop {
+        if child.try_wait().unwrap().is_some() {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        thread::sleep(POLL_INTERVAL);
+    };
+    drop(writer);
+    let output = child.wait_with_output().unwrap();
+    assert!(finished_before_eof, "daemon token read waited for EOF");
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "validation");
+}

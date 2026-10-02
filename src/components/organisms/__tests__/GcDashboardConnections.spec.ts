@@ -1,0 +1,112 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
+import { DASHBOARD_PR_COPY } from '@/constants/dashboardPullRequests'
+import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
+import { useProvidersStore } from '@/stores/providers'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useShellStore } from '@/stores/shell'
+import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { ProviderAccountView } from '@/types/generated/bindings'
+
+enableAutoUnmount(afterEach)
+afterEach(() => vi.restoreAllMocks())
+
+const account: ProviderAccountView = {
+  connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'octocat',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1',
+}
+const second: ProviderAccountView = { ...account, connectionId: 'gitlab|account-2', kind: 'gitLab', accountId: '2', login: 'reviewer', providerAccountId: 'provider_account:2' }
+
+function mountConnections() {
+  const pinia = createPinia()
+  const providers = useProvidersStore(pinia)
+  providers.accounts = [account, second]
+  const store = useDashboardPullRequestsStore(pinia)
+  vi.spyOn(store, 'initialize').mockResolvedValue()
+  const inbox = usePullRequestInboxStore(pinia)
+  const open = vi.spyOn(inbox, 'openRow').mockImplementation(() => undefined)
+  const shell = useShellStore(pinia)
+  const wrapper = mount(GcDashboardConnections, { global: { plugins: [pinia] } })
+  return { wrapper, store, inbox, open, shell }
+}
+
+describe('GcDashboardConnections', () => {
+  it('keeps unknown results distinct from a completed empty inbox', async () => {
+    const { wrapper, store } = mountConnections()
+    expect(wrapper.findAll('[data-pr-bucket]')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
+    store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'complete' }, lastCompleteAt: 1 })])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-bucket="authored"]').text()).toContain(DASHBOARD_PR_COPY.empty.authored)
+  })
+
+  it('shows actual review work with account identities and opens the selected request', async () => {
+    const { wrapper, store, open, shell } = mountConnections()
+    const review = inboxRow(1)
+    const authored = inboxRow(2, { connectionId: second.connectionId })
+    store.pages = { reviewRequested: inboxPage('reviewRequested', [review]), authored: inboxPage('authored', [authored]) }
+    await wrapper.vm.$nextTick()
+    const rows = wrapper.findAll('.dashboard-pr-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain(DASHBOARD_PR_COPY.account(account.login))
+    expect(rows[1]!.text()).toContain(DASHBOARD_PR_COPY.account(second.login))
+    await rows[0]!.trigger('click')
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith(review)
+    const viewAll = wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)
+    expect(viewAll).toBeDefined()
+    await viewAll!.trigger('click')
+    await flushPromises()
+    expect(shell.activeView).toBe('pullRequests')
+  })
+
+  it('replaces the saved inbox filter with the dashboard bucket on navigation', async () => {
+    const { wrapper, inbox } = mountConnections()
+    inbox.restored = true
+    inbox.bucket = 'authored'
+    inbox.filter = { query: { repoPattern: 'next-git-gui' }, includeDrafts: true }
+    wrapper.setProps({ bucket: 'reviewRequested' })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)!.trigger('click')
+    await flushPromises()
+
+    expect(inbox.bucket).toBe('reviewRequested')
+    expect(inbox.filter).toEqual({ query: null, includeDrafts: true })
+    expect(inbox.savedFilterId).toBeNull()
+  })
+
+  it('opens the all-buckets inbox from the dashboard all selection', async () => {
+    const { wrapper, inbox, shell } = mountConnections()
+    inbox.restored = true
+    inbox.bucket = 'authored'
+    await wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)!.trigger('click')
+    await flushPromises()
+    expect(shell.activeView).toBe('pullRequests')
+    expect(inbox.bucket).toBeNull()
+  })
+
+  it('surfaces an account requiring reconnection without presenting its cache as complete', async () => {
+    const { wrapper, store } = mountConnections()
+    store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'reconnectRequired' } })])
+    await wrapper.vm.$nextTick()
+    const group = wrapper.get('[data-pr-bucket="authored"]')
+    expect(group.text()).toContain(DASHBOARD_PR_COPY.reconnect)
+    expect(group.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
+  })
+
+  it('shows refresh failure details while keeping the last loaded work actionable', async () => {
+    const { wrapper, store, open } = mountConnections()
+    const row = inboxRow(3)
+    store.pages.authored = inboxPage('authored', [row])
+    store.syncError = 'Provider unavailable'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[role="alert"]').text()).toContain(DASHBOARD_PR_COPY.refreshFailed)
+    expect(wrapper.get('details').text()).toContain('Provider unavailable')
+    await wrapper.get('.dashboard-pr-row').trigger('click')
+    expect(open).toHaveBeenCalledWith(row)
+  })
+})

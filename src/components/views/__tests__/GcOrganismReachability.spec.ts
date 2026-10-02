@@ -1,43 +1,39 @@
-import { posix } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'vue/compiler-sfc'
+import { sourceComponents } from '../../../tests/support/componentImports'
 
-const MINIMUM_ORGANISM_POPULATION = 17
+const MINIMUM_ORGANISM_POPULATION = 19
 const MINIMUM_VIEW_POPULATION = 4
 const sources = import.meta.glob<string>(['/src/components/**/*.vue', '/src/App.vue'], {
   query: '?raw', import: 'default', eager: true,
 })
 
+const TEMPLATE_ELEMENT_NODE_TYPE = 1
+
+interface TemplateAstNode {
+  readonly type: number
+  readonly tag?: string
+  readonly children?: readonly TemplateAstNode[]
+}
+
 function mountedImports(path: string, source: string): string[] {
-  const { descriptor, errors } = parse(source, { filename: path })
-  expect(errors).toEqual([])
+  const { imports: componentImports, templateAst } = sourceComponents(path, source)
   const imports = new Map<string, string>()
-  for (const block of [descriptor.script, descriptor.scriptSetup]) {
-    if (block === null) continue
-    const script = ts.createSourceFile(path, block.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    for (const statement of script.statements) {
-      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
-      const name = statement.importClause?.name?.text
-      const specifier = statement.moduleSpecifier.text
-      if (name === undefined || !specifier.endsWith('.vue')) continue
-      const target = specifier.startsWith('@/')
-        ? specifier.replace('@/', '/src/') : posix.resolve(posix.dirname(path), specifier)
-      expect(sources[target], target).toBeDefined()
-      imports.set(name.toLowerCase(), target)
-      imports.set(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).slice(1), target)
-    }
+  for (const { target, defaultName } of componentImports) {
+    if (defaultName === null) continue
+    expect(sources[target], target).toBeDefined()
+    imports.set(defaultName.toLowerCase(), target)
+    imports.set(defaultName.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).slice(1), target)
   }
-  if (descriptor.template === null) return []
-  const document = new DOMParser().parseFromString(`<body>${descriptor.template.content}</body>`, 'text/html')
+  if (templateAst === null) return []
   const mounted = new Set<string>()
-  function visit(element: Element): void {
-    const target = imports.get(element.localName)
-    if (target !== undefined) mounted.add(target)
-    const children = element instanceof HTMLTemplateElement ? element.content.children : element.children
-    for (const child of children) visit(child)
+  function visit(node: TemplateAstNode): void {
+    if (node.type === TEMPLATE_ELEMENT_NODE_TYPE && node.tag !== undefined) {
+      const target = imports.get(node.tag.toLowerCase())
+      if (target !== undefined) mounted.add(target)
+    }
+    for (const child of node.children ?? []) visit(child)
   }
-  visit(document.body)
+  visit(templateAst as TemplateAstNode)
   return [...mounted]
 }
 

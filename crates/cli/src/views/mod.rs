@@ -1,0 +1,115 @@
+mod branch;
+mod checkout;
+mod commit;
+mod conflicts;
+mod diff;
+mod graph;
+mod history;
+mod lease;
+mod log;
+mod merge;
+mod pr;
+mod rebase;
+mod remote;
+mod reset;
+mod revert;
+pub mod stack;
+mod stage;
+mod stash;
+mod status;
+mod tag;
+mod transport;
+mod worktrees;
+
+pub use branch::created as branch_created;
+pub use branch::deleted as branch_deleted;
+pub use branch::hygiene as branch_hygiene;
+pub use branch::renamed as branch_renamed;
+pub use branch::render as branches;
+pub use branch::upstream_set as branch_upstream_set;
+pub use checkout::render as checkout;
+pub use commit::render as commit;
+pub use conflicts::{list as conflicts_list, resolve as conflicts_resolve};
+pub use diff::{
+    hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
+};
+pub use graph::{GraphRefIndex, ref_index as graph_ref_index, render as graph};
+pub use history::{
+    finalized as history_finalized, purges as history_purges, report as history_report,
+    undone as history_undone,
+};
+pub use lease::render as leases;
+pub use log::render as log;
+pub use merge::render as merge;
+pub use pr::{pull_request_list, pull_request_show};
+pub use rebase::{
+    abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
+    recoveries as rebase_recoveries,
+};
+pub use remote::render as remotes;
+pub use reset::render as reset;
+pub use revert::render as revert;
+pub use stage::{staged, unstaged};
+pub use stash::applied as stash_applied;
+pub use stash::render as stashes;
+pub use stash::saved as stash_saved;
+pub use status::render as status;
+pub use tag::render as tag_created;
+pub use tag::{deleted as tag_deleted, list as tags};
+pub use transport::{fetch, pull, push, push_delete};
+use unicode_width::UnicodeWidthStr;
+pub use worktrees::render as worktrees;
+pub use worktrees::render_state as worktree_state;
+
+const ERROR_PREFIX: &str = "error: ";
+const COLUMN_GAP: &str = "  ";
+
+pub fn sanitize(value: &str) -> String {
+    let mut safe = String::new();
+    for character in value.chars() {
+        match character {
+            '\n' => safe.push_str("\\n"),
+            '\r' => safe.push_str("\\r"),
+            '\t' => safe.push_str("\\t"),
+            value
+                if value.is_control()
+                    || matches!(value, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
+            {
+                safe.extend(value.escape_unicode());
+            }
+            value => safe.push(value),
+        }
+    }
+    safe
+}
+
+pub fn error(message: &str) -> String {
+    format!("{ERROR_PREFIX}{}\n", sanitize(message))
+}
+
+pub fn render_table<const C: usize>(
+    title: &str,
+    headers: [&str; C],
+    mut rows: Vec<[String; C]>,
+) -> String {
+    rows.insert(0, headers.map(str::to_owned));
+    let mut widths = [0; C];
+    for row in &rows {
+        for (width, value) in widths.iter_mut().zip(row) {
+            *width = (*width).max(UnicodeWidthStr::width(value.as_str()));
+        }
+    }
+    let mut output = format!("{title}\n");
+    for row in rows {
+        for (index, value) in row.iter().enumerate() {
+            output.push_str(value);
+            if index + 1 < C {
+                output
+                    .push_str(&" ".repeat(widths[index] - UnicodeWidthStr::width(value.as_str())));
+                output.push_str(COLUMN_GAP);
+            }
+        }
+        output.push('\n');
+    }
+    output
+}

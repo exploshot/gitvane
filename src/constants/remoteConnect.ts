@@ -1,0 +1,304 @@
+import type { StatusTone } from '@/constants/shell'
+import type { RemoteConnectFailure, RemoteConnectFailureCode, SshConfigHost } from '@/types/generated/bindings'
+
+// see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
+export const REMOTE_CONNECT_SCHEMA_VERSION = 1
+export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
+// see NGG-244: mirrors REMOTE_HOST_SPECS_SCHEMA_VERSION in
+// crates/shared-types/src/remote_host_specs.rs, keep in sync.
+export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
+export const REMOTE_CONNECT_LIMITS = {
+  hostBytes: 253,
+  userBytes: 64,
+  pathBytes: 4096,
+  labelCharacters: 256,
+  payloadBytes: 8192,
+} as const
+export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
+export const SSH_CONFIG_PORT = 0
+// see NGG-272: below this host count the list stays scannable without a filter.
+export const SSH_HOST_FILTER_MIN_COUNT = 6
+export const REMOTE_DIRECTORY_HOME = '~'
+// see NGG-273: batches keystrokes into one ssh round trip per pause instead
+// of one per key; short enough to still feel live while typing a path.
+export const REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS = 250
+
+const SSH_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/
+const SAFE_PATH_PATTERN = /^[A-Za-z0-9/._-]+$/
+// see NGG-244/remote_protocol.rs:113-128: C0/C1 control range and the
+// bidi override/isolate range, mirroring char::is_control() plus the
+// explicit bidi match arm. Numeric, not a literal-control-char regex.
+const C0_CONTROL_MAX = 0x1f
+const DELETE_CHARACTER = 0x7f
+const C1_CONTROL_MIN = 0x80
+const C1_CONTROL_MAX = 0x9f
+const BIDI_OVERRIDE_MIN = 0x202a
+const BIDI_OVERRIDE_MAX = 0x202e
+const BIDI_ISOLATE_MIN = 0x2066
+const BIDI_ISOLATE_MAX = 0x2069
+
+function isControlOrBidiCodePoint(codePoint: number): boolean {
+  if (codePoint <= C0_CONTROL_MAX || codePoint === DELETE_CHARACTER) return true
+  if (codePoint >= C1_CONTROL_MIN && codePoint <= C1_CONTROL_MAX) return true
+  if (codePoint >= BIDI_OVERRIDE_MIN && codePoint <= BIDI_OVERRIDE_MAX) return true
+  return codePoint >= BIDI_ISOLATE_MIN && codePoint <= BIDI_ISOLATE_MAX
+}
+
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length
+}
+
+export function isRemoteSshLabel(value: string, maxBytes: number): boolean {
+  return value.length > 0 && byteLength(value) <= maxBytes
+    && !value.startsWith('-') && SSH_LABEL_PATTERN.test(value)
+}
+
+export function isRemoteRepositoryPath(value: string): boolean {
+  if (!value.startsWith('/') || value.length <= 1) return false
+  if (byteLength(value) > REMOTE_CONNECT_LIMITS.pathBytes) return false
+  if (!SAFE_PATH_PATTERN.test(value)) return false
+  return value.slice(1).split('/').every(segment => segment.length > 0 && segment !== '.' && segment !== '..')
+}
+
+export function isRemoteProtocolText(value: string): boolean {
+  const codePoints = [...value]
+  if (codePoints.length === 0 || codePoints.length > REMOTE_CONNECT_LIMITS.labelCharacters) return false
+  return codePoints.every((character) => {
+    const codePoint = character.codePointAt(0)
+    return typeof codePoint === 'number' && !isControlOrBidiCodePoint(codePoint)
+  })
+}
+
+export function isRemotePort(value: number): boolean {
+  return Number.isInteger(value) && value >= REMOTE_CONNECT_PORT.min && value <= REMOTE_CONNECT_PORT.max
+}
+
+// see NGG-273: the only two forms list_remote_directory accepts as a request
+// path - "~" or an absolute path, resolved remotely, never "~user" or a
+// relative path (crates/providers/remote/src/directory_list.sh:22-26).
+export function isBrowsableRemotePath(value: string): boolean {
+  return value === REMOTE_DIRECTORY_HOME || value.startsWith('/') || value.startsWith(`${REMOTE_DIRECTORY_HOME}/`)
+}
+
+export interface RemoteDirectorySplit {
+  parent: string
+  prefix: string
+}
+
+// A trailing "/" (or bare "~"/"/") means "inside this directory, nothing
+// typed yet" -> prefix "". Otherwise the last segment is a partial or
+// complete name being typed, filtered against its parent's listing.
+export function splitRemoteDirectoryPath(value: string): RemoteDirectorySplit | null {
+  if (!isBrowsableRemotePath(value)) return null
+  if (value === REMOTE_DIRECTORY_HOME) return { parent: REMOTE_DIRECTORY_HOME, prefix: '' }
+  if (value.endsWith('/')) {
+    const trimmed = value.slice(0, -1)
+    return { parent: trimmed.length === 0 ? '/' : trimmed, prefix: '' }
+  }
+  const lastSlash = value.lastIndexOf('/')
+  if (lastSlash < 0) return null
+  return { parent: lastSlash === 0 ? '/' : value.slice(0, lastSlash), prefix: value.slice(lastSlash + 1) }
+}
+
+export function joinRemoteDirectoryChild(resolvedParentPath: string, name: string): string {
+  return resolvedParentPath === '/' ? `/${name}` : `${resolvedParentPath}/${name}`
+}
+
+export function parentOfRemoteDirectoryPath(resolvedPath: string): string {
+  if (resolvedPath === '/') return '/'
+  const lastSlash = resolvedPath.lastIndexOf('/')
+  return lastSlash <= 0 ? '/' : resolvedPath.slice(0, lastSlash)
+}
+
+const BARE_REPOSITORY_SUFFIX = '.git'
+
+// see NGG-273/NGG-244: a default suggestion only - isRemoteProtocolText
+// still validates it at submit time. Never invent a name: "~", "/" and a
+// segment that trims to nothing all yield "".
+export function deriveRemoteRepositoryLabel(path: string): string {
+  const withoutTrailingSlashes = path.replace(/\/+$/, '')
+  if (withoutTrailingSlashes.length === 0 || withoutTrailingSlashes === REMOTE_DIRECTORY_HOME) return ''
+  const lastSlash = withoutTrailingSlashes.lastIndexOf('/')
+  const rawSegment = lastSlash < 0 ? withoutTrailingSlashes : withoutTrailingSlashes.slice(lastSlash + 1)
+  const segment = rawSegment.trim()
+  if (segment.length === 0) return ''
+  // A bare clone's directory conventionally drops ".git" (mirrors what
+  // `git clone url.git` names the checkout), so the suggestion does too.
+  const withoutBareSuffix = segment.endsWith(BARE_REPOSITORY_SUFFIX)
+    ? segment.slice(0, -BARE_REPOSITORY_SUFFIX.length)
+    : segment
+  if (withoutBareSuffix.length === 0) return ''
+  const codePoints = [...withoutBareSuffix]
+  return codePoints.length > REMOTE_CONNECT_LIMITS.labelCharacters
+    ? codePoints.slice(0, REMOTE_CONNECT_LIMITS.labelCharacters).join('')
+    : withoutBareSuffix
+}
+
+// see NGG-272: SshConfigHost fields are untrusted local-config DATA (an
+// Include glob can pull in content the user did not write) - bound what
+// is displayed rather than rendering the raw string unbounded.
+const SSH_HOST_DISPLAY_MAX_CHARACTERS = 120
+
+function boundedDisplayText(value: string): string {
+  return value.length > SSH_HOST_DISPLAY_MAX_CHARACTERS ? `${value.slice(0, SSH_HOST_DISPLAY_MAX_CHARACTERS)}…` : value
+}
+
+export function resolvedSshConfigHost(host: SshConfigHost): string {
+  return host.hostname ?? host.alias
+}
+
+export function describeSshConfigHost(host: SshConfigHost): string {
+  const target = resolvedSshConfigHost(host)
+  const userPrefix = host.user !== null && host.user.length > 0 ? `${host.user}@` : ''
+  const portSuffix = host.port !== null && host.port !== REMOTE_CONNECT_PORT.default ? `:${host.port}` : ''
+  return boundedDisplayText(`${userPrefix}${target}${portSuffix}`)
+}
+
+export const REMOTE_CONNECT_COPY = {
+  trigger: 'Remote',
+  triggerLabel: 'Connect to a remote host',
+  dialogTitle: 'Connect to a remote host',
+  host: 'Host',
+  hostPlaceholder: 'box-96core',
+  user: 'User',
+  userPlaceholder: 'optional',
+  port: 'Port',
+  portPlaceholder: 'From SSH config (default 22)',
+  path: 'Repository path',
+  pathPlaceholder: '/home/user/project',
+  label: 'Label',
+  labelPlaceholder: 'Repository name',
+  connect: 'Connect',
+  connecting: 'Connecting...',
+  cancel: 'Cancel',
+  hostInvalid: 'Host must be 1-253 bytes: letters, digits, ".", "_", "-", and must not start with "-".',
+  userInvalid: 'User must be 1-64 bytes: letters, digits, ".", "_", "-", and must not start with "-".',
+  pathInvalid: 'Repository path must be an absolute path under 4096 bytes with no "." or ".." segments.',
+  labelInvalid: 'Label must be 1-256 characters with no control characters.',
+  portInvalid: 'Port must be between 1 and 65535.',
+  payloadTooLarge: 'The connection request is too large to send.',
+  registrationFailed: 'Could not prepare this window for a remote connection.',
+  connectFailed: 'Could not connect to the remote host.',
+  catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
+  notificationsUnavailable: 'Remote connection notifications unavailable.',
+  // see NGG-273: browsing landed; a pre-connect latency check still has not.
+  unavailableHint: 'A pre-connect latency check is not available yet; Connect is the only connectivity test.',
+  hostsHeading: 'Configured hosts',
+  hostsLoading: 'Loading hosts from your SSH config…',
+  hostsEmpty: 'No hosts are configured in ~/.ssh/config yet.',
+  hostsReadFailed: 'Could not read your SSH config.',
+  hostsNoMatch: 'No hosts match your search.',
+  hostsIncludeHint: 'Hosts pulled in through an Include directive may not be listed here. Use manual entry if yours is missing.',
+  hostSearchLabel: 'Filter hosts',
+  hostSearchPlaceholder: 'Filter by alias or hostname',
+  retry: 'Retry',
+  manualEntryLink: 'Enter a host manually',
+  manualEntryHeading: 'Manual connection',
+  repositoryDetailsHeading: 'Repository details',
+  changeHost: 'Change host',
+  backToHosts: 'Back to host list',
+  pathBrowse: 'Browse…',
+  pathBrowseLabel: 'Browse the remote filesystem for a repository path',
+  pickerUpLabel: 'Go to the parent directory',
+  pickerLoading: 'Listing directory…',
+  pickerEmpty: 'This directory has no subdirectories.',
+  pickerTruncated: 'Only the first entries are shown; narrow the path to see more.',
+  pickerRepositoryBadge: 'Git repository',
+  pickerFailurePrefix: 'Could not list this directory:',
+  pickerFailureFallback: 'The request failed.',
+  pickerHiddenEntriesHint: 'Files and symlinks are not shown here — type the exact path if you need one.',
+  // see NGG-277: shown only when connectFailure.code is consentMissing or
+  // consentArtifactUnapproved - opens the approval modal instead of dead-ending.
+  reviewApproval: 'Review & approve…',
+} as const
+
+export function remoteDirectoryCurrentPathLabel(path: string | null): string {
+  return path === null ? 'Not connected yet' : `Directory contents of ${path}`
+}
+
+export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
+  invalidIntent: 'The connection details were rejected by the host.',
+  inputTooLarge: 'The connection request was too large.',
+  unsupportedHost: "GitVane could not verify this host's platform details or find a matching remote daemon in this build. Supported hosts are 64-bit Linux (x86_64 or arm64) and arm64 macOS.",
+  // see NGG-277: consent is scoped per host+artifact sha256 - keep these
+  // three distinct. consentMissing/consentArtifactUnapproved surface an
+  // approval action in GcRemoteConnectDialog; consentUnreadable does not.
+  consentMissing: 'This host needs your approval before GitVane can deploy its remote daemon to it.',
+  consentArtifactUnapproved: 'Your earlier approval for this host was for a different GitVane daemon build, so it no longer covers this one.',
+  consentUnreadable: 'The recorded approval for this host could not be read.',
+  invalidSshPort: 'SSH reported an invalid destination port for this host.',
+  artifactRejected: 'The remote daemon artifact was rejected.',
+  // see NGG-269: dist/daemon-bundles/<target>/ is what a packaged build
+  // ships and what src-tauri/src/main.rs:189-193 looks for; a dev server
+  // only has it after `make daemon-bundle` writes it locally.
+  artifactUnavailable: import.meta.env.DEV
+    ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make daemon-bundle` to build one for local development."
+    : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
+  preparationFailed: 'Preparing the remote daemon failed.',
+  tunnelFailed: 'Could not open a tunnel to the host.',
+  protocolFailed: 'The remote protocol handshake failed.',
+  versionMismatch: 'The remote daemon version does not match this client.',
+  invalidCatalog: 'The remote host returned an invalid repository catalog.',
+  invalidEvent: 'The remote host sent an invalid event.',
+  ioFailed: 'A network error occurred while connecting.',
+  timedOut: 'Connecting to the host timed out.',
+  outputTooLarge: 'The remote host sent an unexpectedly large response.',
+  processExited: 'The remote connection process exited unexpectedly.',
+  hostKeyChanged: 'The SSH host key changed. Verify the host fingerprint with your administrator, then update your known_hosts entry before connecting again.',
+  hostKeyUnverified: 'The SSH host key could not be verified. Verify the host fingerprint before connecting again.',
+  authenticationRefused: 'SSH authentication was refused. Check your account and SSH key access.',
+  hostUnreachable: 'The SSH host could not be reached. Check the hostname and network connection.',
+  cancelled: 'The connection attempt was cancelled.',
+  supervisorStopped: 'The connection supervisor stopped unexpectedly.',
+  cleanupRetentionLimitReached: 'The remote process could not be stopped within the cleanup limit.',
+  cleanupFailed: 'Disconnecting did not clean up completely.',
+}
+
+// see NGG-62: an UNMAPPED failure code (a backend variant this bundle's
+// generated bindings predate) must never render blank - fall back to a
+// message that still names the code, never silence.
+export const REMOTE_CONNECT_FAILURE_FALLBACK_COPY = (code: string): string => `Connecting failed (${code}).`
+
+export function remoteConnectFailureMessage(code: string): string {
+  const known = (REMOTE_CONNECT_FAILURE_COPY as Record<string, string | undefined>)[code]
+  return known ?? REMOTE_CONNECT_FAILURE_FALLBACK_COPY(code)
+}
+
+export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
+  const primary = remoteConnectFailureMessage(failure.code)
+  if (failure.cleanupCode === null && failure.stagingPath === null) return primary
+  const cleanup = failure.cleanupCode === null
+    ? REMOTE_CONNECT_FAILURE_COPY.cleanupFailed
+    : `${REMOTE_CONNECT_FAILURE_COPY.cleanupFailed} ${remoteConnectFailureMessage(failure.cleanupCode)}`
+  const path = failure.stagingPath === null
+    ? ''
+    : ` Leftover staging path: ${failure.stagingPath}`
+  return `${primary} ${cleanup}${path}`
+}
+
+// see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and
+export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'reconnecting' | 'disconnected'
+
+export const REMOTE_CONNECTION_PRESENTATION_COPY: Record<RemoteConnectionPresentationKey, string> = {
+  connected: 'Connected',
+  syncing: 'Syncing',
+  reconnecting: 'Reconnecting',
+  disconnected: 'Disconnected',
+}
+
+export const REMOTE_CONNECTION_TONES: Record<RemoteConnectionPresentationKey, StatusTone> = {
+  connected: 'passed',
+  syncing: 'running',
+  reconnecting: 'running',
+  disconnected: 'failed',
+}
+
+export const REMOTE_CONNECTION_BANNER_COPY = {
+  reconnecting: (host: string) => `Reconnecting to ${host}… Your unsent changes remain in this tab.`,
+  transportLost: (host: string) => `Lost connection to ${host}. Data already loaded is kept - start a new connection to resume.`,
+  requested: (host: string) => `Disconnected from ${host}. Data already loaded is kept.`,
+  connectAgain: 'Connect again',
+  connectAgainPending: 'Connecting...',
+} as const
+
+export const WORKSPACE_TAB_REMOTE_FALLBACK_HOST = 'Remote host'

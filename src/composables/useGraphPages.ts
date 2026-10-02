@@ -1,0 +1,172 @@
+import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
+
+import { errorMessage } from '@/utils/ipcError'
+import { appendPendingEdge } from '@/composables/graphPendingEdges'
+import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
+import { graphPinFor } from '@/composables/graphPin'
+import { GRAPH_PAGES } from '@/constants/graphPages'
+import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
+
+const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+const token = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= GRAPH_PAGES.tokenLimit
+const oid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const signature = (value: unknown): boolean => object(value) && typeof value.name === 'string' && typeof value.email === 'string'
+  && typeof value.timestamp === 'number' && Number.isSafeInteger(value.timestamp)
+  && typeof value.offsetMinutes === 'number' && Number.isSafeInteger(value.offsetMinutes)
+export function isGraphPage(value: unknown): value is GraphPage {
+  if (!object(value) || !token(value.snapshotId) || typeof value.hasMore !== 'boolean' || !Array.isArray(value.nodes)
+    || value.nodes.length > GRAPH_PAGES.size || value.hasMore && value.nodes.length === 0) return false
+  if (value.truncation !== null && value.truncation !== 'nodeBudgetExhausted' && value.truncation !== 'responseSizeBudgetExhausted') return false
+  if (value.hasMore !== (value.nextCursor !== null)) return false
+  if (value.nextCursor !== null && (!object(value.nextCursor) || value.nextCursor.snapshotId !== value.snapshotId || !token(value.nextCursor.position))) return false
+  if (!Array.isArray(value.openingRails) || value.openingRails.some(rail => rail !== null && (!Number.isSafeInteger(rail) || rail < 0))) return false
+  return isGraphLayout(value.layout, value.nodes) && value.nodes.every(node => object(node) && oid(node.sha) && Array.isArray(node.parents) && node.parents.every(oid)
+    && signature(node.author) && signature(node.committer) && typeof node.summary === 'string' && (node.body === null || typeof node.body === 'string'))
+}
+
+export function useGraphPages() {
+  const repository = useRepositoryStore()
+  const busy = ref(false)
+  const error = ref<string | null>(null)
+  const initialized = ref(false)
+  const more = ref(true)
+  const truncated = ref(false)
+  const cursor = shallowRef<GraphCursor | null>(null)
+  let snapshot: string | null = null
+  let generation = 0
+  let disposed = false
+  const queryKey = `history-pages-${crypto.randomUUID()}`
+  let activeJob: JobId | null = null
+  let pendingEdges = new Map<string, number[]>()
+  let ownedGraph = repository.commitGraph
+  const pinnedSha = () => {
+    const pinned = graphPinFor(repository.repoPath)
+    return pinned === null ? null : repository.branches.find(branch => branch.fullName === pinned)?.targetSha ?? null
+  }
+  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration, graphSeedFilterFor(repository.repoPath), pinnedSha()])
+  let ownedScope = scope()
+
+  async function stop(report: boolean): Promise<void> {
+    const job = activeJob
+    const cancellation = ++generation
+    const context = scope()
+    busy.value = false
+    activeJob = null
+    if (job === null) return
+    const current = () => report && !disposed && cancellation === generation && context === scope()
+    try {
+      const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
+      if (current() && result.status === 'error' && result.error.code !== 'job_not_found') error.value = result.error.message
+    } catch (reason: unknown) {
+      if (current()) error.value = errorMessage(reason, GRAPH_PAGES.cancelFailed)
+    }
+  }
+  function cancel(): Promise<void> { return stop(true) }
+  function reset(): void {
+    void stop(false)
+    initialized.value = false; more.value = true; truncated.value = false
+    cursor.value = null; snapshot = null; error.value = null
+    pendingEdges = new Map()
+    ownedGraph = repository.commitGraph; ownedScope = scope()
+  }
+  watch(() => [scope(), repository.commitGraph] as const,
+    ([context, graph]) => {
+      if (context !== ownedScope || graph !== ownedGraph) reset()
+    }, { flush: 'sync' })
+  watch(() => repository.graphRefreshRevision, () => {
+    if (scope() === ownedScope && (initialized.value || busy.value)) reset()
+  }, { flush: 'sync' })
+
+  async function loadMore(target: string | null = null): Promise<boolean> {
+    if (disposed || busy.value || repository.repoPath === null || repository.loadState !== 'ready') return false
+    if (target !== null && !oid(target)) { error.value = GRAPH_PAGES.invalid; return false }
+    if (target !== null && repository.commitGraph.some(node => node.sha === target)) return true
+    if (initialized.value && !more.value) {
+      if (target !== null) error.value = truncated.value ? GRAPH_PAGES.unavailable : GRAPH_PAGES.missing
+      return target === null
+    }
+    const path = repository.repoPath
+    const context = scope()
+    const run = ++generation
+    const current = () => !disposed && run === generation && context === scope() && repository.loadState === 'ready'
+    busy.value = true; error.value = null
+    const oldCount = repository.commitGraph.length
+    try {
+      for (let pageIndex = 0; pageIndex < GRAPH_PAGES.maxPages && current(); pageIndex++) {
+        const job = await issueJobId(queryKey)
+        if (!current()) return false
+        activeJob = job
+        const requestedCursor = cursor.value
+        const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
+        if (!current()) return false
+        activeJob = null
+        if (result.status === 'error') { error.value = result.error.message; return false }
+        const page = result.data
+        if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
+          || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
+        const previous = initialized.value ? repository.commitGraph : []
+        const previousLayout = initialized.value ? repository.commitGraphLayout : []
+        if (previous.length + page.nodes.length > GRAPH_PAGES.nodeLimit) throw new Error(GRAPH_PAGES.invalid)
+        const ids = new Set(previous.map(node => node.sha))
+        for (const node of page.nodes) {
+          if (ids.has(node.sha)) throw new Error(GRAPH_PAGES.invalid)
+          ids.add(node.sha)
+        }
+        snapshot = page.snapshotId; cursor.value = page.nextCursor
+        more.value = page.hasMore; truncated.value = page.truncation !== null
+        const layout = previousLayout.concat(page.layout.map((row, index) => ({ ...row, row: previous.length + index })))
+        const nextPending = new Map(pendingEdges)
+        page.nodes.forEach((node, index) => {
+          const row = layout[previous.length + index]!
+          node.parents.forEach(parent => {
+            if (row.edges.some(edge => edge.parentSha === parent)) return
+            appendPendingEdge(nextPending, parent, previous.length + index)
+          })
+        })
+        page.nodes.forEach((node, index) => {
+          const parentRow = previous.length + index
+          const parentLane = layout[parentRow]!.lane
+          for (const childRow of nextPending.get(node.sha) ?? []) {
+            const child = layout[childRow]!
+            layout[childRow] = { ...child, edges: [...child.edges, { parentSha: node.sha, parentLane, parentRow }] }
+          }
+          nextPending.delete(node.sha)
+        })
+        pendingEdges = nextPending
+        ownedGraph = markRaw(previous.concat(page.nodes))
+        repository.commitGraph = ownedGraph
+        repository.commitGraphLayout = markRaw(layout)
+        initialized.value = true
+        if (target !== null && ids.has(target)) return true
+        if (!page.hasMore) {
+          if (target !== null) error.value = truncated.value ? GRAPH_PAGES.unavailable : GRAPH_PAGES.missing
+          return target === null
+        }
+        if (target === null && repository.commitGraph.length > oldCount) return true
+        await new Promise<void>(resolve => setTimeout(resolve, GRAPH_PAGES.yieldDelayMs))
+      }
+      if (current()) error.value = GRAPH_PAGES.batchLimit
+      return false
+    } catch (reason: unknown) {
+      if (current()) error.value = errorMessage(reason, GRAPH_PAGES.invalid)
+      return false
+    } finally {
+      if (run === generation) { busy.value = false; activeJob = null }
+    }
+  }
+  watch(() => JSON.stringify([graphSeedFilterFor(repository.repoPath), pinnedSha()]), (selection, previous) => {
+    if ((previous === undefined && selection === '[null,null]') || selection === previous) return
+    reset()
+    ownedGraph = markRaw([])
+    repository.commitGraph = ownedGraph
+    repository.commitGraphLayout = markRaw([])
+    void loadMore()
+  }, { flush: 'post', immediate: true })
+  function restart(): Promise<boolean> { reset(); return loadMore() }
+  onScopeDispose(() => { disposed = true; void stop(false) })
+  return { busy, error, initialized, more, truncated, loadMore, cancel, restart,
+    message: computed(() => busy.value ? GRAPH_PAGES.loading : !initialized.value ? null : more.value ? null : truncated.value ? GRAPH_PAGES.limited : GRAPH_PAGES.complete) }
+}

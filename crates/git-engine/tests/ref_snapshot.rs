@@ -2,10 +2,13 @@ use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use git2::{Oid, Repository, Signature};
 use git_engine::{
-    capture_commit_graph_refs, get_commit_graph_from_snapshot, CommitGraphRefSnapshot,
+    CommitGraphRefSnapshot, GraphPageLimits, GraphPageSession, capture_commit_graph_refs,
+    capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
+    stream_first_parent_history, with_repository_binding,
 };
+use git2::{Oid, Repository, Signature};
+use shared_errors::Error;
 use shared_types::CommitNode;
 use tempfile::TempDir;
 
@@ -58,6 +61,51 @@ fn assert_graph(nodes: &[CommitNode], expected: &[Oid]) {
     let expected: BTreeSet<_> = expected.iter().map(ToString::to_string).collect();
     assert_eq!(actual.len(), nodes.len(), "no duplicate commits");
     assert_eq!(actual, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn captured_reads_refuse_replaced_main_git_directory() {
+    let fixture = Fixture::new();
+    let original = fixture.commit("original", &[]);
+    fixture.branch("refs/heads/main", original);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let graph = fixture.snapshot();
+    let history = capture_commit_history_snapshot(fixture.path(), None, || Ok(())).unwrap();
+    let metadata = git_engine::repository_metadata(fixture.path()).unwrap();
+    let replacement = fixture.directory.path().join("replacement");
+    Repository::init(&replacement).unwrap();
+    let gitdir = fixture.directory.path().join(".git");
+    std::fs::rename(&gitdir, fixture.directory.path().join("old.git")).unwrap();
+    std::fs::rename(replacement.join(".git"), &gitdir).unwrap();
+    let result = with_repository_binding(fixture.directory.path(), &metadata, || {
+        assert!(matches!(get_commit_graph_from_snapshot(&graph), Err(Error::Validation { .. })));
+        assert!(matches!(
+            stream_commit_history(&history, 1, || Ok(()), |_, _| Ok(())),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            stream_first_parent_history(
+                &history,
+                "refs/heads/main",
+                &original.to_string(),
+                || Ok(()),
+                |_| Ok(()),
+            ),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            GraphPageSession::capture(
+                fixture.path(),
+                GraphPageLimits::default(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || Ok(())
+            ),
+            Err(Error::Validation { .. })
+        ));
+        Ok(())
+    });
+    assert!(result.is_ok());
 }
 
 #[test]
@@ -159,6 +207,169 @@ fn linked_worktree_head_moves_do_not_change_a_captured_walk() {
     assert_ne!(key(&snapshot), key(&fixture.snapshot()));
     assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, detached]);
     assert_graph(&get_commit_graph_from_snapshot(&linked_snapshot).unwrap(), &[base, detached]);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_linked_worktree_gitdir_keeps_its_detached_head_seed() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    fixture.branch("refs/heads/main", base);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
+    let detached = fixture.commit("linked detached", &[base]);
+    linked_repo.set_head_detached(detached).unwrap();
+    let admin_path = fixture.repo.path().join("worktrees").join("linked");
+    let admin_alias = linked_directory.path().join(std::ffi::OsStr::from_bytes(b"admin-\xff"));
+    std::os::unix::fs::symlink(&admin_path, &admin_alias).unwrap();
+    let mut gitlink = b"gitdir: ".to_vec();
+    gitlink.extend_from_slice(admin_alias.as_os_str().as_bytes());
+    gitlink.push(b'\n');
+    std::fs::write(linked_path.join(".git"), &gitlink).unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+    assert!(!gitlink.is_ascii());
+    assert_eq!(std::fs::read(linked_path.join(".git")).unwrap(), gitlink);
+    assert_eq!(admin_alias.canonicalize().unwrap(), admin_path.canonicalize().unwrap());
+
+    let snapshot = fixture.snapshot();
+    let worktree_tips: Vec<_> =
+        snapshot.tips().iter().filter(|tip| tip.name().starts_with("worktree:")).collect();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+    assert_eq!(worktree_tips.len(), 1);
+    assert_eq!(worktree_tips[0].name(), "worktree:linked:HEAD");
+    assert_eq!(worktree_tips[0].target_oid(), detached.to_string());
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, detached]);
+}
+
+#[test]
+fn prunable_linked_worktree_does_not_block_main_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
+    let detached = fixture.commit("linked detached", &[base]);
+    linked_repo.set_head_detached(detached).unwrap();
+    drop(linked_repo);
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+    assert!(worktree.is_prunable(None).unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
+fn locked_missing_linked_worktree_does_not_block_main_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
+    let detached = fixture.commit("linked detached", &[base]);
+    linked_repo.set_head_detached(detached).unwrap();
+    worktree.lock(None).unwrap();
+    drop(linked_repo);
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+    assert!(!worktree.is_prunable(None).unwrap());
+    assert!(!linked_path.exists());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
+fn locked_recreated_empty_linked_worktree_does_not_block_main_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
+    let detached = fixture.commit("linked detached", &[base]);
+    linked_repo.set_head_detached(detached).unwrap();
+    worktree.lock(None).unwrap();
+    drop(linked_repo);
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    std::fs::create_dir(&linked_path).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+    assert!(!worktree.is_prunable(None).unwrap());
+    assert!(linked_path.try_exists().unwrap());
+    assert!(!linked_path.join(".git").try_exists().unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
+fn locked_recreated_invalid_gitlink_does_not_block_main_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    worktree.lock(None).unwrap();
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    std::fs::create_dir(&linked_path).unwrap();
+    std::fs::write(linked_path.join(".git"), "invalid gitlink").unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
+}
+
+#[test]
+fn locked_recreated_unrelated_gitlink_does_not_seed_foreign_history() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let main = fixture.commit("main", &[base]);
+    fixture.branch("refs/heads/main", main);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let linked_directory = tempfile::tempdir().unwrap();
+    let linked_path = linked_directory.path().join("linked");
+    let worktree = fixture.repo.worktree("linked", &linked_path, None).unwrap();
+    worktree.lock(None).unwrap();
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    std::fs::create_dir(&linked_path).unwrap();
+    let foreign = Fixture::new();
+    let foreign_oid = foreign.commit("foreign", &[]);
+    foreign.branch("refs/heads/main", foreign_oid);
+    foreign.repo.set_head("refs/heads/main").unwrap();
+    std::fs::write(
+        linked_path.join(".git"),
+        format!("gitdir: {}\n", foreign.repo.path().display()),
+    )
+    .unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+
+    let snapshot = fixture.snapshot();
+    assert!(!snapshot.tips().iter().any(|tip| tip.name().starts_with("worktree:")));
+    assert!(!snapshot.tips().iter().any(|tip| tip.target_oid() == foreign_oid.to_string()));
+    assert_graph(&get_commit_graph_from_snapshot(&snapshot).unwrap(), &[base, main]);
 }
 
 #[test]

@@ -1,0 +1,344 @@
+use std::future::{Future, poll_fn};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::task::Poll;
+use std::time::Duration;
+
+use shared_errors::Error;
+use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
+use workspace_runtime::graph_cache::GraphCacheService;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
+use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const DEADLINE: Duration = Duration::from_secs(10);
+const ORDINARY_POOL_CAPACITY: usize = 2;
+const CHANGE_TOKEN_HEX_LEN: usize = 40;
+
+type Held = (
+    tokio::task::JoinHandle<Result<(), Error>>,
+    tokio::sync::oneshot::Receiver<()>,
+    mpsc::Sender<()>,
+);
+
+fn job(name: &str) -> JobId {
+    JobId { query_key: name.to_owned(), sequence: 1 }
+}
+
+fn hold(scheduler: GitScheduler, kind: GitOperationKind, repository: Option<&str>) -> Held {
+    let repository = repository.map(PathBuf::from);
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let handle = tokio::spawn(async move {
+        scheduler
+            .run(kind, repository, None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    (handle, started, release)
+}
+
+async fn hold_started(
+    scheduler: &GitScheduler,
+    kind: GitOperationKind,
+    repository: Option<&str>,
+) -> (tokio::task::JoinHandle<Result<(), Error>>, mpsc::Sender<()>) {
+    let (handle, started, release) = hold(scheduler.clone(), kind, repository);
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    (handle, release)
+}
+
+async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) {
+    let mut future = future;
+    poll_fn(|context| {
+        assert!(future.as_mut().poll(context).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+}
+
+fn fixture_repository(path: &Path) -> git2::Oid {
+    let repo = git2::Repository::init(path).unwrap();
+    std::fs::write(path.join("sample.txt"), "line\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("sample.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let oid = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    oid
+}
+
+#[tokio::test]
+async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_saturate_the_pool() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let head = fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
+        graph_pages: None,
+        history_index: None,
+    };
+
+    let mut holders = Vec::new();
+    for name in ["scan-a", "scan-b"] {
+        holders.push(hold_started(&scheduler, GitOperationKind::Read, Some(name)).await);
+    }
+    assert_eq!(holders.len(), ORDINARY_POOL_CAPACITY);
+    let mut status = Box::pin(execute_read(
+        scope.clone(),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::Status {},
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    ));
+    assert_pending(status.as_mut()).await;
+
+    let token = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope.clone(),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::ChangeToken {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("change token must not wait for the ordinary read pool")
+    .unwrap()
+    .into_change_token()
+    .unwrap();
+    assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+
+    let graph = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope.clone(),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::CommitGraph { seed_filter: None },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("initial commit graph must not wait for the ordinary read pool")
+    .unwrap()
+    .into_commit_graph()
+    .unwrap();
+    assert_eq!(graph.len(), 1);
+    assert_eq!(graph[0].sha, head.to_string());
+    assert_pending(status.as_mut()).await;
+
+    for (_, release) in &holders {
+        release.send(()).unwrap();
+    }
+    for (handle, _) in holders {
+        handle.await.unwrap().unwrap();
+    }
+    let status = tokio::time::timeout(DEADLINE, status).await.unwrap().unwrap();
+    assert_eq!(status.into_status().unwrap().head.as_deref(), Some("main"));
+}
+
+#[tokio::test]
+async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let services = ReadServices { graph_cache: None, graph_pages: None, history_index: None };
+
+    let (mutation, release) =
+        hold_started(&scheduler, GitOperationKind::Mutation, Some(common.to_str().unwrap())).await;
+    let actual = job("change-token-actual");
+    let mut token = Box::pin(execute_read(
+        scope.clone(),
+        &scheduler,
+        services,
+        path.clone(),
+        ReadOperation::ChangeToken {},
+        Some(actual.clone()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    ));
+    let queued = tokio::time::timeout(
+        DEADLINE,
+        poll_fn(|context| {
+            assert!(token.as_mut().poll(context).is_pending(), "token ran during the mutation");
+            match scheduler.poll(&actual) {
+                Ok(progress) => Poll::Ready(progress.phase),
+                Err(Error::JobNotFound { .. }) => {
+                    context.waker().wake_by_ref();
+                    Poll::Pending
+                }
+                Err(error) => panic!("unexpected poll failure: {error:?}"),
+            }
+        }),
+    )
+    .await
+    .expect("actual change token job must reach the scheduler while the mutation is held");
+    assert!(matches!(queued, JobPhase::Queued));
+
+    release.send(()).unwrap();
+    mutation.await.unwrap().unwrap();
+    let token = tokio::time::timeout(DEADLINE, token)
+        .await
+        .expect("change token must run once the mutation releases the repository")
+        .unwrap()
+        .into_change_token()
+        .unwrap();
+    assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+}
+
+#[tokio::test]
+async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes() {
+    let scheduler = GitScheduler::default();
+    let (first, release_first) =
+        hold_started(&scheduler, GitOperationKind::Refresh, Some("a")).await;
+    let (second, release_second) =
+        hold_started(&scheduler, GitOperationKind::Refresh, Some("b")).await;
+    let mut same_repository = Box::pin(scheduler.run(
+        GitOperationKind::Refresh,
+        Some(PathBuf::from("a")),
+        None,
+        |_| -> Result<(), Error> { panic!("shutdown same-repository refresh executed") },
+    ));
+    let mut global_waiter = Box::pin(scheduler.run(
+        GitOperationKind::Refresh,
+        Some(PathBuf::from("c")),
+        None,
+        |_| -> Result<(), Error> { panic!("shutdown global refresh waiter executed") },
+    ));
+    assert_pending(same_repository.as_mut()).await;
+    assert_pending(global_waiter.as_mut()).await;
+
+    scheduler.shutdown().unwrap();
+    assert!(matches!(same_repository.await, Err(Error::JobCancelled { .. })));
+    assert!(matches!(global_waiter.await, Err(Error::JobCancelled { .. })));
+    let rejected = tokio::time::timeout(
+        DEADLINE,
+        scheduler.run(
+            GitOperationKind::Refresh,
+            Some(PathBuf::from("d")),
+            None,
+            |_| -> Result<(), Error> { panic!("refresh submitted after shutdown executed") },
+        ),
+    )
+    .await
+    .expect("a refresh submitted after shutdown must fail promptly");
+    assert!(rejected.is_err());
+
+    release_first.send(()).unwrap();
+    release_second.send(()).unwrap();
+    assert!(matches!(first.await.unwrap(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(second.await.unwrap(), Err(Error::JobCancelled { .. })));
+}
+
+#[tokio::test]
+async fn refresh_without_repository_never_enters_the_legacy_mutation_slot() {
+    let scheduler = GitScheduler::default();
+    let (legacy, release) = hold_started(&scheduler, GitOperationKind::Mutation, None).await;
+    let queued = job("legacy-queued");
+    let mut fenced = Box::pin(scheduler.run(
+        GitOperationKind::Mutation,
+        None,
+        Some(queued.clone()),
+        |_| -> Result<(), Error> { panic!("fenced legacy mutation executed") },
+    ));
+    assert_pending(fenced.as_mut()).await;
+    assert!(matches!(scheduler.poll(&queued).unwrap().phase, JobPhase::Queued));
+
+    let admitted = tokio::time::timeout(
+        DEADLINE,
+        scheduler.run(GitOperationKind::Refresh, None, None, |_| Ok(11)),
+    )
+    .await
+    .expect("refresh admission must not contend with the legacy mutation slot")
+    .unwrap();
+    assert_eq!(admitted, 11);
+
+    scheduler
+        .cancel(&JobCancelRequest { job: queued, reason: JobCancellationReason::RequestedByUser })
+        .unwrap();
+    assert!(matches!(fenced.await, Err(Error::JobCancelled { .. })));
+    release.send(()).unwrap();
+    legacy.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn refresh_lane_is_bounded_per_repository_and_globally_with_queued_cancellation() {
+    let scheduler = GitScheduler::default();
+    let (first, release_first) =
+        hold_started(&scheduler, GitOperationKind::Refresh, Some("a")).await;
+    let same = job("refresh-a-queued");
+    let mut same_repository = Box::pin(scheduler.run(
+        GitOperationKind::Refresh,
+        Some(PathBuf::from("a")),
+        Some(same.clone()),
+        |_| -> Result<(), Error> { panic!("cancelled same-repository refresh executed") },
+    ));
+    assert_pending(same_repository.as_mut()).await;
+
+    let other = tokio::time::timeout(
+        DEADLINE,
+        scheduler.run(GitOperationKind::Refresh, Some(PathBuf::from("b")), None, |_| Ok(5)),
+    )
+    .await
+    .expect("another repository's refresh must run while a holds its slot")
+    .unwrap();
+    assert_eq!(other, 5);
+
+    let (second, release_second) =
+        hold_started(&scheduler, GitOperationKind::Refresh, Some("b")).await;
+    let global = job("refresh-c-queued");
+    let mut third_repository = Box::pin(scheduler.run(
+        GitOperationKind::Refresh,
+        Some(PathBuf::from("c")),
+        Some(global.clone()),
+        |_| -> Result<(), Error> { panic!("cancelled global refresh waiter executed") },
+    ));
+    assert_pending(third_repository.as_mut()).await;
+
+    let ordinary = tokio::time::timeout(
+        DEADLINE,
+        scheduler.run(GitOperationKind::Read, Some(PathBuf::from("c")), None, |_| Ok(3)),
+    )
+    .await
+    .expect("ordinary reads must not share the refresh lane")
+    .unwrap();
+    assert_eq!(ordinary, 3);
+
+    for id in [same, global] {
+        scheduler
+            .cancel(&JobCancelRequest { job: id, reason: JobCancellationReason::RequestedByUser })
+            .unwrap();
+    }
+    assert!(matches!(same_repository.await, Err(Error::JobCancelled { .. })));
+    assert!(matches!(third_repository.await, Err(Error::JobCancelled { .. })));
+    release_first.send(()).unwrap();
+    release_second.send(()).unwrap();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+}

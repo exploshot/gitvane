@@ -1,0 +1,921 @@
+use crate::worker::{
+    OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerTiming, spawn_owned,
+};
+use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionread};
+use rustix::pipe::pipe;
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
+};
+use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
+use shared_types::remote_workers::{
+    WorkerDroppedBytes, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerSignal,
+    WorkerStream, WorkerTaskInput,
+};
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsFd;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{self, OwnedPermit, Receiver, Sender, error::TrySendError};
+
+pub const MAX_WORKER_PROFILE_ARGUMENTS: usize = 64;
+pub const MAX_WORKER_PROFILE_ENVIRONMENT: usize = 64;
+pub const MAX_WORKER_PROFILE_VALUE_BYTES: usize = 4096;
+pub const MAX_WORKER_PROCESS_RUNTIME: Duration = Duration::from_secs(24 * 60 * 60);
+pub const MAX_WORKER_PROCESS_STOP_WINDOW: Duration = Duration::from_secs(300);
+pub const MAX_WORKER_OUTPUT_UPDATES: usize = 256;
+const RESERVED_OUTPUT_UPDATES: usize = 2;
+pub const MIN_WORKER_OUTPUT_UPDATES: usize = RESERVED_OUTPUT_UPDATES + 1;
+pub const WORKER_PROCESS_INPUT_OPERATION: &str = "worker_process_input";
+pub const WORKER_PROCESS_OUTPUT_OPERATION: &str = "worker_process_output";
+pub const WORKER_PROCESS_RUNTIME_OPERATION: &str = "worker_process_runtime";
+pub const WORKER_PROCESS_SIGNAL_OPERATION: &str = "worker_process_signal";
+pub const WORKER_PROCESS_WAIT_OPERATION: &str = "worker_process_wait";
+pub const WORKER_PROCESS_DRAIN_OPERATION: &str = "worker_process_drain";
+const AGENT: &str = "worker-process";
+const MONITOR_NAME: &str = "gitvane-worker-process";
+const READ_CHUNK: usize = 4096;
+const READS_PER_POLL: usize = 64;
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+const RETAIN_INTERVAL: Duration = Duration::from_millis(100);
+const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
+const RETAIN_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
+const CLEANUP_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
+const PANIC_CLEANUP_DEADLINE: Duration = Duration::from_millis(500);
+const NUL: u8 = 0;
+const ASSIGNMENT: u8 = b'=';
+const INVALID_PROFILE: &str = "worker process profile is invalid";
+const INVALID_LIMITS: &str = "worker process limits are invalid";
+const OUTPUT_UNRESERVED: &str = "worker output terminal slots are unavailable";
+const OUTPUT_CLOSED: &str = "worker output receiver closed; process group stopped";
+const COUNTER_EXHAUSTED: &str = "worker dropped output counter overflowed";
+const PIPE_MISSING: &str = "worker process pipe is unavailable";
+const INPUT_UNCONSUMED: &str = "worker process exited before consuming task input";
+const RUNTIME_EXCEEDED: &str = "worker process exceeded its runtime limit";
+const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal";
+const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
+const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
+const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
+const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
+
+pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
+
+#[derive(Debug, Clone)]
+pub struct WorkerProcessProfile {
+    executable: PathBuf,
+    executable_descriptor: Option<Arc<File>>,
+    arguments: Vec<OsString>,
+    environment: Vec<(OsString, OsString)>,
+    working_directory: Option<Arc<File>>,
+}
+impl WorkerProcessProfile {
+    pub fn new(
+        executable: PathBuf,
+        arguments: Vec<OsString>,
+        environment: Vec<(OsString, OsString)>,
+    ) -> WorkerResult<Self> {
+        let plain = executable.is_absolute()
+            && executable
+                .components()
+                .all(|component| matches!(component, Component::RootDir | Component::Normal(_)));
+        if !plain
+            || !bounded(executable.as_os_str())
+            || arguments.len() > MAX_WORKER_PROFILE_ARGUMENTS
+            || environment.len() > MAX_WORKER_PROFILE_ENVIRONMENT
+            || !arguments.iter().all(|argument| bounded(argument))
+            || !environment.iter().all(|(name, value)| variable(name) && bounded(value))
+        {
+            return Err(invalid(INVALID_PROFILE));
+        }
+        Ok(Self {
+            executable,
+            executable_descriptor: None,
+            arguments,
+            environment,
+            working_directory: None,
+        })
+    }
+
+    pub fn new_pinned(
+        executable: File,
+        arguments: Vec<OsString>,
+        environment: Vec<(OsString, OsString)>,
+    ) -> WorkerResult<Self> {
+        let path =
+            Path::new(EXECUTABLE_DESCRIPTOR_DIRECTORY).join(executable.as_raw_fd().to_string());
+        let mut profile = Self::new(path, arguments, environment)?;
+        profile.executable_descriptor = Some(Arc::new(executable));
+        Ok(profile)
+    }
+
+    pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
+        self.working_directory = Some(directory);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WorkerProcessLimits {
+    pub max_runtime: Duration,
+    pub termination_grace: Duration,
+    pub drain_deadline: Duration,
+    pub output_updates: usize,
+}
+impl WorkerProcessLimits {
+    fn validate(&self) -> WorkerResult<()> {
+        let window = |value: Duration| !value.is_zero() && value <= MAX_WORKER_PROCESS_STOP_WINDOW;
+        if self.max_runtime.is_zero()
+            || self.max_runtime > MAX_WORKER_PROCESS_RUNTIME
+            || !window(self.termination_grace)
+            || !window(self.drain_deadline)
+            || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES)
+                .contains(&self.output_updates)
+        {
+            return Err(invalid(INVALID_LIMITS));
+        }
+        Ok(())
+    }
+}
+
+pub struct WorkerProcessLaunch {
+    pub profile: Arc<WorkerProcessProfile>,
+    pub input: Option<WorkerTaskInput>,
+    pub limits: WorkerProcessLimits,
+}
+
+pub struct OwnedProcess {
+    worker: OwnedWorker,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+}
+impl OwnedProcess {
+    pub fn id(&self) -> LeaseId {
+        self.worker.id()
+    }
+    pub fn cancel(&self) {
+        self.worker.cancel();
+    }
+    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
+        let completion = self.worker.wait().await;
+        let outcome = self.outcome.get().copied();
+        match (completion, outcome) {
+            (Ok(()), Some(outcome)) => Ok(outcome),
+            (Ok(()), None) => {
+                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            }
+            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
+        }
+    }
+}
+
+pub fn start_owned_process(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
+    launch.limits.validate()?;
+    let (sender, receiver) = mpsc::channel(launch.limits.output_updates);
+    let terminal = reserve(&sender)?;
+    let sink = OutputSink { notice: reserve(&sender)?, sender, dropped: 0, closed: false };
+    let outcome = Arc::new(OnceLock::new());
+    let recorded = Arc::clone(&outcome);
+    let finished = Arc::clone(&outcome);
+    let entered = Arc::new(AtomicBool::new(false));
+    let admitted = Arc::clone(&entered);
+    let directory = worktree.path().to_path_buf();
+    let worker = spawn_owned(
+        service,
+        worktree,
+        owner,
+        task,
+        Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
+        move |context| {
+            admitted.store(true, Ordering::Release);
+            run(context, launch, directory, sink, recorded)
+        },
+        move || {
+            if let Some(outcome) = final_outcome(&finished, &entered) {
+                let _sender = terminal.send(WorkerOutputUpdate::Finished { outcome });
+            }
+        },
+    )?;
+    Ok((OwnedProcess { worker, outcome }, receiver))
+}
+
+fn run(
+    context: WorkerContext,
+    launch: WorkerProcessLaunch,
+    directory: PathBuf,
+    sink: OutputSink,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+) -> WorkerResult<()> {
+    let (report, reported) = sync_channel(1);
+    let recorded = Arc::clone(&outcome);
+    let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
+        let result = match catch_unwind(AssertUnwindSafe(|| {
+            monitor_inner(context, &launch, &directory, sink, &recorded)
+        })) {
+            Ok(result) => result,
+            Err(_) => launch_failed(&recorded, WorkerError::JoinFailed),
+        };
+        let _observed = report.send(result);
+    });
+    if let Err(error) = spawned {
+        return launch_failed(&outcome, WorkerError::Spawn(error));
+    }
+    reported.recv().map_err(|_| WorkerError::JoinFailed)?
+}
+
+fn monitor_inner(
+    context: WorkerContext,
+    launch: &WorkerProcessLaunch,
+    directory: &Path,
+    sink: OutputSink,
+    outcome: &OnceLock<WorkerOutcome>,
+) -> WorkerResult<()> {
+    let started = context
+        .begin_mutation()
+        .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
+    match started {
+        Ok((permit, (child, input_pipe))) => {
+            settle(&context, permit, child, input_pipe, launch, sink, outcome)
+        }
+        Err(error) => launch_failed(outcome, error),
+    }
+}
+
+fn final_outcome(outcome: &OnceLock<WorkerOutcome>, entered: &AtomicBool) -> Option<WorkerOutcome> {
+    match outcome.get() {
+        Some(outcome) => Some(*outcome),
+        None if entered.load(Ordering::Acquire) => None,
+        None => Some(WorkerOutcome::LaunchFailed {}),
+    }
+}
+
+enum Stop {
+    Exited,
+    Cancelled,
+    Detached,
+    Expired,
+    Failed(WorkerError),
+}
+impl Stop {
+    fn failure(self) -> Option<WorkerError> {
+        match self {
+            Self::Exited | Self::Cancelled => None,
+            Self::Detached => Some(fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_CLOSED)),
+            Self::Expired => Some(fault(WORKER_PROCESS_RUNTIME_OPERATION, RUNTIME_EXCEEDED)),
+            Self::Failed(error) => Some(error),
+        }
+    }
+}
+
+// Group containment only; setsid escapees are unfenced, see NGG-68.
+fn settle(
+    context: &WorkerContext,
+    permit: MutationPermit,
+    child: Child,
+    input_pipe: InputPipe,
+    launch: &WorkerProcessLaunch,
+    sink: OutputSink,
+    outcome: &OnceLock<WorkerOutcome>,
+) -> WorkerResult<()> {
+    let mut child = ProcessGuard::new(child);
+    match catch_unwind(AssertUnwindSafe(|| {
+        settle_inner(context, permit, &mut child, input_pipe, launch, sink, outcome)
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            let cleanup = child.cleanup(PANIC_CLEANUP_DEADLINE).and_then(|()| {
+                if child.group_gone || !group_alive(child.group)? {
+                    child.confirm_group_gone();
+                    Ok(())
+                } else {
+                    Err(WorkerError::ProcessGroupRetentionTimedOut)
+                }
+            });
+            let quarantine = if cleanup.is_err() { context.quarantine() } else { Ok(()) };
+            completed(merge(merge(Some(WorkerError::JoinFailed), cleanup), quarantine))
+        }
+    }
+}
+
+fn settle_inner(
+    context: &WorkerContext,
+    permit: MutationPermit,
+    child: &mut ProcessGuard,
+    input_pipe: InputPipe,
+    launch: &WorkerProcessLaunch,
+    sink: OutputSink,
+    outcome: &OnceLock<WorkerOutcome>,
+) -> WorkerResult<()> {
+    let group = child.group;
+    let limits = launch.limits;
+    let input = match launch.input.as_ref() {
+        Some(input) => input.as_str().as_bytes(),
+        None => &[],
+    };
+    let mut streams = Streams::new(input, sink);
+    let stop = match streams.attach(child.child_mut()?, input_pipe) {
+        Ok(()) => streams.observe(context, group, limits.max_runtime),
+        Err(error) => Stop::Failed(error),
+    };
+    let (fenced, checkpoint_failure) = if matches!(stop, Stop::Cancelled) {
+        match permit.checkpoint() {
+            Ok(()) => (false, None),
+            Err(LeaseError::Fenced | LeaseError::AuthorityRefused) => (true, None),
+            Err(error) => (false, Some(error.into())),
+        }
+    } else {
+        (false, None)
+    };
+    let exited = matches!(stop, Stop::Exited);
+    let graceful = !exited;
+    let checkpoint_result = checkpoint_failure.map_or(Ok(()), Err);
+    let mut failure = merge(stop.failure(), checkpoint_result);
+    failure = merge(failure, terminate(&mut streams, group, graceful, limits.termination_grace));
+    let mut leader = Leader { child, status: None };
+    let drained = streams.drain(&mut leader, group, limits.drain_deadline);
+    let retained = !matches!(drained, Ok(true));
+    if exited && !retained && launch.input.is_some() {
+        failure = merge(failure, streams.verify_input_delivery());
+    }
+    if !retained {
+        leader.child.confirm_group_gone();
+    }
+    let overdue = drained.and_then(|gone| {
+        if gone {
+            return Ok(());
+        }
+        Err(fault(WORKER_PROCESS_DRAIN_OPERATION, GROUP_RETAINED))
+    });
+    failure = merge(failure, overdue);
+    failure = merge(failure, streams.close());
+    if retained {
+        match retain(&mut leader, group) {
+            Retention::Gone(result) => {
+                leader.child.confirm_group_gone();
+                failure = merge(failure, result);
+            }
+            Retention::Quarantined(error) => {
+                failure = merge(failure, context.quarantine());
+                failure = merge(failure, Err(error));
+            }
+        }
+    }
+    failure = merge(failure, leader.child.cleanup(CLEANUP_DEADLINE));
+    let observed = if fenced { Ok(WorkerOutcome::Fenced {}) } else { leader.outcome() };
+    drop(permit);
+    failure = merge(failure, observed.and_then(|observed| record(outcome, observed)));
+    completed(failure)
+}
+
+struct ProcessGuard {
+    child: Option<Child>,
+    group: Pid,
+    group_gone: bool,
+}
+impl ProcessGuard {
+    fn new(child: Child) -> Self {
+        let group = Pid::from_child(&child);
+        Self { child: Some(child), group, group_gone: false }
+    }
+    fn confirm_group_gone(&mut self) {
+        self.group_gone = true;
+    }
+    fn child_mut(&mut self) -> WorkerResult<&mut Child> {
+        self.child.as_mut().ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))
+    }
+    fn cleanup(&mut self, deadline: Duration) -> WorkerResult<()> {
+        if !self.group_gone
+            && let Err(error) = kill_process_group(self.group, Signal::KILL)
+        {
+            let signal_error = fault(WORKER_PROCESS_SIGNAL_OPERATION, error);
+            match self.child_mut()?.try_wait() {
+                Ok(Some(_)) => self.child = None,
+                Ok(None) => {}
+                Err(error) => {
+                    return Err(chain(signal_error, fault(WORKER_PROCESS_WAIT_OPERATION, error)));
+                }
+            }
+            return Err(signal_error);
+        }
+        let started = Instant::now();
+        let mut reaped = false;
+        let mut wait_failure = None;
+        while started.elapsed() < deadline {
+            match self.child_mut()?.try_wait() {
+                Ok(Some(_)) => {
+                    reaped = true;
+                    break;
+                }
+                Ok(None) => thread::sleep(POLL_INTERVAL),
+                Err(error) => {
+                    wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, error));
+                    break;
+                }
+            }
+        }
+        if reaped {
+            self.child = None;
+        } else if wait_failure.is_none() {
+            wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        completed(wait_failure)
+    }
+}
+impl Drop for ProcessGuard {
+    fn drop(&mut self) {
+        if self.child.is_some() && !self.group_gone {
+            let _ = kill_process_group(self.group, Signal::KILL);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/private/process.rs"]
+mod tests;
+
+struct Leader<'a> {
+    child: &'a mut ProcessGuard,
+    status: Option<ExitStatus>,
+}
+impl Leader<'_> {
+    fn reap(&mut self) -> WorkerResult<bool> {
+        if self.status.is_none() {
+            self.status = self
+                .child
+                .child_mut()?
+                .try_wait()
+                .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        }
+        Ok(self.status.is_some())
+    }
+    fn outcome(&self) -> WorkerResult<WorkerOutcome> {
+        classify(self.status.ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?)
+    }
+}
+
+// see NGG-243
+enum Retention {
+    Gone(WorkerResult<()>),
+    Quarantined(WorkerError),
+}
+
+fn retain(leader: &mut Leader<'_>, group: Pid) -> Retention {
+    let started = Instant::now();
+    let mut failure = None;
+    let mut failing_since = None;
+    loop {
+        match leader.reap().and_then(|reaped| Ok(reaped && !group_alive(group)?)) {
+            Ok(true) => return Retention::Gone(completed(failure)),
+            Ok(false) => failing_since = None,
+            Err(error) => {
+                let since = failing_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= RETAIN_PROBE_WINDOW {
+                    return Retention::Quarantined(error);
+                }
+                failure = failure.or(Some(error));
+            }
+        }
+        if started.elapsed() >= RETAIN_DEADLINE {
+            return Retention::Quarantined(WorkerError::ProcessGroupRetentionTimedOut);
+        }
+        thread::sleep(RETAIN_INTERVAL);
+    }
+}
+
+fn terminate(
+    streams: &mut Streams,
+    group: Pid,
+    graceful: bool,
+    grace: Duration,
+) -> WorkerResult<()> {
+    let mut failure = None;
+    if graceful {
+        let lingered =
+            signal_group(group, Signal::TERM).and_then(|()| streams.linger(group, grace));
+        failure = merge(failure, lingered);
+    }
+    completed(merge(failure, signal_group(group, Signal::KILL)))
+}
+
+struct InputPipe {
+    reader: File,
+    writer: File,
+}
+
+fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Child, InputPipe)> {
+    let (reader, writer) = pipe().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    fcntl_setfd(&reader, FdFlags::CLOEXEC)
+        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    fcntl_setfd(&writer, FdFlags::CLOEXEC)
+        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    let input_reader = File::from(reader);
+    let child_reader =
+        input_reader.try_clone().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    let input_writer = File::from(writer);
+    let mut command = Command::new(&profile.executable);
+    command
+        .args(&profile.arguments)
+        .env_clear()
+        .envs(profile.environment.iter().map(|(name, value)| (name, value)))
+        .process_group(0)
+        .stdin(Stdio::from(child_reader))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(pinned) = &profile.working_directory {
+        let pinned = Arc::clone(pinned);
+        let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
+        unsafe {
+            command.pre_exec(move || {
+                if let Some(descriptor) = &executable_descriptor {
+                    fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
+                        .map_err(std::io::Error::from)?;
+                }
+                fchdir(pinned.as_ref()).map_err(std::io::Error::from)
+            });
+        }
+    } else if let Some(descriptor) = &profile.executable_descriptor {
+        let descriptor = Arc::clone(descriptor);
+        unsafe {
+            command.pre_exec(move || {
+                fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
+                    .map_err(std::io::Error::from)
+            });
+        }
+    } else {
+        command.current_dir(directory);
+    }
+    let child = command.spawn().map_err(WorkerError::Spawn)?;
+    Ok((child, InputPipe { reader: input_reader, writer: input_writer }))
+}
+
+struct Streams<'a> {
+    input: &'a [u8],
+    written: usize,
+    stdin: Option<File>,
+    stdin_reader: Option<File>,
+    stdout: Pipe<ChildStdout>,
+    stderr: Pipe<ChildStderr>,
+    sink: OutputSink,
+}
+impl<'a> Streams<'a> {
+    fn new(input: &'a [u8], sink: OutputSink) -> Self {
+        Self {
+            input,
+            written: 0,
+            stdin: None,
+            stdin_reader: None,
+            stdout: Pipe::new(WorkerStream::Stdout),
+            stderr: Pipe::new(WorkerStream::Stderr),
+            sink,
+        }
+    }
+    fn attach(&mut self, child: &mut Child, input_pipe: InputPipe) -> WorkerResult<()> {
+        let InputPipe { reader: stdin_reader, writer: stdin } = input_pipe;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, PIPE_MISSING))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, PIPE_MISSING))?;
+        nonblocking(&stdin, WORKER_PROCESS_INPUT_OPERATION)?;
+        nonblocking(&stdout, WORKER_PROCESS_OUTPUT_OPERATION)?;
+        nonblocking(&stderr, WORKER_PROCESS_OUTPUT_OPERATION)?;
+        self.stdin = Some(stdin);
+        self.stdin_reader = Some(stdin_reader);
+        self.stdout.reader = Some(stdout);
+        self.stderr.reader = Some(stderr);
+        Ok(())
+    }
+    fn observe(&mut self, context: &WorkerContext, group: Pid, limit: Duration) -> Stop {
+        let started = Instant::now();
+        loop {
+            match self.poll(context, group, started, limit) {
+                Ok(Some(stop)) => return stop,
+                Ok(None) => {}
+                Err(error) => return Stop::Failed(error),
+            }
+        }
+    }
+    fn poll(
+        &mut self,
+        context: &WorkerContext,
+        group: Pid,
+        started: Instant,
+        limit: Duration,
+    ) -> WorkerResult<Option<Stop>> {
+        let fed = self.feed()?;
+        let pumped = self.pump()?;
+        if self.sink.detached() {
+            return Ok(Some(Stop::Detached));
+        }
+        if leader_exited(group)? {
+            return Ok(Some(Stop::Exited));
+        }
+        if context.cancellation_requested()? {
+            return Ok(Some(Stop::Cancelled));
+        }
+        if started.elapsed() >= limit {
+            return Ok(Some(Stop::Expired));
+        }
+        if !fed && !pumped {
+            thread::sleep(POLL_INTERVAL);
+        }
+        Ok(None)
+    }
+    fn linger(&mut self, group: Pid, grace: Duration) -> WorkerResult<()> {
+        let started = Instant::now();
+        while started.elapsed() < grace && !leader_exited(group)? {
+            if !self.pump()? {
+                thread::sleep(POLL_INTERVAL);
+            }
+        }
+        Ok(())
+    }
+    fn drain(&mut self, leader: &mut Leader, group: Pid, window: Duration) -> WorkerResult<bool> {
+        self.stdin = None;
+        let started = Instant::now();
+        while started.elapsed() < window {
+            let pumped = self.pump()?;
+            if leader.reap()? && !group_alive(group)? {
+                while self.pump()? && started.elapsed() < window {}
+                return Ok(true);
+            }
+            if !pumped {
+                thread::sleep(POLL_INTERVAL);
+            }
+        }
+        Ok(false)
+    }
+    fn feed(&mut self) -> WorkerResult<bool> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Ok(false);
+        };
+        let mut progressed = false;
+        while self.written < self.input.len() {
+            match stdin.write(&self.input[self.written..]) {
+                Ok(0) => break,
+                Ok(count) => {
+                    self.written += count;
+                    progressed = true;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(progressed),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => {
+                    return Err(fault(WORKER_PROCESS_INPUT_OPERATION, error));
+                }
+                Err(error) => return Err(fault(WORKER_PROCESS_INPUT_OPERATION, error)),
+            }
+        }
+        self.stdin = None;
+        Ok(progressed)
+    }
+    fn verify_input_delivery(&self) -> WorkerResult<()> {
+        let reader = self
+            .stdin_reader
+            .as_ref()
+            .ok_or_else(|| fault(WORKER_PROCESS_INPUT_OPERATION, PIPE_MISSING))?;
+        let unread =
+            ioctl_fionread(reader).map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+        if self.written != self.input.len() || unread != 0 {
+            return Err(fault(WORKER_PROCESS_INPUT_OPERATION, INPUT_UNCONSUMED));
+        }
+        Ok(())
+    }
+    fn pump(&mut self) -> WorkerResult<bool> {
+        let stdout = self.stdout.pump(&mut self.sink)?;
+        let stderr = self.stderr.pump(&mut self.sink)?;
+        Ok(stdout || stderr)
+    }
+    fn close(self) -> WorkerResult<()> {
+        self.sink.close()
+    }
+}
+
+struct Pipe<R> {
+    reader: Option<R>,
+    pending: Vec<u8>,
+    stream: WorkerStream,
+}
+impl<R: Read> Pipe<R> {
+    fn new(stream: WorkerStream) -> Self {
+        Self { reader: None, pending: Vec::new(), stream }
+    }
+    fn pump(&mut self, sink: &mut OutputSink) -> WorkerResult<bool> {
+        let mut buffer = [0; READ_CHUNK];
+        let mut progressed = false;
+        for _ in 0..READS_PER_POLL {
+            let Some(reader) = self.reader.as_mut() else {
+                break;
+            };
+            match reader.read(&mut buffer) {
+                Ok(0) => {
+                    self.reader = None;
+                    let rest = std::mem::take(&mut self.pending);
+                    sink.text(self.stream, String::from_utf8_lossy(&rest).into_owned())?;
+                }
+                Ok(count) => {
+                    self.pending.extend_from_slice(&buffer[..count]);
+                    let complete = complete_len(&self.pending);
+                    let text = String::from_utf8_lossy(&self.pending[..complete]).into_owned();
+                    self.pending.drain(..complete);
+                    sink.text(self.stream, text)?;
+                    progressed = true;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(fault(WORKER_PROCESS_OUTPUT_OPERATION, error)),
+            }
+        }
+        Ok(progressed)
+    }
+}
+
+struct OutputSink {
+    sender: Sender<WorkerOutputUpdate>,
+    notice: OwnedPermit<WorkerOutputUpdate>,
+    dropped: u64,
+    closed: bool,
+}
+impl OutputSink {
+    fn detached(&self) -> bool {
+        self.closed || self.sender.is_closed()
+    }
+    fn text(&mut self, stream: WorkerStream, text: String) -> WorkerResult<()> {
+        if text.is_empty() || self.closed {
+            return Ok(());
+        }
+        let size = u64::try_from(text.len())
+            .map_err(|error| fault(WORKER_PROCESS_OUTPUT_OPERATION, error))?;
+        let update = WorkerOutputUpdate::Chunk { stream, text: WorkerOutputText::try_from(text)? };
+        if !self.flush()? {
+            return self.count(size);
+        }
+        match self.sender.try_send(update) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => self.count(size),
+            Err(TrySendError::Closed(_)) => {
+                self.closed = true;
+                Ok(())
+            }
+        }
+    }
+    fn flush(&mut self) -> WorkerResult<bool> {
+        if self.dropped == 0 {
+            return Ok(true);
+        }
+        let dropped_bytes = WorkerDroppedBytes::new(self.dropped)?;
+        match self.sender.try_send(WorkerOutputUpdate::Truncated { dropped_bytes }) {
+            Ok(()) => {
+                self.dropped = 0;
+                Ok(true)
+            }
+            Err(TrySendError::Full(_)) => Ok(false),
+            Err(TrySendError::Closed(_)) => {
+                self.closed = true;
+                Ok(false)
+            }
+        }
+    }
+    fn count(&mut self, size: u64) -> WorkerResult<()> {
+        self.dropped = self
+            .dropped
+            .checked_add(size)
+            .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, COUNTER_EXHAUSTED))?;
+        Ok(())
+    }
+    fn close(mut self) -> WorkerResult<()> {
+        if self.flush()? || self.closed {
+            return Ok(());
+        }
+        let dropped_bytes = WorkerDroppedBytes::new(self.dropped)?;
+        let _sender = self.notice.send(WorkerOutputUpdate::Truncated { dropped_bytes });
+        Ok(())
+    }
+}
+
+fn complete_len(bytes: &[u8]) -> usize {
+    let mut start = 0;
+    loop {
+        match std::str::from_utf8(&bytes[start..]) {
+            Ok(_) => return bytes.len(),
+            Err(error) => match error.error_len() {
+                Some(invalid) => start += error.valid_up_to() + invalid,
+                None => return start + error.valid_up_to(),
+            },
+        }
+    }
+}
+
+fn classify(status: ExitStatus) -> WorkerResult<WorkerOutcome> {
+    if let Some(code) = status.code() {
+        let code =
+            u8::try_from(code).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        return Ok(WorkerOutcome::Exited { code });
+    }
+    let signal =
+        status.signal().ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, STATUS_UNMAPPED))?;
+    let signal =
+        u8::try_from(signal).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+    Ok(WorkerOutcome::Signaled { signal: WorkerSignal::try_from(signal)? })
+}
+
+fn record(outcome: &OnceLock<WorkerOutcome>, value: WorkerOutcome) -> WorkerResult<()> {
+    outcome.set(value).map_err(|_| fault(WORKER_PROCESS_WAIT_OPERATION, OUTCOME_REPEATED))
+}
+
+fn leader_exited(group: Pid) -> WorkerResult<bool> {
+    waitid(
+        WaitId::Pid(group),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )
+    .map(|status| status.is_some())
+    .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
+}
+
+fn group_alive(group: Pid) -> WorkerResult<bool> {
+    match test_kill_process_group(group) {
+        Ok(()) | Err(Errno::PERM) => Ok(true),
+        Err(Errno::SRCH) => Ok(false),
+        Err(error) => Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
+    }
+}
+
+fn signal_group(group: Pid, signal: Signal) -> WorkerResult<()> {
+    match kill_process_group(group, signal) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(error) => Err(fault(WORKER_PROCESS_SIGNAL_OPERATION, error)),
+    }
+}
+
+fn nonblocking(pipe: impl AsFd, operation: &'static str) -> WorkerResult<()> {
+    let flags = fcntl_getfl(&pipe).map_err(|error| fault(operation, error))?;
+    fcntl_setfl(&pipe, flags | OFlags::NONBLOCK).map_err(|error| fault(operation, error))
+}
+
+fn reserve(sender: &Sender<WorkerOutputUpdate>) -> WorkerResult<OwnedPermit<WorkerOutputUpdate>> {
+    sender
+        .clone()
+        .try_reserve_owned()
+        .map_err(|_| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))
+}
+
+fn launch_failed(outcome: &OnceLock<WorkerOutcome>, error: WorkerError) -> WorkerResult<()> {
+    match record(outcome, WorkerOutcome::LaunchFailed {}) {
+        Ok(()) => Err(error),
+        Err(completion) => Err(chain(error, completion)),
+    }
+}
+
+fn merge(first: Option<WorkerError>, next: WorkerResult<()>) -> Option<WorkerError> {
+    match (first, next) {
+        (first, Ok(())) => first,
+        (None, Err(error)) => Some(error),
+        (Some(cause), Err(completion)) => Some(chain(cause, completion)),
+    }
+}
+
+fn chain(cause: WorkerError, completion: WorkerError) -> WorkerError {
+    WorkerError::StoppingFailed { cause: Box::new(cause), completion: Box::new(completion) }
+}
+
+fn completed(failure: Option<WorkerError>) -> WorkerResult<()> {
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn bounded(value: &OsStr) -> bool {
+    value.len() <= MAX_WORKER_PROFILE_VALUE_BYTES && !value.as_bytes().contains(&NUL)
+}
+
+fn variable(name: &OsStr) -> bool {
+    !name.is_empty() && bounded(name) && !name.as_bytes().contains(&ASSIGNMENT)
+}
+
+fn invalid(reason: &str) -> WorkerError {
+    Error::Validation { reason: reason.to_owned() }.into()
+}
+
+fn fault(operation: &'static str, detail: impl std::fmt::Display) -> WorkerError {
+    Error::Agent { agent: AGENT.to_owned(), operation, detail: detail.to_string() }.into()
+}

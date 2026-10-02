@@ -1,0 +1,467 @@
+use crate::views;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use serde::Serialize;
+use shared_errors::{Error, ErrorClass};
+use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
+use std::error::Error as StdError;
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const EXIT_SUCCESS: u8 = 0;
+pub const EXIT_INTERNAL: u8 = 1;
+pub const EXIT_INVALID_INPUT: u8 = 2;
+pub const EXIT_NOT_FOUND: u8 = 3;
+pub const EXIT_REFUSED: u8 = 4;
+pub const EXIT_CONFLICT: u8 = 5;
+pub const EXIT_BUSY: u8 = 6;
+pub const EXIT_CREDENTIAL: u8 = 7;
+pub const EXIT_TRANSPORT: u8 = 8;
+pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
+pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
+const SERIALIZE_OPERATION: &str = "cli_json_serialize";
+const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
+const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
+const CLAP_ERROR_PREFIX: &str = "error: ";
+const REMOTE_GIT_OPERATION: &str = "remote_git";
+const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]";
+const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
+pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
+const INCOMPLETE_MESSAGE: &str = "command did not complete";
+
+pub fn exit_code(class: ErrorClass) -> u8 {
+    match class {
+        ErrorClass::Internal => EXIT_INTERNAL,
+        ErrorClass::InvalidInput => EXIT_INVALID_INPUT,
+        ErrorClass::NotFound => EXIT_NOT_FOUND,
+        ErrorClass::Refused => EXIT_REFUSED,
+        ErrorClass::Conflict => EXIT_CONFLICT,
+        ErrorClass::Busy => EXIT_BUSY,
+        ErrorClass::Credential => EXIT_CREDENTIAL,
+        ErrorClass::Transport => EXIT_TRANSPORT,
+    }
+}
+
+#[derive(Debug)]
+pub enum Failure {
+    Local(Error),
+    LocalWithWarning { error: Box<Error>, warning: String },
+    GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
+    Remote { code: &'static str, class: ErrorClass, message: String },
+    Settlement { primary: Box<Failure>, cleanup: Error },
+    PushUpstream { source: Box<Failure> },
+    PartialActions { source: Box<Failure>, actions: String },
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        match &error {
+            Error::GitExit { exit_code, stdout, stderr, .. } => Self::GitProcess {
+                exit_code: *exit_code,
+                stdout: stdout.clone(),
+                stderr: stderr.clone(),
+                error: Box::new(error),
+            },
+            _ => Self::Local(error),
+        }
+    }
+}
+
+impl Failure {
+    pub fn from_clap(error: &clap::Error) -> Result<Self, Error> {
+        let reason = if error.kind() == ErrorKind::ValueValidation {
+            let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
+                return Err(Error::Repo {
+                    operation: CLAP_CONTEXT_OPERATION,
+                    path: None,
+                    detail: "value validation has no argument name".to_owned(),
+                });
+            };
+            let source = StdError::source(error).ok_or_else(|| Error::Repo {
+                operation: CLAP_CONTEXT_OPERATION,
+                path: None,
+                detail: "value validation has no parser error".to_owned(),
+            })?;
+            let message = match source.downcast_ref::<Error>() {
+                Some(Error::Validation { reason }) => reason.clone(),
+                _ => source.to_string(),
+            };
+            format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
+        } else {
+            let rendered = error.to_string();
+            let first_line = rendered.lines().next().ok_or_else(|| Error::Repo {
+                operation: CLAP_CONTEXT_OPERATION,
+                path: None,
+                detail: "clap error has no message".to_owned(),
+            })?;
+            first_line.trim_start_matches(CLAP_ERROR_PREFIX).to_owned()
+        };
+        Ok(Self::Local(Error::Validation { reason }))
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Local(error) => error.code(),
+            Self::LocalWithWarning { error, .. } => error.code(),
+            Self::GitProcess { error, .. } => error.code(),
+            Self::Remote { code, .. } => code,
+            Self::Settlement { primary, .. } => primary.code(),
+            Self::PushUpstream { source } => source.code(),
+            Self::PartialActions { source, .. } => source.code(),
+        }
+    }
+
+    pub fn class(&self) -> ErrorClass {
+        match self {
+            Self::Local(error) => error.class(),
+            Self::LocalWithWarning { error, .. } => error.class(),
+            Self::GitProcess { error, .. } => error.class(),
+            Self::Remote { class, .. } => *class,
+            Self::Settlement { primary, .. } => primary.class(),
+            Self::PushUpstream { source } => source.class(),
+            Self::PartialActions { source, .. } => source.class(),
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::Local(error) => error.to_string(),
+            Self::LocalWithWarning { error, .. } => error.to_string(),
+            Self::GitProcess { error, .. } => error.to_string(),
+            Self::Remote { message, .. } => message.clone(),
+            Self::Settlement { primary, cleanup } => {
+                format!("{}; cleanup failed: {cleanup}", primary.message())
+            }
+            Self::PushUpstream { source } => {
+                format!("push completed; upstream setup failed: {}", source.message())
+            }
+            Self::PartialActions { source, actions } => {
+                format!("{}; applied actions:\n{actions}", source.message())
+            }
+        }
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::Local(Error::StagePathspecUnmatched { .. }) => EXIT_GIT_PATHSPEC_UNMATCHED,
+            Self::LocalWithWarning { error, .. }
+                if matches!(error.as_ref(), Error::StagePathspecUnmatched { .. }) =>
+            {
+                EXIT_GIT_PATHSPEC_UNMATCHED
+            }
+            Self::GitProcess { exit_code, .. } => *exit_code,
+            Self::Settlement { primary, .. } => primary.exit_code(),
+            Self::PushUpstream { source } => source.exit_code(),
+            Self::PartialActions { source, .. } => source.exit_code(),
+            Self::Local(
+                Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
+            )
+            | Self::Remote {
+                code: "revert_mainline_required" | "revert_mainline_invalid", ..
+            } => EXIT_GIT_MAINLINE_REQUIRED,
+            _ => exit_code(self.class()),
+        }
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        match self {
+            Self::LocalWithWarning { warning, .. } => Some(warning),
+            Self::GitProcess { .. } => None,
+            Self::Local(_) | Self::Remote { .. } => None,
+            Self::Settlement { primary, .. } => primary.warning(),
+            Self::PushUpstream { source } => source.warning(),
+            Self::PartialActions { source, .. } => source.warning(),
+        }
+    }
+
+    pub fn git_output(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::GitProcess { stdout, stderr, .. } => Some((stdout, stderr)),
+            Self::Settlement { primary, .. } => primary.git_output(),
+            Self::PushUpstream { source } => source.git_output(),
+            Self::PartialActions { source, .. } => source.git_output(),
+            _ => None,
+        }
+    }
+
+    pub fn from_rpc(failure: RpcErrorResponse) -> Self {
+        let error = failure.error;
+        if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
+            return Self::from(Error::GitExit {
+                operation: REMOTE_GIT_OPERATION,
+                exit_code: git_exit.exit_code,
+                stdout: mark_truncated_git_output(
+                    git_exit.stdout.clone(),
+                    git_exit.stdout_truncated,
+                    TRUNCATED_GIT_STDOUT_MARKER,
+                ),
+                stderr: mark_truncated_git_output(
+                    git_exit.stderr.clone(),
+                    git_exit.stderr_truncated,
+                    TRUNCATED_GIT_STDERR_MARKER,
+                ),
+            });
+        }
+        if let (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) = (error.code, &error.data)
+        {
+            return Self::Local(Error::WorktreeOccupiedByAgent {
+                worktree_path: refusal.worktree.clone(),
+                owner: refusal.owner.clone(),
+                task_id: refusal.task_id.clone(),
+            });
+        }
+        let (code, class) = match error.typed {
+            Some(typed) => match (typed.code(), typed.class()) {
+                (Ok(code), Ok(class)) => (code, class),
+                _ => {
+                    return Self::Local(Error::RemoteProtocol {
+                        reason: shared_errors::RemoteProtocolRefusal::InvalidEnvelope,
+                    });
+                }
+            },
+            None => remote_code(error.code),
+        };
+        Self::Remote { code, class, message: error.message.as_str().to_owned() }
+    }
+
+    pub fn settle<T>(
+        outcome: Result<T, Failure>,
+        released: Result<(), Error>,
+    ) -> Result<T, Failure> {
+        match (outcome, released) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(primary), Ok(())) => Err(primary),
+            (Ok(_), Err(cleanup)) => Err(cleanup.into()),
+            (Err(primary), Err(cleanup)) => {
+                Err(Self::Settlement { primary: Box::new(primary), cleanup })
+            }
+        }
+    }
+}
+
+fn mark_truncated_git_output(mut output: String, truncated: bool, marker: &str) -> String {
+    if truncated {
+        output.push('\n');
+        output.push_str(marker);
+        output.push('\n');
+    }
+    output
+}
+
+fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
+    match code {
+        RpcFailureCode::InvalidRequest => ("remote_invalid_request", ErrorClass::InvalidInput),
+        RpcFailureCode::MethodNotFound => ("remote_method_not_found", ErrorClass::InvalidInput),
+        RpcFailureCode::InvalidParameters => {
+            ("remote_invalid_parameters", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::ExecutionFailed => ("remote_execution_failed", ErrorClass::Internal),
+        RpcFailureCode::Unauthorized => ("remote_unauthorized", ErrorClass::Refused),
+        RpcFailureCode::OutcomeUnknown => ("remote_outcome_unknown", ErrorClass::Transport),
+        RpcFailureCode::WorktreeOccupiedByAgent => {
+            ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
+        }
+        RpcFailureCode::RevertMainlineInvalid => {
+            ("revert_mainline_invalid", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
+        RpcFailureCode::HostCredentialUnavailable => {
+            ("remote_host_credential_unavailable", ErrorClass::Credential)
+        }
+        RpcFailureCode::GitExit => ("git_exit", ErrorClass::Internal),
+    }
+}
+
+pub fn result_mismatch(command: &'static str) -> Failure {
+    Failure::Local(Error::Repo {
+        operation: RESULT_MISMATCH_OPERATION,
+        path: None,
+        detail: command.to_owned(),
+    })
+}
+
+#[derive(Debug)]
+pub struct Output {
+    pub command: &'static str,
+    pub result: serde_json::Value,
+    pub text: String,
+    pub(crate) warning: Option<String>,
+    stderr: Option<String>,
+    exit_class: Option<ErrorClass>,
+    exit_status: Option<u8>,
+    failure: Option<Failure>,
+}
+
+impl Output {
+    pub fn new<T: Serialize>(
+        command: &'static str,
+        result: &T,
+        text: String,
+    ) -> Result<Self, Failure> {
+        Ok(Self {
+            command,
+            result: to_value(result)?,
+            text,
+            warning: None,
+            stderr: None,
+            exit_class: None,
+            exit_status: None,
+            failure: None,
+        })
+    }
+
+    pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
+        self.exit_class = Some(class);
+        self
+    }
+
+    pub fn inherit_outcome(mut self, output: Self) -> Self {
+        self.exit_class = output.exit_class;
+        self.exit_status = output.exit_status;
+        if let Some(failure) = output.failure {
+            self = self.with_partial_failure(failure);
+        }
+        self
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        if let Some(status) = self.exit_status {
+            return status;
+        }
+        if let Some(failure) = &self.failure {
+            return failure.exit_code();
+        }
+        match self.exit_class {
+            Some(class) => exit_code(class),
+            None => EXIT_SUCCESS,
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.exit_class.is_some() || self.failure.is_some()
+    }
+
+    pub fn with_partial_failure(mut self, failure: Failure) -> Self {
+        self.stderr.get_or_insert_default().push_str(&views::error(&failure.message()));
+        self.failure = Some(failure);
+        self
+    }
+
+    pub fn with_exit_status(mut self, status: u8) -> Self {
+        self.exit_status = Some(status);
+        self
+    }
+
+    pub fn with_warning(mut self, warning: Option<String>) -> Self {
+        self.warning = warning;
+        self
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    pub fn with_stderr(mut self, stderr: String) -> Self {
+        self.stderr = Some(stderr);
+        self
+    }
+
+    pub fn stderr(&self) -> Option<&str> {
+        self.stderr.as_deref()
+    }
+}
+
+pub fn to_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Failure> {
+    serde_json::to_value(value).map_err(|error| Failure::Local(serialize_error(&error)))
+}
+
+fn serialize_error(error: &serde_json::Error) -> Error {
+    Error::Repo { operation: SERIALIZE_OPERATION, path: None, detail: error.to_string() }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Reply {
+    Success {
+        schema_version: u32,
+        command: &'static str,
+        result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+    #[serde(rename = "failure")]
+    Incomplete {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: &'static str,
+        command: &'static str,
+        result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+    Failure {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+    #[serde(rename = "failure")]
+    PartialFailure {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: String,
+        command: &'static str,
+        result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+}
+
+impl Reply {
+    pub fn from_output(output: &Output) -> Self {
+        if let Some(failure) = &output.failure {
+            return Self::PartialFailure {
+                schema_version: SCHEMA_VERSION,
+                code: failure.code(),
+                class: failure.class().as_str(),
+                message: failure.message(),
+                command: output.command,
+                result: output.result.clone(),
+                warning: output.warning.clone(),
+            };
+        }
+        match output.exit_class {
+            Some(class) => Self::Incomplete {
+                schema_version: SCHEMA_VERSION,
+                code: INCOMPLETE_CODE,
+                class: class.as_str(),
+                message: INCOMPLETE_MESSAGE,
+                command: output.command,
+                result: output.result.clone(),
+                warning: output.warning.clone(),
+            },
+            None => Self::Success {
+                schema_version: SCHEMA_VERSION,
+                command: output.command,
+                result: output.result.clone(),
+                warning: output.warning.clone(),
+            },
+        }
+    }
+
+    pub fn failure(failure: &Failure) -> Self {
+        Self::Failure {
+            schema_version: SCHEMA_VERSION,
+            code: failure.code(),
+            class: failure.class().as_str(),
+            message: failure.message(),
+            warning: failure.warning().map(str::to_owned),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, Error> {
+        serde_json::to_string(self).map_err(|error| serialize_error(&error))
+    }
+}

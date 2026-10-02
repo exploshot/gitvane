@@ -1,0 +1,178 @@
+use crate::commands::revision::resolve_revision;
+use crate::parse_text;
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+use crate::views;
+use clap::Subcommand;
+use shared_errors::Error;
+use shared_types::{RebasePause, RebaseRecoveryEntry};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
+const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
+const CONTINUE_ABOUT: &str = "Continue a paused rebase";
+const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
+const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
+const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
+const PLAN_COMMAND: &str = "rebase.plan";
+const RUN_COMMAND: &str = "rebase.run";
+const CONTINUE_COMMAND: &str = "rebase.continue";
+const SKIP_COMMAND: &str = "rebase.skip";
+const ABORT_COMMAND: &str = "rebase.abort";
+const RECOVERIES_COMMAND: &str = "rebase.recoveries";
+const UPSTREAM_HELP: &str = "Upstream branch, commit or full object id";
+const HEAD_ALIAS: &str = "HEAD";
+const AMBIGUOUS_PAUSE: &str =
+    "both a native rebase and an older paused rebase are recoverable in this repository";
+const MULTIPLE_LEGACY_PAUSES: &str =
+    "more than one paused rebase is recoverable in this repository";
+const NATIVE_CONTINUE_TEXT: &str = "Rebase completed at";
+const NATIVE_SKIP_TEXT: &str = "Rebase advanced to";
+const NATIVE_ABORT_TEXT: &str = "Rebase aborted at";
+const LEGACY_SKIP_UNSUPPORTED: &str = "skip requires a paused native rebase";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum RebaseCommand {
+    #[command(about = PLAN_ABOUT)]
+    Plan {
+        #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
+        upstream: String,
+    },
+    #[command(about = RUN_ABOUT)]
+    Run {
+        #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
+        upstream: String,
+    },
+    #[command(about = CONTINUE_ABOUT)]
+    Continue,
+    #[command(about = SKIP_ABOUT)]
+    Skip,
+    #[command(about = ABORT_ABOUT)]
+    Abort,
+    #[command(about = RECOVERIES_ABOUT)]
+    Recoveries,
+}
+
+pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
+        RebaseCommand::Run { upstream } => run_rebase(target, &upstream).await,
+        RebaseCommand::Continue => continue_rebase(target).await,
+        RebaseCommand::Skip => skip_rebase(target).await,
+        RebaseCommand::Abort => abort_rebase(target).await,
+        RebaseCommand::Recoveries => recoveries(target).await,
+    }
+}
+
+async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
+    let upstream_oid = resolve_revision(target, PLAN_COMMAND, upstream).await?;
+    let head_oid = resolve_revision(target, PLAN_COMMAND, HEAD_ALIAS).await?;
+    let result = target.read(ReadOperation::BuildRebase { upstream_oid, head_oid }).await?;
+    let ReadResult::BuildRebase(built) = &result else {
+        return Err(result_mismatch(PLAN_COMMAND));
+    };
+    let text = views::rebase_plan(built);
+    Output::new(PLAN_COMMAND, &result, text)
+}
+
+async fn run_rebase(target: &Target, upstream: &str) -> Result<Output, Failure> {
+    let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
+    let expected_head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
+    let result = target
+        .mutate(MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid })
+        .await?;
+    let MutationResult::RunNativeRebase(execution) = &result else {
+        return Err(result_mismatch(RUN_COMMAND));
+    };
+    let text = views::rebase_execution(execution);
+    Output::new(RUN_COMMAND, &result, text)
+}
+
+async fn paused(target: &Target, command: &'static str) -> Result<Option<RebasePause>, Failure> {
+    let native = target.read(ReadOperation::NativeRebaseInProgress {}).await?;
+    let ReadResult::NativeRebaseInProgress(native_active) = native else {
+        return Err(result_mismatch(command));
+    };
+    let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
+    let ReadResult::RebaseRecoveries(listing) = &result else {
+        return Err(result_mismatch(command));
+    };
+    if native_active {
+        if listing.entries.iter().any(|entry| {
+            matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
+        }) {
+            return Err(Error::Validation { reason: AMBIGUOUS_PAUSE.to_owned() }.into());
+        }
+        return Ok(None);
+    }
+    let mut pauses = listing.entries.iter().filter_map(|entry| match entry {
+        RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort => {
+            recovery.execution.pause.clone()
+        }
+        _ => None,
+    });
+    let first = pauses.next();
+    match (first, pauses.next()) {
+        (Some(pause), None) => Ok(Some(pause)),
+        (None, _) => Ok(None),
+        (Some(_), Some(_)) => {
+            Err(Error::Validation { reason: MULTIPLE_LEGACY_PAUSES.to_owned() }.into())
+        }
+    }
+}
+
+async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
+    let Some(pause) = paused(target, CONTINUE_COMMAND).await? else {
+        let result = target.mutate(MutationOperation::ContinueNativeRebase {}).await?;
+        let MutationResult::ContinueNativeRebase(outcome) = &result else {
+            return Err(result_mismatch(CONTINUE_COMMAND));
+        };
+        let text = format!("{NATIVE_CONTINUE_TEXT} {}\n", outcome.commit_oid);
+        return Output::new(CONTINUE_COMMAND, &result, text);
+    };
+    let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
+    let MutationResult::ContinueRebase(execution) = &result else {
+        return Err(result_mismatch(CONTINUE_COMMAND));
+    };
+    let text = views::rebase_execution(execution);
+    Output::new(CONTINUE_COMMAND, &result, text)
+}
+
+async fn abort_rebase(target: &Target) -> Result<Output, Failure> {
+    let Some(pause) = paused(target, ABORT_COMMAND).await? else {
+        let result = target.mutate(MutationOperation::AbortNativeRebase {}).await?;
+        let MutationResult::AbortNativeRebase(outcome) = &result else {
+            return Err(result_mismatch(ABORT_COMMAND));
+        };
+        let text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
+        return Output::new(ABORT_COMMAND, &result, text);
+    };
+    let result = target.mutate(MutationOperation::AbortRebase { pause }).await?;
+    let MutationResult::AbortRebase(recovery) = &result else {
+        return Err(result_mismatch(ABORT_COMMAND));
+    };
+    let text = views::rebase_abort(recovery);
+    Output::new(ABORT_COMMAND, &result, text)
+}
+
+async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
+    if paused(target, SKIP_COMMAND).await?.is_some() {
+        return Err(Error::Validation { reason: LEGACY_SKIP_UNSUPPORTED.to_owned() }.into());
+    }
+    let result = target.mutate(MutationOperation::SkipNativeRebase {}).await?;
+    let MutationResult::SkipNativeRebase(outcome) = &result else {
+        return Err(result_mismatch(SKIP_COMMAND));
+    };
+    let text = format!("{NATIVE_SKIP_TEXT} {}\n", outcome.commit_oid);
+    Output::new(SKIP_COMMAND, &result, text)
+}
+
+async fn recoveries(target: &Target) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
+    let ReadResult::RebaseRecoveries(listing) = &result else {
+        return Err(result_mismatch(RECOVERIES_COMMAND));
+    };
+    let text = views::rebase_recoveries(listing);
+    Output::new(RECOVERIES_COMMAND, &result, text)
+}

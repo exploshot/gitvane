@@ -1,0 +1,136 @@
+{
+  "fileCountExcludingManifest": 26,
+  "totalBytesExcludingManifest": 488030,
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 5038,
+      "sha256": "af16ca0e319de9575e238ff27868db8038cccb2e59ee6bb2d0c1b15c42ebe93b"
+    },
+    {
+      "path": "assets/gitvane-app-icon.svg",
+      "bytes": 816,
+      "sha256": "23bc7e5d38d2657e183d8fda44eec4dc01621139a02181f898cb0b2894a905fa"
+    },
+    {
+      "path": "assets/gitvane-lockup-mono-dark.svg",
+      "bytes": 16094,
+      "sha256": "2352d114e81c98decaa432ece267fed0e6beae87c8a607834fd3b2f65e1c73a2"
+    },
+    {
+      "path": "assets/gitvane-lockup-mono-light.svg",
+      "bytes": 16076,
+      "sha256": "c6ba801961f493207c6d1a4ed37e58f93696969bb46bfbc1c6c50c053a23411b"
+    },
+    {
+      "path": "assets/gitvane-lockup-on-dark.svg",
+      "bytes": 16280,
+      "sha256": "3f57a5942b7e1ebc7a5968d96bc3c33ba57fe9af365caa30ef04c8c65bce5cba"
+    },
+    {
+      "path": "assets/gitvane-lockup-on-light.svg",
+      "bytes": 16294,
+      "sha256": "2d116a41438876686d9f425f144241348930e3f77ce52fd833798d0c8d414e0d"
+    },
+    {
+      "path": "assets/gitvane-mark-dark.svg",
+      "bytes": 515,
+      "sha256": "5440ef32d8613e476769521be2c60749bf98e9ae884224ffce8312ed5ce33486"
+    },
+    {
+      "path": "assets/gitvane-mark-light.svg",
+      "bytes": 515,
+      "sha256": "d7dfc231f6ce0d4f7a3baac377441cc13889a0172ec283b7b251a40edeac86fa"
+    },
+    {
+      "path": "assets/gitvane-mark.svg",
+      "bytes": 696,
+      "sha256": "cdcd746b1d5403cfda07d5ef73d7a6f2af287683a6dfc01edcdb865d32c480c1"
+    },
+    {
+      "path": "contact-sheet.png",
+      "bytes": 91320,
+      "sha256": "cac26a3aa004472e1e1a5f5e0137b97ed29c48fcf015cfa8a86331749272beaa"
+    },
+    {
+      "path": "contact-sheet.svg",
+      "bytes": 44713,
+      "sha256": "31410ad4baf5a791ad46f7196055cb067f45e5f48d8c3dbecde4dcecbb7dd504"
+    },
+    {
+      "path": "exports/gitvane-app-icon-1024.png",
+      "bytes": 47818,
+      "sha256": "9c96ec6f90aefc3ff2b3b0a70f98918573af6b942a7a50bbfa65085377994991"
+    },
+    {
+      "path": "exports/gitvane-app-icon.icns",
+      "bytes": 142411,
+      "sha256": "b53d58cb88e1d02666f7fa54486ada3975fc21ffacc5d6c044e17cf02fa5d6a2"
+    },
+    {
+      "path": "exports/gitvane-app-icon.ico",
+      "bytes": 15088,
+      "sha256": "16195b5c33bcb5bdab4fd8d0d92d63b93690b52e459dd01371dbff29d41bec34"
+    },
+    {
+      "path": "exports/gitvane-mark-1024.png",
+      "bytes": 35119,
+      "sha256": "b48b65c13845797e580e7f40fdcf9323f7f6b5496039a0597c02dde61b3e112a"
+    },
+    {
+      "path": "exports/gitvane-mark-128.png",
+      "bytes": 2925,
+      "sha256": "e55bd905a479e89d9fcf75f13b606d23276e93f63d406a4765fc94beec74bea1"
+    },
+    {
+      "path": "exports/gitvane-mark-16.png",
+      "bytes": 442,
+      "sha256": "c3bbd13c6edbc219e70f57e46af01101ec1f92e803442825cf96320a5a38df97"
+    },
+    {
+      "path": "exports/gitvane-mark-24.png",
+      "bytes": 640,
+      "sha256": "927b3d665dbe75b8cd3072259485cce875025a1e59e1d9ca88bba2245d29da7d"
+    },
+    {
+      "path": "exports/gitvane-mark-256.png",
+      "bytes": 6229,
+      "sha256": "5487272aa15e6b0be892993e41ad18028d4cdb61188e2e1fedc5762033d7132e"
+    },
+    {
+      "path": "exports/gitvane-mark-32.png",
+      "bytes": 790,
+      "sha256": "f46c5ba45db08121a13f7da1ecba950fbfdae7dd8c96e9f02d8d0f214ba7f9f8"
+    },
+    {
+      "path": "exports/gitvane-mark-48.png",
+      "bytes": 1216,
+      "sha256": "d7a2b3810a7348207a47ea30afaed26cf7b534583e93c62c1bcb71631f1e4192"
+    },
+    {
+      "path": "exports/gitvane-mark-512.png",
+      "bytes": 14620,
+      "sha256": "f83a7e87ff012b01d085e4a2b6f8856f27d6384e20ad291b0d4f64f0388238c4"
+    },
+    {
+      "path": "exports/gitvane-mark-64.png",
+      "bytes": 1491,
+      "sha256": "dc471f84af441c2f13aaa0aa4619151b0fefbf2fb521c4b98e99812fa3e0d51d"
+    },
+    {
+      "path": "render.cjs",
+      "bytes": 8723,
+      "sha256": "88400c96fc3a6e96a971240055bdaeba8b728faac460bd3cf9a74f254ebcbbe6"
+    },
+    {
+      "path": "small-size-validation.json",
+      "bytes": 404,
+      "sha256": "4aed6c015bd3eb94999dd8759958aeb11ff5a86e92ae479d94c4850438a07cad"
+    },
+    {
+      "path": "validation.json",
+      "bytes": 1757,
+      "sha256": "6df1b8baeddc9ab1a181abf576d171b0ba97516a0e2c5c7cef8e57efcbae68f4"
+    }
+  ]
+}

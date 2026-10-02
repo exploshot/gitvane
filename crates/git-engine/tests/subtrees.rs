@@ -1,0 +1,1050 @@
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::sync::{Arc, Barrier, Once};
+use std::thread;
+
+use git2::{ConfigLevel, FileMode, Oid, Repository, Signature};
+use shared_errors::{Error, SubtreeMutationRefusal};
+
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const HEAD_REF: &str = "HEAD";
+const README_FILE: &str = "README.md";
+const README_BODY: &str = "root\n";
+const NO_CONFIG_SEARCH_PATH: &str = "";
+
+static ISOLATE_CONFIG: Once = Once::new();
+
+fn isolate_ambient_git_config() {
+    ISOLATE_CONFIG.call_once(|| {
+        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
+            unsafe {
+                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
+            }
+        }
+    });
+}
+
+fn signature() -> Signature<'static> {
+    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
+}
+
+fn commit(repository: &Repository, message: &str) -> Oid {
+    let mut index = repository.index().unwrap();
+    index.read(true).unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repository.find_tree(tree_oid).unwrap();
+    let author = signature();
+    let parents = match repository.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
+    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+}
+
+fn write_file(root: &Path, relative: &str, body: &str) {
+    let target = root.join(relative);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(target, body).unwrap();
+}
+
+fn no_checkpoint() -> Result<(), Error> {
+    Ok(())
+}
+
+fn configure_identity(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", AUTHOR_NAME).unwrap();
+    config.set_str("user.email", AUTHOR_EMAIL).unwrap();
+}
+
+fn split_oid(seed: u8) -> Oid {
+    let hex = format!("{seed:02x}").repeat(20);
+    Oid::from_str(&hex).unwrap()
+}
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    repository: Repository,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        isolate_ambient_git_config();
+        let directory = tempfile::tempdir().unwrap();
+        let repository = Repository::init(directory.path()).unwrap();
+        write_file(directory.path(), README_FILE, README_BODY);
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(README_FILE)).unwrap();
+        index.write().unwrap();
+        Self { directory, repository }
+    }
+
+    fn path_argument(&self) -> String {
+        self.directory.path().to_string_lossy().to_string()
+    }
+
+    fn add_file_under(&self, prefix: &str, name: &str, body: &str) {
+        let relative = format!("{prefix}/{name}");
+        write_file(self.directory.path(), &relative, body);
+        let mut index = self.repository.index().unwrap();
+        index.read(true).unwrap();
+        index.add_path(Path::new(&relative)).unwrap();
+        index.write().unwrap();
+    }
+
+    fn add_root_file(&self, name: &str, body: &str) {
+        write_file(self.directory.path(), name, body);
+        let mut index = self.repository.index().unwrap();
+        index.read(true).unwrap();
+        index.add_path(Path::new(name)).unwrap();
+        index.write().unwrap();
+    }
+
+    fn commit_with_message(&self, message: &str) -> Oid {
+        commit(&self.repository, message)
+    }
+}
+
+#[test]
+fn discovers_prefixes_from_add_and_pull_trailers_in_recency_order() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+    let add_a_oid = fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-b", "b.txt", "b\n");
+    let split_b = split_oid(0xBB);
+    let add_b_oid = fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-b/' from commit '{split_b}'\n\n\
+         git-subtree-dir: vendor/lib-b\n\
+         git-subtree-mainline: {add_a_oid}\n\
+         git-subtree-split: {split_b}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a2\n");
+    let split_a_pulled = split_oid(0xCC);
+    let pull_oid = fixture.commit_with_message(&format!(
+        "Merge commit '{split_a_pulled}' into vendor/lib-a\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {add_b_oid}\n\
+         git-subtree-split: {split_a_pulled}\n"
+    ));
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 2, "expected exactly the two distinct subtree prefixes");
+
+    let lib_a = &listing.entries[0];
+    assert_eq!(lib_a.prefix, "vendor/lib-a");
+    assert_eq!(lib_a.split_commit.as_deref(), Some(split_a_pulled.to_string().as_str()));
+    assert_eq!(lib_a.mainline_commit.as_deref(), Some(add_b_oid.to_string().as_str()));
+    assert_eq!(lib_a.last_sync_commit, pull_oid.to_string());
+    assert!(lib_a.remote_hint.is_none());
+
+    let lib_b = &listing.entries[1];
+    assert_eq!(lib_b.prefix, "vendor/lib-b");
+    assert_eq!(lib_b.split_commit.as_deref(), Some(split_b.to_string().as_str()));
+    assert_eq!(lib_b.last_sync_commit, add_b_oid.to_string());
+}
+
+#[test]
+fn malformed_split_trailer_is_skipped_and_walk_continues() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+    fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-b", "b.txt", "b\n");
+    fixture.commit_with_message(
+        "Add 'vendor/lib-b/' from commit\n\n\
+         git-subtree-dir: vendor/lib-b\n\
+         git-subtree-split: not-a-valid-oid\n",
+    );
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "the malformed trailer commit must be skipped, not fatal to the walk"
+    );
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+}
+
+#[test]
+fn prefix_with_parent_traversal_is_skipped_not_fatal() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message("root commit");
+    fixture.commit_with_message(
+        "Add from commit\n\n\
+         git-subtree-dir: ../outside\n",
+    );
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(
+        listing.entries.is_empty(),
+        "a parent-traversal prefix must be skipped, not fatal to the walk"
+    );
+}
+
+#[test]
+fn absolute_prefix_is_skipped_not_fatal() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message("root commit");
+    fixture.commit_with_message(
+        "Add from commit\n\n\
+         git-subtree-dir: /etc/passwd\n",
+    );
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(
+        listing.entries.is_empty(),
+        "an absolute prefix must be skipped, not fatal to the walk"
+    );
+}
+
+#[test]
+fn non_utf8_commit_message_is_skipped_not_fatal() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+    let add_a_oid = fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
+    let tree = fixture.repository.find_tree(tree_oid).unwrap();
+    let parent = fixture.repository.find_commit(add_a_oid).unwrap();
+    let author = signature();
+    let buffer = fixture
+        .repository
+        .commit_create_buffer(&author, &author, "root commit\n", &tree, &[&parent])
+        .unwrap();
+    let mut bytes = buffer.to_vec();
+    let separator = b"\n\n";
+    let position = bytes
+        .windows(separator.len())
+        .position(|window| window == separator)
+        .expect("commit buffer carries a header/message separator");
+    bytes.truncate(position + separator.len());
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    let corrupt_oid =
+        fixture.repository.odb().unwrap().write(git2::ObjectType::Commit, &bytes).unwrap();
+    let head_name = fixture.repository.head().unwrap().name().unwrap().to_string();
+    fixture.repository.reference(&head_name, corrupt_oid, true, "corrupt message").unwrap();
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "the earlier valid subtree prefix must survive");
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+    assert_eq!(listing.entries[0].last_sync_commit, add_a_oid.to_string());
+}
+
+#[test]
+fn latin1_body_with_valid_trailers_is_discovered() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+
+    let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
+    let tree = fixture.repository.find_tree(tree_oid).unwrap();
+    let parent = fixture.repository.find_commit(root_oid).unwrap();
+    let author = signature();
+    let placeholder = "NOTE_PLACEHOLDER";
+    let summary = format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}' {placeholder}\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    );
+    let buffer = fixture
+        .repository
+        .commit_create_buffer(&author, &author, &summary, &tree, &[&parent])
+        .unwrap();
+    let mut bytes = buffer.to_vec();
+    let marker = placeholder.as_bytes();
+    let marker_position = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("summary carries the placeholder marker");
+    bytes.splice(marker_position..marker_position + marker.len(), [0xE9]);
+    assert!(
+        std::str::from_utf8(&bytes).is_err(),
+        "fixture population check: the corrupted buffer must not be valid UTF-8"
+    );
+    let corrupt_oid =
+        fixture.repository.odb().unwrap().write(git2::ObjectType::Commit, &bytes).unwrap();
+    let head_name = fixture.repository.head().unwrap().name().unwrap().to_string();
+    fixture.repository.reference(&head_name, corrupt_oid, true, "latin-1 summary").unwrap();
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "a non-UTF-8 body must not hide its ASCII git-subtree-* trailers"
+    );
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+    assert_eq!(listing.entries[0].split_commit.as_deref(), Some(split_a.to_string().as_str()));
+    assert_eq!(listing.entries[0].last_sync_commit, corrupt_oid.to_string());
+}
+
+#[test]
+fn unreadable_head_is_a_typed_error_not_an_empty_list() {
+    let fixture = Fixture::new();
+    let head_path = fixture.directory.path().join(".git").join("HEAD");
+    std::fs::write(&head_path, b"not a valid head reference\n").unwrap();
+
+    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    assert!(matches!(error, Error::Git { .. }), "expected a typed Git error, got {error:?}");
+}
+
+#[test]
+fn empty_history_yields_an_empty_list() {
+    let fixture = Fixture::new();
+    assert!(
+        fixture.repository.head().is_err(),
+        "fixture population check: HEAD must be unborn for this case to exercise the empty path"
+    );
+    assert!(
+        fixture.directory.path().join(README_FILE).exists(),
+        "fixture population check: the staged file must exist on disk"
+    );
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.is_empty());
+}
+
+#[test]
+fn add_subtree_non_squash_produces_trailers_and_is_discoverable() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.add_file_under("nested", "deep.txt", "deep v1\n");
+    let remote_tip = remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let main_root = main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    assert_eq!(entry.prefix, "vendor/lib");
+    assert_eq!(entry.split_commit.as_deref(), Some(remote_tip.to_string().as_str()));
+    assert_eq!(entry.mainline_commit.as_deref(), Some(main_root.to_string().as_str()));
+
+    let root_file =
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
+    assert_eq!(root_file, "lib v1\n");
+    let nested_file =
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/nested/deep.txt")).unwrap();
+    assert_eq!(nested_file, "deep v1\n", "checkout must recurse past one path segment");
+    assert!(main.directory.path().join(README_FILE).exists());
+
+    let head_commit =
+        main.repository.find_commit(Oid::from_str(&entry.last_sync_commit).unwrap()).unwrap();
+    assert_eq!(head_commit.parent_count(), 2);
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
+    assert_eq!(listing.entries[0].prefix, "vendor/lib");
+    assert_eq!(listing.entries[0].last_sync_commit, entry.last_sync_commit);
+}
+
+#[test]
+fn add_subtree_squash_produces_split_trailer_without_mainline() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    let remote_tip = remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        true,
+    )
+    .unwrap();
+
+    assert_eq!(entry.split_commit.as_deref(), Some(remote_tip.to_string().as_str()));
+    assert!(entry.mainline_commit.is_none());
+
+    let head_commit =
+        main.repository.find_commit(Oid::from_str(&entry.last_sync_commit).unwrap()).unwrap();
+    assert_eq!(head_commit.parent_count(), 1);
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
+    assert_eq!(listing.entries[0].prefix, "vendor/lib");
+}
+
+#[test]
+fn pull_subtree_advances_last_sync_commit() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let added = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    remote.add_root_file("lib.txt", "lib v2\n");
+    let remote_tip_v2 = remote.commit_with_message("remote lib commit v2");
+
+    let pulled = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    assert_ne!(pulled.last_sync_commit, added.last_sync_commit);
+    assert_eq!(pulled.split_commit.as_deref(), Some(remote_tip_v2.to_string().as_str()));
+    let content =
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
+    assert_eq!(content, "lib v2\n");
+}
+
+#[test]
+fn pull_subtree_conflict_is_refused_and_head_unchanged() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "base\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    remote.add_root_file("lib.txt", "remote change\n");
+    remote.commit_with_message("remote lib commit v2");
+
+    main.add_file_under("vendor/lib", "lib.txt", "local change\n");
+    main.commit_with_message("local edit under vendor/lib");
+
+    let head_before = main.repository.head().unwrap().target().unwrap();
+
+    let error = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(error, Error::SubtreeMergeConflict { ref prefix, .. } if prefix == "vendor/lib"),
+        "expected a typed SubtreeMergeConflict, got {error:?}"
+    );
+
+    let head_after = main.repository.head().unwrap().target().unwrap();
+    assert_eq!(head_before, head_after, "HEAD must be unchanged when a pull is refused");
+}
+
+#[test]
+fn pull_subtree_without_prior_add_is_refused() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "base\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.add_file_under("vendor/lib", "placeholder.txt", "placeholder\n");
+    main.commit_with_message("main root commit with an untracked-by-trailers vendor/lib dir");
+
+    let error = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::NoPriorSubtree, .. }
+        ),
+        "expected NoPriorSubtree, got {error:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_parent_traversal_prefix() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "../outside",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::PrefixEscapesRoot, .. }
+        ),
+        "expected PrefixEscapesRoot, got {error:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_existing_prefix() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.add_file_under("vendor", "existing.txt", "already here\n");
+    main.commit_with_message("main root commit with existing vendor dir");
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixAlreadyExists,
+                ..
+            }
+        ),
+        "expected PrefixAlreadyExists, got {error:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_rejected_and_unsupported_remote_urls() {
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let rejected = git_engine::add_subtree(&main.path_argument(), "vendor/lib", "", "HEAD", false)
+        .unwrap_err();
+    assert!(
+        matches!(
+            rejected,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+        ),
+        "expected UrlRejected for an empty url, got {rejected:?}"
+    );
+
+    let unsupported = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        "not-a-supported-remote-form",
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            unsupported,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::UrlUnsupportedForm,
+                ..
+            }
+        ),
+        "expected UrlUnsupportedForm, got {unsupported:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_prefix_with_trailing_slash_or_pathspec_negation() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let trailing_slash = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib/",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            trailing_slash,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixTrailingSlash,
+                ..
+            }
+        ),
+        "expected PrefixTrailingSlash, got {trailing_slash:?}"
+    );
+
+    let negated = git_engine::add_subtree(
+        &main.path_argument(),
+        "!vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            negated,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixNegatesPathspec,
+                ..
+            }
+        ),
+        "expected PrefixNegatesPathspec, got {negated:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_ref_that_smuggles_a_refspec() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    let head_before = main.repository.head().unwrap().target().unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD:refs/heads/evil",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::RefInvalid, .. }
+        ),
+        "expected RefInvalid, got {error:?}"
+    );
+    let head_after = main.repository.head().unwrap().target().unwrap();
+    assert_eq!(head_before, head_after, "HEAD must be unchanged when the ref is refused");
+    assert!(
+        main.repository.find_reference("refs/heads/evil").is_err(),
+        "a rejected ref must never be allowed to smuggle a local ref update"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_subtree_rejects_prefix_that_walks_through_a_symlink() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let outside = tempfile::tempdir().unwrap();
+    let link_path = main.directory.path().join("vendor");
+    std::os::unix::fs::symlink(outside.path(), &link_path).unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixComponentIsSymlink,
+                ..
+            }
+        ),
+        "expected PrefixComponentIsSymlink, got {error:?}"
+    );
+    assert!(
+        !outside.path().join("lib").exists(),
+        "the symlink target must never receive a checked-out subtree"
+    );
+}
+
+#[test]
+fn add_subtree_omits_remote_hint_for_a_local_path_remote() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    assert!(
+        entry.remote_hint.is_none(),
+        "a local filesystem path must never be recorded as a remote hint"
+    );
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
+    assert!(listing.entries[0].remote_hint.is_none());
+}
+
+#[test]
+fn add_subtree_resolves_a_bare_tag_ref_via_dwim() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    let tip = remote.commit_with_message("remote lib commit");
+    let target = remote.repository.find_object(tip, None).unwrap();
+    remote.repository.tag_lightweight("v1", &target, false).unwrap();
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "v1",
+        false,
+    )
+    .unwrap();
+
+    assert_eq!(
+        entry.split_commit.as_deref(),
+        Some(tip.to_string().as_str()),
+        "a bare tag name must dwim-resolve against the remote without refs/heads/ requalification"
+    );
+}
+
+#[test]
+fn malformed_remote_trailer_is_skipped_and_walk_continues() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+    fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-b", "b.txt", "b\n");
+    fixture.commit_with_message(
+        "Add 'vendor/lib-b/' from commit\n\n\
+         git-subtree-dir: vendor/lib-b\n\
+         git-subtree-remote: not a usable remote\n",
+    );
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "a malformed git-subtree-remote trailer must reject the whole commit, not partially accept it"
+    );
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+}
+
+#[test]
+fn remote_hint_is_suppressed_when_its_split_commit_does_not_resolve() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let dangling_split = split_oid(0xDD);
+    fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{dangling_split}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {dangling_split}\n\
+         git-subtree-remote: https://example.test/lib-a.git\n"
+    ));
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert!(
+        listing.entries[0].remote_hint.is_none(),
+        "a remote hint must not surface when its split commit does not resolve in this repository"
+    );
+}
+
+#[test]
+fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let head_name = main.repository.head().unwrap().name().unwrap().to_string();
+    let lock_path = main.directory.path().join(".git").join(format!("{head_name}.lock"));
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&lock_path, b"held by another process\n").unwrap();
+    let head_before = main.repository.head().unwrap().target().unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Git { .. }), "expected a typed git error, got {error:?}");
+
+    std::fs::remove_file(&lock_path).unwrap();
+
+    let head_after = main.repository.head().unwrap().target().unwrap();
+    assert_eq!(
+        head_before, head_after,
+        "HEAD must be unchanged after a rolled-back commit failure"
+    );
+    assert!(
+        !main.directory.path().join("vendor/lib").exists(),
+        "the checked-out prefix must be rolled back, not left behind, on commit failure"
+    );
+
+    let retry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    );
+    assert!(retry.is_ok(), "a retry after rollback must not be wrongly refused DirtyWorktree");
+}
+
+#[test]
+fn concurrent_add_subtree_across_linked_worktrees_does_not_race_on_fetch_ref() {
+    let remote_a = Fixture::new();
+    remote_a.add_root_file("a.txt", "a v1\n");
+    remote_a.commit_with_message("remote a commit");
+
+    let remote_b = Fixture::new();
+    remote_b.add_root_file("b.txt", "b v1\n");
+    remote_b.commit_with_message("remote b commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let worktree_dir = tempfile::tempdir().unwrap();
+    let linked_path = worktree_dir.path().join("linked");
+    let worktree = main.repository.worktree("concurrent-subtree-wt", &linked_path, None).unwrap();
+    let worktree_repo = Repository::open_from_worktree(&worktree).unwrap();
+    configure_identity(&worktree_repo);
+
+    let main_path = main.path_argument();
+    let worktree_path = linked_path.to_str().unwrap().to_string();
+    let remote_a_path = remote_a.path_argument();
+    let remote_b_path = remote_b.path_argument();
+
+    let barrier = Arc::new(Barrier::new(2));
+    let barrier_a = Arc::clone(&barrier);
+    let barrier_b = Arc::clone(&barrier);
+
+    let handle_a = thread::spawn(move || {
+        barrier_a.wait();
+        git_engine::add_subtree(&main_path, "vendor/a", &remote_a_path, "HEAD", false)
+    });
+    let handle_b = thread::spawn(move || {
+        barrier_b.wait();
+        git_engine::add_subtree(&worktree_path, "vendor/b", &remote_b_path, "HEAD", false)
+    });
+
+    let entry_a =
+        handle_a.join().unwrap().expect("main checkout add_subtree must succeed concurrently");
+    let entry_b =
+        handle_b.join().unwrap().expect("linked worktree add_subtree must succeed concurrently");
+
+    assert_eq!(entry_a.prefix, "vendor/a");
+    assert_eq!(entry_b.prefix, "vendor/b");
+
+    let leftover_refs: Vec<String> = main
+        .repository
+        .references_glob("refs/gitvane/subtree-fetch/*")
+        .unwrap()
+        .filter_map(|reference| reference.ok().and_then(|r| r.name().ok().map(str::to_string)))
+        .collect();
+    assert!(
+        leftover_refs.is_empty(),
+        "expected no leftover subtree-fetch refs after a concurrent race, found {leftover_refs:?}"
+    );
+}
+
+#[test]
+fn add_subtree_refuses_when_gitmodules_is_not_valid_utf8() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let invalid_utf8: [u8; 6] = [0x2e, 0x67, 0x69, 0x74, 0xff, 0xfe];
+    std::fs::write(main.directory.path().join(".gitmodules"), invalid_utf8).unwrap();
+    let mut index = main.repository.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    main.commit_with_message("add invalid gitmodules");
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::GitmodulesUnreadable,
+                ..
+            }
+        ),
+        "expected GitmodulesUnreadable, got {error:?}"
+    );
+    assert!(
+        !main.directory.path().join("vendor/lib").exists(),
+        "a refused add must not graft the prefix onto the worktree"
+    );
+}
+
+#[test]
+fn add_subtree_refuses_when_gitmodules_is_a_symlink() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let gitmodules_path = main.directory.path().join(".gitmodules");
+    symlink("README.md", &gitmodules_path).unwrap();
+    let original_tree = main.repository.index().unwrap().write_tree().unwrap();
+    let original_tree = main.repository.find_tree(original_tree).unwrap();
+    let link_blob = main.repository.blob(b"README.md").unwrap();
+    let mut tree = main.repository.treebuilder(Some(&original_tree)).unwrap();
+    tree.insert(".gitmodules", link_blob, i32::from(FileMode::Link)).unwrap();
+    let tree = main.repository.find_tree(tree.write().unwrap()).unwrap();
+    let author = signature();
+    main.repository
+        .commit(Some(HEAD_REF), &author, &author, "add symlinked gitmodules", &tree, &[])
+        .unwrap();
+
+    let committed_mode = main
+        .repository
+        .head()
+        .unwrap()
+        .peel_to_tree()
+        .unwrap()
+        .get_path(Path::new(".gitmodules"))
+        .unwrap()
+        .filemode();
+    assert_eq!(
+        committed_mode,
+        i32::from(FileMode::Link),
+        "fixture population check: .gitmodules must be committed as a symlink"
+    );
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::GitmodulesUnreadable,
+                ..
+            }
+        ),
+        "expected GitmodulesUnreadable, got {error:?}"
+    );
+}

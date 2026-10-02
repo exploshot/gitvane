@@ -1,0 +1,60 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+
+import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import {
+  KEYBOARD_SHORTCUT_GROUP_ORDER,
+  KEYBOARD_SHORTCUTS,
+  KEYBOARD_SHORTCUTS_COPY as copy,
+  keyboardShortcutChord,
+} from '@/constants/keyboardShortcuts'
+import type { KeyboardShortcut, KeyboardShortcutGroup } from '@/constants/keyboardShortcuts'
+
+defineProps<{ open: boolean }>()
+const emit = defineEmits<{ close: [] }>()
+
+const query = ref('')
+const isMac = reservesMacOsChromeInset()
+
+const filtered = computed<readonly KeyboardShortcut[]>(() => {
+  const term = query.value.trim().toLowerCase()
+  if (term.length === 0) return KEYBOARD_SHORTCUTS
+  return KEYBOARD_SHORTCUTS.filter(
+    shortcut => shortcut.label.toLowerCase().includes(term) || shortcut.group.toLowerCase().includes(term),
+  )
+})
+
+const groups = computed<readonly { group: KeyboardShortcutGroup; shortcuts: readonly KeyboardShortcut[] }[]>(() =>
+  KEYBOARD_SHORTCUT_GROUP_ORDER
+    .map(group => ({ group, shortcuts: filtered.value.filter(shortcut => shortcut.group === group) }))
+    .filter(entry => entry.shortcuts.length > 0),
+)
+
+function close(): void {
+  emit('close')
+}
+</script>
+
+<template>
+  <GcModal :open="open" :title="copy.title" @close="close">
+    <div class="flex w-gc-392 max-w-full min-w-0 flex-col gap-gc-12" data-ui="keyboard-shortcuts.body">
+      <input
+        v-model="query" type="search" data-ui="keyboard-shortcuts.filter" :aria-label="copy.filterLabel"
+        :placeholder="copy.filterPlaceholder" autocomplete="off" spellcheck="false"
+        class="w-full rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-gc-12_5 text-tx outline-none focus:border-ac"
+      >
+      <p v-if="groups.length === 0" role="status" data-ui="keyboard-shortcuts.empty" class="text-gc-12 text-tx3">{{ copy.noMatches }}</p>
+      <section v-for="entry in groups" :key="entry.group" data-ui="keyboard-shortcuts.group" class="flex flex-col gap-gc-6">
+        <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ entry.group }}</h3>
+        <div v-for="shortcut in entry.shortcuts" :key="shortcut.id" data-ui="keyboard-shortcuts.row" class="flex items-center justify-between gap-gc-12 text-gc-12_5 text-tx2">
+          <span>{{ shortcut.label }}</span>
+          <span class="flex shrink-0 items-center gap-gc-4">
+            <GcKeyCap v-for="(token, index) in keyboardShortcutChord(shortcut, isMac)" :key="index" :token="token" />
+          </span>
+        </div>
+      </section>
+    </div>
+  </GcModal>
+</template>

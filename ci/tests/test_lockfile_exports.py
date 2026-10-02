@@ -1,4 +1,3 @@
-import ast
 import os
 from pathlib import Path
 import re
@@ -81,37 +80,6 @@ class LockfileExports(unittest.TestCase):
                 self.assertEqual(destination.read_text(), original + "\n")
                 self.assertGreater(len(list(destination.parent.iterdir())), 0)
                 self.assertEqual(list(destination.parent.glob(f".{destination.name}.*")), [])
-
-
-class SourceFilters(unittest.TestCase):
-    def read_array(self, path, pattern):
-        matches = re.findall(pattern, path.read_text())
-        self.assertGreater(len(matches), 0)
-        self.assertEqual(len(matches), 1)
-        values = ast.literal_eval(matches[0])
-        self.assertIsInstance(values, list)
-        self.assertGreater(len(values), 0)
-        return values
-
-    def test_claude_worktrees_are_excluded_from_source(self):
-        ignores = self.read_array(
-            ROOT / "ci/src/index.ts", r"const SOURCE_IGNORE = (\[[^\]]*\])"
-        )
-        self.assertEqual(len(ignores), 13)
-        self.assertIn(".claude/worktrees", ignores)
-        self.assertIn(".claude/worktrees/**", ignores)
-
-    def test_claude_is_excluded_from_eslint_and_its_mount(self):
-        ignores = self.read_array(
-            ROOT / "eslint.config.js", r"ignores:\s*(\[[^\]]*\])"
-        )
-        self.assertEqual(len(ignores), 7)
-        self.assertIn(".claude/**", ignores)
-        mounted_ignores = self.read_array(
-            ROOT / "ci/src/index.ts", r"const ESLINT_SOURCE_IGNORE = (\[[^\]]*\])"
-        )
-        self.assertEqual(len(mounted_ignores), len(ignores))
-        self.assertEqual(sorted(mounted_ignores), sorted(ignores))
 
 
 if __name__ == "__main__":

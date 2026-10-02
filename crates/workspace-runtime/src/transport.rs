@@ -1,0 +1,268 @@
+use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
+use crate::mutations::MutationAdmission;
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use serde::{Deserialize, Serialize};
+use shared_errors::Error;
+use shared_types::{
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
+    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+#[path = "transport_wire.rs"]
+mod wire;
+
+const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
+const PUBLICATION_MISSING_RESULT: &str = "repository transport publication returned no result";
+#[derive(Debug, Clone)]
+pub enum TransportOperation {
+    Fetch { request: FetchRequest },
+    Pull { request: PullRequest },
+    PullAbortingConflicts { request: PullRequest },
+    Push { request: PushRequest },
+    PushRefspec { request: shared_types::PushRefspecRequest },
+    DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
+pub enum TransportResult {
+    Fetch(FetchOutcome),
+    Pull(PullOutcome),
+    Push(PushOutcome),
+    PushRefspec(PushOutcome),
+    DeleteRemoteBranch(DeleteRemoteBranchOutcome),
+}
+impl shared_types::remote_protocol::RpcOperation for TransportOperation {
+    fn method(&self) -> shared_types::remote_protocol::RpcMethod {
+        shared_types::remote_protocol::RpcMethod::RepositoryTransport
+    }
+}
+impl TransportOperation {
+    pub fn command_name(&self) -> &'static str {
+        match self {
+            Self::Fetch { .. } => "fetch_remote",
+            Self::Pull { .. } => "pull_pausing_conflicts",
+            Self::PullAbortingConflicts { .. } => "pull_branch",
+            Self::Push { .. } => "push_branch",
+            Self::PushRefspec { .. } => "push_refspec",
+            Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
+        }
+    }
+    fn kind(&self) -> GitOperationKind {
+        match self {
+            Self::Pull { .. } | Self::PullAbortingConflicts { .. } => {
+                GitOperationKind::TransportMutation
+            }
+            Self::Fetch { .. }
+            | Self::Push { .. }
+            | Self::PushRefspec { .. }
+            | Self::DeleteRemoteBranch { .. } => GitOperationKind::Mutation,
+        }
+    }
+}
+impl TransportResult {
+    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_fetch_remote => Fetch: FetchOutcome,
+        into_pull_branch => Pull: PullOutcome,
+        into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
+        into_push_branch => Push: PushOutcome,
+        into_push_refspec => PushRefspec: PushOutcome,
+    );
+    pub fn matches(&self, operation: &TransportOperation) -> bool {
+        matches!(
+            (self, operation),
+            (Self::Fetch(_), TransportOperation::Fetch { .. })
+                | (Self::Pull(_), TransportOperation::Pull { .. })
+                | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
+                | (Self::Push(_), TransportOperation::Push { .. })
+                | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
+                | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
+        )
+    }
+}
+#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
+pub async fn execute_guarded_transport(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: PathBuf,
+    operation: TransportOperation,
+    credentials: Arc<dyn git_engine::CredentialSource>,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<TransportResult, Error> {
+    let admission = Arc::new(scope.admit(&path)?);
+    let admission_scope = Arc::clone(&scope);
+    let admitted = Arc::clone(&admission);
+    scheduler
+        .run(GitOperationKind::Read, None, None, move |_| {
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
+        })
+        .await?;
+    execute_admitted_guarded_transport(
+        TransportAuthority::new(scope, admission, credentials),
+        scheduler,
+        operation,
+        job,
+        gate,
+        environment,
+        |_| Ok(()),
+    )
+    .await
+}
+
+pub struct TransportAuthority {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    credentials: Arc<dyn git_engine::CredentialSource>,
+}
+impl TransportAuthority {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        credentials: Arc<dyn git_engine::CredentialSource>,
+    ) -> Self {
+        Self { scope, admission, credentials }
+    }
+}
+
+pub async fn execute_admitted_guarded_transport<F>(
+    authority: TransportAuthority,
+    scheduler: &GitScheduler,
+    operation: TransportOperation,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+    environment: git_engine::GitEnvironmentPolicy,
+    external_checkpoint: F,
+) -> Result<TransportResult, Error>
+where
+    F: Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error> + Send + Sync + 'static,
+{
+    let TransportAuthority { scope, admission, credentials } = authority;
+    let common = admission.common().to_path_buf();
+    scheduler
+        .run(operation.kind(), Some(common), job, move |context| {
+            scope.validate_repository_admission(&admission)?;
+            context.checkpoint()?;
+            external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
+            let guard = gate.acquire(Arc::clone(&admission))?;
+            let path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+            let mut result = None;
+            guard.execute_with_publication(&mut |publication| {
+                let checkpoint = |phase| {
+                    scope.validate_repository_admission(&admission)?;
+                    context.checkpoint()?;
+                    external_checkpoint(phase)?;
+                    publication()
+                };
+                result = Some(git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.metadata(),
+                    || {
+                        dispatch_transport(
+                            path,
+                            operation.clone(),
+                            credentials.as_ref(),
+                            &context,
+                            environment,
+                            &checkpoint,
+                        )
+                    },
+                )?);
+                Ok(())
+            })?;
+            result
+                .ok_or_else(|| Error::Validation { reason: PUBLICATION_MISSING_RESULT.to_owned() })
+        })
+        .await
+}
+
+fn dispatch_transport(
+    path: &str,
+    operation: TransportOperation,
+    credentials: &dyn git_engine::CredentialSource,
+    context: &JobContext,
+    environment: git_engine::GitEnvironmentPolicy,
+    authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<TransportResult, Error> {
+    authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
+    let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
+    match operation {
+        TransportOperation::Fetch { request } => git_engine::fetch_remote_with_checkpoint(
+            path,
+            &request,
+            credentials,
+            authority,
+            environment,
+        )
+        .map(TransportResult::Fetch),
+        TransportOperation::DeleteRemoteBranch { request } => {
+            git_engine::delete_remote_branch_with_checkpoint(
+                path,
+                &request,
+                credentials,
+                authority,
+                environment,
+            )
+            .map(TransportResult::DeleteRemoteBranch)
+        }
+        TransportOperation::Push { request } => git_engine::push_branch_with_checkpoint(
+            path,
+            &request,
+            credentials,
+            authority,
+            environment,
+        )
+        .map(TransportResult::Push),
+        TransportOperation::PushRefspec { request } => git_engine::push_refspec_with_checkpoint(
+            path,
+            &request,
+            credentials,
+            authority,
+            environment,
+        )
+        .map(TransportResult::PushRefspec),
+        TransportOperation::Pull { request }
+        | TransportOperation::PullAbortingConflicts { request } => {
+            let failure = std::cell::RefCell::new(None);
+            let cancelled = || {
+                if failure.borrow().is_some() {
+                    return true;
+                }
+                match authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+                    .and_then(|()| context.cancellation_requested())
+                {
+                    Ok(requested) => requested,
+                    Err(error) => {
+                        *failure.borrow_mut() = Some(error);
+                        true
+                    }
+                }
+            };
+            let result = if abort_conflicts {
+                git_engine::pull_branch_aborting_conflicts(
+                    path,
+                    &request,
+                    credentials,
+                    &cancelled,
+                    environment,
+                )
+            } else {
+                git_engine::pull_branch(path, &request, credentials, &cancelled, environment)
+            };
+            if let Some(error) = failure.into_inner() {
+                return Err(error);
+            }
+            let outcome = result?;
+            if outcome.status == PullStatus::Cancelled {
+                context.complete_transport_cancellation()?;
+            }
+            Ok(TransportResult::Pull(outcome))
+        }
+    }
+}

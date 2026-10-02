@@ -1,0 +1,147 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use shared_errors::{
+    BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
+    PullRequestStartRejection, TransportCause,
+};
+
+const EXPECTED_ERROR_CODE_COUNT: usize = 160;
+const EXPECTED_CLASS_COUNT: usize = 8;
+const HELPER_MISSING: &str = "missing";
+
+#[test]
+fn error_codes_are_unique_and_cover_every_variant() {
+    assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
+    assert_eq!(ERROR_CODES.len(), EXPECTED_ERROR_CODE_COUNT);
+    let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
+    assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn class_labels_are_unique() {
+    assert_eq!(ErrorClass::ALL.len(), EXPECTED_CLASS_COUNT);
+    let labels: HashSet<&str> = ErrorClass::ALL.iter().map(|class| class.as_str()).collect();
+    assert_eq!(labels.len(), EXPECTED_CLASS_COUNT);
+}
+
+#[test]
+fn representative_variants_carry_their_code_and_class() {
+    let cases = [
+        (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
+        (
+            Error::RecordNotFound { table: "stack", detail: "missing".into() },
+            "record_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            Error::Conflict { path: PathBuf::from("a"), detail: "both".into() },
+            "conflict",
+            ErrorClass::Conflict,
+        ),
+        (Error::MergeConflict { head_oid: "a".into() }, "merge_conflict", ErrorClass::Conflict),
+        (Error::RebaseInProgress, "rebase_in_progress", ErrorClass::Refused),
+        (
+            Error::StackRestackConflict {
+                operation_id: "op".into(),
+                branches: vec!["branch".into()],
+            },
+            "stack_restack_conflict",
+            ErrorClass::Conflict,
+        ),
+        (
+            Error::WorktreeOccupiedByAgent {
+                worktree_path: "/w".into(),
+                owner: "agent".into(),
+                task_id: "t".into(),
+            },
+            "worktree_occupied_by_agent",
+            ErrorClass::Busy,
+        ),
+        (
+            Error::RepositoryLeaseHandoffRefused,
+            "repository_lease_handoff_refused",
+            ErrorClass::Refused,
+        ),
+        (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
+        (
+            Error::Authentication { host: "h".into(), username: None },
+            "authentication",
+            ErrorClass::Credential,
+        ),
+        (Error::CredentialFile { reason: "permissions" }, "credential_file", ErrorClass::Refused),
+        (
+            Error::Transport { host: "h".into(), username: None, cause: TransportCause::Other },
+            "transport",
+            ErrorClass::Transport,
+        ),
+        (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
+        (
+            Error::TagCountLimitExceeded { operation: "list_tags", limit: 1 },
+            "tag_count_limit_exceeded",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::StructuralHelperUnavailable {
+                path: PathBuf::from("helper"),
+                reason: HELPER_MISSING,
+            },
+            "structural_helper_unavailable",
+            ErrorClass::Internal,
+        ),
+        (
+            Error::StructuralHelperCleanup { operation: "wait", detail: "failure".into() },
+            "structural_helper_cleanup",
+            ErrorClass::Internal,
+        ),
+        (
+            Error::CheckoutRefused { target: "topic".into() },
+            "checkout_refused",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::BranchIntegration { reason: BranchIntegrationRejection::InvalidPair },
+            "branch_integration",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::PullRequestStart { reason: PullRequestStartRejection::DisconnectedAccount },
+            "pull_request_start",
+            ErrorClass::Refused,
+        ),
+        (Error::HunkIdInvalid, "hunk_id_invalid", ErrorClass::InvalidInput),
+        (
+            Error::HunkIdStale { id: "a:0:1234567890abcdef".into() },
+            "hunk_id_stale",
+            ErrorClass::Conflict,
+        ),
+    ];
+    let covered: HashSet<ErrorClass> = cases.iter().map(|(_, _, class)| *class).collect();
+    let every: HashSet<ErrorClass> = ErrorClass::ALL.into_iter().collect();
+    assert_eq!(covered, every);
+    for (error, code, class) in cases {
+        assert!(ERROR_CODES.contains(&error.code()));
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+    }
+}
+
+#[test]
+fn dispatch_reports_the_source_code_and_class() {
+    let source = Error::Validation { reason: "bad".into() };
+    let wrapped =
+        Error::Validation { reason: "bad".into() }.with_dispatch_phase(DispatchPhase::PreSend);
+    assert!(matches!(wrapped, Error::Dispatch { .. }));
+    assert_eq!(wrapped.code(), source.code());
+    assert_eq!(wrapped.class(), source.class());
+}
+
+#[test]
+fn repository_session_refusal_does_not_claim_the_directory_is_missing() {
+    let error = Error::RepositoryNotInSession { path: None };
+    assert_eq!(error.code(), "repository_not_in_session");
+    assert_eq!(error.class(), ErrorClass::Refused);
+    assert!(error.to_string().contains("not open in this session"));
+    assert!(!error.to_string().contains("No such file or directory"));
+}

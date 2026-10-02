@@ -1,19 +1,18 @@
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::common;
 
-use git2::{Repository, Signature};
+use std::path::{Path, PathBuf};
+
+use common::scratch_repo_path;
 use git_engine::list_branches;
-use shared_errors::Error;
+use git2::{Repository, Signature};
 
 struct TestDirectory {
     path: PathBuf,
 }
 
 impl TestDirectory {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("ngg-git-engine-{timestamp}-{}", std::process::id()));
+    fn new(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = scratch_repo_path(name);
         std::fs::create_dir(&path)?;
         Ok(Self { path })
     }
@@ -39,7 +38,7 @@ fn create_commit(repo: &Repository) -> Result<git2::Commit<'_>, git2::Error> {
 
 #[test]
 fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = TestDirectory::new()?;
+    let directory = TestDirectory::new("annotated-tag-uses-its-tagged-commit")?;
     let repo = Repository::init(directory.path())?;
     let commit = create_commit(&repo)?;
     let expected = commit.id().to_string();
@@ -58,19 +57,36 @@ fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn non_commit_tag_returns_typed_error() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = TestDirectory::new()?;
+fn non_commit_tag_is_skipped_while_commit_refs_remain_available()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory =
+        TestDirectory::new("non-commit-tag-is-skipped-while-commit-refs-remain-available")?;
     let repo = Repository::init(directory.path())?;
+    let expected = create_commit(&repo)?.id().to_string();
+    repo.remote("team/fork", directory.path().to_str().ok_or("test path is not UTF-8")?)?;
+    repo.reference("refs/remotes/team/fork/issue/973-fix", expected.parse()?, true, "test")?;
     let blob_id = repo.blob(b"not a commit")?;
     let blob = repo.find_blob(blob_id)?;
     let signature = Signature::now("Test Author", "test@example.com")?;
     repo.tag("invalid", blob.as_object(), &signature, "invalid", false)?;
+    assert_eq!(repo.tag_names(None)?.len(), 1);
     drop(blob);
     drop(repo);
 
     let repository_path = directory.path().to_str().expect("test path is UTF-8");
-    let error = list_branches(repository_path).expect_err("non-commit tag must fail");
-
-    assert!(matches!(error, Error::Git { operation: "tag_target_not_commit", .. }));
+    let references = list_branches(repository_path)?;
+    assert_eq!(references.len(), 2);
+    let local = references
+        .iter()
+        .find(|branch| matches!(branch.kind, shared_types::RefKind::LocalBranch))
+        .ok_or("local branch is missing")?;
+    assert_eq!(local.target_sha, expected);
+    assert_eq!(local.remote_name, None);
+    let remote = references
+        .iter()
+        .find(|branch| matches!(branch.kind, shared_types::RefKind::RemoteBranch))
+        .ok_or("remote branch is missing")?;
+    assert_eq!(remote.name, "team/fork/issue/973-fix");
+    assert_eq!(remote.remote_name.as_deref(), Some("team/fork"));
     Ok(())
 }

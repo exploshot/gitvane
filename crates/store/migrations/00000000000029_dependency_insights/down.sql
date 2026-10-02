@@ -1,0 +1,2 @@
+DROP TABLE dependency_analysis_provenance;
+DROP TABLE advisory_corpus_pointer;

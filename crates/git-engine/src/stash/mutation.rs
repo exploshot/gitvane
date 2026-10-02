@@ -1,0 +1,361 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::UNIX_EPOCH;
+
+use git2::build::CheckoutBuilder;
+use git2::{
+    CheckoutNotificationType, Delta, ErrorCode, Index, Oid, Repository, StashApplyOptions,
+    StashFlags, Status, StatusOptions,
+};
+use shared_errors::{Error, StashMutationRefusal};
+use shared_types::{
+    StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest,
+};
+
+use crate::{
+    conflicts::{ConflictPathsError, conflicted_index_paths},
+    repository::{git_err, open_repository},
+};
+
+use super::locked::LockedStash;
+
+const SAVE_OPERATION: &str = "save_stash";
+const APPLY_OPERATION: &str = "apply_stash";
+const POP_OPERATION: &str = "pop_stash";
+const DROP_OPERATION: &str = "drop_stash";
+const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
+const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save";
+const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
+const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
+const GITLINK_MODE: u32 = 0o160000;
+const INDEX_MODE_MASK: u32 = 0o170000;
+const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
+const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
+const STASH_BASE_PARENT: usize = 0;
+const STASH_INDEX_PARENT: usize = 1;
+const MERGED_INDEX_STAGE: i32 = 0;
+const REINSTATE_CONFLICT_PATHS_EMPTY: &str =
+    "reinstate-index conflict reported but no differing stash path was found";
+const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
+    .union(Status::WT_DELETED)
+    .union(Status::WT_TYPECHANGE)
+    .union(Status::WT_RENAMED)
+    .union(Status::WT_NEW)
+    .union(Status::CONFLICTED);
+
+pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
+    let mut repository = open_repository(repo_path)?;
+    mark_same_second_index_entries_for_content_check(&repository)?;
+    require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
+    let signature = repository
+        .signature()
+        .map_err(|_| refused(SAVE_OPERATION, StashMutationRefusal::MissingIdentity))?;
+
+    let mut flags = StashFlags::DEFAULT;
+    if request.include_untracked {
+        flags |= StashFlags::INCLUDE_UNTRACKED;
+    }
+    if request.keep_index {
+        flags |= StashFlags::KEEP_INDEX;
+    }
+    repository
+        .stash_save2(&signature, request.message.as_deref(), Some(flags))
+        .map_err(|err| git_err(SAVE_OPERATION, err))?;
+
+    newest_entry(SAVE_OPERATION, repo_path)
+}
+
+fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> Result<(), Error> {
+    let mut index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    let index_path = index.path().ok_or_else(|| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: STASH_INDEX_PATH_MISSING.to_owned(),
+    })?;
+    let index_modified = std::fs::metadata(index_path)
+        .and_then(|metadata| metadata.modified())
+        .map_err(|err| Error::Git { operation: SAVE_OPERATION, detail: err.to_string() })?;
+    let index_second = index_modified
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Git {
+            operation: SAVE_OPERATION,
+            detail: STASH_INDEX_TIMESTAMP_INVALID.to_owned(),
+        })?
+        .as_secs();
+    let mut changed = false;
+    let entries: Vec<_> = index.iter().collect();
+    for mut entry in entries {
+        if (entry.mode & INDEX_MODE_MASK) != GITLINK_MODE
+            && entry.file_size != 0
+            && u64::try_from(entry.mtime.seconds()) == Ok(index_second)
+        {
+            entry.file_size = 0;
+            index.add(&entry).map_err(|err| git_err(SAVE_OPERATION, err))?;
+            changed = true;
+        }
+    }
+    if changed {
+        index.write().map_err(|err| git_err(SAVE_OPERATION, err))?;
+    }
+    Ok(())
+}
+
+pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {
+    let mut repository = open_repository(repo_path)?;
+    let lock_repository = open_repository(repo_path)?;
+    let stash = LockedStash::new(APPLY_OPERATION, &lock_repository, request.index, &request.oid)?;
+    apply_without_conflict(
+        APPLY_OPERATION,
+        &mut repository,
+        request.index,
+        &request.oid,
+        request.reinstate_index,
+    )?;
+    drop(stash);
+    drop(repository);
+    crate::stash::list_stashes(repo_path)
+}
+
+pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashListing, Error> {
+    let mut repository = open_repository(repo_path)?;
+    let lock_repository = open_repository(repo_path)?;
+    let stash = LockedStash::new(POP_OPERATION, &lock_repository, request.index, &request.oid)?;
+    apply_without_conflict(
+        POP_OPERATION,
+        &mut repository,
+        request.index,
+        &request.oid,
+        request.reinstate_index,
+    )?;
+    stash.remove()?;
+    drop(repository);
+    crate::stash::list_stashes(repo_path)
+}
+
+fn apply_without_conflict(
+    operation: &'static str,
+    repository: &mut Repository,
+    index: usize,
+    stash_oid: &str,
+    reinstate_index: bool,
+) -> Result<(), Error> {
+    refuse_overwritten_local_changes(operation, repository, stash_oid)?;
+    let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
+    let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
+    match repository.stash_apply(index, Some(&mut options)) {
+        Ok(()) => {}
+        Err(err) if err.code() == ErrorCode::Conflict => {
+            let checkout_conflicts = conflicts.borrow().clone();
+            if !checkout_conflicts.is_empty() || !reinstate_index {
+                return Err(conflict_refusal(operation, checkout_conflicts));
+            }
+            // see NGG-638
+            let paths = reinstate_index_conflict_paths(operation, repository, stash_oid)?;
+            if paths.is_empty() {
+                return Err(Error::Git {
+                    operation,
+                    detail: REINSTATE_CONFLICT_PATHS_EMPTY.to_owned(),
+                });
+            }
+            return Err(conflict_refusal(operation, paths));
+        }
+        Err(err) => return Err(git_err(operation, err)),
+    }
+    let index_conflicts = conflicts_from_index(operation, repository)?;
+    if !index_conflicts.is_empty() {
+        return Err(conflict_refusal(operation, index_conflicts));
+    }
+    Ok(())
+}
+
+// see NGG-607: stock git refuses before mutating when the merge would
+// rewrite a path whose worktree differs from the index.
+fn refuse_overwritten_local_changes(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<(), Error> {
+    let rewritten = paths_rewritten_by_stash(operation, repository, stash_oid)?;
+    if rewritten.is_empty() {
+        return Ok(());
+    }
+    let mut status_options = StatusOptions::new();
+    status_options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false)
+        .disable_pathspec_match(true);
+    for path in &rewritten {
+        status_options.pathspec(path.as_path());
+    }
+    let statuses =
+        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    let mut overwritten = Vec::new();
+    for entry in statuses.iter() {
+        if entry.status().intersects(OVERWRITTEN_LOCAL_CHANGES) {
+            let path = String::from_utf8(entry.path_bytes().to_vec()).map_err(|error| {
+                Error::Validation { reason: format!("{INVALID_LOCAL_CHANGE_PATH}: {error}") }
+            })?;
+            overwritten.push(path);
+        }
+    }
+    if overwritten.is_empty() {
+        return Ok(());
+    }
+    Err(refused(
+        operation,
+        StashMutationRefusal::LocalChangesWouldBeOverwritten { paths: overwritten },
+    ))
+}
+
+fn paths_rewritten_by_stash(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<Vec<PathBuf>, Error> {
+    let stash_oid = Oid::from_str(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stashed_tree = stash.tree().map_err(|err| git_err(operation, err))?;
+    let base_tree = stash
+        .parent(STASH_BASE_PARENT)
+        .and_then(|base| base.tree())
+        .map_err(|err| git_err(operation, err))?;
+    let diff = repository
+        .diff_tree_to_tree(Some(&base_tree), Some(&stashed_tree), None)
+        .map_err(|err| git_err(operation, err))?;
+    let index = repository.index().map_err(|err| git_err(operation, err))?;
+    let mut rewritten = Vec::new();
+    for delta in diff.deltas() {
+        let path = delta
+            .new_file()
+            .path()
+            .ok_or_else(|| Error::Git { operation, detail: MISSING_DELTA_PATH.to_owned() })?;
+        let stashed = match delta.status() {
+            Delta::Deleted => None,
+            _ => Some(delta.new_file().id()),
+        };
+        let staged = index.get_path(path, MERGED_INDEX_STAGE).map(|entry| entry.id);
+        if staged != stashed {
+            rewritten.push(path.to_path_buf());
+        }
+    }
+    Ok(rewritten)
+}
+
+// see NGG-638
+fn reinstate_index_conflict_paths(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<BTreeSet<String>, Error> {
+    let stash_oid = Oid::from_str(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
+    let base_tree = stash
+        .parent(STASH_BASE_PARENT)
+        .and_then(|commit| commit.tree())
+        .map_err(|err| git_err(operation, err))?;
+    let stashed_index_tree = stash
+        .parent(STASH_INDEX_PARENT)
+        .and_then(|commit| commit.tree())
+        .map_err(|err| git_err(operation, err))?;
+    let head_tree = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(operation, err))?;
+
+    let merged = repository
+        .merge_trees(&base_tree, &head_tree, &stashed_index_tree, None)
+        .map_err(|err| git_err(operation, err))?;
+    if !merged.has_conflicts() {
+        return Ok(BTreeSet::new());
+    }
+    index_conflict_paths(&merged, operation)
+}
+
+fn conflicts_from_index(
+    operation: &'static str,
+    repository: &Repository,
+) -> Result<BTreeSet<String>, Error> {
+    let index = repository.index().map_err(|err| git_err(operation, err))?;
+    if !index.has_conflicts() {
+        return Ok(BTreeSet::new());
+    }
+    index_conflict_paths(&index, operation)
+}
+
+fn index_conflict_paths(index: &Index, operation: &'static str) -> Result<BTreeSet<String>, Error> {
+    conflicted_index_paths(index, operation).map_err(|error| match error {
+        ConflictPathsError::NonUtf8(error) => {
+            Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {error}") }
+        }
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
+    })
+}
+
+pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {
+    let repository = open_repository(repo_path)?;
+    LockedStash::new(DROP_OPERATION, &repository, request.index, &request.oid)?.remove()?;
+    drop(repository);
+    crate::stash::list_stashes(repo_path)
+}
+
+fn refused(operation: &'static str, reason: StashMutationRefusal) -> Error {
+    Error::StashMutationRefused { operation, reason }
+}
+
+fn conflict_refusal(operation: &'static str, paths: BTreeSet<String>) -> Error {
+    refused(
+        operation,
+        StashMutationRefusal::ConflictsOnApply { paths: paths.into_iter().collect() },
+    )
+}
+
+fn apply_options(
+    conflicts: Rc<RefCell<BTreeSet<String>>>,
+    reinstate_index: bool,
+) -> StashApplyOptions<'static> {
+    let mut checkout = CheckoutBuilder::new();
+    checkout.safe();
+    checkout.notify_on(CheckoutNotificationType::CONFLICT);
+    checkout.notify(move |_kind, path, _baseline, _target, _workdir| {
+        if let Some(path) = path.and_then(Path::to_str) {
+            conflicts.borrow_mut().insert(path.to_string());
+        }
+        true
+    });
+    let mut options = StashApplyOptions::new();
+    options.checkout_options(checkout);
+    if reinstate_index {
+        options.reinstantiate_index();
+    }
+    options
+}
+
+fn require_local_changes(
+    operation: &'static str,
+    repo: &Repository,
+    include_untracked: bool,
+) -> Result<(), Error> {
+    let mut status_options = StatusOptions::new();
+    status_options
+        .include_untracked(include_untracked)
+        .recurse_untracked_dirs(include_untracked)
+        .include_ignored(false);
+    let statuses =
+        repo.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    if statuses.is_empty() {
+        return Err(refused(operation, StashMutationRefusal::NoLocalChanges));
+    }
+    Ok(())
+}
+
+fn newest_entry(operation: &'static str, repo_path: &str) -> Result<StashEntry, Error> {
+    let listing = crate::stash::list_stashes(repo_path)?;
+    listing
+        .entries
+        .into_iter()
+        .find(|entry| entry.index == 0)
+        .ok_or_else(|| Error::Git { operation, detail: NEWEST_STASH_MISSING.to_string() })
+}

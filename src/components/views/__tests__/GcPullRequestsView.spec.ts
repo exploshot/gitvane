@@ -1,0 +1,246 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
+import { PR_INBOX_BUCKETS } from '@/constants/pullRequestInbox'
+import { PROVIDER_COPY } from '@/constants/providers'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { ProviderAccountView } from '@/types/generated/bindings'
+
+const mockCommands = vi.hoisted(() => ({
+  listProviderAccounts: vi.fn(),
+  sweepPullRequestInbox: vi.fn(),
+  listPullRequestInbox: vi.fn(),
+  listSavedPrInboxFilters: vi.fn(),
+  getPrInboxLastUsedFilter: vi.fn(),
+  listLocalPullRequests: vi.fn(),
+  createLocalPullRequest: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
+})
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  for (const command of Object.values(mockCommands)) command.mockReset()
+  mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [account], unavailable: [] }))
+  mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), inboxRow(2, { isDraft: true })])))
+  mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
+  mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
+  mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
+  mockCommands.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [] } }))
+})
+
+describe('GcPullRequestsView', () => {
+  it('ignores a completed local pull request create after switching repositories', async () => {
+    const originalPath = '/work/original'
+    const nextPath = '/work/next'
+    const repository = useRepositoryStore()
+    repository.repoPath = originalPath
+    repository.branches = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null, targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    const localReview = {
+      repository_identity: 'repository-1',
+      id: 'local-review-1071',
+      title: 'Review local changes',
+      state: 'open' as const,
+      base_oid: 'a'.repeat(40),
+      head_oid: 'b'.repeat(40),
+      revision: 0,
+      revision_oid: 'c'.repeat(40),
+    }
+    let resolveCreation!: (value: unknown) => void
+    mockCommands.createLocalPullRequest.mockReturnValueOnce(new Promise((resolve) => { resolveCreation = resolve }))
+    const openLocalReviewTab = vi.spyOn(useWorkspaceStore(), 'openLocalReviewTab')
+    const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
+    await flushPromises()
+    await wrapper.get('.local-pr-header button').trigger('click')
+    await wrapper.get('input').setValue(localReview.title)
+    await wrapper.get('form').trigger('submit')
+
+    repository.repoPath = nextPath
+    resolveCreation(ok({ kind: 'Created', data: { record: localReview, projection: { kind: 'Current' } } }))
+    await flushPromises()
+
+    expect(mockCommands.createLocalPullRequest).toHaveBeenCalledTimes(1)
+    expect(openLocalReviewTab).not.toHaveBeenCalled()
+    expect(useLocalPullRequestsStore().repoPath).toBe(nextPath)
+  })
+
+  it('shows restoration pending instead of claiming no accounts before credential loading settles', async () => {
+    let release!: (value: unknown) => void
+    mockCommands.listProviderAccounts.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+    const wrapper = mount(GcPullRequestsView)
+    expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    await flushPromises()
+    expect(wrapper.findAll('h1')).toHaveLength(1)
+    expect(wrapper.get('h1').text()).toBe(PROVIDER_COPY.title)
+    expect(wrapper.get('[data-ui="provider.accounts-loading"]').text()).toBe(PROVIDER_COPY.restoringAccounts)
+    expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
+    release(ok({ accounts: [], unavailable: [] }))
+    await flushPromises()
+    expect(wrapper.find('[data-ui="provider.accounts-loading"]').exists()).toBe(false)
+    expect(wrapper.findAll('h1')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="provider.no-accounts"]').text()).toBe(PROVIDER_COPY.noAccountsSettings)
+    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(false)
+  })
+
+  it('renders the cross-repository inbox without a repository picker or repository path field', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    expect(wrapper.findAll('h1')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(true)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
+    expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 1)
+    const selects = wrapper.findAll('select')
+    expect(selects).toHaveLength(1)
+    expect(selects.at(0)?.attributes('data-ui')).toBe('pr-inbox.saved-filters')
+    const inputs = wrapper.findAll('input')
+    expect(inputs.length).toBeGreaterThanOrEqual(4)
+    expect(wrapper.text()).not.toContain('Repository path')
+    expect(inputs.filter((input) => input.attributes('placeholder') !== undefined)).toHaveLength(0)
+  })
+
+  it('opens an inbox row in the review workspace', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(rows).toHaveLength(2)
+    await rows.at(0)?.trigger('click')
+    expect(useShellStore().activeView).toBe('review')
+  })
+
+  it('gives the inbox a single native scroll owner instead of a second one on the content wrapper', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const content = wrapper.get('[data-ui="provider.content"]')
+    expect(content.attributes('style')).toContain('overflow: hidden')
+    const scrollers = wrapper.findAll('.overflow-y-auto')
+    expect(scrollers).toHaveLength(1)
+    expect(scrollers.at(0)?.attributes('data-ui')).toBe('pr-inbox.scroll')
+  })
+
+  it('toasts provider account failures with mapped copy and the backend diagnostic in details', async () => {
+    const details = 'credential profile could not be restored'
+    mockCommands.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: details } })
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.find('.provider-error').exists()).toBe(false)
+    expect(useToastStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: PULL_REQUEST_ERROR_TOAST_KEYS.providerAccounts,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.providerAccounts,
+        details,
+      }),
+    ]))
+  })
+
+  it('toasts each credential restoration failure and keeps its diagnostic out of the page', async () => {
+    const details = 'credential keychain entry is unavailable'
+    const secondDetails = 'stored token was rejected'
+    const secondConnectionId = 'gitlab|https://gitlab.com:443/api/v4|2'
+    mockCommands.listProviderAccounts.mockResolvedValue(ok({
+      accounts: [],
+      unavailable: [
+        { connectionId: account.connectionId, detail: details, canDisconnect: true },
+        { connectionId: secondConnectionId, detail: secondDetails, canDisconnect: true },
+      ],
+    }))
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(PROVIDER_COPY.accountRestoreFailed)
+    expect(wrapper.text()).not.toContain(details)
+    expect(wrapper.text()).not.toContain(secondDetails)
+    const restoreToasts = useToastStore().items.filter((toast) =>
+      toast.key.startsWith(`${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:`))
+    expect(restoreToasts).toHaveLength(2)
+    expect(restoreToasts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
+        details,
+      }),
+      expect.objectContaining({
+        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${secondConnectionId}`,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
+        details: secondDetails,
+      }),
+    ]))
+  })
+
+  it('keeps local pull request load failures in toasts', async () => {
+    const details = 'local metadata could not be read'
+    mockCommands.listLocalPullRequests.mockResolvedValue({
+      status: 'error', error: { code: 'store', message: details },
+    })
+    const repository = useRepositoryStore()
+    repository.repoPath = '/work/repository'
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain(LOCAL_PULL_REQUEST_COPY.loadFailed)
+    expect(wrapper.text()).not.toContain(details)
+    expect(wrapper.find('.local-pr-error').exists()).toBe(false)
+    expect(useToastStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`,
+        kind: 'error',
+        message: LOCAL_PULL_REQUEST_COPY.loadFailed,
+        details,
+      }),
+    ]))
+  })
+
+  it('toasts local pull request creation failures with mapped copy and the backend diagnostic in details', async () => {
+    const details = 'local metadata could not be written'
+    mockCommands.createLocalPullRequest.mockResolvedValue({
+      status: 'error', error: { code: 'store', message: details },
+    })
+    const repository = useRepositoryStore()
+    repository.repoPath = '/work/repository'
+    repository.branches = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null, targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
+    await flushPromises()
+    await wrapper.get('button').trigger('click')
+    await wrapper.get('input').setValue('Review local changes')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('form [role="alert"]').exists()).toBe(false)
+    expect(useLocalPullRequestsStore().createError).toBeNull()
+    expect(useToastStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.localCreate,
+        details,
+      }),
+    ]))
+  })
+})

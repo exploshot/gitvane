@@ -1,0 +1,90 @@
+pub mod commands;
+pub mod data_dir;
+pub mod mcp;
+pub mod output;
+pub mod reply;
+pub mod target;
+pub mod views;
+
+pub use commands::Command;
+pub use reply::{Failure, Output, Reply};
+pub use target::Target;
+
+use clap::{Args, Parser};
+use shared_errors::Error;
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+const ABOUT: &str = "Standalone GitVane repository operations";
+const REPO_HELP: &str = "Repository directory; defaults to discovery from the current directory";
+const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";
+const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
+const GRANT_HELP: &str = "Label of the daemon repository grant to target";
+const EMPTY_ARGUMENT: &str = "argument must not be empty";
+
+#[derive(Debug, Parser, PartialEq, Eq)]
+#[command(name = "gv", version, about = ABOUT, color = clap::ColorChoice::Never)]
+pub struct Cli {
+    #[command(flatten)]
+    pub global: GlobalArgs,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+impl Cli {
+    pub fn preserve_diff_path_separator(&mut self, arguments: &[OsString]) {
+        let Some(separator) = arguments.iter().position(|argument| argument == "--") else {
+            return;
+        };
+        if let Command::Diff { paths, literal_first_path, .. } = &mut self.command {
+            *literal_first_path =
+                !paths.is_empty() && paths.len() == arguments.len() - separator - 1;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
+pub struct GlobalArgs {
+    #[arg(skip)]
+    pub interactive_credentials: bool,
+    #[arg(
+        long,
+        global = true,
+        value_name = "DIRECTORY",
+        help = REPO_HELP,
+        value_parser = parse_path,
+        conflicts_with = "remote"
+    )]
+    pub repo: Option<PathBuf>,
+    #[arg(long, global = true, help = JSON_HELP)]
+    pub json: bool,
+    #[arg(
+        long,
+        global = true,
+        value_name = "RUNTIME_DIR",
+        help = REMOTE_HELP,
+        value_parser = parse_path,
+        requires = "grant"
+    )]
+    pub remote: Option<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "LABEL",
+        help = GRANT_HELP,
+        value_parser = parse_text,
+        requires = "remote"
+    )]
+    pub grant: Option<String>,
+}
+
+pub fn parse_path(value: &str) -> Result<PathBuf, Error> {
+    Ok(PathBuf::from(parse_text(value)?))
+}
+
+pub fn parse_text(value: &str) -> Result<String, Error> {
+    if value.is_empty() {
+        return Err(Error::Validation { reason: EMPTY_ARGUMENT.to_owned() });
+    }
+    Ok(value.to_owned())
+}

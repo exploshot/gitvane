@@ -1,0 +1,1340 @@
+#![cfg(unix)]
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use agents::{
+    LeaseClock, LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits,
+    WorkerProcessProfile,
+};
+use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
+use providers_remote::{
+    AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
+    TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
+};
+use shared_errors::Error;
+use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
+use shared_types::remote_protocol::*;
+use shared_types::remote_workers::*;
+use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
+use tempfile::TempDir;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::MutationAdmission;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::ReadServices;
+use workspace_runtime::repository_lease_admin::{
+    RepositoryLeaseState, break_repository_lease, hold_repository_lease, inspect_repository_lease,
+};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+
+const WAIT: Duration = Duration::from_secs(10);
+const TTL: Duration = Duration::from_secs(20);
+const HEARTBEAT: Duration = Duration::from_secs(3);
+const OUTPUT_QUEUE_FILL: Duration = Duration::from_millis(500);
+const FENCE_WAIT: Duration = Duration::from_secs(2);
+const LEASE_CAPACITY: usize = 8;
+const SHELL: &str = "/bin/sh";
+const SEARCH_PATH: &str = "/usr/bin:/bin";
+const SECRET: [u8; 32] = [9; 32];
+const MAIN: &str = "main";
+const AGENT: &str = "agent";
+const AGENT_WORKTREES: usize = MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION + 1;
+const FAST: &str = "fast-echo";
+const SLEEPER: &str = "sleeper";
+const MISSING: &str = "missing";
+const RELEASE: &str = "release";
+const STREAM: &str = "stream";
+const GATED_STREAM: &str = "gated-stream";
+const SLOW_STOP: &str = "slow-stop";
+const RELEASE_MARKER: &str = "release-now";
+const STREAM_MARKER: &str = "stream-now";
+const FRAME: &str = "frame\n";
+const ADVISORY_FILE: &str = "gitvane-lease.json";
+const RELEASE_EXIT_CODE: u8 = 0;
+const FAST_TEXT: &str = "fast\n";
+const READY: &str = "ready\n";
+const UNKNOWN_LEASE: &str = "0123456789abcdef0123456789abcdef";
+const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
+const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
+const STOP_REQUEST: &str = "gitvane-lease-stop";
+const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
+
+#[derive(Default)]
+struct ExpireBeforeAdmissionClock {
+    expired: AtomicBool,
+}
+
+impl LeaseClock for ExpireBeforeAdmissionClock {
+    fn now(&self) -> Duration {
+        if std::thread::current().name() == Some(SUPERVISOR_NAME) {
+            self.expired.store(true, Ordering::Release);
+        }
+        if self.expired.load(Ordering::Acquire) { TTL } else { Duration::ZERO }
+    }
+}
+
+struct Repository {
+    _root: TempDir,
+    main: PathBuf,
+    agents: Vec<PathBuf>,
+    scope: Arc<RepositoryScope>,
+}
+
+struct Daemon {
+    binding: DaemonReadBinding,
+    leases: Arc<LeaseService>,
+    client: Client,
+    output: ClientWorkerOutput,
+    serving: JoinHandle<shared_errors::Result<()>>,
+    markers: TempDir,
+    repository: Repository,
+}
+
+fn repository() -> TestResult<Repository> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path())?;
+    std::fs::write(root.path().join("file.txt"), "fixture\n")?;
+    let mut index = repo.index()?;
+    index.add_path(Path::new("file.txt"))?;
+    index.write()?;
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])?;
+    let main = root.path().canonicalize()?;
+    let mut agents = Vec::with_capacity(AGENT_WORKTREES);
+    for index in 0..AGENT_WORKTREES {
+        let name = agent_label(index);
+        git_engine::add_worktree(
+            main.to_str().ok_or("path")?,
+            &name,
+            &name,
+            &name,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )?;
+        agents.push(main.join(&name));
+    }
+    let scope = Arc::new(RepositoryScope::default());
+    for enrolled in std::iter::once(&main).chain(&agents) {
+        scope.grant_repository_identity(
+            repository_identity_from_directory(enrolled)?,
+            enrolled,
+            GrantSource::UserDialog,
+        )?;
+    }
+    Ok(Repository { _root: root, main, agents, scope })
+}
+
+fn agent_label(index: usize) -> String {
+    format!("{AGENT}-{index}")
+}
+
+fn shell(script: &str) -> TestResult<WorkerProcessProfile> {
+    Ok(WorkerProcessProfile::new(
+        PathBuf::from(SHELL),
+        vec![OsString::from("-c"), OsString::from(script)],
+        vec![(OsString::from("PATH"), OsString::from(SEARCH_PATH))],
+    )?)
+}
+
+fn profile(id: &str) -> TestResult<WorkerProfile> {
+    Ok(WorkerProfile {
+        profile_id: WorkerProfileId::try_from(id.to_owned())?,
+        label: WorkerProfileLabel::try_from(id.to_owned())?,
+    })
+}
+
+fn host(markers: &Path) -> TestResult<WorkerHost> {
+    let fast = shell("cat >/dev/null; echo fast")?;
+    let sleeper = shell(&format!(
+        "name=$(cat); : > '{}'/\"$name\"; echo ready; exec sleep 30",
+        markers.display()
+    ))?;
+    let release = shell(&format!(
+        "cat >/dev/null; echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; echo fast; exit {RELEASE_EXIT_CODE}",
+        markers.display(),
+        RELEASE_MARKER
+    ))?;
+    let stream = shell("cat >/dev/null; echo ready; while :; do echo frame; sleep 0.01; done")?;
+    let gated_stream = shell(&format!(
+        "cat >/dev/null; echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; \
+         while :; do echo frame; sleep 0.01; done",
+        markers.display(),
+        STREAM_MARKER
+    ))?;
+    let slow_stop = shell(
+        "trap 'sleep 0.3; exit 0' TERM; cat >/dev/null; echo ready; while :; do sleep 0.01; done",
+    )?;
+    let limits = WorkerProcessLimits {
+        max_runtime: Duration::from_secs(60),
+        termination_grace: Duration::from_millis(400),
+        drain_deadline: WAIT,
+        output_updates: 64,
+    };
+    Ok(WorkerHost::new(
+        vec![
+            (profile(FAST)?, fast),
+            (profile(SLEEPER)?, sleeper),
+            (profile(RELEASE)?, release),
+            (profile(STREAM)?, stream),
+            (profile(GATED_STREAM)?, gated_stream),
+            (profile(SLOW_STOP)?, slow_stop),
+        ],
+        limits,
+        TTL,
+        HEARTBEAT,
+    )?)
+}
+
+fn binding(
+    repository: &Repository,
+    markers: &Path,
+) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
+    binding_with_clock(repository, markers, Arc::new(SystemLeaseClock::default()))
+}
+
+fn binding_with_clock(
+    repository: &Repository,
+    markers: &Path,
+    clock: Arc<dyn LeaseClock>,
+) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
+    let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, clock)?);
+    let mut repositories = vec![(text(MAIN)?, Arc::new(repository.scope.admit(&repository.main)?))];
+    for (index, path) in repository.agents.iter().enumerate() {
+        repositories.push((text(&agent_label(index))?, Arc::new(repository.scope.admit(path)?)));
+    }
+    let binding = DaemonReadBinding::with_repositories(
+        Arc::clone(&repository.scope),
+        GitScheduler::default(),
+        ReadServices::default(),
+        Arc::clone(&leases),
+        repositories,
+    )?
+    .with_worker_host(host(markers)?);
+    Ok((binding, leases))
+}
+
+fn text(value: &str) -> TestResult<ProtocolText> {
+    Ok(ProtocolText::try_from(value.to_owned())?)
+}
+
+fn launch(profile: &str, task: &str, input: &str) -> TestResult<RepositoryOperation> {
+    Ok(RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
+        profile_id: WorkerProfileId::try_from(profile.to_owned())?,
+        task_id: WorkerTaskId::try_from(task.to_owned())?,
+        input: WorkerTaskInput::try_from(input.to_owned())?,
+    }))
+}
+
+fn markers(path: &Path) -> TestResult<BTreeSet<OsString>> {
+    Ok(std::fs::read_dir(path)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<std::io::Result<_>>()?)
+}
+
+fn failure(response: RpcResponse<RepositoryResult>) -> TestResult<RpcFailure> {
+    match response {
+        RpcResponse::Failure(failure) => Ok(failure.error),
+        other => Err(format!("expected a refusal, got {other:?}").into()),
+    }
+}
+
+async fn daemon() -> TestResult<Daemon> {
+    let repository = repository()?;
+    let markers = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, markers.path())?;
+    let server = RemoteServer::new(
+        binding.clone(),
+        AuthSecret::from_bytes(SECRET),
+        RemoteIncarnationId::try_from("daemon-worker-fixture".to_owned())?,
+        text("fixture")?,
+        TransportLimits::default(),
+    )?;
+    let (left, right) = tokio::net::UnixStream::pair()?;
+    let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
+    let hello = ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("nonce-worker-fixture".to_owned())?,
+        client_version: text("fixture")?,
+    };
+    let mut client = Client::connect_private_stream(
+        right,
+        &AuthSecret::from_bytes(SECRET),
+        hello,
+        TransportLimits::default(),
+    )
+    .await?;
+    let output = client.take_worker_output().ok_or("missing worker output")?;
+    Ok(Daemon { binding, leases, client, output, serving, markers, repository })
+}
+
+impl Daemon {
+    fn grant(&self, label: &str) -> TestResult<RemoteGrantId> {
+        let granted = &self.client.repository_grants().repositories;
+        assert_eq!(granted.len(), 1 + AGENT_WORKTREES);
+        let found = granted.iter().find(|entry| entry.label.as_str() == label);
+        Ok(found.ok_or("missing grant")?.grant_id.clone())
+    }
+
+    fn agent(&self, index: usize) -> TestResult<RemoteGrantId> {
+        self.grant(&agent_label(index))
+    }
+
+    fn session(&self) -> RemoteSessionId {
+        self.client.welcome().session_id.clone()
+    }
+
+    async fn request(
+        &self,
+        grant: &RemoteGrantId,
+        operation: RepositoryOperation,
+    ) -> TestResult<RpcResponse<RepositoryResult>> {
+        Ok(self.client.request(grant.clone(), operation).await?)
+    }
+
+    async fn launched(
+        &self,
+        grant: &RemoteGrantId,
+        profile: &str,
+        task: &str,
+        input: &str,
+    ) -> TestResult<RemoteLeaseId> {
+        match self.request(grant, launch(profile, task, input)?).await? {
+            RpcResponse::Success(RpcSuccess {
+                result:
+                    RepositoryResult::WorkerControl(WorkerControlResult::Launched {
+                        lease_id,
+                        task_id,
+                        ..
+                    }),
+                ..
+            }) if task_id.as_str() == task => Ok(lease_id),
+            other => Err(format!("unexpected launch response {other:?}").into()),
+        }
+    }
+
+    async fn listed(&self, grant: &RemoteGrantId) -> TestResult<Vec<AgentWorktreeLease>> {
+        let list = RepositoryOperation::LeaseControl(LeaseControlOperation::List {});
+        match self.request(grant, list).await? {
+            RpcResponse::Success(RpcSuccess {
+                result: RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }),
+                ..
+            }) => Ok(leases.leases().to_vec()),
+            other => Err(format!("unexpected list response {other:?}").into()),
+        }
+    }
+
+    async fn break_lease(
+        &self,
+        grant: &RemoteGrantId,
+        lease: &RemoteLeaseId,
+    ) -> TestResult<RpcResponse<RepositoryResult>> {
+        let operation = LeaseControlOperation::Break { lease_id: lease.clone() };
+        self.request(grant, RepositoryOperation::LeaseControl(operation)).await
+    }
+
+    async fn remove_agent_worktree(&self) -> TestResult<RpcResponse<RepositoryResult>> {
+        let worktree_path = self.repository.agents[0].to_str().ok_or("path")?.to_owned();
+        let operation = MutationOperation::RemoveWorktree { worktree_path, force: 0 };
+        self.request(&self.grant(MAIN)?, RepositoryOperation::Mutation(operation)).await
+    }
+
+    async fn frame(&mut self) -> TestResult<WorkerOutputFrame> {
+        Ok(timeout(WAIT, self.output.next()).await??)
+    }
+
+    async fn ready(&mut self) -> TestResult<RemoteLeaseId> {
+        let frame = self.frame().await?;
+        match frame.update() {
+            WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, text }
+                if text.as_str() == READY =>
+            {
+                Ok(frame.lease_id().clone())
+            }
+            other => Err(format!("expected readiness, got {other:?}").into()),
+        }
+    }
+
+    async fn until_terminal(
+        &mut self,
+        lease: &RemoteLeaseId,
+    ) -> TestResult<Vec<WorkerOutputFrame>> {
+        let mut frames = Vec::new();
+        loop {
+            let frame = self.frame().await?;
+            assert_eq!(frame.lease_id(), lease);
+            let terminal = frame.update().is_terminal();
+            frames.push(frame);
+            if terminal {
+                return Ok(frames);
+            }
+        }
+    }
+
+    async fn disconnect_and_drain(mut self) -> TestResult {
+        self.client.close().await?;
+        timeout(WAIT, self.serving).await???;
+        assert!(matches!(
+            timeout(WAIT, self.output.next()).await?,
+            Err(Error::RemoteTransport { reason }) if reason == WORKER_OUTPUT_STREAM_CLOSED
+        ));
+        timeout(WAIT, self.binding.shutdown_and_drain()).await??;
+        assert!(self.leases.snapshot()?.is_empty());
+        Ok(())
+    }
+}
+
+fn outcome(frames: &[WorkerOutputFrame]) -> TestResult<WorkerOutcome> {
+    match frames.last().map(WorkerOutputFrame::update) {
+        Some(WorkerOutputUpdate::Finished { outcome }) => Ok(*outcome),
+        other => Err(format!("expected a terminal frame, got {other:?}").into()),
+    }
+}
+
+fn stdout(frames: &[WorkerOutputFrame]) -> String {
+    frames
+        .iter()
+        .filter_map(|frame| match frame.update() {
+            WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_release() -> TestResult
+{
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let fast = daemon.launched(&agent, FAST, "task-fast", "input").await?;
+    let frames = daemon.until_terminal(&fast).await?;
+    assert!(frames.len() >= 2);
+    let sequences: Vec<u64> = frames.iter().map(|frame| frame.sequence().value()).collect();
+    assert_eq!(sequences, (1..=frames.len() as u64).collect::<Vec<_>>());
+    assert_eq!(frames.iter().filter(|frame| frame.update().is_terminal()).count(), 1);
+    assert_eq!(stdout(&frames), FAST_TEXT);
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: 0 });
+    assert!(frames.iter().all(|frame| frame.grant_id() == &agent));
+    let sleeper = daemon.launched(&agent, SLEEPER, "task-sleeper", "after-fast").await?;
+    assert_eq!(daemon.ready().await?, sleeper);
+    let listed = daemon.listed(&agent).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].lease_id, sleeper.as_str());
+    assert_ne!(listed[0].lease_id, fast.as_str());
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, RELEASE, "task-shared", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let listed = daemon.listed(&agent).await?;
+    assert_eq!(listed.len(), 1);
+    let worker_owner = listed[0].owner.clone();
+    assert!(worker_owner.starts_with("remote:"));
+    let desktop_leases =
+        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let refused = gate.acquire(Arc::clone(&admission));
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
+                if *owner == worker_owner && task_id == "task-shared"
+        ),
+        "desktop mutation admission: {:?}",
+        refused.as_ref().err()
+    );
+    std::fs::write(daemon.markers.path().join(RELEASE_MARKER), b"")?;
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });
+    let guard = gate.acquire(admission)?;
+    guard.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn independent_connection_lists_and_breaks_another_connections_worker() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-shared-control", "shared-control").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let (other, other_leases) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-independent-control")?;
+    other.session_opened(&welcome)?;
+    let other_grant = agent_grant(&other, &welcome)?;
+    let other_main = other
+        .repository_grants(&welcome)?
+        .ok_or("missing independent grants")?
+        .repositories
+        .into_iter()
+        .find(|grant| grant.label.as_str() == MAIN)
+        .ok_or("missing independent main grant")?
+        .grant_id;
+    let list = request(
+        &welcome,
+        other_grant.clone(),
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let listed = match other.execute(list, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+            leases.leases().to_vec()
+        }
+        result => return Err(format!("unexpected independent list {result:?}").into()),
+    };
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].worktree_path, daemon.repository.agents[0].display().to_string());
+    assert_eq!(listed[0].task_id, "task-shared-control");
+    assert_eq!(listed[0].status, AgentLeaseStatus::Active);
+    assert!(other_leases.snapshot()?.is_empty());
+    let shared_id = RemoteLeaseId::try_from(listed[0].lease_id.clone())?;
+    let main_list = request(
+        &welcome,
+        other_main.clone(),
+        2,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    assert!(matches!(
+        other.execute(main_list, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().is_empty()
+    ));
+    let breaking = request(
+        &welcome,
+        other_grant.clone(),
+        3,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break {
+            lease_id: shared_id.clone(),
+        }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { lease_id })
+            if lease_id == shared_id
+    ));
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
+    let after = request(
+        &welcome,
+        other_grant,
+        4,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    assert!(matches!(
+        other.execute(after, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().is_empty()
+    ));
+    other.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn independent_connection_controls_workers_on_distinct_worktrees() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let second = daemon.agent(1)?;
+    let first_id = daemon.launched(&first, SLEEPER, "task-first", "first").await?;
+    assert_eq!(daemon.ready().await?, first_id);
+    let second_id = daemon.launched(&second, SLEEPER, "task-second", "second").await?;
+    assert_eq!(daemon.ready().await?, second_id);
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-multiple-worktrees")?;
+    other.session_opened(&welcome)?;
+    for (sequence, index, expected) in [(1, 0, &first_id), (2, 1, &second_id)] {
+        let grant = agent_grants(&other, &welcome)?[index].clone();
+        let listing = request(
+            &welcome,
+            grant.clone(),
+            sequence,
+            RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+        )?;
+        let listed = match other.execute(listing, Cancellation::default()).await? {
+            RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+                leases.leases().to_vec()
+            }
+            result => return Err(format!("unexpected list {result:?}").into()),
+        };
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].lease_id, expected.as_str());
+        assert_eq!(listed[0].worktree_path, daemon.repository.agents[index].display().to_string());
+        let breaking = request(
+            &welcome,
+            grant,
+            sequence + 2,
+            RepositoryOperation::LeaseControl(LeaseControlOperation::Break {
+                lease_id: expected.clone(),
+            }),
+        )?;
+        assert!(matches!(
+            other.execute(breaking, Cancellation::default()).await?,
+            RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
+        ));
+    }
+    let mut terminals = BTreeSet::new();
+    while terminals.len() < 2 {
+        let frame = daemon.frame().await?;
+        if let WorkerOutputUpdate::Finished { outcome } = frame.update() {
+            assert_eq!(*outcome, WorkerOutcome::Fenced {});
+            terminals.insert(frame.lease_id().clone());
+        }
+    }
+    assert_eq!(terminals, BTreeSet::from([first_id, second_id]));
+    other.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn independent_break_keeps_mutations_blocked_until_worker_exit() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLOW_STOP, "task-slow-stop", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-break-barrier")?;
+    other.session_opened(&welcome)?;
+    let grant = agent_grant(&other, &welcome)?;
+    let listing = request(
+        &welcome,
+        grant.clone(),
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let shared_id = match other.execute(listing, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().len() == 1 =>
+        {
+            RemoteLeaseId::try_from(leases.leases()[0].lease_id.clone())?
+        }
+        result => return Err(format!("unexpected list {result:?}").into()),
+    };
+    let breaking = request(
+        &welcome,
+        grant,
+        2,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id: shared_id }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
+    ));
+    let desktop_leases =
+        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    assert!(matches!(
+        gate.acquire(Arc::clone(&admission)),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    assert_eq!(outcome(&daemon.until_terminal(&lease).await?)?, WorkerOutcome::Fenced {});
+    let guard = gate.acquire(admission)?;
+    guard.release()?;
+    other.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn another_worktree_does_not_inherit_the_shared_worker_lease() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let other = daemon.agent(1)?;
+    let lease = daemon.launched(&first, SLEEPER, "task-first", "first").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    assert!(daemon.listed(&other).await?.is_empty());
+    assert!(daemon.listed(&daemon.grant(MAIN)?).await?.is_empty());
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let shared = inspect_repository_lease(Arc::clone(&daemon.repository.scope), admission)?
+        .ok_or("shared worker lease missing")?;
+    let shared_id = RemoteLeaseId::try_from(shared.lease_id)?;
+    let refused = failure(daemon.break_lease(&other, &shared_id).await?)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(daemon.listed(&first).await?.len(), 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn remote_break_refuses_a_normal_repository_mutation_lease() -> TestResult {
+    let daemon = daemon().await?;
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let held = hold_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        Arc::clone(&admission),
+        "runtime",
+        "mutation",
+    )?;
+    let lease = RemoteLeaseId::try_from(held.view().lease_id.clone())?;
+    let main = daemon.grant(MAIN)?;
+    assert!(daemon.listed(&main).await?.is_empty());
+    let refused = failure(daemon.break_lease(&main, &lease).await?)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    let current = inspect_repository_lease(Arc::clone(&daemon.repository.scope), admission)?
+        .ok_or("mutation lease vanished")?;
+    assert_eq!(current.lease_id, held.view().lease_id);
+    assert_eq!(current.state, RepositoryLeaseState::Active);
+    held.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn shared_break_fences_worker_despite_continuous_output() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, GATED_STREAM, "task-stream", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    std::fs::write(daemon.markers.path().join(STREAM_MARKER), b"")?;
+    let streaming = daemon.frame().await?;
+    assert_eq!(streaming.lease_id(), &lease);
+    assert!(matches!(
+        streaming.update(),
+        WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, text }
+            if text.as_str().starts_with(FRAME)
+    ));
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-stream-control")?;
+    other.session_opened(&welcome)?;
+    let grant = agent_grant(&other, &welcome)?;
+    let listing = request(
+        &welcome,
+        grant.clone(),
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let shared_id = match other.execute(listing, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
+            if leases.leases().len() == 1 =>
+        {
+            RemoteLeaseId::try_from(leases.leases()[0].lease_id.clone())?
+        }
+        result => return Err(format!("unexpected stream lease list {result:?}").into()),
+    };
+    let breaking = request(
+        &welcome,
+        grant,
+        2,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id: shared_id }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
+    ));
+    let frames = timeout(Duration::from_secs(2), daemon.until_terminal(&lease)).await??;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
+    other.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn stop_marker_read_error_fences_worker_and_surfaces_failure() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-stop-marker-error", "stop-marker").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let metadata = git_engine::worktree_metadata_directory(
+        daemon.repository.agents[0].to_str().ok_or("worktree path")?,
+    )?;
+    let marker = metadata.join(STOP_REQUEST);
+    std::os::unix::fs::symlink(daemon.markers.path(), &marker)?;
+    let frames = timeout(FENCE_WAIT, daemon.until_terminal(&lease)).await??;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
+    std::fs::remove_file(&marker)?;
+    daemon.client.close().await?;
+    timeout(WAIT, daemon.serving).await???;
+    let failure = timeout(WAIT, daemon.binding.shutdown_and_drain()).await?;
+    assert!(matches!(
+        failure,
+        Err(Error::Validation { reason }) if reason == STOP_CONTROL_UNAVAILABLE
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_break_fences_worker_while_output_queue_is_full() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (first, leases) = binding(&repository, marker_dir.path())?;
+    let first_welcome = welcome("session-stalled-output")?;
+    first.session_opened(&first_welcome)?;
+    let grant = agent_grant(&first, &first_welcome)?;
+    let frames = first.take_worker_output(&first_welcome)?.ok_or("missing worker output")?;
+    let launching =
+        request(&first_welcome, grant, 1, launch(STREAM, "task-stalled-output", "input")?)?;
+    let lease = match first.execute(launching, Cancellation::default()).await? {
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { lease_id, .. }) => lease_id,
+        other => return Err(format!("unexpected launch result {other:?}").into()),
+    };
+    first.response_delivered(&first_welcome.session_id, RequestId::new(1)?, true)?;
+    tokio::time::sleep(OUTPUT_QUEUE_FILL).await;
+    assert_eq!(leases.snapshot()?.len(), 1);
+    let (other, _) = binding(&repository, marker_dir.path())?;
+    let other_welcome = welcome("session-stalled-output-control")?;
+    other.session_opened(&other_welcome)?;
+    let other_grant = agent_grant(&other, &other_welcome)?;
+    let breaking = request(
+        &other_welcome,
+        other_grant,
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id: lease.clone() }),
+    )?;
+    assert!(matches!(
+        other.execute(breaking, Cancellation::default()).await?,
+        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { lease_id })
+            if lease_id == lease
+    ));
+    timeout(FENCE_WAIT, lease_drained(&leases)).await??;
+    drop(frames);
+    first.close_session(&first_welcome.session_id).unwrap();
+    other.close_session(&other_welcome.session_id).unwrap();
+    timeout(WAIT, first.shutdown_and_drain()).await??;
+    timeout(WAIT, other.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn advisory_release_failure_preserves_remote_exit_and_output() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, RELEASE, "task-release", "input").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let advisory = git_engine::worktree_metadata_directory(
+        daemon.repository.agents[0].to_str().ok_or("agent path")?,
+    )?
+    .join(ADVISORY_FILE);
+    assert!(advisory.is_file());
+    std::fs::write(&advisory, b"{malformed")?;
+    std::fs::write(daemon.markers.path().join(RELEASE_MARKER), b"")?;
+    let frames = daemon.until_terminal(&lease).await?;
+    assert!(frames.len() >= 2, "remote process output population");
+    assert_eq!(stdout(&frames), FAST_TEXT);
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });
+    assert!(!advisory.exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn fifth_launch_is_refused_before_spawn_and_disconnect_drains_all_four() -> TestResult {
+    let mut daemon = daemon().await?;
+    let mut launched = BTreeSet::new();
+    for index in 0..MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
+        let grant = daemon.agent(index)?;
+        let task = format!("task-{index}");
+        launched.insert(daemon.launched(&grant, SLEEPER, &task, &format!("w{index}")).await?);
+    }
+    let fifth = daemon.agent(MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION)?;
+    let mut ready = BTreeSet::new();
+    for _ in 0..MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
+        ready.insert(daemon.ready().await?);
+    }
+    assert_eq!(launched.len(), MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION);
+    assert_eq!(ready, launched);
+    let before = markers(daemon.markers.path())?;
+    assert_eq!(before.len(), launched.len());
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, launched.len());
+    let attempt = daemon.request(&fifth, launch(SLEEPER, "task-fifth", "w-fifth")?).await?;
+    let refused = failure(attempt)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert!(refused.data.is_none());
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, launched.len());
+    assert_eq!(daemon.leases.snapshot()?.len(), launched.len());
+    assert!(daemon.listed(&fifth).await?.is_empty());
+    assert_eq!(daemon.listed(&daemon.agent(0)?).await?.len(), 1);
+    assert_eq!(markers(daemon.markers.path())?, before);
+    assert!(!daemon.markers.path().join("w-fifth").exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn foreign_leases_unknown_profiles_and_unknown_ids_are_refused() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let main = daemon.grant(MAIN)?;
+    let missing = failure(daemon.request(&agent, launch(MISSING, "task-missing", "x")?).await?)?;
+    assert_eq!(missing.code, RpcFailureCode::ExecutionFailed);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    let lease = daemon.launched(&agent, SLEEPER, "task-scoped", "scoped").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    assert_eq!(daemon.listed(&agent).await?.len(), 1);
+    assert!(daemon.listed(&main).await?.is_empty());
+    assert!(daemon.listed(&daemon.agent(1)?).await?.is_empty());
+    let second = daemon.request(&agent, launch(SLEEPER, "task-second", "second")?).await?;
+    let occupied = failure(second)?;
+    assert_eq!(occupied.code, RpcFailureCode::WorktreeOccupiedByAgent);
+    assert_eq!(occupied.data.ok_or("missing occupied payload")?.task_id, "task-scoped");
+    assert!(!daemon.markers.path().join("second").exists());
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    let foreign = failure(daemon.break_lease(&main, &lease).await?)?;
+    assert_eq!(foreign.code, RpcFailureCode::ExecutionFailed);
+    let unknown = RemoteLeaseId::try_from(UNKNOWN_LEASE.to_owned())?;
+    let absent = failure(daemon.break_lease(&agent, &unknown).await?)?;
+    assert_eq!(absent.code, RpcFailureCode::ExecutionFailed);
+    let snapshot = daemon.leases.snapshot()?;
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].lease_id.to_hex(), lease.as_str());
+    assert_eq!(daemon.listed(&agent).await?[0].status, AgentLeaseStatus::Active);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-revoked", "revoked").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent).await?);
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(frames.len(), 1);
+    let outcome = outcome(&frames)?;
+    assert_ne!(outcome, WorkerOutcome::Exited { code: 0 });
+    assert_ne!(outcome, WorkerOutcome::LaunchFailed {});
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    let other = daemon.agent(1)?;
+    let lease = daemon.launched(&other, SLEEPER, "task-unrevoked", "unrevoked").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn occupied_worktree_removal_stays_typed_until_the_broken_worker_drains() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-occupier", "occupier").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    assert_eq!(daemon.listed(&agent).await?.len(), 1);
+    for broken in [false, true] {
+        if broken {
+            match daemon.break_lease(&agent, &lease).await? {
+                RpcResponse::Success(RpcSuccess {
+                    result:
+                        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { lease_id }),
+                    ..
+                }) => assert_eq!(lease_id, lease),
+                other => return Err(format!("unexpected break response {other:?}").into()),
+            }
+        }
+        let refused = failure(daemon.remove_agent_worktree().await?)?;
+        assert_eq!(refused.code, RpcFailureCode::WorktreeOccupiedByAgent);
+        let occupied = refused.data.ok_or("missing occupied payload")?;
+        assert_eq!(occupied.task_id, "task-occupier");
+        assert!(occupied.owner.starts_with("remote:"));
+        assert!(daemon.repository.agents[0].join("file.txt").is_file());
+    }
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
+    assert!(daemon.listed(&agent).await?.is_empty());
+    assert!(matches!(
+        daemon.remove_agent_worktree().await?,
+        RpcResponse::Success(RpcSuccess {
+            result: RepositoryResult::Mutation(MutationResult::RemoveWorktree(_)),
+            ..
+        })
+    ));
+    assert!(!daemon.repository.agents[0].exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn remote_worker_holds_repository_lease_until_it_drains() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "lease-holder", "lease-holder").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let occupied = hold_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        Arc::clone(&admission),
+        "local",
+        "mutation",
+    );
+    assert!(matches!(occupied, Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent).await?);
+    daemon.until_terminal(&lease).await?;
+    let hold = hold_repository_lease(
+        Arc::clone(&daemon.repository.scope),
+        admission,
+        "local",
+        "mutation",
+    )?;
+    hold.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn broken_cached_repository_lease_refuses_another_worktree_worker() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let second = daemon.agent(1)?;
+    let lease = daemon.launched(&first, SLEEPER, "first-task", "first-worker").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
+    let held =
+        inspect_repository_lease(Arc::clone(&daemon.repository.scope), Arc::clone(&admission))?
+            .ok_or("missing repository lease")?;
+    assert_eq!(held.state, RepositoryLeaseState::Active);
+    let broken =
+        break_repository_lease(Arc::clone(&daemon.repository.scope), admission, &held.lease_id)?;
+    assert_eq!(broken.state, RepositoryLeaseState::Broken);
+    let refused =
+        failure(daemon.request(&second, launch(SLEEPER, "second-task", "second-worker")?).await?)?;
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert!(!daemon.markers.path().join("second-worker").exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn reused_slot_acknowledgement_never_overtakes_an_unwritten_terminal() -> TestResult {
+    let mut daemon = daemon().await?;
+    let full = MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION;
+    let mut launched = BTreeSet::new();
+    for index in 0..full {
+        let grant = daemon.agent(index)?;
+        launched.insert(daemon.launched(&grant, FAST, &format!("task-{index}"), "x").await?);
+    }
+    assert_eq!(launched.len(), full);
+    let fifth = daemon.agent(full)?;
+    let attempts = timeout(WAIT, async {
+        loop {
+            match daemon.request(&fifth, launch(FAST, "task-reused", "x")?).await? {
+                RpcResponse::Success(RpcSuccess {
+                    result:
+                        RepositoryResult::WorkerControl(WorkerControlResult::Launched {
+                            lease_id, ..
+                        }),
+                    ..
+                }) => return TestResult::Ok(lease_id),
+                RpcResponse::Failure(refused) => {
+                    assert_eq!(refused.error.code, RpcFailureCode::ExecutionFailed);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                other => return Err(format!("unexpected launch response {other:?}").into()),
+            }
+        }
+    });
+    launched.insert(attempts.await??);
+    assert_eq!(launched.len(), full + 1);
+    let mut terminals = BTreeSet::new();
+    while terminals.len() < launched.len() {
+        let frame = daemon.frame().await?;
+        if frame.update().is_terminal() {
+            assert!(terminals.insert(frame.lease_id().clone()), "one terminal per lease");
+        }
+    }
+    assert_eq!(terminals, launched);
+    daemon.disconnect_and_drain().await
+}
+
+fn welcome(session: &str) -> TestResult<ServerWelcome> {
+    Ok(ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("nonce-1234567890123456".to_owned())?,
+        session_id: RemoteSessionId::try_from(session.to_owned())?,
+        incarnation: RemoteIncarnationId::try_from("daemon-1234567890123456".to_owned())?,
+        daemon_version: text("test")?,
+        request_bytes: 4096,
+        response_bytes: 4096,
+    })
+}
+
+fn request(
+    welcome: &ServerWelcome,
+    grant_id: RemoteGrantId,
+    number: u64,
+    params: RepositoryOperation,
+) -> TestResult<RpcRequest<RepositoryOperation>> {
+    Ok(RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        id: RequestId::new(number)?,
+        grant_id,
+        method: params.method(),
+        params,
+    })
+}
+
+fn agent_grant(binding: &DaemonReadBinding, welcome: &ServerWelcome) -> TestResult<RemoteGrantId> {
+    Ok(agent_grants(binding, welcome)?.remove(0))
+}
+
+fn agent_grants(
+    binding: &DaemonReadBinding,
+    welcome: &ServerWelcome,
+) -> TestResult<Vec<RemoteGrantId>> {
+    let grants = binding.repository_grants(welcome)?.ok_or("missing grants")?;
+    assert_eq!(grants.repositories.len(), 1 + AGENT_WORKTREES);
+    let mut agents = Vec::with_capacity(AGENT_WORKTREES);
+    for index in 0..AGENT_WORKTREES {
+        let label = agent_label(index);
+        let found = grants.repositories.iter().find(|entry| entry.label.as_str() == label);
+        agents.push(found.ok_or("missing grant")?.grant_id.clone());
+    }
+    assert_eq!(agents.len(), AGENT_WORKTREES);
+    Ok(agents)
+}
+
+fn cancelled() -> Cancellation {
+    let cancellation = Cancellation::default();
+    cancellation.request();
+    cancellation
+}
+
+fn is_cancelled<T>(result: &shared_errors::Result<T>) -> bool {
+    matches!(result, Err(Error::JobCancelled { .. }))
+}
+
+async fn lease_drained(leases: &LeaseService) -> TestResult {
+    timeout(WAIT, async {
+        while !leases.snapshot().is_ok_and(|snapshot| snapshot.is_empty()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_cancelled_launch_and_break_have_no_effect() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let welcome = welcome("session-cancelled-worker")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let _frames = binding.take_worker_output(&welcome)?.ok_or("missing worker output")?;
+    let early = request(&welcome, grant.clone(), 1, launch(SLEEPER, "task-early", "early")?)?;
+    let refused = binding.execute(early, cancelled()).await;
+    assert!(is_cancelled(&refused), "a cancelled launch must not spawn: {refused:?}");
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 0);
+    assert!(leases.snapshot()?.is_empty());
+    assert!(markers(marker_dir.path())?.is_empty());
+    let launching = request(&welcome, grant.clone(), 2, launch(SLEEPER, "task-held", "held")?)?;
+    let lease = match binding.execute(launching, Cancellation::default()).await? {
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { lease_id, .. }) => lease_id,
+        other => return Err(format!("unexpected launch result {other:?}").into()),
+    };
+    binding.response_delivered(&welcome.session_id, RequestId::new(2)?, true)?;
+    let before = leases.snapshot()?;
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].lease_id.to_hex(), lease.as_str());
+    assert_eq!(before[0].status, LeaseStatus::Active);
+    let operation = LeaseControlOperation::Break { lease_id: lease.clone() };
+    let breaking =
+        request(&welcome, grant.clone(), 3, RepositoryOperation::LeaseControl(operation))?;
+    let refused = binding.execute(breaking, cancelled()).await;
+    assert!(is_cancelled(&refused), "a cancelled break must not fence: {refused:?}");
+    let after = leases.snapshot()?;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].lease_id, before[0].lease_id);
+    assert_eq!(after[0].fence, before[0].fence);
+    assert_eq!(after[0].status, LeaseStatus::Active);
+    let listing = LeaseControlOperation::List {};
+    let list = request(&welcome, grant, 4, RepositoryOperation::LeaseControl(listing))?;
+    let refused = binding.execute(list, cancelled()).await;
+    assert!(is_cancelled(&refused), "a cancelled list must not run: {refused:?}");
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 1);
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    assert!(leases.snapshot()?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn capacity_stays_held_until_the_terminal_is_written() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let welcome = welcome("session-delayed-terminal")?;
+    binding.session_opened(&welcome)?;
+    let grants = agent_grants(&binding, &welcome)?;
+    let mut frames = binding.take_worker_output(&welcome)?.ok_or("missing worker output")?;
+    let mut number = 0;
+    for grant in grants.iter().take(MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION) {
+        number += 1;
+        let task = format!("task-{number}");
+        let launching = request(&welcome, grant.clone(), number, launch(FAST, &task, "x")?)?;
+        binding.execute(launching, Cancellation::default()).await?;
+        binding.response_delivered(&welcome.session_id, RequestId::new(number)?, true)?;
+    }
+    let full = MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION;
+    assert_eq!(binding.active_workers(&welcome.session_id)?, full);
+    lease_drained(&leases).await?;
+    assert_eq!(binding.active_workers(&welcome.session_id)?, full, "terminals are unwritten");
+    let fifth = grants.get(full).ok_or("missing fifth grant")?.clone();
+    number += 1;
+    let early = request(&welcome, fifth.clone(), number, launch(FAST, "task-early", "x")?)?;
+    let refused = binding.execute(early, Cancellation::default()).await;
+    assert!(
+        matches!(&refused, Err(Error::Validation { reason }) if reason == WORKER_CAPACITY),
+        "a slot must not free before its terminal: {refused:?}"
+    );
+    assert!(leases.snapshot()?.is_empty());
+    let mut written = Vec::new();
+    while written.is_empty() {
+        let frame = timeout(WAIT, frames.next()).await??;
+        if frame.update().is_terminal() {
+            written.push(frame);
+        }
+    }
+    assert_eq!(written.len(), 1);
+    assert_eq!(binding.active_workers(&welcome.session_id)?, full - 1);
+    number += 1;
+    let reused = request(&welcome, fifth, number, launch(FAST, "task-reused", "x")?)?;
+    let result = binding.execute(reused, Cancellation::default()).await?;
+    assert!(
+        matches!(result, RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })),
+        "the written terminal must free one slot"
+    );
+    assert_eq!(binding.active_workers(&welcome.session_id)?, full);
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    assert!(leases.snapshot()?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn undelivered_acknowledgement_cancels_and_drains_without_output() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let welcome = welcome("session-undelivered-123")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let mut frames = binding.take_worker_output(&welcome)?.ok_or("missing worker output")?;
+    let launching =
+        request(&welcome, grant, 1, launch(SLEEPER, "task-undelivered", "undelivered")?)?;
+    let lease = match binding.execute(launching, Cancellation::default()).await? {
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { lease_id, .. }) => lease_id,
+        other => return Err(format!("unexpected launch result {other:?}").into()),
+    };
+    let snapshot = leases.snapshot()?;
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].lease_id.to_hex(), lease.as_str());
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 1);
+    binding.response_delivered(&welcome.session_id, RequestId::new(1)?, false)?;
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    assert!(leases.snapshot()?.is_empty());
+    assert!(matches!(
+        timeout(WAIT, frames.next()).await?,
+        Err(Error::RemoteTransport { reason }) if reason == WORKER_OUTPUT_STREAM_CLOSED
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn revoking_grant_before_launch_response_drains_worker() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let welcome = welcome("session-revoke-before-response")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let launching =
+        request(&welcome, grant.clone(), 1, launch(SLEEPER, "task-revoked", "revoked")?)?;
+    let result = binding.execute(launching, Cancellation::default()).await?;
+    assert!(matches!(
+        result,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    let active_before_revoke = binding.active_workers(&welcome.session_id)?;
+    assert!(active_before_revoke >= 1);
+    let leases_before_revoke = leases.snapshot()?;
+    assert!(!leases_before_revoke.is_empty());
+
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await?);
+
+    timeout(WAIT, async {
+        while binding.active_workers(&welcome.session_id)? > 0 {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), Error>(())
+    })
+    .await??;
+    assert!(leases.snapshot()?.is_empty());
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn lease_fenced_before_admission_sends_launch_failed_and_drains_cleanly() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, _) = binding_with_clock(
+        &repository,
+        marker_dir.path(),
+        Arc::new(ExpireBeforeAdmissionClock::default()),
+    )?;
+    let welcome = welcome("session-fenced-before-admission")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let mut frames = binding.take_worker_output(&welcome)?.ok_or("missing worker output")?;
+    let launching = request(&welcome, grant, 1, launch(FAST, "task-fenced", "input")?)?;
+    let launched = binding.execute(launching, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 1);
+    binding.response_delivered(&welcome.session_id, RequestId::new(1)?, true)?;
+    let frame = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(
+        frame.update(),
+        WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} }
+    ));
+    assert_eq!(binding.active_workers(&welcome.session_id)?, 0);
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let first = welcome("session-first-worker-12")?;
+    let second = welcome("session-second-worker-1")?;
+    binding.session_opened(&first)?;
+    binding.session_opened(&second)?;
+    let own = agent_grant(&binding, &first)?;
+    let foreign = agent_grant(&binding, &second)?;
+    assert_ne!(own, foreign);
+    let refused = request(&first, foreign, 1, launch(SLEEPER, "task-foreign", "foreign")?)?;
+    assert!(binding.execute(refused, Cancellation::default()).await.is_err());
+    assert_eq!(binding.active_workers(&first.session_id)?, 0);
+    assert_eq!(binding.active_workers(&second.session_id)?, 0);
+    assert!(leases.snapshot()?.is_empty());
+    assert!(markers(marker_dir.path())?.is_empty());
+    let accepted = request(&first, own, 2, launch(SLEEPER, "task-own", "own")?)?;
+    assert!(binding.execute(accepted, Cancellation::default()).await.is_ok());
+    assert_eq!(binding.active_workers(&first.session_id)?, 1);
+    assert_eq!(leases.snapshot()?.len(), 1);
+    binding.close_session(&first.session_id).unwrap();
+    binding.close_session(&second.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    assert!(leases.snapshot()?.is_empty());
+    Ok(())
+}

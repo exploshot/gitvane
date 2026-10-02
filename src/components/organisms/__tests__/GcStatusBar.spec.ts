@@ -1,0 +1,123 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
+import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
+import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
+import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
+import { SHELL_COPY } from '@/constants/copy'
+import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+import { useShellStore } from '@/stores/shell'
+
+const SESSION_NOTICE_SELECTOR = '[data-ui="session-degraded-notice"]'
+const SESSION_ACTION_SELECTOR = '[data-ui="session-degraded-action"]'
+const SESSION_DISMISS_SELECTOR = '[data-ui="session-degraded-dismiss"]'
+
+enableAutoUnmount(afterEach)
+
+describe('GcStatusBar', () => {
+  it('renders repository state and encoding without an agent counter', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    useShellStore(pinia).activeView = 'repository'
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    expect(wrapper.get('.truncate').text()).toBe(SHELL_COPY.noRepository)
+    expect(wrapper.get('footer').element.children).toHaveLength(5)
+    expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer > :last-child').text()).toBe(
+      `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, true).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`,
+    )
+
+    repository.$patch({
+      loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] },
+    })
+    await nextTick()
+
+    expect(wrapper.getComponent(GcBranchChip).text()).toBe('main')
+    expect(wrapper.getComponent(GcAheadBehind).text()).toBe(SHELL_COPY.clean)
+    expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer').element.children).toHaveLength(6)
+  })
+
+  it('opens the keyboard shortcuts modal from the footer button', async () => {
+    const pinia = createPinia()
+    const shell = useShellStore(pinia)
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    expect(shell.shortcutsModalOpen).toBe(false)
+    await wrapper.get('[data-ui="status-bar.shortcuts"]').trigger('click')
+    expect(shell.shortcutsModalOpen).toBe(true)
+  })
+
+  it('surfaces a degraded session indicator shell-wide and clears it once persistence recovers', async () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    const shell = useShellStore(pinia)
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
+
+    settings.reportSessionError()
+    await nextTick()
+
+    const notice = wrapper.get(SESSION_NOTICE_SELECTOR)
+    expect(notice.text()).toContain(SHELL_COPY.sessionDegraded)
+
+    expect(shell.activeView).not.toBe('settings')
+    await notice.get(SESSION_ACTION_SELECTOR).trigger('click')
+    expect(shell.activeView).toBe('settings')
+
+    settings.clearSessionError()
+    await nextTick()
+    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
+  })
+
+  it('dismisses the degraded session indicator independently of the action control', async () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    settings.reportSessionError()
+    await nextTick()
+    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(true)
+
+    await wrapper.get(SESSION_DISMISS_SELECTOR).trigger('click')
+    await nextTick()
+
+    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
+    expect(settings.sessionError).not.toBeNull()
+    expect(settings.sessionNoticeDismissed).toBe(true)
+  })
+})
+
+
+it('shows indexing progress for any repository through the footer background-task indicator', async () => {
+  vi.useFakeTimers()
+  const pinia = createPinia()
+  const tasks = useBackgroundTasksStore(pinia)
+  useShellStore(pinia).activeView = 'repository'
+  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] }, attachTo: document.body })
+  expect(wrapper.findComponent(GcBackgroundTasks).exists()).toBe(true)
+  expect(wrapper.find('[data-ui="background-tasks.trigger"]').exists()).toBe(false)
+  const id = tasks.begin({ kind: 'indexing', repoPath: '/other' })
+  tasks.report(id, 250, 1000)
+  await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+  expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('indexing', null))
+  await wrapper.get('[data-ui="background-tasks.trigger"]').trigger('click')
+  await nextTick()
+  const bar = document.body.querySelector('[data-ui="background-tasks.progress"]')
+  expect(bar?.getAttribute('aria-valuenow')).toBe('25')
+  expect(document.body.querySelector('[data-ui="background-tasks.count"]')?.textContent).toBe('250 / 1,000')
+  tasks.settle(id)
+  await nextTick()
+  expect(document.body.querySelector('[data-ui="background-tasks.progress"]')).toBeNull()
+  vi.useRealTimers()
+})

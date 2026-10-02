@@ -7,3 +7,17 @@ license.workspace = true
 [lib]
 name = "agents"
 path = "src/lib.rs"
+
+[dependencies]
+getrandom = { workspace = true }
+rustix = { workspace = true, features = ["fs", "pipe", "process"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["time"] }
+tempfile = { workspace = true }

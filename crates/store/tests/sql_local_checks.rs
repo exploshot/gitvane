@@ -1,0 +1,133 @@
+use shared_types::{
+    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_NAME_BYTES,
+};
+use store::{
+    latest_local_check_run, latest_local_check_verdict, list_local_check_definitions,
+    put_local_check_definition, record_local_check_run, remove_local_check_definition,
+};
+
+use crate::sql_support::{open_in, scratch};
+
+const REPOSITORY: &str = "repository";
+const PULL_REQUEST: &str = "local-pr";
+const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn definition(name: &str, program: &str) -> LocalCheckDefinition {
+    LocalCheckDefinition {
+        name: name.to_owned(),
+        program: program.to_owned(),
+        args: vec!["--version".to_owned()],
+        timeout_secs: 30,
+    }
+}
+
+fn run(head_oid: &str, started_at: i64, verdict: LocalCheckVerdict) -> LocalCheckRun {
+    let checks = match &verdict {
+        LocalCheckVerdict::NotRun => Vec::new(),
+        LocalCheckVerdict::Green => vec![LocalCheckResult {
+            name: "test".to_owned(),
+            status: LocalCheckStatus::Passed,
+            output_excerpt: String::new(),
+        }],
+        LocalCheckVerdict::Red { failed } => failed
+            .iter()
+            .map(|name| LocalCheckResult {
+                name: name.clone(),
+                status: LocalCheckStatus::Failed { exit_code: 1 },
+                output_excerpt: String::new(),
+            })
+            .collect(),
+    };
+    LocalCheckRun {
+        head_oid: LocalCommitOid::new(head_oid),
+        started_at,
+        finished_at: started_at + 1,
+        checks,
+        verdict,
+    }
+}
+
+#[test]
+fn run_with_verdict_disagreeing_with_checks_is_refused() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
+    let mut inconsistent = run(HEAD_A, 10, LocalCheckVerdict::Green);
+    assert_eq!(inconsistent.checks.len(), 1, "check population");
+    inconsistent.verdict = LocalCheckVerdict::Red { failed: vec!["test".to_owned()] };
+
+    assert!(matches!(
+        record_local_check_run(&mut connection, &repository, &pull_request, &inconsistent),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+}
+
+#[test]
+fn definitions_round_trip_replace_and_remove_per_repository() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let initial = definition("lint", "true");
+    let replacement = definition("lint", "false");
+
+    put_local_check_definition(&mut connection, &repository, &initial).expect("store definition");
+    put_local_check_definition(&mut connection, &repository, &replacement)
+        .expect("replace definition");
+    let listed = list_local_check_definitions(&mut connection, &repository).expect("list");
+    assert_eq!(listed.len(), 1, "definition population");
+    assert_eq!(listed, vec![replacement]);
+    assert!(remove_local_check_definition(&mut connection, &repository, "lint").expect("remove"));
+    let empty = list_local_check_definitions(&mut connection, &repository).expect("empty list");
+    assert_eq!(empty.len(), 0, "removed definition population");
+}
+
+#[test]
+fn definition_bounds_are_refused_before_sql_write() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let oversized = definition(&"x".repeat(MAX_LOCAL_CHECK_NAME_BYTES + 1), "true");
+
+    assert!(put_local_check_definition(&mut connection, &repository, &oversized).is_err());
+    let listed = list_local_check_definitions(&mut connection, &repository).expect("list");
+    assert_eq!(listed.len(), 0, "refused definition population");
+}
+
+#[test]
+fn latest_run_is_selected_per_exact_head_and_missing_is_not_run() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
+    let older = run(HEAD_A, 10, LocalCheckVerdict::Red { failed: vec!["test".to_owned()] });
+    let latest = run(HEAD_A, 20, LocalCheckVerdict::Green);
+    let other = run(HEAD_B, 30, LocalCheckVerdict::Green);
+
+    record_local_check_run(&mut connection, &repository, &pull_request, &older).expect("older");
+    record_local_check_run(&mut connection, &repository, &pull_request, &latest).expect("latest");
+    record_local_check_run(&mut connection, &repository, &pull_request, &other).expect("other");
+
+    assert_eq!(
+        latest_local_check_run(
+            &mut connection,
+            &repository,
+            &pull_request,
+            &LocalCommitOid::new(HEAD_A),
+        )
+        .expect("latest run"),
+        Some(latest)
+    );
+    assert_eq!(
+        latest_local_check_verdict(
+            &mut connection,
+            &repository,
+            &pull_request,
+            &LocalCommitOid::new("cccccccccccccccccccccccccccccccccccccccc"),
+        )
+        .expect("missing verdict"),
+        LocalCheckVerdict::NotRun
+    );
+}

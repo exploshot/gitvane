@@ -56,6 +56,9 @@ use crate::sql_support::{
 
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECTION_INDEX_MIGRATION_VERSION: &str = "00000000000046";
+const MALFORMED_SECTION_MANIFEST: &[u8] = b"{";
+const SECTION_BACKFILL_OPERATION: &str = "review_analysis_section_index_backfill";
+const SECTION_BACKFILL_CORRUPTION: &str = "stored review analysis manifest is malformed";
 const STALE_CAPTURE_REASON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP_REASON: &str = "review analysis scope does not name an owned pull request";
 const RETENTION_DAY_SECONDS: i64 = 86_400;
@@ -3040,6 +3043,66 @@ fn sections_migration_removes_analysis_with_unreadable_page() {
         .get_result(&mut connection)
         .expect("expansions");
     assert_eq!((analyses, expansions), (0, 0));
+}
+
+#[test]
+fn sections_backfill_preserves_analysis_with_malformed_manifest() {
+    use store::sql_schema::{review_analysis, review_analysis_chunk};
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    crate::sql_support::revert_after(&mut connection, SECTION_INDEX_MIGRATION_VERSION);
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
+    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let analysis_id: String = review_analysis::table
+        .select(review_analysis::id)
+        .first(&mut connection)
+        .expect("saved analysis id");
+    let changed = diesel::update(review_analysis::table)
+        .set((
+            review_analysis::payload.eq(MALFORMED_SECTION_MANIFEST.to_vec()),
+            review_analysis::payload_bytes
+                .eq(i32::try_from(MALFORMED_SECTION_MANIFEST.len()).expect("manifest size fits")),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt stored manifest");
+    assert_eq!(changed, 1);
+
+    let error = store::backfill_review_analysis_sections(&mut connection)
+        .expect_err("malformed manifest must stop the backfill");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Store { operation, table, detail }
+            if operation == SECTION_BACKFILL_OPERATION
+                && table == "review_analysis"
+                && detail.contains(SECTION_BACKFILL_CORRUPTION)
+                && detail.contains(&analysis_id)
+    ));
+    let analyses: i64 =
+        review_analysis::table.count().get_result(&mut connection).expect("analysis count");
+    let chunks: i64 =
+        review_analysis_chunk::table.count().get_result(&mut connection).expect("chunk count");
+    let payload: Vec<u8> = review_analysis::table
+        .select(review_analysis::payload)
+        .first(&mut connection)
+        .expect("preserved manifest");
+    assert_eq!((analyses, chunks), (1, 1));
+    assert_eq!(payload.as_slice(), MALFORMED_SECTION_MANIFEST);
 }
 
 #[test]

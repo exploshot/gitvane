@@ -524,6 +524,31 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
 }
 
 #[tokio::test]
+async fn invalidated_project_list_fetch_does_not_return_stale_projects() {
+    let cache = Arc::new(ProjectListCache::new());
+    let (started_sender, started_receiver) = tokio::sync::oneshot::channel();
+    let (release_sender, release_receiver) = tokio::sync::oneshot::channel();
+    let fetch_cache = Arc::clone(&cache);
+    let request = tokio::spawn(async move {
+        fetch_cache
+            .get_or_fetch("work", &[], false, || async move {
+                started_sender.send(()).unwrap();
+                release_receiver.await.unwrap();
+                Ok(Ok(HashSet::from(["STALE".to_owned()])))
+            })
+            .await
+    });
+    started_receiver.await.unwrap();
+    cache.invalidate("work").await;
+    release_sender.send(()).unwrap();
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(Error::Validation { reason })
+            if reason == "issue tracker project list request was invalidated"
+    ));
+}
+
+#[tokio::test]
 async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_keys() {
     let cache = ProjectListCache::new();
     let mut calls = 0;

@@ -1,5 +1,6 @@
 // see NGG-369
 
+use diesel::prelude::*;
 use shared_errors::{Error, StackRejection};
 use store::{
     StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
@@ -369,6 +370,46 @@ fn a_stack_scoped_to_one_repository_is_invisible_and_undeletable_from_another() 
             .expect("post delete read")
             .is_none()
     );
+}
+
+#[test]
+fn stack_listing_reports_overflow_after_the_repository_limit() {
+    use store::sql_schema::stack::dsl as stack_dsl;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let limit = usize::try_from(store::STACK_LIST_LIMIT).expect("stack limit");
+    for index in 0..limit {
+        let record =
+            stack(&format!("stack-{index}"), STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
+        store::write_stack(&mut connection, &record).expect("stack seeded");
+    }
+    let exact_population: i64 = stack_dsl::stack
+        .filter(stack_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
+        .count()
+        .get_result(&mut connection)
+        .expect("exact population");
+    assert_eq!(exact_population, store::STACK_LIST_LIMIT);
+    let exact = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect("exact limit listed");
+    assert_eq!(exact.len(), limit);
+
+    let overflow = stack("overflow-stack", STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
+    store::write_stack(&mut connection, &overflow).expect("overflow stack seeded");
+    let overflow_population: i64 = stack_dsl::stack
+        .filter(stack_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
+        .count()
+        .get_result(&mut connection)
+        .expect("overflow population");
+    assert!(overflow_population > store::STACK_LIST_LIMIT);
+    let error = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect_err("overflow refused");
+    assert!(matches!(
+        error,
+        Error::Store { operation: "stack_list", table, detail }
+            if table == "stack"
+                && detail == format!("list exceeds {} records", store::STACK_LIST_LIMIT)
+    ));
 }
 
 #[test]

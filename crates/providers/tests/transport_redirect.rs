@@ -165,3 +165,22 @@ async fn a_refused_redirect_never_surfaces_the_redirect_response_body() {
         "redirect body sentinel leaked via Debug: {rendered_debug}"
     );
 }
+
+#[tokio::test]
+async fn non_text_redirect_location_returns_a_typed_conversion_error() {
+    let mut headers = HeaderMap::new();
+    headers.insert(HeaderName::from_static("location"), HeaderValue::from_bytes(b"\xff").unwrap());
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        Ok(HttpResponse { status: StatusCode::FOUND, headers, body: Vec::new() }),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+    let outcome = adapter.job_log(&github_identity(), "77", None).await;
+    match outcome {
+        Err(Error::Validation { reason }) => {
+            assert_eq!(reason, "provider job log redirect location is not valid text");
+        }
+        other => panic!("a non-text redirect location must be refused, got {other:?}"),
+    }
+    transport.assert_exhausted(2);
+}

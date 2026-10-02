@@ -262,6 +262,17 @@ impl RepositoryScope {
             .collect())
     }
 
+    fn list_with_granted_common(
+        &self,
+    ) -> shared_errors::Result<Vec<(ScopeEntry, Option<PathBuf>)>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries
+            .entries
+            .values()
+            .map(|value| (value.entry.clone(), value.granted_common.clone()))
+            .collect())
+    }
+
     pub fn remove(
         &self,
         identity: &RepositoryIdentity,
@@ -540,9 +551,8 @@ impl RepositoryScope {
         {
             return Err(refuse_repository(path));
         }
-        for (_, entry) in self.list()? {
-            if !entry
-                .granted_common
+        for (entry, granted_common) in self.list_with_granted_common()? {
+            if !granted_common
                 .as_deref()
                 .is_some_and(|common| git_engine::is_retained_rebase_sequencer_path(common, path))
             {

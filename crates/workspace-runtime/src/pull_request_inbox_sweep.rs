@@ -85,25 +85,28 @@ impl PullRequestInboxGate {
     pub async fn retire_account(&self, connection_id: &str) {
         let lock = {
             let mut accounts = self.accounts.lock().await;
-            let Some(weak) = accounts.get(connection_id) else {
-                return;
-            };
-            match weak.upgrade() {
-                Some(lock) => lock,
+            match accounts.get(connection_id).and_then(Weak::upgrade) {
+                Some(lock) => Some(lock),
                 None => {
                     accounts.remove(connection_id);
-                    return;
+                    None
                 }
             }
         };
-        let _held = lock.lock().await;
-        let mut accounts = self.accounts.lock().await;
-        if Arc::strong_count(&lock) == 1
-            && accounts
-                .get(connection_id)
-                .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&lock)))
-        {
-            accounts.remove(connection_id);
+        if let Some(lock) = lock {
+            let _held = lock.lock().await;
+            let mut accounts = self.accounts.lock().await;
+            if Arc::strong_count(&lock) == 1
+                && accounts
+                    .get(connection_id)
+                    .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&lock)))
+            {
+                accounts.remove(connection_id);
+            }
+            drop(accounts);
+            self.next_polls.lock().await.remove(connection_id);
+        } else {
+            self.next_polls.lock().await.remove(connection_id);
         }
     }
 

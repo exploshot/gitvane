@@ -116,6 +116,7 @@ pub enum RepositoryLeaseTestPhase {
     InactiveFrameWrittenBeforeFileSync,
     InactiveFrameWritten,
     BeforeReleaseFrameWrite,
+    BeforeDropReleaseFrameWrite,
     BeforeReleaseUnlock,
     BeforeBreakUnlock,
     RepositoryLockAcquired,
@@ -309,9 +310,15 @@ impl RepositoryLocalLeasePermit {
             self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
         }
         #[cfg(feature = "lease-test-support")]
-        if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
-            hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
-        }) {
+        let release_phase = if notify {
+            RepositoryLeaseTestPhase::BeforeReleaseFrameWrite
+        } else {
+            RepositoryLeaseTestPhase::BeforeDropReleaseFrameWrite
+        };
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) =
+            self.backend.hook.as_ref().and_then(|hook| hook.release_failure(release_phase))
+        {
             return Err(error);
         }
         #[cfg(not(feature = "lease-test-support"))]

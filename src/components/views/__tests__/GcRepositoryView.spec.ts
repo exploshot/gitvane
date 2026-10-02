@@ -586,6 +586,24 @@ describe('GcRepositoryView', () => {
     expect(useWorkspaceStore().commitRevealRequest).toBeNull()
   })
 
+  it('wraps global search navigation from the clamped index after results shrink', async () => {
+    const { store } = mountView()
+    const branches = Array.from({ length: 5 }, (_, index) => makeBranch(`branch-search-shrink-${index}`, childCommit.sha))
+    store.$patch({ repoPath: '/repo', branches })
+    const search = useGlobalSearch()
+    search.query.value = 'branch-search-shrink'
+    expect(search.flatResults.value).toHaveLength(5)
+
+    search.moveActive(4)
+    expect(search.activeIndex.value).toBe(4)
+    store.$patch({ branches: branches.slice(0, 2) })
+    await nextTick()
+    expect(search.flatResults.value).toHaveLength(2)
+
+    search.moveActive(1)
+    expect(search.activeIndex.value).toBe(0)
+  })
+
   it('issues a fresh reveal on every sidebar click and clears a hiding history filter', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })

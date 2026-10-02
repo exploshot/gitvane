@@ -40,19 +40,32 @@ export function parseProviderPatch(patch: string | null): DiffHunk[] {
     const lines: DiffLine[] = []
     let oldCursor = oldStart
     let newCursor = newStart
+    let valid = true
     index += 1
     while (index < rows.length && HUNK_HEADER.exec(rows[index]!) === null) {
       const row = rows[index]!
-      if (row.length === 0) { index += 1; continue }
+      if (row.length === 0) {
+        if (index === rows.length - 1) { index += 1; break }
+        valid = false
+        index += 1
+        continue
+      }
       const marker = row.charAt(0)
-      if (marker === NO_NEWLINE_MARKER) { stripTrailingNewline(lines); index += 1; continue }
+      if (row.startsWith(`${NO_NEWLINE_MARKER} No newline at end of file`)) {
+        stripTrailingNewline(lines)
+        index += 1
+        continue
+      }
       const content = `${row.slice(1)}\n`
       if (marker === '+') { pushLine(lines, 'addition', null, newCursor, content); newCursor += 1 }
       else if (marker === '-') { pushLine(lines, 'deletion', oldCursor, null, content); oldCursor += 1 }
-      else { pushLine(lines, 'context', oldCursor, newCursor, content); oldCursor += 1; newCursor += 1 }
+      else if (marker === ' ') { pushLine(lines, 'context', oldCursor, newCursor, content); oldCursor += 1; newCursor += 1 }
+      else valid = false
       index += 1
     }
-    hunks.push({ selection: null, header, oldStart, oldLines, newStart, newLines, lines })
+    if (valid && oldCursor - oldStart === oldLines && newCursor - newStart === newLines) {
+      hunks.push({ selection: null, header, oldStart, oldLines, newStart, newLines, lines })
+    }
   }
   return hunks
 }

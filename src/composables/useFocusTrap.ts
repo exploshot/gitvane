@@ -16,11 +16,13 @@ type FocusTrap = {
 }
 
 function isVisible(element: HTMLElement): boolean {
-  if (element.hidden) return false
-  if (element.closest('[hidden],[aria-hidden="true"]') !== null) return false
-  const style = element.ownerDocument.defaultView?.getComputedStyle(element)
-  if (style === undefined) return true
-  return style.display !== 'none' && style.visibility !== 'hidden'
+  for (let ancestor: HTMLElement | null = element; ancestor !== null; ancestor = ancestor.parentElement) {
+    if (ancestor.hidden || ancestor.getAttribute('aria-hidden') === 'true') return false
+    const style = ancestor.ownerDocument.defaultView?.getComputedStyle(ancestor)
+    if (style !== undefined && (style.display === 'none'
+      || style.visibility === 'hidden' || style.visibility === 'collapse')) return false
+  }
+  return true
 }
 
 export function focusableWithin(root: HTMLElement | null): HTMLElement[] {

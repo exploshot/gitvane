@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1896),
+    'git-engine': ('git_engine_integration', 1897),
     'gitvane-core': ('issue_tracker_origin', 20),
     'store': ('store_integration', 653),
     'ngg': ('ngg_integration', 412),
@@ -47,7 +47,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 364)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '64e680ce72e497c81bccdaefa0610f7bfabb39aab5152d1645d2770463331267',
+    'git-engine': 'e939742b1cd5ff6d0cfcc9a1122088f38f1d50943bbe50fecfc5468c49440610',
     'gitvane-core': '9f93b9dde6aa6ed215b1d0cfc62162183c477e10d91b46f2ae4a28205f9f858c',
     'store': '2f9e5b2f7d3bd073beda9011b4aab935328b1c8690b6b941d410e3fb7af19c80',
     'ngg': 'a392c0da6bd254d8edf29894ece43639723c150cff1c328affcb56bbc9f0bc47',
@@ -58,7 +58,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '5815fb5048f3b1472c73e12debaf255ec480e6a87a825a31f4e0daca107bfec1',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1895),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1896),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 652),
 }
 REQUIRED_TEST_NAMES = {

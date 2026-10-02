@@ -663,7 +663,7 @@ pub async fn resolve_review_tab_repository_impl(
             let mut matching = Vec::new();
             for (git_dir, repo_path) in candidates {
                 let path = Path::new(&repo_path);
-                if !path.exists() {
+                if !repository_path_exists(path)? {
                     continue;
                 }
                 let discovery = match admission.discover(repo_path, git_dir.clone()).await {

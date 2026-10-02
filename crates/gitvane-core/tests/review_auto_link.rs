@@ -719,6 +719,37 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
 }
 
 #[tokio::test]
+async fn recovery_propagates_repository_path_check_errors() {
+    let (root, store, identity, _) = fixture().await;
+    let non_directory = root.path().join("not-a-directory");
+    std::fs::write(&non_directory, "file").expect("non-directory path created");
+    let inaccessible_path = non_directory.join("repository");
+    let inaccessible_path_str = inaccessible_path.to_str().expect("repository path");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        "candidate-git-dir",
+        inaccessible_path_str,
+    )
+    .expect("repository grant recorded");
+
+    let result =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |_| {
+            Ok(Some(inaccessible_path_str.to_string()))
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Repo {
+            operation: "check_repository_path",
+            path: Some(path),
+            ..
+        }) if path == inaccessible_path
+    ));
+}
+
+#[tokio::test]
 async fn undiscoverable_candidate_prevents_unique_auto_link() {
     let (root, store, identity, provider_id) = fixture().await;
     known_clone(&store, &root, "first", FULL_PATH, true).await;

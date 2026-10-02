@@ -1090,10 +1090,11 @@ fn remove_worker_repository_lease(
     repository_lease: &Arc<RepositoryLeaseHold>,
 ) -> Result<()> {
     let mut held = lock(repository_leases)?;
-    if held
-        .get(common)
-        .and_then(Weak::upgrade)
-        .is_some_and(|existing| Arc::ptr_eq(&existing, repository_lease))
+    if Arc::strong_count(repository_lease) == 1
+        && held
+            .get(common)
+            .and_then(Weak::upgrade)
+            .is_some_and(|existing| Arc::ptr_eq(&existing, repository_lease))
     {
         held.remove(common);
     }

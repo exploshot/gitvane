@@ -19,15 +19,15 @@ class LanePopulationTests(unittest.TestCase):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1878))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1877)
-        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 18))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 637))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'bcd49b64b47831c2aeb5ef6528fc7672874633ccbdd32292d5127d6f222dc0ec')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 636))
+        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 19))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 638))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '78212f47bc11d0f5cef6c4f386536c5588499ff75bc149d1b4fef5053340703a')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 637))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
-        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 18)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 405))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 672))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'f2e573da311b03206029fec6dec513f0cb5f6b7650edad391eb026e273332c11')
+        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 19)
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 408))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 682))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'a56fd9b162b388734deb577fb4a043ce89507b9bfc0b4c9387b833a134dbf289')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:

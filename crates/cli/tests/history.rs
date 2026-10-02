@@ -29,6 +29,14 @@ fn history_confirmation_rejects_oversized_input_after_bounded_read() {
 }
 
 #[test]
+fn purge_finalize_prompt_escapes_terminal_control_in_id() {
+    let prompt = history::finalize_prompt("ab\u{1b}[2Jcd");
+
+    assert_eq!(prompt, "Finalize purge ab\\u{1b}[2Jcd? This cannot be undone.\n");
+    assert!(!prompt.contains('\u{1b}'));
+}
+
+#[test]
 fn history_tree_parses_every_action() {
     let cases: &[&[&str]] = &[
         &["gv", "history", "purge", ".env"],

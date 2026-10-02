@@ -19,6 +19,8 @@ const COMMITTER_NAME: &str = "Pull fixture";
 const COMMITTER_EMAIL: &str = "pull@example.test";
 const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
 const CALLER_PULL_UPSTREAM_CASE: &str = "GITVANE_CALLER_PULL_UPSTREAM_CASE";
+const CALLER_PULL_REMOTE_CONFIG: &str = "branch.main.remote";
+const PULL_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
 
 #[test]
 fn caller_pull_upstream_and_refspec_match_stock_git() {
@@ -1308,4 +1310,26 @@ fn pull_remote_name_reads_the_configured_upstream_remote_or_none() {
         .unwrap(),
         None
     );
+}
+
+#[test]
+fn caller_pull_remote_name_rejects_oversized_config_output() {
+    let fixture = BareRemoteFixture::new("caller-pull-output-limit");
+    let oversized_remote = "x".repeat(PULL_CONFIG_OUTPUT_LIMIT_BYTES + 1);
+    assert!(oversized_remote.len() > PULL_CONFIG_OUTPUT_LIMIT_BYTES);
+    fixture.local.config().unwrap().set_str(CALLER_PULL_REMOTE_CONFIG, &oversized_remote).unwrap();
+
+    let error = git_engine::pull_remote_name(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::OutputLimitExceeded {
+            operation: "read_pull_config",
+            limit: PULL_CONFIG_OUTPUT_LIMIT_BYTES,
+        }
+    ));
 }

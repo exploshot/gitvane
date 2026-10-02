@@ -132,9 +132,11 @@ impl Drop for CancelOnDrop {
 
 pub async fn discover_ssh_host(
     config: &SshStagingConfig,
-    _consent: &DeploymentConsentToken,
+    consent: &DeploymentConsentToken,
 ) -> Result<SshHostCapabilities> {
-    discover_with_trust(validate(config)?).await
+    let trust = validate(config)?;
+    ensure_consent_target(consent, &trust)?;
+    discover_with_trust(trust).await
 }
 
 pub async fn discover_ssh_host_for_consent(
@@ -174,15 +176,17 @@ pub async fn stage_daemon(
     config: SshStagingConfig,
     capabilities: SshHostCapabilities,
     artifact: Arc<VerifiedDaemonArtifact>,
-    _consent: &DeploymentConsentToken,
+    consent: &DeploymentConsentToken,
 ) -> Result<StagedDaemon> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     if validate(&config)? != capabilities.trust {
         return Err(invalid("capability_destination"));
     }
+    ensure_consent_target(consent, &capabilities.trust)?;
     if artifact.manifest().target() != capabilities.target {
         return Err(shared_errors::DaemonArtifactError::TargetMismatch.into());
     }
+    consent.ensure_artifact(&artifact)?;
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| {
         io(Phase::Upload, "staging_nonce", std::io::Error::from(std::io::ErrorKind::Other))
@@ -550,6 +554,19 @@ fn validate(config: &SshStagingConfig) -> Result<Trust> {
     validate_pinned_host(&trust)?;
     validate_trust_paths(&trust)?;
     Ok(trust)
+}
+fn ensure_consent_target(consent: &DeploymentConsentToken, trust: &Trust) -> Result<()> {
+    let host = match trust.pinned_host.as_deref() {
+        Some(host) => host,
+        None => &trust.host,
+    };
+    consent.ensure_target(
+        host,
+        trust.user.as_deref(),
+        trust.port,
+        trust.pinned_proxy_command.as_deref(),
+        trust.pinned_proxy_jump.as_deref(),
+    )
 }
 fn validate_pinned_host(trust: &Trust) -> Result<()> {
     if trust.pinned_host.as_deref().is_some_and(|host| !valid_ssh_host(host)) {

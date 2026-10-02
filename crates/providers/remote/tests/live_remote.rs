@@ -287,12 +287,13 @@ impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
     }
 }
 fn live_consent_token(
+    intent: &RemoteConnectIntent,
     artifact: &Arc<VerifiedDaemonArtifact>,
 ) -> providers_remote::DeploymentConsentToken {
     let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
-        "live-remote-fixture.example.test".to_owned(),
-        None,
-        22,
+        intent.host().to_owned(),
+        intent.user().map(str::to_owned),
+        intent.port(),
     )
     .unwrap_or_else(|error| panic!("live_remote: fixture consent target rejected: {error}"));
     let request =
@@ -563,7 +564,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
     let consent_artifact = artifacts
         .first()
         .unwrap_or_else(|| panic!("live_remote: {DAEMON_BUNDLE} has no verified artifacts"));
-    let capabilities = discover_ssh_host(&staging, &live_consent_token(consent_artifact))
+    let capabilities = discover_ssh_host(&staging, &live_consent_token(&intent, consent_artifact))
         .await
         .unwrap_or_else(|error| panic!("live_remote: discover_ssh_host failed: {error:?}"));
     assert!(

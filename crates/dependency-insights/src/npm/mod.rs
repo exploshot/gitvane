@@ -23,7 +23,9 @@ pub const MAX_NPM_SPECIFIER_BYTES: usize = 4_096;
 pub const NPM_MANIFEST_NAME: &str = "package.json";
 pub const NPM_LOCKFILE_NAMES: [&str; 3] =
     ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"];
-const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "devDependencies", "optionalDependencies"];
+const DEPENDENCIES: &str = "dependencies";
+const OPTIONAL_DEPENDENCIES: &str = "optionalDependencies";
+const DEPENDENCY_SECTIONS: [&str; 3] = [DEPENDENCIES, "devDependencies", OPTIONAL_DEPENDENCIES];
 const INVALID_NAME: &str = "invalid npm package name";
 const INVALID_ALIAS: &str = "invalid npm alias specifier";
 const INVALID_SPECIFIER: &str = "empty or oversized dependency specifier";
@@ -117,10 +119,17 @@ pub fn parse_manifest(
         },
     };
     let spans = spans::dependency_spans(bytes);
+    let optional_dependencies =
+        manifest.get(OPTIONAL_DEPENDENCIES).map(|value| document.object(value)).transpose()?;
     let mut insights = Vec::new();
     for section in DEPENDENCY_SECTIONS {
         let Some(dependencies) = manifest.get(section) else { continue };
         for (alias, specifier) in document.object(dependencies)? {
+            if section == DEPENDENCIES
+                && optional_dependencies.is_some_and(|optional| optional.contains_key(alias))
+            {
+                continue;
+            }
             if insights.len() >= MAX_DEPENDENCY_INSIGHTS {
                 return Err(document.error(DEPENDENCY_BUDGET));
             }

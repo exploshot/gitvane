@@ -364,13 +364,28 @@ pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapsh
     capture_commit_graph_refs_filtered(repo_path, None)
 }
 
+pub fn capture_commit_graph_refs_bounded(
+    repo_path: &str,
+    reference_limit: usize,
+) -> Result<CommitGraphRefSnapshot, Error> {
+    capture_commit_graph_refs_internal(repo_path, None, Some(reference_limit))
+}
+
 pub fn capture_commit_graph_refs_filtered(
     repo_path: &str,
     seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<CommitGraphRefSnapshot, Error> {
+    capture_commit_graph_refs_internal(repo_path, seed_filter, None)
+}
+
+fn capture_commit_graph_refs_internal(
+    repo_path: &str,
+    seed_filter: Option<&GraphSeedFilter>,
+    reference_limit: Option<usize>,
+) -> Result<CommitGraphRefSnapshot, Error> {
     validate_seed_filter(seed_filter)?;
     let repo = open_repository(repo_path)?;
-    let tips = collect_seed_tips(&repo, seed_filter)?
+    let tips = collect_seed_tips(&repo, seed_filter, reference_limit)?
         .into_iter()
         .map(|seed_tip| CommitGraphSeedTip {
             name: seed_tip.name,
@@ -504,6 +519,7 @@ impl SeedSelection<'_> {
 fn collect_seed_tips(
     repo: &Repository,
     filter: Option<&GraphSeedFilter>,
+    reference_limit: Option<usize>,
 ) -> Result<Vec<SeedTip>, Error> {
     if let Some(revision) = filter.and_then(|filter| filter.solo_ref.as_deref())
         && is_full_oid(revision)
@@ -527,7 +543,7 @@ fn collect_seed_tips(
     collect_repository_head_seed(repo, HEAD_REF_NAME, &mut seed_tips, "head", &selection)?;
 
     let references = repo.references().map_err(|err| git_err("references", err))?;
-    for reference_result in references {
+    for reference_result in references.take(reference_limit.map_or(usize::MAX, |limit| limit)) {
         let reference = reference_result.map_err(|err| git_err("reference", err))?;
         if reference.is_branch() || reference.is_remote() || reference.is_tag() {
             let name = reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;

@@ -75,7 +75,7 @@ pub use branch_integration::{
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
-pub use branches::list_branches;
+pub use branches::{list_branch_refs_bounded, list_branches};
 pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 #[cfg(unix)]
@@ -88,9 +88,10 @@ pub use commit::{
 };
 pub use commit_graph::{
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,
-    MAX_COMMIT_GRAPH_NODES, capture_commit_graph_refs, capture_commit_graph_refs_filtered,
-    capture_commit_graph_refs_for_log, get_commit_graph, get_commit_graph_from_snapshot,
-    get_commit_graph_from_snapshot_with_cache, get_initial_commit_graph_from_snapshot_with_cache,
+    MAX_COMMIT_GRAPH_NODES, capture_commit_graph_refs, capture_commit_graph_refs_bounded,
+    capture_commit_graph_refs_filtered, capture_commit_graph_refs_for_log, get_commit_graph,
+    get_commit_graph_from_snapshot, get_commit_graph_from_snapshot_with_cache,
+    get_initial_commit_graph_from_snapshot_with_cache,
 };
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,

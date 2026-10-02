@@ -105,13 +105,17 @@ fn github_response(value: Value) -> TransportResult {
 }
 
 fn github_pull_request(mergeable: Value) -> Value {
+    github_pull_request_with_base(mergeable, TEST_BASE)
+}
+
+fn github_pull_request_with_base(mergeable: Value, base_oid: &str) -> Value {
     json!({
         "fullDatabaseId": 900,
         "number": 7,
         "title": "Pending pull request",
         "state": "OPEN",
         "headRefOid": TEST_HEAD,
-        "baseRefOid": TEST_BASE,
+        "baseRefOid": base_oid,
         "author": {"login": "author"},
         "reviewDecision": null,
         "updatedAt": "2026-09-12T12:00:00Z",
@@ -128,15 +132,93 @@ fn github_pull_request(mergeable: Value) -> Value {
 }
 
 fn github_page(mergeable: Value) -> TransportResult {
+    github_page_with_base(mergeable, TEST_BASE)
+}
+
+fn github_page_with_base(mergeable: Value, base_oid: &str) -> TransportResult {
     github_response(json!({
         "repository": {
             "databaseId": 42,
             "pullRequests": {
-                "nodes": [github_pull_request(mergeable)],
+                "nodes": [github_pull_request_with_base(mergeable, base_oid)],
                 "pageInfo": {"hasNextPage": false, "endCursor": null}
             }
         }
     }))
+}
+
+#[tokio::test]
+async fn github_base_change_resets_pending_conflict_retry_deadline() {
+    let changed_base = TEST_OTHER_OID;
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page(json!(null)),
+                github_repository_response(),
+                github_page_with_base(json!(null), changed_base),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = github_connection_with_transport(transport);
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_owned(),
+        full_path: "example/project".to_owned(),
+        web_url: "https://github.com/example/project".to_owned(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = targets.targets.len();
+    assert!(population >= 1);
+    assert_eq!(population, 1);
+    let stale_deadline = TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS * 10;
+    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
+    let updated = database
+        .execute(
+            "UPDATE pull_request SET conflict_retry_after = ?1 WHERE provider_repository_id = ?2",
+            rusqlite::params![stale_deadline, targets.targets[0].provider_repository_id.as_str()],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let changed = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("pull request after base change");
+    assert_eq!(changed.base_oid.as_ref().map(store::CommitOid::as_str), Some(changed_base));
+    assert_eq!(
+        changed.facts.conflict_retry_after,
+        Some(TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS)
+    );
 }
 
 #[tokio::test]

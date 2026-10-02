@@ -13,6 +13,7 @@ const ADVISORY: &str = "gitvane-lease.json";
 const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
+const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
@@ -75,6 +76,7 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
 }
 
 pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {
+    validate_stop_request(lease_id.as_bytes())?;
     let directory = directory(admission)?;
     let descriptor = openat(
         &directory,
@@ -118,7 +120,17 @@ pub fn worker_stop_requested(admission: &RepositoryAdmission, lease_id: &str) ->
     file.take((STOP_REQUEST_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| unavailable())?;
+    validate_stop_request(&bytes)?;
     Ok(bytes == lease_id.as_bytes())
+}
+
+fn validate_stop_request(bytes: &[u8]) -> Result<()> {
+    if bytes.len() != STOP_REQUEST_BYTES
+        || !bytes.iter().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+    {
+        return Err(Error::Validation { reason: STOP_REQUEST_INVALID.to_owned() });
+    }
+    Ok(())
 }
 
 fn directory(admission: &RepositoryAdmission) -> Result<File> {

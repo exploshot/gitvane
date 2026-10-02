@@ -132,6 +132,18 @@ fn repository_root_path_keeps_all_diff_stats_and_names() {
 }
 
 #[test]
+fn repository_root_patch_keeps_the_explicit_path_filter() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    let (exit, actual) = json_in(&fixture.path, ["diff", "."]);
+    assert_eq!(exit, 0);
+    assert_success(&actual, "diff", "diff");
+    let files = actual["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
 fn stat_without_a_path_on_a_clean_worktree_is_empty() {
     let fixture = common::repository();
     let tracked_count = fixture.repo.index().unwrap().len();

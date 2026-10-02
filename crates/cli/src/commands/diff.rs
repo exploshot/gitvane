@@ -58,13 +58,10 @@ pub async fn run(
     let mut paths = paths;
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
-    let paths = paths
-        .iter()
-        .map(|path| diff_path_argument(target, path))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|path| !path.is_empty())
-        .collect::<Vec<_>>();
+    let normalized =
+        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
+    let root_filter = normalized.iter().any(String::is_empty);
+    let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
@@ -72,7 +69,7 @@ pub async fn run(
     if name_only {
         return files(target, diff_target, paths).await;
     }
-    if paths.iter().any(String::is_empty) {
+    if root_filter {
         return full(target, diff_target, false).await;
     }
     match paths.as_slice() {

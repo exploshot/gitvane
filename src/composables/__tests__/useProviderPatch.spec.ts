@@ -58,6 +58,11 @@ describe('parseProviderPatch', () => {
     expect(hunks[0]!.oldStart).toBe(8)
   })
 
+  it('rejects malformed no-newline markers', () => {
+    expect(parseProviderPatch('@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file forged\n')).toEqual([])
+    expect(parseProviderPatch('@@ -1,0 +1,1 @@\n\\ No newline at end of file\n+new\n')).toEqual([])
+  })
+
   it('defaults omitted hunk-header counts to one line', () => {
     const hunks = parseProviderPatch('@@ -8 +8 @@\n-removed\n+added\n')
     expect(hunks).toHaveLength(1)

@@ -52,6 +52,26 @@ async fn older_issue_page_response_cannot_replace_a_newer_cached_response() {
 }
 
 #[tokio::test]
+async fn older_failed_request_cannot_remove_a_newer_cached_response() {
+    let cache = IssueListCache::default();
+    let key = key("connection-a");
+    let generation = cache.generation("connection-a").await;
+    let older_version = cache.next_request_version().expect("version allocates");
+    let newer_version = cache.next_request_version().expect("version allocates");
+    assert!(matches!(
+        cache
+            .insert_if_current(key.clone(), "connection-a", generation, cached(newer_version, 200))
+            .await,
+        IssueListInsert::Inserted
+    ));
+
+    cache.remove_if_current(&key, "connection-a", generation, older_version).await;
+
+    let retained = cache.get(&key).await.expect("newer page remains cached");
+    assert_eq!(retained.request_version, newer_version);
+}
+
+#[tokio::test]
 async fn invalidating_one_connection_keeps_other_pages_and_rejects_its_old_request() {
     let cache = IssueListCache::default();
     let key_a = key("connection-a");

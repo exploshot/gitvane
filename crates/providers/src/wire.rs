@@ -230,7 +230,7 @@ pub fn ref_name(raw: &str, field: &str) -> Result<String> {
     let valid_segments = raw.split(PATH_SEPARATOR).all(|segment| {
         !segment.is_empty()
             && !segment.starts_with(REF_SEGMENT_PREFIX)
-            && !segment.to_ascii_lowercase().ends_with(REF_SEGMENT_LOCK_SUFFIX)
+            && !segment.ends_with(REF_SEGMENT_LOCK_SUFFIX)
     });
     if !valid_segments {
         return Err(rejected(field));

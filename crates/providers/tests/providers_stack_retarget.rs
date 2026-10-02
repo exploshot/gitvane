@@ -296,6 +296,24 @@ async fn gitlab_retarget_target_branch_confirms_after_matching_readback() {
 }
 
 #[tokio::test]
+async fn gitlab_retarget_accepts_a_case_distinct_lock_suffix() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let before = gitlab_merge(scope.instance(), "main");
+    let after = gitlab_merge(scope.instance(), "feature.LOCK");
+    let transport =
+        ScriptedTransport::new(vec![response(before), response(after.clone()), response(after)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let outcome =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "feature.LOCK").await.unwrap();
+    let WriteOutcome::Confirmed(change_request) = outcome else {
+        panic!("expected confirmed retarget, got {outcome:?}");
+    };
+    assert_eq!(change_request.target.ref_name, "feature.LOCK");
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
 async fn gitlab_retarget_target_branch_readback_mismatch_is_uncertain_without_retry() {
     let scope = account_scope(ProviderKind::GitLab);
     let before = gitlab_merge(scope.instance(), "main");

@@ -80,6 +80,7 @@ const DERIVATION_SOURCE_GLOB: &str = "src/[c]aller_one.rs";
 const DERIVATION_DERIVED_GLOB: &str = "src/[c]aller_two.rs";
 const EXPECTED_DERIVATION_RELATION_COUNT: usize = 1;
 const SCRIPT_IMPORT_FIXTURE_FILE_COUNT: usize = 3;
+const MISSING_EXPLICIT_IMPORT_FIXTURE_FILE_COUNT: usize = 2;
 const OVER_LIMIT_IMPORT_FIXTURE_FILE_COUNT: usize = 2;
 const CONFIG_CONSUMER_FIXTURE_FILE_COUNT: usize = 2;
 const MAX_SCRIPT_IMPORT_SEGMENTS: usize = 16;
@@ -688,6 +689,34 @@ fn script_imports_prefer_an_explicit_extension_match() {
             .count(),
         0,
     );
+}
+
+#[test]
+fn missing_explicit_json_import_does_not_resolve_to_javascript() {
+    const IMPORTER: &str = "src/importer.ts";
+    const JAVASCRIPT: &str = "src/foo.js";
+    let fixture = dynamic_fixture(
+        &[
+            (IMPORTER.to_string(), "export const old = 0;\n".to_string()),
+            (JAVASCRIPT.to_string(), "export const oldJs = 0;\n".to_string()),
+        ],
+        &[
+            (
+                IMPORTER.to_string(),
+                "import value from './foo.json';\nexport { value };\n".to_string(),
+            ),
+            (JAVASCRIPT.to_string(), "export const newJs = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let module_relation_count = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
+        .count();
+
+    assert!(analysis.files.len() >= MISSING_EXPLICIT_IMPORT_FIXTURE_FILE_COUNT);
+    assert_eq!(module_relation_count, 0);
 }
 
 #[test]

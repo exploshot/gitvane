@@ -303,12 +303,19 @@ fn duplicate_online_scans_for_an_active_generation_are_refused() {
         duplicate,
         Error::DependencyInsights { reason: DependencyInsightsRejection::RequestSuperseded { .. } }
     ));
+    requests.checkpoint(&active).expect("duplicate leaves the first scan current");
+    let next_generation = requests
+        .begin_online_scan(&scope("online-scan", 2))
+        .expect_err("newer generation cannot bypass an active scan");
+    assert!(matches!(
+        next_generation,
+        Error::DependencyInsights { reason: DependencyInsightsRejection::RequestSuperseded { .. } }
+    ));
     let other_operation =
-        requests.begin(&scope("online-scan", 1)).expect("non-scan operation remains independent");
-    requests.checkpoint(&active).expect("first scan remains current");
+        requests.begin(&scope("online-scan", 2)).expect("non-scan operation remains independent");
     requests.checkpoint(&other_operation).expect("other operation remains current");
     drop(active);
-    let retried = requests.begin_online_scan(&scope("online-scan", 1)).expect("released scan slot");
+    let retried = requests.begin_online_scan(&scope("online-scan", 2)).expect("released scan slot");
     requests.checkpoint(&retried).expect("retried scan remains current");
 }
 

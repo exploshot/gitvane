@@ -59,7 +59,7 @@ fn invalid(detail: &str) -> Error {
 #[derive(Default)]
 pub struct RequestGenerations {
     requests: Mutex<BTreeMap<String, SelectionGeneration>>,
-    active_scans: Mutex<BTreeMap<(String, u32), Weak<()>>>,
+    active_scans: Mutex<BTreeMap<String, Weak<()>>>,
 }
 
 struct SelectionGeneration {
@@ -114,7 +114,7 @@ impl RequestGenerations {
         scope: &DependencyAnalysisScope,
     ) -> shared_errors::Result<RequestGeneration> {
         let mut request = self.begin(scope)?;
-        let key = (request.selection_id.clone(), request.generation);
+        let key = request.selection_id.clone();
         let mut active_scans = self.active_scans.lock().map_err(|_| invalid(REQUEST_SCAN_LOCK))?;
         active_scans.retain(|_, active| active.strong_count() > 0);
         if active_scans.get(&key).is_some_and(|active| active.strong_count() > 0) {

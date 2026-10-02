@@ -51,8 +51,9 @@ export function parseProviderPatch(patch: string | null): DiffHunk[] {
         continue
       }
       const marker = row.charAt(0)
-      if (row.startsWith(`${NO_NEWLINE_MARKER} No newline at end of file`)) {
-        stripTrailingNewline(lines)
+      if (row === `${NO_NEWLINE_MARKER} No newline at end of file`) {
+        if (lines.length === 0) valid = false
+        else stripTrailingNewline(lines)
         index += 1
         continue
       }

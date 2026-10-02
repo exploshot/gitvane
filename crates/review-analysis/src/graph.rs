@@ -608,7 +608,7 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                     && let Some(resolved) = script_import_candidate(&file.path, specifier)
                 {
                     target = by_path.get(resolved.as_str()).copied();
-                    if target.is_none() {
+                    if target.is_none() && script_resolution_key(&resolved) == resolved {
                         let resolved = script_resolution_key(&resolved);
                         target = by_script_key
                             .get(&resolved)

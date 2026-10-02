@@ -141,12 +141,16 @@ impl IssueListCache {
         key: &IssueListKey,
         connection_id: &str,
         generation: u64,
+        request_version: u64,
     ) {
         let mut state = self.state.lock().await;
         let current_generation = state.generations.get(connection_id).copied();
         if current_generation.is_some_and(|current| current != generation)
             || current_generation.is_none() && generation != 0
         {
+            return;
+        }
+        if state.entries.get(key).is_some_and(|entry| entry.request_version > request_version) {
             return;
         }
         state.entries.remove(key);
@@ -888,7 +892,10 @@ where
         (key, client, generation, request_version, connection, verified.lookup_failures)
     };
     let Some(client) = client else {
-        service.issue_lists.remove_if_current(&key, &connection.connection_id, generation).await;
+        service
+            .issue_lists
+            .remove_if_current(&key, &connection.connection_id, generation, request_version)
+            .await;
         return Ok(TrackerIssueListOutcome::Unavailable {
             reason: TrackerIssueListFailure::SignInRequired,
             lookup_failures,
@@ -958,7 +965,7 @@ where
             ) {
                 service
                     .issue_lists
-                    .remove_if_current(&key, &connection.connection_id, generation)
+                    .remove_if_current(&key, &connection.connection_id, generation, request_version)
                     .await;
                 return Ok(TrackerIssueListOutcome::Unavailable { reason, lookup_failures });
             }

@@ -132,6 +132,7 @@ const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 const PYTHON_COMMENT_MARKER: char = '#';
 const MAX_TEMPLATE_STATE_DEPTH: usize = 64;
+pub(crate) const MAX_COMMENT_LINE_STATE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LanguageFamily {
@@ -162,14 +163,26 @@ pub(crate) struct RustLineScope {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct CommentLineStates(Vec<CommentLexState>);
+pub(crate) struct CommentLineStates {
+    checkpoints: Vec<(usize, CommentLexState)>,
+    line_count: usize,
+}
 
 impl CommentLineStates {
+    fn state_at(&self, line_index: usize) -> Option<&CommentLexState> {
+        let checkpoint = self.checkpoints.partition_point(|(line, _)| *line <= line_index);
+        checkpoint
+            .checked_sub(1)
+            .and_then(|index| self.checkpoints.get(index))
+            .map(|(_, state)| state)
+    }
+
     pub(crate) fn is_multiline_string_line(&self, line_number: u32) -> bool {
         usize::try_from(line_number)
             .ok()
             .and_then(|line| line.checked_sub(1))
-            .and_then(|line| self.0.get(line))
+            .filter(|line| *line <= self.line_count)
+            .and_then(|line| self.state_at(line))
             .is_some_and(|state| {
                 state.python_triple_quote.is_some()
                     || !state.template_states.is_empty()
@@ -466,6 +479,14 @@ struct TemplateNode {
 }
 
 impl TemplateStack {
+    fn same_as(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |node| node.depth)
     }
@@ -509,16 +530,60 @@ struct CommentLexState {
     escaped: bool,
 }
 
-pub(crate) fn comment_line_states(family: LanguageFamily, source: &str) -> CommentLineStates {
-    let mut states = Vec::new();
+impl CommentLexState {
+    fn same_as(&self, other: &Self) -> bool {
+        self.block_comment == other.block_comment
+            && self.quote == other.quote
+            && self.python_triple_quote == other.python_triple_quote
+            && self.template_states.same_as(&other.template_states)
+            && self.template_overflow == other.template_overflow
+            && self.go_raw_string == other.go_raw_string
+            && self.escaped == other.escaped
+    }
+}
+
+fn push_comment_checkpoint(
+    checkpoints: &mut Vec<(usize, CommentLexState)>,
+    line: usize,
+    state: &CommentLexState,
+    remaining_bytes: &mut usize,
+) -> Result<()> {
+    if checkpoints.last().is_some_and(|(_, previous)| previous.same_as(state)) {
+        return Ok(());
+    }
+    let previous_capacity = checkpoints.capacity();
+    checkpoints.try_reserve(1).map_err(|_| Error::Validation {
+        reason: "review comment line states cannot be allocated".to_string(),
+    })?;
+    let allocated_bytes = (checkpoints.capacity() - previous_capacity)
+        .checked_mul(std::mem::size_of::<(usize, CommentLexState)>())
+        .ok_or_else(|| Error::Validation {
+            reason: "review comment line states exceed the allocation limit".to_string(),
+        })?;
+    *remaining_bytes =
+        remaining_bytes.checked_sub(allocated_bytes).ok_or_else(|| Error::Validation {
+            reason: "review comment line states exceed the allocation limit".to_string(),
+        })?;
+    checkpoints.push((line, state.clone()));
+    Ok(())
+}
+
+pub(crate) fn comment_line_states(
+    family: LanguageFamily,
+    source: &str,
+    remaining_bytes: &mut usize,
+) -> Result<CommentLineStates> {
+    let mut checkpoints = Vec::new();
     let mut rust_state = RustLexState::Code;
     let mut comment_state = CommentLexState::default();
+    let mut line_count = 0;
     for line in source.lines() {
-        states.push(comment_state.clone());
+        push_comment_checkpoint(&mut checkpoints, line_count, &comment_state, remaining_bytes)?;
         let _ = comment_free_line(family, line, &mut rust_state, &mut comment_state);
+        line_count += 1;
     }
-    states.push(comment_state);
-    CommentLineStates(states)
+    push_comment_checkpoint(&mut checkpoints, line_count, &comment_state, remaining_bytes)?;
+    Ok(CommentLineStates { checkpoints, line_count })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1128,8 +1193,8 @@ pub(crate) fn tokenize_hunk(
         let preceding_lines = usize::try_from(hunk.new_start.saturating_sub(1)).map_err(|_| {
             Error::Validation { reason: "review hunk line index does not fit in usize".to_string() }
         })?;
-        let state_index = preceding_lines.min(states.0.len().saturating_sub(1));
-        comment_lex_state = states.0.get(state_index).cloned().ok_or_else(|| {
+        let state_index = preceding_lines.min(states.line_count);
+        comment_lex_state = states.state_at(state_index).cloned().ok_or_else(|| {
             Error::Validation { reason: "review comment lexer state is unavailable".to_string() }
         })?;
     }

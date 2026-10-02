@@ -80,6 +80,7 @@ pub fn next_wait_or_flush(
 pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
 const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
+const ERR_WINDOW_MISMATCH: &str = "repository watcher owner belongs to another window";
 
 #[derive(Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -395,6 +396,9 @@ impl RepositoryWatchService {
             if state.closed {
                 return Err(invalid("repository watcher is shut down"));
             }
+            if state.owners.get(owner).is_some_and(|current| current.window != window) {
+                return Err(invalid(ERR_WINDOW_MISMATCH));
+            }
             if !state.owners.contains_key(owner) && state.owners.len() >= MAX_SUBSCRIPTIONS {
                 evict_idle_owner(&mut state)?;
             }
@@ -411,23 +415,30 @@ impl RepositoryWatchService {
         Ok(())
     }
 
-    pub fn begin_subscription(&self, owner: &str) -> Result<Option<RepositoryWatchRequest>, Error> {
+    pub fn begin_subscription(
+        &self,
+        window: &str,
+        owner: &str,
+    ) -> Result<Option<RepositoryWatchRequest>, Error> {
+        validate_owner_id(window)?;
         validate_owner_id(owner)?;
         let mut state = lock(&self.state)?;
         if state.closed {
             return Err(invalid("repository watcher is shut down"));
         }
-        if !state.owners.contains_key(owner) {
+        let Some(current) = state.owners.get(owner) else {
             return Ok(None);
+        };
+        if current.window != window {
+            return Err(invalid(ERR_WINDOW_MISMATCH));
         }
         let ticket = next_ticket(&mut state)?;
-        match state.owners.get_mut(owner) {
-            Some(current) => {
-                current.ticket = ticket;
-                Ok(Some(RepositoryWatchRequest { owner: owner.to_string(), ticket }))
-            }
-            None => Ok(None),
-        }
+        let current = state
+            .owners
+            .get_mut(owner)
+            .ok_or_else(|| invalid("repository watcher window is closed"))?;
+        current.ticket = ticket;
+        Ok(Some(RepositoryWatchRequest { owner: owner.to_string(), ticket }))
     }
 
     pub fn release_window(&self, window: &str) -> Result<usize, Error> {
@@ -455,17 +466,19 @@ impl RepositoryWatchService {
 
     pub fn subscribe(
         &self,
+        window: &str,
         request: RepositoryWatchRequest,
         repo_path: &str,
         generation: u32,
     ) -> Result<RepositoryWatchSubscription, Error> {
+        validate_owner_id(window)?;
         {
             let state = lock(&self.state)?;
-            validate_request(&state, &request)?;
+            validate_request(&state, window, &request)?;
         }
         let paths = git_engine::repository_watch_paths(repo_path)?;
         let mut state = lock(&self.state)?;
-        validate_request(&state, &request)?;
+        validate_request(&state, window, &request)?;
         let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
         // NGG-302: recovery-ref ancestor coverage is remote-only; local
         // profiles skip the extra IO and reservation entirely.
@@ -690,10 +703,14 @@ impl RepositoryWatchService {
         Ok((stop, worker))
     }
 
-    pub fn unsubscribe(&self, owner: &str, subscription: u32) -> Result<(), Error> {
+    pub fn unsubscribe(&self, window: &str, owner: &str, subscription: u32) -> Result<(), Error> {
+        validate_owner_id(window)?;
         validate_owner_id(owner)?;
         let removed = {
             let mut state = lock(&self.state)?;
+            if state.owners.get(owner).is_some_and(|current| current.window != window) {
+                return Err(invalid(ERR_WINDOW_MISMATCH));
+            }
             let matching = state
                 .owners
                 .get(owner)
@@ -774,7 +791,14 @@ fn validate_owner_id(owner: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_request(state: &WatchState, request: &RepositoryWatchRequest) -> Result<(), Error> {
+fn validate_request(
+    state: &WatchState,
+    window: &str,
+    request: &RepositoryWatchRequest,
+) -> Result<(), Error> {
+    if state.owners.get(&request.owner).is_some_and(|owner| owner.window != window) {
+        return Err(invalid(ERR_WINDOW_MISMATCH));
+    }
     if state.closed
         || !state.owners.get(&request.owner).is_some_and(|owner| owner.ticket == request.ticket)
     {

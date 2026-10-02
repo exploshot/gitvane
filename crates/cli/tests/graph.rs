@@ -53,10 +53,31 @@ fn graph_closing_rows_keep_every_open_lane_to_the_left() {
     ];
 
     let refs_by_sha = gitvane_cli::views::graph_ref_index(&[]);
-    let output = gitvane_cli::views::graph(&commits, &layout, &refs_by_sha, &[]);
+    let output = gitvane_cli::views::graph(&commits, &layout, &refs_by_sha, &[]).unwrap();
     let connectors: Vec<_> = output.lines().skip(1).step_by(2).collect();
     assert_eq!(connectors.len(), 4);
     assert_eq!(&connectors[1..], &["| | |/", "| |/", "|/"]);
+}
+
+#[test]
+fn graph_rejects_a_lane_outside_the_bounded_layout() {
+    let signature =
+        Signature { name: AUTHOR.into(), email: EMAIL.into(), timestamp: 0, offset_minutes: 0 };
+    let commits = [CommitNode {
+        sha: "commit".into(),
+        parents: Vec::new(),
+        author: signature.clone(),
+        committer: signature,
+        summary: "commit".into(),
+        body: None,
+    }];
+    let layout =
+        [GraphLayoutRow { sha: "commit".into(), row: 0, lane: usize::MAX, edges: Vec::new() }];
+    let refs_by_sha = gitvane_cli::views::graph_ref_index(&[]);
+
+    let error = gitvane_cli::views::graph(&commits, &layout, &refs_by_sha, &[]).unwrap_err();
+
+    assert!(matches!(error, shared_errors::Error::Validation { .. }));
 }
 
 #[test]

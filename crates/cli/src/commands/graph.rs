@@ -56,13 +56,13 @@ pub async fn run(
         return Err(result_mismatch(COMMAND));
     };
     let refs_by_sha = views::graph_ref_index(branches);
+    let mut text = views::graph(&page.nodes, &page.layout, &refs_by_sha, &page.opening_rails)?;
     let nodes = page
         .nodes
         .iter()
         .zip(&page.layout)
         .map(|(commit, row)| graph_node(commit, row, &refs_by_sha))
         .collect();
-    let mut text = views::graph(&page.nodes, &page.layout, &refs_by_sha, &page.opening_rails);
     if let Some(cursor) = next_cursor.as_deref() {
         text.push_str(NEXT_PREFIX);
         text.push_str(&views::sanitize(cursor));

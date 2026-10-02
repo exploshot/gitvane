@@ -1,9 +1,11 @@
 use super::sanitize;
+use shared_errors::Error;
 use shared_types::{BranchRef, CommitNode, GraphLayoutRow};
 use std::collections::HashMap;
 
 const SHORT_SHA_LEN: usize = 7;
 const NO_COMMITS: &str = "No commits.\n";
+const INVALID_LAYOUT: &str = "graph layout contains an invalid lane index";
 const LANE_SPACING: usize = 2;
 
 pub type GraphRefIndex<'a> = HashMap<&'a str, Vec<&'a str>>;
@@ -21,10 +23,14 @@ pub fn render(
     layout: &[GraphLayoutRow],
     refs_by_sha: &GraphRefIndex<'_>,
     opening_rails: &[Option<usize>],
-) -> String {
+) -> Result<String, Error> {
     if commits.is_empty() {
-        return NO_COMMITS.to_owned();
+        return Ok(NO_COMMITS.to_owned());
     }
+    let lane_bound = layout
+        .len()
+        .checked_add(opening_rails.len())
+        .ok_or_else(|| Error::Validation { reason: INVALID_LAYOUT.to_owned() })?;
     let lane_count = match layout
         .iter()
         .flat_map(|row| {
@@ -32,16 +38,20 @@ pub fn render(
         })
         .chain(opening_rails.len().checked_sub(1))
         .max()
-        .map(|lane| lane + 1)
+        .map(|lane| lane.checked_add(1))
     {
-        Some(count) => count,
-        None => return NO_COMMITS.to_owned(),
+        Some(Some(count)) if count <= lane_bound => count,
+        Some(_) => return Err(Error::Validation { reason: INVALID_LAYOUT.to_owned() }),
+        None => return Ok(NO_COMMITS.to_owned()),
     };
+    let buffer_len = lane_count
+        .checked_mul(LANE_SPACING)
+        .ok_or_else(|| Error::Validation { reason: INVALID_LAYOUT.to_owned() })?;
     let mut output = String::new();
     let mut rail_end = opening_rails.to_vec();
     rail_end.resize(lane_count, None);
     for (commit, row) in commits.iter().zip(layout) {
-        let mut rails = vec![' '; lane_count * LANE_SPACING];
+        let mut rails = vec![' '; buffer_len];
         for (lane, end) in rail_end.iter().enumerate() {
             if end.is_some_and(|end| end >= row.row) {
                 rails[lane * LANE_SPACING] = '|';
@@ -72,7 +82,7 @@ pub fn render(
             }
         }
         if row.edges.iter().any(|edge| edge.parent_lane != row.lane) {
-            let mut connectors = vec![' '; lane_count * LANE_SPACING];
+            let mut connectors = vec![' '; buffer_len];
             for (lane, end) in rail_end.iter().enumerate() {
                 if end.is_some_and(|end| end > row.row) {
                     connectors[lane * LANE_SPACING] = '|';
@@ -90,5 +100,5 @@ pub fn render(
             output.push('\n');
         }
     }
-    output
+    Ok(output)
 }

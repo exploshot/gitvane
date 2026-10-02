@@ -832,10 +832,16 @@ pub fn list_stack_restore_points_impl(
     services: &StackServices,
     store: &store::SqlStore,
     repo_path: &str,
+    stack_id: &str,
 ) -> shared_errors::Result<Vec<StackRestorePoint>> {
     let identity = git_engine::repository_identity(repo_path)?;
     let repository_identity = path_to_utf8_owned(&identity)?;
-    let refs = git_engine::list_stack_restore_point_refs(repo_path)?;
+    let operation_ids = block_on(
+        store.list_stack_operation_ids_for_stack(stack_id.to_string(), repository_identity.clone()),
+    )?;
+    let operation_ids: Vec<_> =
+        operation_ids.iter().map(|operation_id| operation_id.as_str().to_string()).collect();
+    let refs = git_engine::list_stack_restore_point_refs_for_operations(repo_path, &operation_ids)?;
     let mut points = Vec::with_capacity(refs.len());
     for point in refs {
         let classified = if point.invalid_ref {

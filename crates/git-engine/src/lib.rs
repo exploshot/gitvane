@@ -307,6 +307,7 @@ pub use stack_restack::{
 };
 pub use stack_restore_points::{
     StackRestorePointRefs, inspect_stack_restore_point, list_stack_restore_point_refs,
+    list_stack_restore_point_refs_for_operations,
 };
 
 mod stack_repository;

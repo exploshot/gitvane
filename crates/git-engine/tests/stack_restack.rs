@@ -34,9 +34,9 @@ use git_engine::{
     StackRestackContext, ValidatedStack, abort_restack, apply_restack, apply_restack_with_drops,
     continue_restack, continue_restack_with_drops, delete_restore_points, evaluate_join_merge_gate,
     has_abort_residue, inspect_stack_restore_point, list_restore_point_operations,
-    list_stack_restore_point_refs, list_worktrees, preview_restack,
-    refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
-    skip_restack_node, skip_restack_node_with_drops, validate_stack,
+    list_stack_restore_point_refs, list_stack_restore_point_refs_for_operations, list_worktrees,
+    preview_restack, refresh_stack_restore_checkouts, reparent_onto_merged_upstream,
+    restore_stack_backup, skip_restack_node, skip_restack_node_with_drops, validate_stack,
 };
 use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use serde::Deserialize;
@@ -61,6 +61,8 @@ const REF_LOG: &str = "stack restack fixture";
 const FILE_MODE: i32 = 0o100644;
 const REPOSITORY_IDENTITY: &str = "directory:stack-restack-fixture";
 const OPERATION_ID: &str = "restack-op-1";
+const FOREIGN_RESTORE_REF_COUNT: usize = 1_000;
+const MIN_FOREIGN_RESTORE_REF_COUNT: usize = 2;
 const NOW_UNIX_MS: i64 = 1_700_000_000_000;
 const PAUSE_ROOT: &str = "restack-pauses";
 const LINKED_WORKTREE: &str = "linked-worktree";
@@ -5883,6 +5885,35 @@ fn listing_restore_points_reads_ref_targets_without_moving_branches() {
     );
     assert_eq!(restore_points(scenario.repo()), refs_before);
     assert_eq!(git_directory_snapshot(scenario.repo().path()), git_dir_before);
+}
+
+#[test]
+fn listing_restore_points_scopes_ref_reads_to_requested_operations() {
+    let (scenario, _, _) = completed_linear_restack("restack-restore-scoped-list");
+    let foreign_refs: Vec<_> = (0..FOREIGN_RESTORE_REF_COUNT)
+        .map(|index| {
+            let name = format!("{STACK_RESTACK_RESTORE_REF_PREFIX}foreign-{index:04}/stack/a");
+            scenario
+                .repo()
+                .reference(&name, scenario.original(BRANCH_A), false, "foreign restore ref")
+                .unwrap();
+            name
+        })
+        .collect();
+    assert!(foreign_refs.len() >= MIN_FOREIGN_RESTORE_REF_COUNT);
+
+    let points = list_stack_restore_point_refs_for_operations(
+        scenario.repo_path(),
+        &[OPERATION_ID.to_string()],
+    )
+    .unwrap();
+
+    let point = points
+        .iter()
+        .find(|point| point.operation_id == OPERATION_ID)
+        .expect("requested restore point is present");
+    assert_eq!(point.operation_id, OPERATION_ID);
+    assert!(points.iter().all(|point| point.operation_id == OPERATION_ID));
 }
 
 fn git_directory_snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {

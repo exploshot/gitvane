@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -12,7 +12,7 @@ import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
 
-defineProps<{
+const props = defineProps<{
   submodules: SubmoduleEntry[]
   submoduleState: SubmoduleLoadState
   submoduleError: IpcError | null
@@ -56,11 +56,14 @@ function openAddSubtreeModal(): void { addSubtreeModalOpen.value = true }
 function closeAddSubtreeModal(): void { addSubtreeModalOpen.value = false; addSubtreeForm.value?.reset() }
 function submitAddSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
   emit('addSubtree', prefix, remoteUrl, gitRef, squash)
-  closeAddSubtreeModal()
 }
 function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
   emit('pullSubtree', prefix, remoteUrl, gitRef, squash)
 }
+
+watch(() => props.isAddSubtreePending, (pending, wasPending) => {
+  if (wasPending && !pending && props.submoduleActionError === null) closeAddSubtreeModal()
+})
 </script>
 
 <template>

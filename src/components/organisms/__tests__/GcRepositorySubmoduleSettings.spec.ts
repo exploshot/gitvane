@@ -91,4 +91,45 @@ describe('GcRepositorySubmoduleSettings', () => {
     if (form === null) throw new Error('Expected the add-subtree form to open')
     expect(form.getAttribute('data-ui')).toBe(`${NAMESPACE}.subtrees.add-form`)
   })
+
+  it('keeps the add-subtree form values open after a failed add', async () => {
+    const wrapper = mountSettings()
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    const prefix = document.querySelector<HTMLInputElement>(`[data-ui="${NAMESPACE}.subtrees.add-form.prefix"]`)
+    const remote = document.querySelector<HTMLInputElement>(`[data-ui="${NAMESPACE}.subtrees.add-form.remote-url"]`)
+    const form = document.querySelector<HTMLFormElement>(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)
+    if (prefix === null || remote === null || form === null) throw new Error('Expected the add-subtree form to open')
+    prefix.value = 'vendor/library'
+    prefix.dispatchEvent(new Event('input'))
+    remote.value = 'https://example.com/library.git'
+    remote.dispatchEvent(new Event('input'))
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await nextTick()
+
+    expect(wrapper.emitted('addSubtree')).toHaveLength(1)
+    expect(wrapper.emitted('addSubtree')).toEqual([['vendor/library', 'https://example.com/library.git', 'HEAD', false]])
+    await wrapper.setProps({ isAddSubtreePending: true })
+    await wrapper.setProps({ submoduleActionError: { code: 'git', message: 'Add refused' } })
+    await wrapper.setProps({ isAddSubtreePending: false })
+    await nextTick()
+
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)).not.toBeNull()
+    expect(prefix.value).toBe('vendor/library')
+    expect(remote.value).toBe('https://example.com/library.git')
+  })
+
+  it('closes and resets the add-subtree form after a successful add', async () => {
+    const wrapper = mountSettings()
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)).not.toBeNull()
+    await wrapper.setProps({ isAddSubtreePending: true })
+    await wrapper.setProps({ isAddSubtreePending: false })
+    await nextTick()
+
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)).toBeNull()
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    const prefix = document.querySelector<HTMLInputElement>(`[data-ui="${NAMESPACE}.subtrees.add-form.prefix"]`)
+    if (prefix === null) throw new Error('Expected the add-subtree form to reopen')
+    expect(prefix.value).toBe('')
+  })
 })

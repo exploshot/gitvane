@@ -40,7 +40,7 @@ pub(super) enum TransportSettlement {
     OutcomeUnknown,
 }
 
-struct ReadJob {
+pub(super) struct ReadJob {
     registration: ReadRegistration,
     kind: JobKind,
     owner: Arc<()>,

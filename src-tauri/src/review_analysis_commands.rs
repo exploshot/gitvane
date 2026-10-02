@@ -34,12 +34,12 @@ use tauri::{State, ipc::Channel};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::blocking_ipc;
 use crate::ipc::dispatch::managed_review::{
-    RemoteEntry, ReviewCommitFetch, checked_review_file_diff, fetch_missing_review_commits,
-    list_remotes, managed_request, missing_review_commits,
+    RemoteEntry, ReviewCommitFetch, checked_review_file_diff, list_remotes, managed_request,
+    missing_review_commits,
 };
 use crate::ipc::dispatch::{
-    GitOperationKind, RepositoryCredentials, run_repository_operation, scheduler,
-    with_repository_credentials,
+    GitOperationKind, RepositoryCredentials, run_repository_operation,
+    run_repository_review_commit_fetch, scheduler,
 };
 use crate::provider_commands::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use crate::pull_request_inbox_commands::{
@@ -1162,18 +1162,10 @@ async fn require_review_commits_present(
         ),
         commit_oids,
     };
-    let fetch_path = access.path_string().map_err(IpcError::from)?;
-    let credentials = Arc::clone(credentials);
-    let outstanding = run_repository_operation(
-        repository_access(target)?.path_string().map_err(IpcError::from)?,
-        GitOperationKind::TransportMutation,
-        move || {
-            with_repository_credentials(
-                credentials.as_ref(),
-                std::path::Path::new(&fetch_path),
-                |source| fetch_missing_review_commits(&fetch_path, &request, source),
-            )
-        },
+    let outstanding = run_repository_review_commit_fetch(
+        access.path_string().map_err(IpcError::from)?,
+        request,
+        Arc::clone(credentials),
     )
     .await?;
     if outstanding.is_empty() {

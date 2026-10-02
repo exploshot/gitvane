@@ -2,7 +2,7 @@ use crate::common;
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
     GrantSource, grant_repository_to_scope, repository_identity_from_directory, repository_scope,
-    run_repository_transport,
+    run_repository_review_commit_fetch, run_repository_transport,
 };
 use shared_errors::Error;
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus, PushRequest};
@@ -16,6 +16,10 @@ use workspace_runtime::transport::TransportOperation;
 
 const TTL: Duration = Duration::from_secs(60);
 const ISOLATED_TEST: &str = "desktop_transport::desktop_transports_require_owner_and_real_worker_permit_drain_before_effects";
+const REVIEW_FETCH_TEST: &str =
+    "desktop_transport::missing_review_commits_fetch_through_transport_mutation";
+const REVIEW_HEAD_REF: &str = "refs/pull/7/head";
+const MISSING_REVIEW_COMMIT_COUNT: usize = 1;
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl git_engine::CredentialSource for Credentials {
@@ -93,6 +97,53 @@ fn unchanged(local: &Path, remote: &Path, initial: &str, advanced: &str) {
         .unwrap();
     assert!(!output.status.success());
 }
+
+#[tokio::test]
+async fn missing_review_commits_fetch_through_transport_mutation() {
+    if common::delegated_to_isolated_process(REVIEW_FETCH_TEST) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let seed = root.path().join("seed");
+    let remote = root.path().join("remote.git");
+    let local = root.path().join("local");
+    git(root.path(), &["init", "-b", "main", seed.to_str().unwrap()]);
+    let base = commit(&seed, "base\n");
+    git(root.path(), &["clone", "--bare", seed.to_str().unwrap(), remote.to_str().unwrap()]);
+    git(root.path(), &["clone", remote.to_str().unwrap(), local.to_str().unwrap()]);
+    let head = commit(&seed, "review\n");
+    git(&seed, &["push", remote.to_str().unwrap(), &format!("HEAD:{REVIEW_HEAD_REF}")]);
+    let local = local.canonicalize().unwrap();
+    let path = local.to_str().unwrap().to_owned();
+    let commits = vec![base, head.clone()];
+    let missing = git_engine::missing_review_commits(&path, &commits).unwrap();
+    assert_eq!(missing.len(), MISSING_REVIEW_COMMIT_COUNT);
+    assert_eq!(missing, vec![head.clone()]);
+    grant_repository_to_scope(
+        repository_identity_from_directory(&local).unwrap(),
+        &local,
+        GrantSource::UserDialog,
+    )
+    .unwrap();
+    ngg::desktop_workers::initialize().unwrap();
+    let credentials: Arc<dyn git_engine::RepositoryCredentials> =
+        Arc::new(Repositories(Arc::new(Credentials::default())));
+    let outstanding = run_repository_review_commit_fetch(
+        path.clone(),
+        git_engine::ReviewCommitFetch {
+            remote_name: "origin".to_owned(),
+            source_ref: REVIEW_HEAD_REF.to_owned(),
+            commit_oids: commits.clone(),
+        },
+        credentials,
+    )
+    .await
+    .unwrap();
+    assert!(outstanding.is_empty());
+    assert!(git_engine::missing_review_commits(&path, &commits).unwrap().is_empty());
+    assert!(git2::Repository::open(&local).unwrap().find_reference(REVIEW_HEAD_REF).is_err());
+}
+
 #[tokio::test]
 async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_effects() {
     if common::delegated_to_isolated_process(ISOLATED_TEST) {

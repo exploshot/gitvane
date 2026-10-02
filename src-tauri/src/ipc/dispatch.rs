@@ -27,6 +27,7 @@ const CREDENTIAL_HELPER_WARNING: &str = "git credential helper warning";
 const CREDENTIAL_WARNING_EVENT: &str = "git-credential-warning";
 const CREDENTIAL_WARNING_ALREADY_INITIALIZED: &str =
     "git credential warning channel is already initialized";
+const REVIEW_FETCH_PATH_NOT_UTF8: &str = "review repository path is not valid UTF-8";
 
 static CREDENTIAL_WARNING_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
@@ -398,6 +399,7 @@ where
     custom_repository_mutation_on(
         scheduler(),
         repo_path,
+        GitOperationKind::Mutation,
         || {},
         move |path, _, checkpoint| operation(path, checkpoint),
     )
@@ -414,12 +416,43 @@ where
         + Send
         + 'static,
 {
-    custom_repository_mutation_on(scheduler(), repo_path, || {}, operation).await
+    custom_repository_mutation_on(
+        scheduler(),
+        repo_path,
+        GitOperationKind::Mutation,
+        || {},
+        operation,
+    )
+    .await
+}
+
+pub async fn run_repository_review_commit_fetch(
+    repo_path: String,
+    request: git_engine::ReviewCommitFetch,
+    credentials: Arc<dyn RepositoryCredentials>,
+) -> Result<Vec<String>, IpcError> {
+    custom_repository_mutation_on(
+        scheduler(),
+        repo_path,
+        GitOperationKind::TransportMutation,
+        || {},
+        move |path, _, checkpoint| {
+            checkpoint()?;
+            let repo_path = path.to_str().ok_or_else(|| shared_errors::Error::Validation {
+                reason: REVIEW_FETCH_PATH_NOT_UTF8.to_owned(),
+            })?;
+            with_repository_credentials(credentials.as_ref(), &path, |source| {
+                git_engine::fetch_missing_review_commits(repo_path, &request, source)
+            })
+        },
+    )
+    .await
 }
 
 async fn custom_repository_mutation_on<T, A, F>(
     scheduler: &GitScheduler,
     repo_path: String,
+    kind: GitOperationKind,
     admitted: A,
     operation: F,
 ) -> Result<T, IpcError>
@@ -438,7 +471,7 @@ where
     let scope = repository_scope_handle();
     let admission = Arc::new(admission);
     scheduler
-        .run_mutation_job(MutationInterruption::Unsupported, Some(common), None, move |context| {
+        .run(kind, Some(common), None, move |context| {
             log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
             context.checkpoint()?;
             let guard = workspace_runtime::mutations::MutationAdmission::acquire(

@@ -35,6 +35,7 @@ pub struct StackImportProviderAccount {
     pub provider: ProviderKind,
     pub account_id: String,
     pub host: String,
+    pub origin_port: u16,
 }
 
 pub struct StackImportProviderRepository {
@@ -121,7 +122,13 @@ pub async fn import_provider_observations(
     };
     let mut matching_accounts = 0;
     for account in &accounts {
-        if account.host != remote_identity.host() {
+        if account.host != remote_identity.host()
+            || !crate::repository_provider_links::ports_match(
+                remote_identity.port(),
+                account.origin_port,
+                remote_identity.is_ssh(),
+            )
+        {
             continue;
         }
         matching_accounts += 1;

@@ -417,11 +417,21 @@ impl StackImportProviderSource for FakeSource {
 }
 
 fn account(host: &str) -> StackImportProviderAccount {
+    let mut account = account_at(host, DEFAULT_HTTPS_PORT, host);
+    account.account_id = ACCOUNT_ID.to_string();
+    account
+}
+
+const DEFAULT_HTTPS_PORT: u16 = 443;
+const NON_DEFAULT_HTTPS_PORT: u16 = 8443;
+
+fn account_at(host: &str, origin_port: u16, connection_id: &str) -> StackImportProviderAccount {
     StackImportProviderAccount {
-        connection_id: host.to_string(),
+        connection_id: connection_id.to_string(),
         provider: ProviderKind::GitHub,
-        account_id: ACCOUNT_ID.to_string(),
+        account_id: connection_id.to_string(),
         host: host.to_string(),
+        origin_port,
     }
 }
 
@@ -438,6 +448,32 @@ fn preview() -> StackImportPreview {
 
 fn remote(name: &str, host: &str, path: &str) -> RemoteEntry {
     RemoteEntry { name: name.to_string(), sanitized_url: format!("https://{host}/{path}.git") }
+}
+
+#[tokio::test]
+async fn observations_select_account_by_remote_port() {
+    let source = FakeSource::new(vec![
+        account_at(GITHUB_HOST, DEFAULT_HTTPS_PORT, "default-port"),
+        account_at(GITHUB_HOST, NON_DEFAULT_HTTPS_PORT, "custom-port"),
+    ]);
+    let remotes = vec![RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: format!(
+            "https://{GITHUB_HOST}:{NON_DEFAULT_HTTPS_PORT}/{REPOSITORY_PATH}.git"
+        ),
+    }];
+    let result =
+        import_provider_observations(&source, &remotes, ForeignStackTool::GhStack, &preview())
+            .await
+            .unwrap();
+    assert!(source.accounts.len() >= 2);
+    assert!(remotes.len() >= 1);
+    assert!(preview().binding_hints.len() >= 1);
+    assert!(result.observations.len() >= 1);
+    assert_eq!(result.observations.len(), 1);
+    assert_eq!(result.observations[0].account_id, "custom-port");
+    assert!(source.repository_calls.lock().unwrap().len() >= 1);
+    assert_eq!(*source.repository_calls.lock().unwrap(), vec!["custom-port"]);
 }
 
 #[tokio::test]

@@ -118,6 +118,8 @@ const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
 const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
 const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
 const REVIEW_DETAIL_NUMBER_INVALID: &str = "Pull request detail number is invalid";
+const PROVIDER_REPOSITORY_PATH_CHANGED: &str = "Provider returned a different repository";
+const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
@@ -209,7 +211,11 @@ pub async fn map_provider_repository_impl(
 ) -> Result<ProviderRepository, Error> {
     let connection = source.connection(&connection_id).await?;
     let locator = identity::RepositoryLocator::parse(&full_path)?;
-    Ok(repository_dto(&connection_id, connection.repository(&locator).await?))
+    let summary = connection.repository(&locator).await?;
+    if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
+        return Err(invalid(PROVIDER_REPOSITORY_PATH_CHANGED));
+    }
+    Ok(repository_dto(&connection_id, summary))
 }
 
 pub async fn list_provider_issues_impl(
@@ -413,6 +419,9 @@ pub async fn load_provider_review_page_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let repository = repository_identity(connection.scope(), &repository)?;
     let request = connection.request(&repository, number).await?;
+    if request.number != number {
+        return Err(invalid(REVIEW_PAGE_NUMBER_INVALID));
+    }
     if request.head_oid != expected_head {
         return Err(invalid("The review head changed. Refresh before loading more."));
     }

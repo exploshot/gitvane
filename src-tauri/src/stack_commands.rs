@@ -39,12 +39,13 @@ impl StackImportProviderSource for ProviderService {
             let listing = ProviderService::accounts(self).await?;
             let mut accounts = Vec::new();
             for account in listing.accounts {
-                let host = InstanceOrigin::parse(&account.web_origin)?.host().to_string();
+                let origin = InstanceOrigin::parse(&account.web_origin)?;
                 accounts.push(StackImportProviderAccount {
                     connection_id: account.connection_id,
                     provider: account.kind,
                     account_id: account.provider_account_id,
-                    host,
+                    host: origin.host().to_string(),
+                    origin_port: origin.port(),
                 });
             }
             Ok(accounts)

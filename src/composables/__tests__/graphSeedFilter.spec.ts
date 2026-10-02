@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, seedGraphFilter, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
+import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { fetchCommitGraph, fetchRepositoryChangeTokenSeed } from '@/composables/useRepository'
 
 const { getCommitGraph, getRepositoryChangeToken } = vi.hoisted(() => ({ getCommitGraph: vi.fn(), getRepositoryChangeToken: vi.fn() }))
@@ -31,6 +32,20 @@ it('does not return an unfiltered refresh result after a filter changes while it
   expect(getCommitGraph).toHaveBeenCalledTimes(2)
   expect(getCommitGraph).toHaveBeenNthCalledWith(1, '/repo', null, null)
   expect(getCommitGraph).toHaveBeenNthCalledWith(2, '/repo', filter, null)
+})
+
+it('returns a typed error when the seed filter changes during every graph request', async () => {
+  getCommitGraph.mockImplementation(async () => {
+    const call = getCommitGraph.mock.calls.length
+    seedGraphFilter('/repo', { hiddenRefs: [`refs/heads/topic-${call}`], soloRef: null })
+    return { status: 'ok', data: { nodes: [], layout: [] } }
+  })
+
+  await expect(fetchCommitGraph('/repo', null)).resolves.toEqual({
+    status: 'error',
+    error: { code: 'ipc', message: GRAPH_SEED_FILTER.refreshChanged },
+  })
+  expect(getCommitGraph).toHaveBeenCalledTimes(GRAPH_SEED_FILTER.maxFetchAttempts)
 })
 
 it('passes the selected pin to the graph request', async () => {

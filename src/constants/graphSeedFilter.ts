@@ -1,6 +1,8 @@
 export const GRAPH_SEED_FILTER = {
   maxRefs: 10000,
   maxRefLength: 4096,
+  maxFetchAttempts: 3,
+  refreshChanged: 'The commit graph kept changing while refreshing. Try again.',
   show: 'Show in graph',
   unsolo: 'Stop showing only this branch',
   clear: 'Show all branches',

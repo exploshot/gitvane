@@ -185,6 +185,23 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.emitted('decline')).toBeUndefined()
   })
 
+  it('blocks every dismissal while granting and reports the confirmed approval', async () => {
+    let finishGrant!: (value: unknown) => void
+    commands.grantRemoteDeploymentConsent.mockImplementationOnce(() => new Promise(resolve => { finishGrant = resolve }))
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    expect(wrapper.get('[data-ui="remote-consent.decline"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
+    await wrapper.get('[data-modal-close]').trigger('click')
+    await wrapper.get('[role="alertdialog"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.emitted('decline')).toBeUndefined()
+    finishGrant({ status: 'ok', data: { ...REQUEST, grantedAtUnixSeconds: 1_700_000_000 } })
+    await flushPromises()
+    expect(wrapper.emitted('approve')).toHaveLength(1)
+    expect(wrapper.emitted('decline')).toBeUndefined()
+  })
+
   it('discards a late prepare for a closed target before approving the newly opened target', async () => {
     const targetB: RemoteDeploymentTarget = { ...TARGET, host: 'box-backup' }
     const requestB: RemoteDeploymentConsentRequest = { ...REQUEST, host: targetB.host }
@@ -227,7 +244,7 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.get('[data-ui="remote-consent.staging-path"]').text()).toBe(latestRequest.remoteStagingPath)
   })
 
-  it('does not approve a reopened target after declining while a grant is pending', async () => {
+  it('does not approve a reopened target after it closes while a grant is pending', async () => {
     let finishGrant: (value: unknown) => void = () => { throw new Error('missing grant') }
     commands.grantRemoteDeploymentConsent.mockImplementationOnce(() => new Promise((resolve) => { finishGrant = resolve }))
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
@@ -235,14 +252,16 @@ describe('GcRemoteConsentModal', () => {
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledOnce()
     await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
+    expect(wrapper.emitted('decline')).toBeUndefined()
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ open: true })
     await flushPromises()
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(TARGET.host)
     finishGrant({ status: 'ok', data: { ...REQUEST, grantedAtUnixSeconds: 1_700_000_000 } })
     await flushPromises()
-    expect(wrapper.emitted('decline')).toHaveLength(1)
     expect(wrapper.emitted('approve')).toBeUndefined()
+    await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
+    expect(wrapper.emitted('decline')).toHaveLength(1)
   })
 
   it('shows and grants the resolved SSH proxy route', async () => {

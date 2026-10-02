@@ -60,6 +60,9 @@ const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n
 const editorBlocked = computed(() => busy.value || props.file === undefined || props.editPending === true || props.loading === true || props.error != null)
 const inputBlocked = computed(() => busy.value || props.editPending === true && props.loading !== true)
 const editorTitle = computed(() => props.file?.binary ? SOURCE_UNAVAILABLE_COPY.binary : SOURCE_EDIT_COPY.edit)
+const stagingReady = computed(() => props.selectable === true && props.selectionDisabled !== true
+  && props.loading !== true && props.error == null && props.file !== undefined && !props.file.binary
+  && props.file.hunks.some(hunk => hunk.selection != null) ? props.target?.kind : undefined)
 
 watch(editorPhase, (next, previous) => {
   if (previous === next) return
@@ -83,6 +86,7 @@ function onInput(event: Event): void {
     data-ui="repo.diff"
     :aria-label="path"
     :aria-busy="loading === true"
+    :data-staging-ready="stagingReady"
   >
     <header>
       <button

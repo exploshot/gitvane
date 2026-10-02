@@ -12,7 +12,7 @@ use agents::{
     WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_process,
 };
 use shared_errors::{Error, WorkerError};
-use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerTaskInput};
+use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
     LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
@@ -20,7 +20,6 @@ use shared_types::{
 
 const OWNER: &str = "local-check-runner";
 const TASK: &str = "local-check";
-const TASK_INPUT: &str = "local-check\n";
 const WORKER_CAPACITY: usize = 1;
 const HEARTBEAT_SECS: u64 = 1;
 const STOP_WINDOW_SECS: u64 = 5;
@@ -254,7 +253,6 @@ async fn execute_in_worktree(
     )
     .map_err(worker_error)?
     .with_working_directory(identity.directory());
-    let input = WorkerTaskInput::try_from(TASK_INPUT.to_owned())?;
     let launched = start_owned_process(
         Arc::clone(&service),
         handle,
@@ -263,7 +261,7 @@ async fn execute_in_worktree(
         WorkerTiming { ttl, heartbeat_interval: Duration::from_secs(HEARTBEAT_SECS) },
         WorkerProcessLaunch {
             profile: Arc::new(profile),
-            input,
+            input: None,
             limits: WorkerProcessLimits {
                 max_runtime: timeout,
                 termination_grace: Duration::from_secs(STOP_WINDOW_SECS),

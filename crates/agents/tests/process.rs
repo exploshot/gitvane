@@ -38,6 +38,8 @@ const SHELL: &str = "/bin/sh";
 const MISSING_EXECUTABLE: &str = "/nonexistent/gitvane-worker-fixture";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
 const INPUT: &str = "fixture task input\n";
+const BUFFERED_INPUT_EXIT: &str =
+    "perl -MIO::Select -e 'IO::Select->new(\\*STDIN)->can_read; close STDIN; exit 0'";
 const RELEASE_FILE: &str = "release";
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const STDERR_TEXT: &str = "diagnostic";
@@ -94,7 +96,7 @@ impl Fixture {
     fn launch(
         &self,
         profile: WorkerProcessProfile,
-        input: &str,
+        input: Option<&str>,
         limits: WorkerProcessLimits,
     ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
         start_owned_process(
@@ -105,7 +107,7 @@ impl Fixture {
             WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
             WorkerProcessLaunch {
                 profile: Arc::new(profile),
-                input: WorkerTaskInput::try_from(input.to_owned()).unwrap(),
+                input: input.map(|value| WorkerTaskInput::try_from(value.to_owned()).unwrap()),
                 limits,
             },
         )
@@ -115,7 +117,7 @@ impl Fixture {
         script: &str,
         limits: WorkerProcessLimits,
     ) -> (OwnedProcess, WorkerOutputReceiver) {
-        self.launch(shell(script), INPUT, limits).unwrap()
+        self.launch(shell(script), None, limits).unwrap()
     }
     fn occupied(&self) -> bool {
         matches!(
@@ -258,7 +260,7 @@ async fn persistent_reap_error_quarantines_and_completes_after_bounded_probes() 
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         WorkerProcessLaunch {
             profile: Arc::new(shell("echo \"$$\"; exec sleep 60")),
-            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: WorkerProcessLimits { drain_deadline: SHORT_DRAIN, ..limits() },
         },
     )
@@ -380,7 +382,7 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&script)),
-            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: limits(),
         },
     )
@@ -438,7 +440,7 @@ async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&script)),
-            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: limits(),
         },
     )
@@ -494,7 +496,7 @@ async fn pinned_working_directory_survives_same_path_replacement() {
     fs::rename(&worktree, &moved).unwrap();
     fs::create_dir(&worktree).unwrap();
     let profile = shell("pwd -P").with_working_directory(pinned);
-    let (process, mut output) = fixture.launch(profile, INPUT, limits()).unwrap();
+    let (process, mut output) = fixture.launch(profile, None, limits()).unwrap();
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&fixture.service, &mut output).await;
     assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
@@ -616,7 +618,7 @@ async fn cancel_propagates_non_fencing_checkpoint_failure() {
         WorkerTiming { ttl: TTL, heartbeat_interval: ADVISORY_HEARTBEAT },
         WorkerProcessLaunch {
             profile: Arc::new(shell("echo \"$$\"; sleep 60")),
-            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: limits(),
         },
     )
@@ -726,7 +728,7 @@ async fn advisory_release_failure_keeps_process_exit_and_output() {
             profile: Arc::new(shell(&format!(
                 "cat >/dev/null; while [ ! -e {RELEASE_FILE} ]; do sleep 0.01; done; printf {STDERR_TEXT}; exit {NONZERO_EXIT}"
             ))),
-            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: limits(),
         },
     )
@@ -755,7 +757,7 @@ async fn spawn_failure_reports_launch_failed_and_releases() {
     let profile =
         WorkerProcessProfile::new(PathBuf::from(MISSING_EXECUTABLE), Vec::new(), Vec::new())
             .unwrap();
-    let (process, mut output) = fixture.launch(profile, INPUT, limits()).unwrap();
+    let (process, mut output) = fixture.launch(profile, Some(INPUT), limits()).unwrap();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
         matches!(result, Err(shared_errors::WorkerProcessWaitError { error: WorkerError::Spawn(ref source), .. }) if source.kind() == std::io::ErrorKind::NotFound)
@@ -789,7 +791,7 @@ async fn prestart_cancel_or_revocation_delivers_launch_failed_after_release() {
             WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
             WorkerProcessLaunch {
                 profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
-                input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+                input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
                 limits: limits(),
             },
         )
@@ -859,7 +861,7 @@ async fn maximum_task_input_reaches_stdin_whole_and_is_closed() {
     let fixture = Fixture::new();
     assert!(WorkerTaskInput::try_from("a".repeat(MAX_WORKER_TASK_INPUT_BYTES + 1)).is_err());
     let input = "a".repeat(MAX_WORKER_TASK_INPUT_BYTES);
-    let (process, mut output) = fixture.launch(shell("wc -c"), &input, limits()).unwrap();
+    let (process, mut output) = fixture.launch(shell("wc -c"), Some(&input), limits()).unwrap();
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
     let updates = collect(&fixture.service, &mut output).await;
@@ -874,7 +876,26 @@ async fn early_stdin_close_with_successful_exit_fails_task_delivery() {
     let fixture = Fixture::new();
     let input = "a".repeat(MAX_WORKER_TASK_INPUT_BYTES);
     let (process, mut output) =
-        fixture.launch(shell("exec 0<&-; exit 0"), &input, limits()).unwrap();
+        fixture.launch(shell("exec 0<&-; exit 0"), Some(&input), limits()).unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error.error,
+        WorkerError::Operation(Error::Agent {
+            operation: agents::WORKER_PROCESS_INPUT_OPERATION,
+            ..
+        })
+    ));
+    assert_eq!(error.outcome, Some(WorkerOutcome::Exited { code: 0 }));
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(terminal(&updates), WorkerOutcome::Exited { code: 0 });
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn buffered_input_unread_by_successful_child_fails_task_delivery() {
+    let fixture = Fixture::new();
+    let (process, mut output) =
+        fixture.launch(shell(BUFFERED_INPUT_EXIT), Some(INPUT), limits()).unwrap();
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
     assert!(matches!(
         error.error,
@@ -939,7 +960,7 @@ fn invalid_profile_or_limits_never_acquire_the_lease() {
     let offered = refused.len();
     let rejected = refused
         .into_iter()
-        .map(|limits| fixture.launch(shell("exit 0"), INPUT, limits))
+        .map(|limits| fixture.launch(shell("exit 0"), Some(INPUT), limits))
         .filter(|result| matches!(result, Err(WorkerError::Operation(Error::Validation { .. }))))
         .count();
     assert_eq!(rejected, offered);

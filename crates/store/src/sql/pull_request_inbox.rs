@@ -80,6 +80,8 @@ pub struct PullRequestInboxSweep {
     pub provider_account_id: RecordId,
     pub bucket: PullRequestInboxBucket,
     pub generation: i64,
+    pub previous_status: Option<PullRequestInboxStatus>,
+    pub previous_failure: Option<PullRequestSyncFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,15 +411,22 @@ fn begin_sweep(
     started_at: i64,
 ) -> Result<PullRequestInboxSweep> {
     let existing = find_state(conn, BEGIN_INBOX_SWEEP_OPERATION, provider_account_id, bucket)?;
-    let (generation, last_complete_at) = match existing {
+    let (generation, last_complete_at, previous_status, previous_failure) = match existing {
         Some(current) => (
             current
                 .sweep_generation
                 .checked_add(1)
                 .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?,
             current.last_complete_at,
+            Some(current.status),
+            failure_from_columns(
+                current.failure,
+                current.failure_code,
+                current.failure_status,
+                current.failure_message,
+            )?,
         ),
-        None => (FIRST_INBOX_SWEEP_GENERATION, None),
+        None => (FIRST_INBOX_SWEEP_GENERATION, None, None, None),
     };
     let state = PullRequestInboxState {
         provider_account_id: provider_account_id.clone(),
@@ -433,6 +442,8 @@ fn begin_sweep(
         provider_account_id: provider_account_id.clone(),
         bucket,
         generation,
+        previous_status,
+        previous_failure,
     })
 }
 

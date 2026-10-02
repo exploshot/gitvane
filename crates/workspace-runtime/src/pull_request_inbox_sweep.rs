@@ -213,10 +213,16 @@ async fn sweep_bucket<S: InboxPageSource>(
 ) -> Result<BucketSweep, Error> {
     let sweep =
         store.begin_pull_request_inbox_sweep(account.clone(), bucket.into(), now()?).await?;
+    let previous_status = sweep.previous_status;
+    let previous_failure = sweep.previous_failure.clone();
     let mut applied = 0;
     let outcome = walk_bucket(store, &sweep, source, bucket, now, &mut applied).await?;
     let finish = store.finish_pull_request_inbox_sweep(sweep, outcome, now()?).await?;
-    Ok(BucketSweep { state: finish.state, changed: applied > 0 || finish.evicted > 0 })
+    let changed = applied > 0
+        || finish.evicted > 0
+        || previous_status != Some(finish.state.status)
+        || previous_failure != finish.state.failure;
+    Ok(BucketSweep { state: finish.state, changed })
 }
 
 pub async fn sweep_account<S: InboxPageSource>(

@@ -38,6 +38,17 @@ describe('focusableWithin', () => {
     expect(focusableWithin(root).map(element => element.id)).toEqual(['a', 'z'])
   })
 
+  it('skips controls inside CSS-hidden ancestors', () => {
+    const root = mount([
+      '<button id="visible"></button>',
+      '<div style="display: none"><button id="nested"></button></div>',
+      '<button id="last"></button>',
+    ].join(''))
+
+    expect(root.querySelectorAll('button').length).toBeGreaterThanOrEqual(3)
+    expect(focusableWithin(root).map(element => element.id)).toEqual(['visible', 'last'])
+  })
+
   it('returns nothing for a missing container', () => {
     expect(focusableWithin(null)).toEqual([])
   })

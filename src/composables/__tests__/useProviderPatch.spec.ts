@@ -24,6 +24,40 @@ describe('parseProviderPatch', () => {
     ])
   })
 
+  it('rejects unexpected line prefixes without shifting valid hunk anchors', () => {
+    const patch = [
+      '@@ -1,2 +1,2 @@',
+      '?malformed',
+      ' real',
+      '@@ -8,1 +8,1 @@',
+      ' context',
+    ].join('\n')
+
+    expect(patch.split('\n').filter(row => row.startsWith('@@ '))).toHaveLength(2)
+    const hunks = parseProviderPatch(patch)
+
+    expect(hunks).toHaveLength(1)
+    expect(hunks[0]!.oldStart).toBe(8)
+    expect(hunks[0]!.lines[0]!.oldLineno).toBe(8)
+  })
+
+  it('rejects hunks whose consumed lines do not match the header counts', () => {
+    const patch = [
+      '@@ -1,2 +1,2 @@',
+      '-removed',
+      '+added',
+      '@@ -8,1 +8,1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+
+    expect(patch.split('\n').filter(row => row.startsWith('@@ '))).toHaveLength(2)
+    const hunks = parseProviderPatch(patch)
+
+    expect(hunks).toHaveLength(1)
+    expect(hunks[0]!.oldStart).toBe(8)
+  })
+
   it('defaults omitted hunk-header counts to one line', () => {
     const hunks = parseProviderPatch('@@ -8 +8 @@\n-removed\n+added\n')
     expect(hunks).toHaveLength(1)

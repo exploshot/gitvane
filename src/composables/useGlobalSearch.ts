@@ -130,7 +130,8 @@ export function useGlobalSearch() {
   function moveActive(step: number): void {
     const count = flatResults.value.length
     if (count === GLOBAL_SEARCH_FIRST_INDEX) return
-    activeIndex.value = (activeIndex.value + step + count) % count
+    const bounded = Math.min(Math.max(activeIndex.value, GLOBAL_SEARCH_FIRST_INDEX), count - 1)
+    activeIndex.value = (bounded + step + count) % count
   }
 
   function activateCurrent(): boolean {

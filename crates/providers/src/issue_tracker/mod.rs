@@ -274,7 +274,7 @@ impl TrackerClient {
             .build()
             .map_err(|_| failure("could not initialize issue tracker transport"))?;
         let assets = Arc::new(TrackerAssets::default());
-        let asset_generation = assets.snapshot(&connection)?;
+        let asset_generation = assets.snapshot(&connection, &token)?;
         Ok(Self { connection, token, client, assets, asset_generation })
     }
 

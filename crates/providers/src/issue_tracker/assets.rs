@@ -2,6 +2,7 @@ use super::{
     REQUEST_LIMIT, TrackerClient, ValidatedTrackerConnection, config::within_base_path, failure,
     validate_issue_id,
 };
+use crate::contract::auth::ApiToken;
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
 use reqwest::{
@@ -9,6 +10,7 @@ use reqwest::{
     header::{AUTHORIZATION, CONTENT_TYPE},
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use shared_errors::Result;
 use shared_types::{TrackerAsset, TrackerIssuePreview};
 use std::collections::HashMap;
@@ -68,10 +70,15 @@ impl TrackerAssets {
     pub(super) fn snapshot(
         &self,
         connection: &ValidatedTrackerConnection,
+        token: &ApiToken,
     ) -> Result<AssetGeneration> {
         let mut state = self.lock()?;
         let id = &connection.connection().connection_id;
-        let account = connection.credential_account();
+        let mut digest = Sha256::new();
+        digest.update(connection.credential_account().as_bytes());
+        digest.update([0]);
+        digest.update(token.expose_bytes());
+        let account = format!("{:x}", digest.finalize());
         if let Some((registered, number)) = state.generations.get(id) {
             if registered == &account {
                 return Ok(AssetGeneration { account, number: *number });
@@ -145,7 +152,7 @@ impl TrackerAssets {
 
 impl TrackerClient {
     pub fn with_assets(mut self, assets: Arc<TrackerAssets>) -> Result<Self> {
-        self.asset_generation = assets.snapshot(&self.connection)?;
+        self.asset_generation = assets.snapshot(&self.connection, &self.token)?;
         self.assets = assets;
         Ok(self)
     }

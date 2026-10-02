@@ -876,6 +876,44 @@ fn mcp_warning_shares_the_result_reply_budget() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn mcp_tag_delete_failure_bounds_large_hook_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const TAG: &str = "bounded-failure";
+    const HOOK_STDERR_BYTES: usize = MCP_OUTPUT_BUDGET_BYTES + 1;
+
+    let fixture = common::repository();
+    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag_lightweight(TAG, &commit, false).unwrap();
+    let hook = fixture.repo.path().join("hooks/reference-transaction");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  head -c {HOOK_STDERR_BYTES} /dev/zero | tr '\\000' x >&2\n  exit 1\nfi\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 106, "method": "tools/call",
+        "params": {"name": "tag.delete", "arguments": {"name": TAG}}
+    }));
+    let result = &response["result"];
+    let structured = &result["structuredContent"];
+    assert_eq!(result["isError"], true);
+    assert_failure(structured, "git_exit", "internal");
+    assert!(structured["message"].as_str().unwrap().starts_with("git operation 'delete_tag'"));
+    assert_eq!(structured["warning"], "MCP tool output was truncated to the reply limit");
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.len() <= MCP_OUTPUT_BUDGET_BYTES, "reply length: {}", text.len());
+    assert_eq!(serde_json::from_str::<Value>(text).unwrap(), *structured);
+    assert!(fixture.repo.find_reference(&format!("refs/tags/{TAG}")).is_ok());
+}
+
 #[test]
 fn tool_input_validation_and_refusal_preserve_typed_codes() {
     let fixture = common::repository();

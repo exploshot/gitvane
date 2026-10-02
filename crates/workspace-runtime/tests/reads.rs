@@ -3,15 +3,67 @@ use shared_types::{
     DiffContextRequest, DiffFileStats, DiffTarget, GraphPageRequest, WorkingFileRead,
 };
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use workspace_runtime::graph_cache::GraphCacheService;
+use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
-use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
+use workspace_runtime::reads::{
+    ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read, execute_read,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const CALLER_PULL_CASE: &str = "GITVANE_CALLER_PULL_CASE";
+const SNAPSHOT_FILE: &str = "large.bin";
+const CANCEL_SNAPSHOT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const CANCEL_CHECKPOINT_CALL: usize = 8;
+const CANCELLED_SNAPSHOT: &str = "snapshot checkpoint cancelled";
+
+#[tokio::test]
+async fn status_snapshot_bounds_paths_and_hash_bytes_and_checkpoints_during_hashing() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    git2::Repository::init(&path).unwrap();
+    let file = std::fs::File::create(path.join(SNAPSHOT_FILE)).unwrap();
+    let repo_path = path.to_str().unwrap();
+    let too_many = vec![SNAPSHOT_FILE.to_owned(); git_engine::MAX_STATUS_SNAPSHOT_PATHS + 1];
+    assert!(matches!(
+        git_engine::get_status_snapshot(repo_path, &too_many),
+        Err(Error::Validation { .. })
+    ));
+    file.set_len(git_engine::MAX_STATUS_SNAPSHOT_HASH_BYTES + 1).unwrap();
+    assert!(matches!(
+        git_engine::get_status_snapshot(repo_path, &[SNAPSHOT_FILE.to_owned()]),
+        Err(Error::Validation { .. })
+    ));
+
+    file.set_len(CANCEL_SNAPSHOT_FILE_BYTES).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let checkpoints = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&checkpoints);
+    let result = execute_admitted_read(
+        ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
+        &GitScheduler::default(),
+        ReadServices::default(),
+        ReadOperation::StatusSnapshot { paths: vec![SNAPSHOT_FILE.to_owned()] },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        move || {
+            if observed.fetch_add(1, Ordering::SeqCst) + 1 == CANCEL_CHECKPOINT_CALL {
+                return Err(Error::Validation { reason: CANCELLED_SNAPSHOT.to_owned() });
+            }
+            Ok(())
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == CANCELLED_SNAPSHOT));
+    assert_eq!(checkpoints.load(Ordering::SeqCst), CANCEL_CHECKPOINT_CALL);
+}
 
 #[tokio::test]
 async fn configured_pull_policy_honours_caller_config() {

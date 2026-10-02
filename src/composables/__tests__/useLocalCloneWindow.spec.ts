@@ -22,8 +22,13 @@ let wrapper: VueWrapper | undefined
 
 function emit(name: string, payload: unknown): void { callbacks.get(name)?.({ payload }) }
 
-function setup() {
-  const pinia = createPinia()
+function deferred<T>() {
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((_resolve, rejectPromise) => { reject = rejectPromise })
+  return { promise, reject }
+}
+
+function setup(pinia = createPinia()) {
   const clones = useLocalCloneStore(pinia)
   wrapper = mount(defineComponent({ setup() { useLocalCloneWindow(); return () => null } }), { global: { plugins: [pinia] } })
   return { clones }
@@ -87,5 +92,26 @@ describe('useLocalCloneWindow', () => {
     const { clones } = setup()
     await flushPromises()
     expect(clones.listenerError).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+  })
+
+  it('ignores a listener setup failure after unmount when a new listener succeeds', async () => {
+    const staleRegistration = deferred<() => void>()
+    const pinia = createPinia()
+    mocks.listen.mockReset().mockImplementation((name, handler) => {
+      callbacks.set(name, handler)
+      return Promise.resolve(mocks.unlisten)
+    }).mockReturnValueOnce(staleRegistration.promise)
+    const { clones } = setup(pinia)
+    const staleWrapper = wrapper
+    staleWrapper!.unmount()
+    wrapper = undefined
+
+    setup(pinia)
+    await flushPromises()
+    staleRegistration.reject(new Error('stale listen failed'))
+    await flushPromises()
+
+    expect(mocks.listen).toHaveBeenCalledTimes(2)
+    expect(clones.listenerError).toBeNull()
   })
 })

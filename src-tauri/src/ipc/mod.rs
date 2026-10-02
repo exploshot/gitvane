@@ -96,6 +96,14 @@ const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 const STACK_RECOVERY_GRANT_SKIPPED_PREFIX: &str = "stack recovery grant skipped";
 const STACK_RECOVERY_REPOSITORY_FAILED_PREFIX: &str = "stack recovery repository failed";
 
+pub fn validate_merge_conflict_request(resolutions: &[ConflictResolution]) -> Result<(), IpcError> {
+    git_engine::validate_conflict_resolutions(resolutions).map_err(IpcError::from)
+}
+
+pub fn validate_worktree_states_request(paths: &[String]) -> Result<(), IpcError> {
+    git_engine::validate_worktree_state_paths(paths).map_err(IpcError::from)
+}
+
 pub(crate) fn route<'a>(
     window: &'a tauri::Window,
     remote: &State<'a, RemoteConnectionService>,
@@ -714,6 +722,7 @@ pub async fn resolve_merge_conflicts(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<(), IpcError> {
+    validate_merge_conflict_request(&resolutions)?;
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
@@ -977,6 +986,7 @@ pub async fn get_worktree_states(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<WorktreeStateRead>, IpcError> {
+    validate_worktree_states_request(&paths)?;
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,

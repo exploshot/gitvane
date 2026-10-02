@@ -792,6 +792,23 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
 }
 
 #[test]
+fn batch_worktree_state_requests_reject_duplicate_and_oversized_path_sets() {
+    let duplicate_paths = vec!["/repo/worktree".to_owned(), "/repo/worktree".to_owned()];
+    let duplicate_error = git_engine::get_worktree_states("", &duplicate_paths)
+        .expect_err("duplicate worktree paths must be rejected");
+    assert!(matches!(duplicate_error, shared_errors::Error::Validation { .. }));
+
+    let oversized_paths: Vec<String> = (0..=git_engine::MAX_WORKTREE_STATE_PATHS)
+        .map(|index| format!("/repo/worktree-{index}"))
+        .collect();
+    assert!(oversized_paths.len() >= 2, "expected multiple requested paths");
+    assert!(oversized_paths.len() > git_engine::MAX_WORKTREE_STATE_PATHS);
+    let oversized_error = git_engine::get_worktree_states("", &oversized_paths)
+        .expect_err("oversized worktree path batches must be rejected");
+    assert!(matches!(oversized_error, shared_errors::Error::Validation { .. }));
+}
+
+#[test]
 fn batch_states_include_multiple_linked_worktrees_once_each() {
     let source = include_str!("../src/worktrees.rs");
     let collector = source

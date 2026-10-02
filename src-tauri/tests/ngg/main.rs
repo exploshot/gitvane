@@ -54,6 +54,8 @@ mod ipc_dispatch;
 mod ipc_error_codes;
 #[path = "../ipc_refusal_contract.rs"]
 mod ipc_refusal_contract;
+#[path = "../ipc_request_limits.rs"]
+mod ipc_request_limits;
 #[path = "../issue_tracker_bindings.rs"]
 mod issue_tracker_bindings;
 #[path = "../issue_tracker_commands.rs"]

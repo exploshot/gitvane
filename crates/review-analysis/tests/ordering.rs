@@ -2002,6 +2002,41 @@ fn section_identity_survives_head_moves_and_content_anchor_detects_changed_lines
 }
 
 #[test]
+fn python_indentation_changes_are_runtime_changes() {
+    let fixture = dynamic_fixture(
+        &[("src/task.py".to_owned(), "if ready:\n    emit()\nfinish()\n".to_owned())],
+        &[("src/task.py".to_owned(), "if ready:\n    emit()\n    finish()\n".to_owned())],
+    );
+    let analysis = analyze(&fixture);
+    let file = file_of(&analysis, "src/task.py");
+    let sections = &file.section_tree.as_ref().expect("Python section tree").sections;
+    assert!(sections.len() >= 1);
+    assert_eq!(file.change_kind, ReviewChangeKind::Runtime);
+    assert_eq!(sections[0].change_kind, ReviewChangeKind::Runtime);
+}
+
+#[test]
+fn validation_rejects_a_forged_section_content_anchor() {
+    let fixture = fixture();
+    let mut analysis = analyze(&fixture);
+    let sections = analysis
+        .files
+        .iter_mut()
+        .find_map(|file| file.section_tree.as_mut())
+        .expect("fixture has a section tree");
+    assert!(sections.sections.len() >= 1);
+    let content_anchor = &mut sections.sections[0].content_anchor;
+    assert_eq!(content_anchor.len(), 64);
+    assert!(content_anchor.chars().all(|character| character.is_ascii_hexdigit()));
+    let replacement = if content_anchor.starts_with('0') { '1' } else { '0' };
+    content_anchor.replace_range(..1, &replacement.to_string());
+    assert!(
+        validate_review_analysis(&repository_path(&fixture), &analysis, &fixture.inventory)
+            .is_err()
+    );
+}
+
+#[test]
 fn contract_explanation_excludes_unrelated_sibling_edges() {
     const SOURCE: &str = "src/api.rs";
     let fixture = rust_import_fixture(&[

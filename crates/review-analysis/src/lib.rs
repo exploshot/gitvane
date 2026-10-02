@@ -63,6 +63,7 @@ const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
 const SECTION_ID_OCCURRENCE_SEPARATOR: &str = "-";
+const PYTHON_EXTENSIONS: [&str; 3] = [".py", ".pyi", ".pyw"];
 const ID_DIGITS: usize = 4;
 const FIRST_ORDER_RANK: u32 = 0;
 const MAX_BUCKET_STATUSES_PER_ACCOUNT: usize = 2;
@@ -411,6 +412,11 @@ fn stylesheet_path(path: &str) -> bool {
         .any(|extension| path.to_ascii_lowercase().ends_with(extension))
 }
 
+fn indentation_sensitive_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    PYTHON_EXTENSIONS.iter().any(|extension| lower.ends_with(extension))
+}
+
 fn import_line(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.starts_with("import ")
@@ -473,7 +479,7 @@ fn formatting_line(old: &str, new: &str) -> bool {
         .all(|boundary| safe_whitespace_boundary(&old_characters, *boundary))
 }
 
-fn formatting_hunk(hunk: &DiffHunk) -> bool {
+fn formatting_hunk(hunk: &DiffHunk, indentation_sensitive: bool) -> bool {
     let old_lines = hunk
         .lines
         .iter()
@@ -489,10 +495,15 @@ fn formatting_hunk(hunk: &DiffHunk) -> bool {
         .filter(|line| !line.trim().is_empty())
         .collect::<Vec<_>>();
     old_lines.len() == new_lines.len()
-        && old_lines.iter().zip(new_lines).all(|(old, new)| formatting_line(old, new))
+        && old_lines.iter().zip(new_lines).all(|(old, new)| {
+            let old_indent = old.chars().take_while(|character| character.is_whitespace());
+            let new_indent = new.chars().take_while(|character| character.is_whitespace());
+            (!indentation_sensitive || old_indent.eq(new_indent)) && formatting_line(old, new)
+        })
 }
 
 fn classify_hunk(
+    path: &str,
     path_classification: Option<ReviewChangeKind>,
     stylesheet: bool,
     hunk: &DiffHunk,
@@ -513,7 +524,7 @@ fn classify_hunk(
     if any_import && all_import_or_blank {
         return ReviewChangeKind::Imports;
     }
-    if has_changed && !stylesheet && formatting_hunk(hunk) {
+    if has_changed && !stylesheet && formatting_hunk(hunk, indentation_sensitive_path(path)) {
         return ReviewChangeKind::Formatting;
     }
     ReviewChangeKind::Runtime
@@ -743,7 +754,12 @@ fn build_file(
             sections.push(SectionFacts {
                 id,
                 content_anchor,
-                change_kind: classify_hunk(path_classification, stylesheet, hunk),
+                change_kind: classify_hunk(
+                    &inventory_file.path,
+                    path_classification,
+                    stylesheet,
+                    hunk,
+                ),
                 tokens: tokenize_hunk(
                     &inventory_file.path,
                     hunk,
@@ -1454,6 +1470,7 @@ fn validate_analysis_against_diff(
                     None
                 };
                 for section in &section_tree.sections {
+                    let mut section_hunk = None;
                     for anchor in &section.changed_line_ranges {
                         if rebuilding {
                             let revision = match anchor.side {
@@ -1489,8 +1506,27 @@ fn validate_analysis_against_diff(
                                     "review anchor crosses a hunk or repeats a line",
                                 ));
                             }
+                            if section_hunk.is_some_and(|value| value != *owner) {
+                                return Err(invalid(
+                                    "review section anchors cross authoritative hunks",
+                                ));
+                            }
+                            section_hunk = Some(*owner);
                             hunk = Some(*owner);
                         }
+                    }
+                    let hunk_index = section_hunk
+                        .ok_or_else(|| invalid("review section has no changed-line anchors"))?;
+                    let authoritative_hunk = diff_file
+                        .hunks
+                        .get(hunk_index)
+                        .ok_or_else(|| invalid("review section hunk is unavailable"))?;
+                    let (_, expected_content_anchor) =
+                        section_fingerprints(&file.path, authoritative_hunk);
+                    if section.content_anchor != expected_content_anchor {
+                        return Err(invalid(
+                            "review section content anchor does not match its diff hunk",
+                        ));
                     }
                 }
                 if actual.len() != expected.len() {

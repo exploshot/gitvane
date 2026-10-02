@@ -1475,6 +1475,23 @@ impl SqlStore {
         .await
     }
 
+    pub async fn read_pull_request_cache_filtered(
+        &self,
+        scope: PullRequestSyncScope,
+        state: Option<PullRequestState>,
+        after: Option<PullRequestCacheCursor>,
+    ) -> Result<PullRequestCacheSnapshot> {
+        self.call(move |connection| {
+            pull_request_cache::read_pull_request_cache_filtered(
+                connection,
+                &scope,
+                state,
+                after.as_ref(),
+            )
+        })
+        .await
+    }
+
     pub async fn list_pull_request_cache_targets(
         &self,
         after: Option<PullRequestCacheTargetCursor>,

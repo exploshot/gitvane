@@ -14,7 +14,6 @@ const _: () =
     assert!(shared_types::MAX_PULL_REQUEST_PAGE_SIZE as usize == store::MAX_PULL_REQUEST_PAGE_SIZE);
 
 const WINDOW_ARITHMETIC_OVERFLOW: &str = "page window calculation overflowed";
-const PARTIAL_SYNC_STALL_BOUND_SECONDS: i64 = 300;
 
 fn invalid_page_limit_message() -> String {
     format!(
@@ -92,7 +91,7 @@ pub fn derive_freshness(
         },
         store::PullRequestSyncStatus::Partial => {
             let reason =
-                if now.saturating_sub(state.last_attempt_at) <= PARTIAL_SYNC_STALL_BOUND_SECONDS {
+                if crate::pull_request_sync::partial_sync_in_progress(state.last_attempt_at, now) {
                     PrStaleReason::RefreshInProgress
                 } else {
                     PrStaleReason::RefreshStalled
@@ -205,7 +204,18 @@ pub async fn list_cached_pull_requests_for_scope(
 ) -> Result<PrPageResponse, Error> {
     validate_page_bounds(page, limit)?;
     let provider_account_id = scope.provider_account_id.as_str().to_string();
-    let snapshot = store.read_pull_request_cache(scope, None).await?;
+    let snapshot = store
+        .read_pull_request_cache_filtered(
+            scope.clone(),
+            state_filter.as_ref().map(|state| match state {
+                PrQueryState::Open => store::PullRequestState::Open,
+                PrQueryState::Merged => store::PullRequestState::Merged,
+                PrQueryState::Closed => store::PullRequestState::Closed,
+                PrQueryState::Locked => store::PullRequestState::Locked,
+            }),
+            None,
+        )
+        .await?;
     let now = clock.unix_seconds()?;
     process_cache_snapshot(snapshot, state_filter, page, limit, now, provider_account_id)
 }

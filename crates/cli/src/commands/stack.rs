@@ -452,7 +452,7 @@ async fn restore_points(local: &Local, stack_id: String) -> Result<Output, Failu
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let all_points = blocking(move || {
-        stack_commands::list_stack_restore_points_impl(
+        stack_commands::list_stack_restore_points_for_stack_impl(
             &STACK_SERVICES,
             store.as_ref(),
             &repo_path,

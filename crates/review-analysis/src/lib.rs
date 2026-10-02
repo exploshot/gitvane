@@ -684,8 +684,13 @@ fn build_file(
         if diff_file.binary || diff_file.hunks.is_empty() {
             return Err(invalid("complete review coverage has no textual hunks"));
         }
-        let source = head_reader.read_blob_text(&inventory_file.path)?;
-        let module_scopes = if language_family(&inventory_file.path) == LanguageFamily::Rust {
+        let family = language_family(&inventory_file.path);
+        let source = if family == LanguageFamily::Unknown {
+            None
+        } else {
+            head_reader.read_blob_text(&inventory_file.path)?
+        };
+        let module_scopes = if family == LanguageFamily::Rust {
             match source.as_deref() {
                 Some(source) => rust_module_scopes(source)?,
                 None => Vec::new(),

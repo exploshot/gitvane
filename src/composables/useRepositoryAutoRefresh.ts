@@ -70,6 +70,7 @@ function createTabController(
   let remoteOrder: { endpoint: string; epoch: bigint; sequence: bigint } | null = null
   let boundPath: string | null = null
   let closedEndpoint: string | null = null
+  let closedSession: { sessionId: string; incarnation: string } | null = null
 
   const repoPath = computed(() => store.resolveTab(tabId)?.state.repoPath ?? null)
   const loadGeneration = computed(() => store.resolveTab(tabId)?.handles.loadGeneration ?? 0)
@@ -201,6 +202,8 @@ function createTabController(
   function remoteEvent(value: RemoteRepositoryEvent): void {
     const path = repoPath.value
     if (!alive || path !== value.endpoint) return
+    const connection = remoteConnections.recordFor(path)
+    if (connection !== null && (connection.sessionId !== value.sessionId || connection.incarnation !== value.incarnation)) return
     if (value.event.type === 'reconnecting') {
       pendingInvalidation = false
       generation += 1
@@ -210,6 +213,7 @@ function createTabController(
     if (value.event.type === 'reconnected') return
     if (value.event.type === 'disconnected') {
       closedEndpoint = path
+      closedSession = { sessionId: value.sessionId, incarnation: value.incarnation }
       pendingInvalidation = false
       generation += 1
       store.cancelRepositoryRefresh(tabId)
@@ -240,7 +244,10 @@ function createTabController(
   }
   function restart(): void {
     generation += 1
-    if (boundPath !== repoPath.value) closedEndpoint = null
+    if (boundPath !== repoPath.value) {
+      closedEndpoint = null
+      closedSession = null
+    }
     pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
     boundPath = repoPath.value
     if (listenerFailed()) notificationsUnavailable()
@@ -255,8 +262,15 @@ function createTabController(
 
   const stopWatchers: WatchStopHandle[] = [
     watch([repoPath, loadGeneration, loadState], restart),
-    watch(() => remoteConnections.recordFor(repoPath.value)?.health.status, status => {
-      if (status === undefined && closedEndpoint === repoPath.value) closedEndpoint = null
+    watch(() => {
+      const record = remoteConnections.recordFor(repoPath.value)
+      return record === null ? null : [record.sessionId, record.incarnation] as const
+    }, identity => {
+      if (closedEndpoint !== repoPath.value) return
+      if (identity !== null && closedSession !== null
+        && identity[0] === closedSession.sessionId && identity[1] === closedSession.incarnation) return
+      closedEndpoint = null
+      closedSession = null
     }),
     watch(watchKind, schedule),
     watch(() => {

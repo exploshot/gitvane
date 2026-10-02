@@ -532,21 +532,29 @@ fn cycle_breaking_keeps_acyclic_dependents_after_the_cycle() {
 fn script_hunk_lexer_preserves_a_block_comment_opened_before_the_hunk() {
     const IMPORTER: &str = "src/importer.ts";
     const TARGET: &str = "src/target.ts";
+    const LIVE_TARGET: &str = "src/live.ts";
     const PREFIX: &str = "/*\nfirst\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth\n";
-    const EXPECTED_FILES: usize = 2;
+    const EXPECTED_FILES: usize = 3;
     let fixture = dynamic_fixture(
         &[
-            (IMPORTER.to_string(), format!("{PREFIX}old\n*/\nexport const value = 0;\n")),
+            (
+                IMPORTER.to_string(),
+                format!(
+                    "{PREFIX}old\n*/\nimport {{ live }} from './live';\nexport const value = 0;\n"
+                ),
+            ),
             (TARGET.to_string(), "export const target = 0;\n".to_string()),
+            (LIVE_TARGET.to_string(), "export const live = 0;\n".to_string()),
         ],
         &[
             (
                 IMPORTER.to_string(),
                 format!(
-                    "{PREFIX}import {{ target }} from './target';\n*/\nexport const value = 1;\n"
+                    "{PREFIX}import {{ target }} from './target';\n*/\nimport {{ live as current }} from './live';\nexport const value = 1;\n"
                 ),
             ),
             (TARGET.to_string(), "export const target = 1;\n".to_string()),
+            (LIVE_TARGET.to_string(), "export const live = 1;\n".to_string()),
         ],
     );
     let analysis = analyze(&fixture);
@@ -561,6 +569,11 @@ fn script_hunk_lexer_preserves_a_block_comment_opened_before_the_hunk() {
         .collect::<Vec<_>>();
 
     assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(analysis.relations.iter().any(|relation| {
+        relation.kind == ReviewRelationKind::ModuleImport
+            && relation.from_node_id == file_node(&analysis, LIVE_TARGET)
+            && relation.to_node_id == file_node(&analysis, IMPORTER)
+    }));
     assert!(false_imports.is_empty());
 }
 

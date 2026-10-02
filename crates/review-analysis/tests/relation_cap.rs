@@ -40,7 +40,7 @@ fn rust_line_index_conversion_error_is_preserved() {
     };
     let scopes =
         tokens::rust_module_scopes("use crate::module::Item;\n").expect("scope scan succeeds");
-    let result = tokens::tokenize_hunk(RUST_PATH, &hunk, &scopes);
+    let result = tokens::tokenize_hunk(RUST_PATH, &hunk, &scopes, None);
 
     assert!(matches!(
         result,

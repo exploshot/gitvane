@@ -25,9 +25,9 @@ const ENDPOINT = `remote://${SESSION.length}-${SESSION}-${INCARNATION}/${GRANT}`
 let callback: (event: { payload: unknown }) => void
 let wrapper: VueWrapper | undefined
 
-function invalidatedEvent(sequence: string): RemoteRepositoryEvent {
+function invalidatedEvent(sequence: string, sessionId = SESSION): RemoteRepositoryEvent {
   return {
-    schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
+    schemaVersion: 1, endpoint: ENDPOINT, sessionId, incarnation: INCARNATION,
     event: { type: 'invalidated', epoch: '1', sequence, generation: '1', kind: 'changed' },
   }
 }
@@ -133,6 +133,23 @@ describe('remote invalidation settles the connection pill', () => {
     remoteConnections.connections[ENDPOINT] = { ...connection, health: { status: 'connected' } }
     await nextTick()
     callback({ payload: invalidatedEvent('1') })
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases disconnect state when a new session replaces the endpoint', async () => {
+    const { store, remoteConnections } = setup()
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    await flushPromises()
+
+    callback({ payload: disconnectedEvent() })
+    const connection = remoteConnections.recordFor(ENDPOINT)
+    if (connection === null) throw new Error('Missing seeded remote connection')
+    const replacementSession = `${connection.sessionId}-replacement`
+    remoteConnections.connections[ENDPOINT] = { ...connection, sessionId: replacementSession, health: { status: 'connected' } }
+    await nextTick()
+    callback({ payload: invalidatedEvent('1', replacementSession) })
     await flushPromises()
 
     expect(refresh).toHaveBeenCalledTimes(1)

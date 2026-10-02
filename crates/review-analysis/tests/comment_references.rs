@@ -33,7 +33,8 @@ fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     };
     let scopes_source = source_lines.join("\n");
     let scopes = tokens::rust_module_scopes(&scopes_source).expect("scope scan succeeds");
-    tokens::tokenize_hunk(path, &hunk, &scopes).expect("hunk tokenization succeeds")
+    tokens::tokenize_hunk(path, &hunk, &scopes, Some(&scopes_source))
+        .expect("hunk tokenization succeeds")
 }
 
 fn tokenize_late_hunk(source: &str, first_line: usize) -> tokens::HunkTokens {
@@ -60,7 +61,8 @@ fn tokenize_late_hunk(source: &str, first_line: usize) -> tokens::HunkTokens {
         lines,
     };
     let scopes = tokens::rust_module_scopes(source).expect("scope scan succeeds");
-    tokens::tokenize_hunk("src/file.rs", &hunk, &scopes).expect("hunk tokenization succeeds")
+    tokens::tokenize_hunk("src/file.rs", &hunk, &scopes, Some(source))
+        .expect("hunk tokenization succeeds")
 }
 
 #[test]

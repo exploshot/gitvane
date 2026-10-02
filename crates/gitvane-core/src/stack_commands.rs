@@ -832,6 +832,15 @@ pub fn list_stack_restore_points_impl(
     services: &StackServices,
     store: &store::SqlStore,
     repo_path: &str,
+) -> shared_errors::Result<Vec<StackRestorePoint>> {
+    let refs = git_engine::list_stack_restore_point_refs(repo_path)?;
+    classify_stack_restore_points(services, store, repo_path, refs)
+}
+
+pub fn list_stack_restore_points_for_stack_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repo_path: &str,
     stack_id: &str,
 ) -> shared_errors::Result<Vec<StackRestorePoint>> {
     let identity = git_engine::repository_identity(repo_path)?;
@@ -842,6 +851,17 @@ pub fn list_stack_restore_points_impl(
     let operation_ids: Vec<_> =
         operation_ids.iter().map(|operation_id| operation_id.as_str().to_string()).collect();
     let refs = git_engine::list_stack_restore_point_refs_for_operations(repo_path, &operation_ids)?;
+    classify_stack_restore_points(services, store, repo_path, refs)
+}
+
+fn classify_stack_restore_points(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repo_path: &str,
+    refs: Vec<git_engine::StackRestorePointRefs>,
+) -> shared_errors::Result<Vec<StackRestorePoint>> {
+    let identity = git_engine::repository_identity(repo_path)?;
+    let repository_identity = path_to_utf8_owned(&identity)?;
     let mut points = Vec::with_capacity(refs.len());
     for point in refs {
         let classified = if point.invalid_ref {

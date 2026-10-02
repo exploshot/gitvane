@@ -114,6 +114,7 @@ pub async fn resolve_local_repository_for_provider_remote(
         store.inner(),
         host,
         identity.port(),
+        identity.is_ssh(),
         identity.full_path(),
     )
     .await

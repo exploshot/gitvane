@@ -40,6 +40,7 @@ const OTHER_FULL_PATH: &str = "exploshot/other-repo";
 const FOLDED_FULL_PATH: &str = "gitlab/exploshot/gitvane";
 const CLONE_NAME: &str = "gitvane";
 const DEFAULT_HTTPS_PORT: u16 = 443;
+const DEFAULT_SSH_PORT: u16 = 22;
 const CUSTOM_HTTPS_PORT: u16 = 8443;
 const CLONE_B_NAME: &str = "gitvane-clone-b";
 const LINKED_WORKTREE_NAME: &str = "review";
@@ -250,6 +251,7 @@ fn discovery_at(canonical_git_dir: &str, identities: Vec<(&str, &str)>) -> Repos
             .map(|(host, full_path)| RemoteRepositoryIdentitySnapshot {
                 host: host.to_string(),
                 port: DEFAULT_HTTPS_PORT,
+                is_ssh: false,
                 full_path: full_path.to_string(),
             })
             .collect(),
@@ -267,6 +269,11 @@ async fn resolve_forward_link_matches_single_connected_account_and_persists() {
     let clone = local_clone(CLONE_NAME);
     let account_id = seed_provider_account(&store, GITHUB_HOST, "1001").await;
     cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+
+    let mut wrong_endpoint = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    wrong_endpoint.identities[0].port = DEFAULT_SSH_PORT;
+    let unmatched = resolve_forward_link(&store, wrong_endpoint).await.expect("forward resolution");
+    assert_eq!(unmatched.resolution, ForwardRepositoryLinkResolution::UnconnectedHost);
 
     let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
     let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
@@ -317,6 +324,7 @@ async fn resolve_links_fold_repository_path_case_in_both_directions() {
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -368,6 +376,7 @@ async fn resolve_forward_link_narrows_many_accounts_to_the_cached_owner() {
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -412,6 +421,7 @@ async fn link_resolution_round_trips_do_not_grow_with_candidate_accounts() {
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -844,6 +854,7 @@ async fn resolve_reverse_link_finds_known_clone() {
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -877,6 +888,7 @@ async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -917,6 +929,7 @@ async fn resolve_reverse_link_reports_not_local_when_repository_is_uncached() {
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -928,11 +941,34 @@ async fn resolve_reverse_link_reports_not_local_when_repository_is_uncached() {
         &store,
         provider_host(GITHUB_HOST),
         CUSTOM_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
     .expect("port-mismatched resolution");
     assert!(matches!(mismatched_port, ReverseRepositoryLinkResolution::UnconnectedHost { .. }));
+
+    let https_on_ssh_port = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_SSH_PORT,
+        false,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("HTTPS on port 22 resolves separately");
+    assert!(matches!(https_on_ssh_port, ReverseRepositoryLinkResolution::UnconnectedHost { .. }));
+
+    let ssh_default = resolve_reverse_link(
+        &store,
+        provider_host(GITHUB_HOST),
+        DEFAULT_SSH_PORT,
+        true,
+        REPO_FULL_PATH.to_string(),
+    )
+    .await
+    .expect("SSH default port maps to the provider account");
+    assert_eq!(ssh_default, ReverseRepositoryLinkResolution::NotLocal);
 }
 
 #[tokio::test]
@@ -943,6 +979,7 @@ async fn resolve_reverse_link_reports_unconnected_host_when_no_account_matches()
         &store,
         provider_host(GITLAB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await
@@ -1104,6 +1141,7 @@ async fn resolve_links_a_provider_repository_registered_through_the_pull_request
         &store,
         provider_host(GITHUB_HOST),
         DEFAULT_HTTPS_PORT,
+        false,
         REPO_FULL_PATH.to_string(),
     )
     .await

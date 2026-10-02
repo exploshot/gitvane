@@ -46,13 +46,13 @@ fn remote_matches_repository(
     full_path: &str,
 ) -> bool {
     remote.host.eq_ignore_ascii_case(host)
-        && ports_match(remote.port, port)
+        && ports_match(remote.port, port, remote.is_ssh)
         && remote.full_path.eq_ignore_ascii_case(full_path)
 }
 
-fn ports_match(remote_port: u16, provider_port: u16) -> bool {
+fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) -> bool {
     remote_port == provider_port
-        || (remote_port == DEFAULT_SSH_PORT && provider_port == DEFAULT_HTTPS_PORT)
+        || (is_ssh && remote_port == DEFAULT_SSH_PORT && provider_port == DEFAULT_HTTPS_PORT)
 }
 
 fn provider_origin_port(origin: &str) -> Result<u16, Error> {
@@ -74,6 +74,7 @@ fn repository_path_exists(path: &Path) -> Result<bool, Error> {
 pub struct RemoteRepositoryIdentitySnapshot {
     pub host: String,
     pub port: u16,
+    pub is_ssh: bool,
     pub full_path: String,
 }
 
@@ -280,6 +281,7 @@ pub fn partition_remote_identities(
             Ok(identity) => identities.push(RemoteRepositoryIdentitySnapshot {
                 host: identity.host().to_string(),
                 port: identity.port(),
+                is_ssh: identity.is_ssh(),
                 full_path: identity.full_path(),
             }),
             Err(error) => failures.push(UnrecognizedRemote {
@@ -400,7 +402,7 @@ pub async fn resolve_forward_link(
         let accounts = store.find_provider_accounts_by_host(lookup_host).await?;
         let mut endpoint_accounts = Vec::new();
         for account in accounts {
-            if ports_match(identity.port, provider_origin_port(&account.origin)?) {
+            if ports_match(identity.port, provider_origin_port(&account.origin)?, identity.is_ssh) {
                 endpoint_accounts.push(account);
             }
         }
@@ -483,13 +485,14 @@ pub async fn resolve_reverse_link(
     store: &store::SqlStore,
     host: store::ProviderHost,
     port: u16,
+    is_ssh: bool,
     full_path: String,
 ) -> Result<ReverseRepositoryLinkResolution, Error> {
     let reported_host = host.as_str().to_string();
     let accounts = store.find_provider_accounts_by_host(host).await?;
     let mut endpoint_accounts = Vec::new();
     for account in accounts {
-        if ports_match(port, provider_origin_port(&account.origin)?) {
+        if ports_match(port, provider_origin_port(&account.origin)?, is_ssh) {
             endpoint_accounts.push(account);
         }
     }

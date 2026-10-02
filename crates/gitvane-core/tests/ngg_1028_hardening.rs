@@ -99,6 +99,7 @@ async fn assert_profile_selected(target_origin: &str) {
         identities: vec![RemoteRepositoryIdentitySnapshot {
             host: HOST.to_owned(),
             port: DEFAULT_HTTPS_PORT,
+            is_ssh: false,
             full_path: "group/repository".to_owned(),
         }],
         failures: Vec::new(),

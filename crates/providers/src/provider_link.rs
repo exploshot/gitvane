@@ -1,4 +1,4 @@
-use git_engine::{RemoteIdentity, is_scp_like_remote_url};
+use git_engine::{RemoteIdentity, RemoteScheme, is_scp_like_remote_url};
 use shared_errors::{Error, Result};
 
 const SCHEME_SEPARATOR: &str = "://";
@@ -20,6 +20,7 @@ const DECORATED_REMOTE_PATH: &str = "remote URL path must not carry a query or a
 pub struct RemoteRepositoryIdentity {
     host: String,
     port: u16,
+    scheme: RemoteScheme,
     owner: String,
     name: String,
 }
@@ -31,6 +32,10 @@ impl RemoteRepositoryIdentity {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub fn is_ssh(&self) -> bool {
+        self.scheme == RemoteScheme::Ssh
     }
 
     pub fn full_path(&self) -> String {
@@ -67,6 +72,7 @@ pub fn parse_remote_repository_identity(url: &str) -> Result<RemoteRepositoryIde
     Ok(RemoteRepositoryIdentity {
         host: identity.host().to_string(),
         port: identity.port(),
+        scheme: identity.scheme(),
         // see NGG-347: multi-segment owners fold into one joined string, so a
         // self-managed base path can still collide two distinct repositories.
         owner: segments.join("/"),

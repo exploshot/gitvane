@@ -878,14 +878,25 @@ pub fn topology_invalidated(
         return Ok(false);
     }
     for path in relevant {
-        if watched.contains(path)
-            || metadata_is_dir(path).map_err(|source| Error::Repo {
-                operation: ERR_EVENT_PATH_METADATA,
-                path: Some((*path).to_path_buf()),
-                detail: source.to_string(),
-            })?
-        {
+        if watched.contains(path) {
             return Ok(true);
+        }
+        match metadata_is_dir(path) {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(source)
+                if source.kind() == std::io::ErrorKind::NotFound
+                    && matches!(
+                        event.kind,
+                        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                    ) => {}
+            Err(source) => {
+                return Err(Error::Repo {
+                    operation: ERR_EVENT_PATH_METADATA,
+                    path: Some((*path).to_path_buf()),
+                    detail: source.to_string(),
+                });
+            }
         }
     }
     Ok(false)

@@ -89,6 +89,14 @@ fn remote_removed_watched_directory_requires_resync_without_statting_deleted_pat
 
 #[test]
 fn remote_rename_metadata_permission_error_propagates_for_resync() {
+    let removed = notify::Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
+        .add_path(std::path::PathBuf::from("removed-file"));
+    let invalidated = topology_invalidated(&removed, &HashSet::new(), &[], &[], &[], |_| {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    })
+    .expect("removed file is absent at inspection time");
+    assert!(!invalidated);
+
     let path = std::path::PathBuf::from("inaccessible-renamed-path");
     let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
         notify::event::RenameMode::Both,

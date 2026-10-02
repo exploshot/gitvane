@@ -5,7 +5,6 @@ import { commands } from '@/types/generated/bindings'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 
-/** Locate a selected SHA without pulling the intervening history into the webview. */
 export function useIndexedCommitReveal(
   path: Ref<string | null>, snapshot: Ref<string | null>, indexedCount: Ref<number>,
   complete: Ref<boolean>, target: Ref<{ sha: string } | null>,

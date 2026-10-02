@@ -43,4 +43,42 @@ describe('shared payload guards', () => {
     })
     expect(localGuards).toEqual([])
   })
+
+  it('keeps production composables and stores free of non-ticket comments', () => {
+    const composables = import.meta.glob<string>('/src/composables/*.ts', { query: '?raw', import: 'default', eager: true })
+    const stores = import.meta.glob<string>('/src/stores/*.ts', { query: '?raw', import: 'default', eager: true })
+    const sources = Object.entries({ ...composables, ...stores })
+      .filter(([path]) => !path.endsWith('/validation.ts'))
+    expect(sources.length).toBeGreaterThan(100)
+    let commentPopulation = 0
+    const nonTicketComments = sources.flatMap(([path, source]) => {
+      const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source)
+      const comments: { start: number; end: number; text: string }[] = []
+      while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) {
+        const kind = scanner.getToken()
+        if (kind !== ts.SyntaxKind.SingleLineCommentTrivia && kind !== ts.SyntaxKind.MultiLineCommentTrivia) continue
+        comments.push({ start: scanner.getTokenPos(), end: scanner.getTextPos(), text: scanner.getTokenText() })
+      }
+      const findings: string[] = []
+      let group = ''
+      let previousEnd = -1
+      const recordGroup = () => {
+        if (group.length === 0) return
+        commentPopulation += 1
+        if (!/\bNGG-\d+\b/.test(group)) findings.push(path)
+      }
+      comments.forEach((comment) => {
+        if (previousEnd >= 0 && !/^\r?\n[ \t]*$/.test(source.slice(previousEnd, comment.start))) {
+          recordGroup()
+          group = ''
+        }
+        group += comment.text
+        previousEnd = comment.end
+      })
+      recordGroup()
+      return findings
+    })
+    expect(commentPopulation).toBeGreaterThan(0)
+    expect(nonTicketComments).toEqual([])
+  })
 })

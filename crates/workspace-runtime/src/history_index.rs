@@ -1044,12 +1044,7 @@ impl HistoryIndexService {
                 history_failure = Some("retired history worker panicked");
             }
             if let Err(error) = join_pin_workers(&mut old) {
-                match self.retirement_failures.lock() {
-                    Ok(mut failures) => {
-                        failures.push((old.authority.owner.clone(), error));
-                    }
-                    Err(_) => retirement_errors.push(error),
-                }
+                retirement_errors.push(error);
             }
             if let Err(error) = self.finish_retiring(&old.authority.owner) {
                 retirement_errors.push(error);

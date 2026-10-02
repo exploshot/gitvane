@@ -467,7 +467,7 @@ async fn pending_pin_membership_stops_on_index_failure_or_pin_change() {
 }
 
 #[tokio::test]
-async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_start() {
+async fn replacing_an_entry_reports_stale_pin_failure_without_retaining_it() {
     let root = tempfile::tempdir().expect("repo directory");
     let path = root.path().canonicalize().expect("canonical repo");
     git(&path, &["init", "-b", "main"]);
@@ -506,19 +506,15 @@ async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_st
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("retry snapshot");
     let admission = dispatch::admit_history(repo.clone()).await.expect("retry admission");
-    service.start(repo, None, snapshot, admission, true).expect("replacement starts");
+    let error = service
+        .start(repo, None, snapshot, admission, true)
+        .expect_err("replacement reports the retired pin failure");
+    let reported_failures = usize::from(error.to_string().contains("stale pin failed"));
+    assert!(reported_failures >= 1);
     let retired = service.retirement_failures.lock().expect("retired failures");
-    assert_eq!(retired.len(), 1);
-    assert!(retired[0].1.to_string().contains("stale pin failed"));
+    assert!(retired.is_empty());
     drop(retired);
-    assert!(
-        service
-            .0
-            .shutdown()
-            .expect_err("retired failure is surfaced")
-            .to_string()
-            .contains("stale pin failed")
-    );
+    service.0.shutdown().expect("replacement failure was already reported");
 }
 
 #[tokio::test(flavor = "multi_thread")]

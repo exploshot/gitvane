@@ -1,13 +1,13 @@
 use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
-    BranchDeleteRequest, BranchGoneUniqueContentEvidence, BranchHygieneVerdict,
-    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo,
+    BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchRemovalOutcome,
+    BranchRemovalRequest, BranchRemovalUndo,
 };
 
 use crate::{
     branch_hygiene::{BranchHygieneLimits, classify_local_branch},
-    checkout::delete_branch,
+    checkout::require_clean_operation,
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
@@ -93,8 +93,7 @@ pub fn remove_branch_and_worktree(
         }
     }
 
-    // see NGG-444: the supplied verdict is untrusted data, so the removable
-    // classification is re-derived from repository content and must agree.
+    // see NGG-444
     let recomputed_verdict =
         classify_local_branch(repo_path, base_ref, branch_name, BranchHygieneLimits::standard())?;
     let recomputed_kind = verdict_kind(&recomputed_verdict);
@@ -113,9 +112,7 @@ pub fn remove_branch_and_worktree(
         }));
     }
 
-    // NGG-398/NGG-426: a bound worktree that has already been removed by a
-    // prior partial attempt is a valid, expected state on retry, not an
-    // error; only a worktree that is still present is checked and removed.
+    // see NGG-398, NGG-426
     let bound_worktree = list_worktrees(repo_path)?
         .into_iter()
         .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
@@ -152,14 +149,16 @@ pub fn remove_branch_and_worktree(
         None => None,
     };
 
-    let delete_request = BranchDeleteRequest { branch_name: branch_name.to_string(), force: true };
-    delete_branch(repo_path, &delete_request).map_err(|err| match &removed_worktree_path {
-        Some(worktree_path) => Error::WorktreeRemovalPartiallySucceeded {
-            worktree_path: worktree_path.clone(),
-            branch_name: branch_name.to_string(),
-            detail: err.to_string(),
-        },
-        None => err,
+    delete_branch_if_tip(repo_path, branch_name, current_tip).map_err(|err| {
+        match (&removed_worktree_path, err) {
+            (_, err @ Error::BranchRemoval { .. }) => err,
+            (Some(worktree_path), err) => Error::WorktreeRemovalPartiallySucceeded {
+                worktree_path: worktree_path.clone(),
+                branch_name: branch_name.to_string(),
+                detail: err.to_string(),
+            },
+            (None, err) => err,
+        }
     })?;
 
     Ok(BranchRemovalOutcome {
@@ -167,6 +166,70 @@ pub fn remove_branch_and_worktree(
         removed_worktree_path,
         backup_ref,
     })
+}
+
+pub fn delete_branch_if_tip(
+    repo_path: &str,
+    branch_name: &str,
+    backed_up_tip: Oid,
+) -> Result<(), Error> {
+    if !local_branch_name_is_valid(branch_name).map_err(|err| git_err(REMOVE_OPERATION, err))? {
+        return Err(rejected(BranchRemovalRejection::BranchNotFound {
+            branch_name: branch_name.to_string(),
+        }));
+    }
+    let repository = open_repository(repo_path)?;
+    require_clean_operation(&repository)?;
+    let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let branch = repository.find_branch(branch_name, BranchType::Local).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            rejected(BranchRemovalRejection::BranchNotFound {
+                branch_name: branch_name.to_string(),
+            })
+        } else {
+            git_err(REMOVE_OPERATION, err)
+        }
+    })?;
+    if branch.is_head() {
+        return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
+            branch_name: branch_name.to_string(),
+            worktree_path: repo_path.to_string(),
+        }));
+    }
+    if let Some(worktree) = list_worktrees(repo_path)?
+        .into_iter()
+        .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name))
+    {
+        return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
+            branch_name: branch_name.to_string(),
+            worktree_path: worktree.path,
+        }));
+    }
+
+    let mut transaction = repository.transaction().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    transaction.lock_ref(&full_branch_ref).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    let current = repository.find_reference(&full_branch_ref).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            rejected(BranchRemovalRejection::BranchNotFound {
+                branch_name: branch_name.to_string(),
+            })
+        } else {
+            git_err(REMOVE_OPERATION, err)
+        }
+    })?;
+    let current_tip = current.target().ok_or_else(|| Error::GitRefNotFound {
+        operation: REMOVE_OPERATION,
+        git_ref: full_branch_ref.clone(),
+    })?;
+    if current_tip != backed_up_tip {
+        return Err(rejected(BranchRemovalRejection::ClassificationStale {
+            branch_name: branch_name.to_string(),
+            observed_tip_oid: backed_up_tip.to_string(),
+            current_tip_oid: current_tip.to_string(),
+        }));
+    }
+    transaction.remove(&full_branch_ref).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    transaction.commit().map_err(|err| git_err(REMOVE_OPERATION, err))
 }
 
 pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchRemovalUndo, Error> {
@@ -244,9 +307,7 @@ fn write_removal_backup(
     Ok(ref_name)
 }
 
-// see NGG-443: the derived backup ref is taken either by a committed ref
-// (Exists) or by a concurrent writer holding its lock file (Locked); both
-// refuse instead of overwriting, every other git failure propagates.
+// see NGG-443
 fn backup_ref_name_is_taken(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::Exists | ErrorCode::Locked)
 }

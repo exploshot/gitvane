@@ -329,7 +329,7 @@ pub use branch_hygiene::{
 mod branch_removal;
 pub use branch_removal::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    remove_branch_and_worktree, undo_branch_removal,
+    delete_branch_if_tip, remove_branch_and_worktree, undo_branch_removal,
 };
 mod stack_merge_detection;
 pub use stack_merge_detection::{

@@ -216,7 +216,16 @@ fn identifiers(line: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut inside_string = false;
+    let mut escaped = false;
     for character in line.chars() {
+        if inside_string && escaped {
+            escaped = false;
+            continue;
+        }
+        if inside_string && character == '\\' {
+            escaped = true;
+            continue;
+        }
         if character == STRING_DELIMITER {
             inside_string = !inside_string;
             current.clear();

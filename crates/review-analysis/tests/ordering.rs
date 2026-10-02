@@ -70,6 +70,12 @@ const SURVIVING_SYMBOL: &str = "live";
 const EXPECTED_CURRENT_SYMBOL_RELATIONS: usize = 2;
 const SIDE_EFFECT_MODULE_PATH: &str = "src/polyfill.ts";
 const SIDE_EFFECT_IMPORTER_PATH: &str = "src/importer.ts";
+const ESCAPED_STRING_CALLER_PATH: &str = "src/escaped_caller.ts";
+const ESCAPED_STRING_DEFINITION_PATH: &str = "src/phantom_dependency.rs";
+const ESCAPED_STRING_SYMBOL: &str = "phantom_dependency";
+const OVERSIZED_RELATED_COMPONENT_FILES: usize = 41;
+const OVERSIZED_RELATED_COMPONENT_MAXIMUM: u32 = 40;
+const EXPECTED_RELATED_STACK_FLOOR: usize = 1;
 
 struct Fixture {
     directory: TempDir,
@@ -129,6 +135,95 @@ fn write_files(root: &Path, files: &[(&'static str, String)]) {
             .expect("create fixture directory");
         fs::write(target, content).expect("write fixture file");
     }
+}
+
+fn write_owned_files(root: &Path, files: &[(String, String)]) {
+    for (path, content) in files {
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().expect("fixture file has a parent"))
+            .expect("create fixture directory");
+        fs::write(target, content).expect("write fixture file");
+    }
+}
+
+fn dynamic_fixture(base: &[(String, String)], head: &[(String, String)]) -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write_owned_files(directory.path(), base);
+    let base_oid = commit(&repository, "base");
+    write_owned_files(directory.path(), head);
+    let head_oid = commit(&repository, "head");
+    let files = head
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _))| ReviewInventoryFile {
+            id: format!("file-{:04}", index + 1),
+            path: path.clone(),
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect::<Vec<_>>();
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files,
+        },
+    }
+}
+
+fn escaped_string_fixture() -> Fixture {
+    dynamic_fixture(
+        &[
+            (
+                ESCAPED_STRING_CALLER_PATH.to_string(),
+                "const message = \"plain text\";\n".to_string(),
+            ),
+            (
+                ESCAPED_STRING_DEFINITION_PATH.to_string(),
+                format!("pub fn {ESCAPED_STRING_SYMBOL}() {{ let value = 0; }}\n"),
+            ),
+        ],
+        &[
+            (
+                ESCAPED_STRING_CALLER_PATH.to_string(),
+                format!(r#"const message = "escaped \" {ESCAPED_STRING_SYMBOL}";"#),
+            ),
+            (
+                ESCAPED_STRING_DEFINITION_PATH.to_string(),
+                format!("pub fn {ESCAPED_STRING_SYMBOL}() {{ let value = 1; }}\n"),
+            ),
+        ],
+    )
+}
+
+fn oversized_related_fixture() -> Fixture {
+    let mut base = Vec::with_capacity(OVERSIZED_RELATED_COMPONENT_FILES);
+    let mut head = Vec::with_capacity(OVERSIZED_RELATED_COMPONENT_FILES);
+    for index in 0..OVERSIZED_RELATED_COMPONENT_FILES {
+        let path = format!("src/related_{index:02}.rs");
+        let (old, new) = match index {
+            0 => (
+                "pub fn shared_anchor() { let value = 0; }\n".to_string(),
+                "pub fn shared_anchor() { let value = 1; }\n".to_string(),
+            ),
+            _ => (
+                format!("pub fn caller_{index}() {{}}\n"),
+                format!("pub fn caller_{index}() {{ shared_anchor(); }}\n"),
+            ),
+        };
+        base.push((path.clone(), old));
+        head.push((path, new));
+    }
+    dynamic_fixture(&base, &head)
 }
 
 fn commit(repository: &Repository, message: &str) -> String {
@@ -1219,6 +1314,57 @@ fn stack_grouping_separates_the_related_component_from_singletons() {
         Some(UNRELATED_STACK_ID),
         "the unrelated stack is not last"
     );
+}
+
+#[test]
+fn escaped_quotes_do_not_create_symbol_relations() {
+    let fixture = escaped_string_fixture();
+    let analysis = analyze(&fixture);
+    let caller = file_node(&analysis, ESCAPED_STRING_CALLER_PATH);
+    let definition = file_node(&analysis, ESCAPED_STRING_DEFINITION_PATH);
+    let symbol_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            relation.kind == ReviewRelationKind::SymbolDefUse
+                && relation.from_node_id == definition
+                && relation.to_node_id == caller
+        })
+        .count();
+
+    assert!(analysis.files.len() >= 2);
+    assert_eq!(symbol_relations, 0);
+}
+
+#[test]
+fn stack_splitting_moves_undersized_chunks_to_unrelated() {
+    let fixture = oversized_related_fixture();
+    let rules = rules_with(
+        ReviewOrderRuleTable {
+            maximum_stack_files: OVERSIZED_RELATED_COMPONENT_MAXIMUM,
+            maximum_symbol_fanout: u32::try_from(OVERSIZED_RELATED_COMPONENT_FILES)
+                .expect("related component size fits"),
+            ..Default::default()
+        },
+        Vec::new(),
+    );
+    let analysis = analyze_with(&fixture, &rules);
+    let related_stacks = analysis
+        .stacks
+        .iter()
+        .filter(|stack| stack.cohesion != ReviewStackCohesion::Unrelated)
+        .collect::<Vec<_>>();
+    let undersized_related_stacks = related_stacks
+        .iter()
+        .filter(|stack| {
+            u32::try_from(stack.file_ids.len())
+                .is_ok_and(|size| size < rules.global.minimum_stack_files)
+        })
+        .count();
+
+    assert!(analysis.files.len() >= OVERSIZED_RELATED_COMPONENT_FILES);
+    assert!(related_stacks.len() >= EXPECTED_RELATED_STACK_FLOOR);
+    assert_eq!(undersized_related_stacks, 0);
 }
 
 #[test]

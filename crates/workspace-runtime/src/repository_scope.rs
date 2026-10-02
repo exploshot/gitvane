@@ -541,18 +541,16 @@ impl RepositoryScope {
             return Err(refuse_repository(path));
         }
         for (_, entry) in self.list()? {
-            match entry.canonical.metadata() {
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(shared_errors::Error::Repo {
-                        operation: REPOSITORY_IDENTITY_OPERATION,
-                        path: Some(entry.canonical),
-                        detail: error.to_string(),
-                    });
-                }
-            }
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
+            match git_engine::repository_metadata(source) {
+                Ok(_) => {}
+                Err(
+                    shared_errors::Error::Repo { .. } | shared_errors::Error::Validation { .. },
+                ) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
             let recoveries = git_engine::list_rebase_recoveries(source)?;
             let recorded = recoveries.entries.iter().any(|recovery| {
                 matches!(recovery, RebaseRecoveryEntry::Available(state)
@@ -594,6 +592,10 @@ impl RepositoryScope {
             if current != identity {
                 continue;
             }
+            let Some(grant) = self.authorization(&identity)? else { continue };
+            if !matches!(grant.granted_common, Some(ref bound) if bound == &common) {
+                continue;
+            }
             let source = entry.canonical.to_str().ok_or_else(|| {
                 shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
             })?;
@@ -605,10 +607,6 @@ impl RepositoryScope {
                 }
             };
             if source_common != common {
-                continue;
-            }
-            let Some(grant) = self.authorization(&identity)? else { continue };
-            if !matches!(grant.granted_common, Some(ref bound) if bound == &source_common) {
                 continue;
             }
             if entry.granted == GrantSource::LinkedWorktree {

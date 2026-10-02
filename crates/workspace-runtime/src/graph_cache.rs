@@ -15,6 +15,7 @@ const WRITE_JOB_BYTE_LIMIT: usize = 2 * store::REPOSITORY_CACHE_BUDGET_BYTES;
 const WRITER_THREAD_NAME: &str = "gitvane-graph-cache";
 const INITIAL_WINDOW_CACHE_DISCRIMINATOR: &str = "\0initial-window-node-limit";
 const SHALLOW_CACHE_DISCRIMINATOR: &str = "shallow";
+const CACHE_DECODE_OPERATION: &str = "decode";
 
 type DiagnosticSink = Arc<dyn Fn(&Error) -> Result<(), Error> + Send + Sync>;
 
@@ -137,6 +138,9 @@ impl GraphCacheService {
                 return Ok(nodes);
             }
             Ok(None) => {}
+            Err(error @ Error::Store { operation: CACHE_DECODE_OPERATION, .. }) => {
+                (self.diagnostic)(&error)?;
+            }
             Err(error) => return Err(error),
         }
         let cached = match previous_nodes {

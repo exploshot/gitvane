@@ -42,10 +42,10 @@ export function useIndexedCommitReveal(
         const index = result.data
         if (index === null) {
           report(done ? INDEX_COPY.commitNotInIndex : null)
-          return // A growing index triggers the next lookup automatically.
+          return
         }
         if (!Number.isSafeInteger(index) || index < 0) throw new Error(INDEX_COPY.invalidPosition)
-        if (index >= count) return // The writer advanced before the next status poll.
+        if (index >= count) return
         revealed = { target: request.selection, snapshot: request.token }
         report(null)
         reveal(index)

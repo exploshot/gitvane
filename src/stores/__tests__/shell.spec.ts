@@ -76,9 +76,7 @@ describe('useShellStore', () => {
     expect(repository.loadState).toBe('ready')
     const recent = (await import('@/composables/useRecentRepositories')).useRecentRepositories()
     await recent.flush()
-    expect(replaceRecentRepositories).toHaveBeenCalledWith({
-      profile: 'development', entries: [{ path, openedAt }],
-    })
+    expect(replaceRecentRepositories).toHaveBeenCalledWith('development', [{ path, openedAt }])
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 

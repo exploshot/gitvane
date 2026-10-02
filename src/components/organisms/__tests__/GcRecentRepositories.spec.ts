@@ -98,7 +98,6 @@ describe('GcRecentRepositories', () => {
     replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
 
     await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
-    await recent.flush()
     await flushPromises()
 
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta'])

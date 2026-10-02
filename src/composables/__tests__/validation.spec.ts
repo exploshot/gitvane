@@ -52,13 +52,22 @@ describe('shared payload guards', () => {
     expect(sources.length).toBeGreaterThan(100)
     let commentPopulation = 0
     const nonTicketComments = sources.flatMap(([path, source]) => {
-      const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source)
-      const comments: { start: number; end: number; text: string }[] = []
-      while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) {
-        const kind = scanner.getToken()
-        if (kind !== ts.SyntaxKind.SingleLineCommentTrivia && kind !== ts.SyntaxKind.MultiLineCommentTrivia) continue
-        comments.push({ start: scanner.getTokenPos(), end: scanner.getTextPos(), text: scanner.getTokenText() })
+      const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
+      const ranges = new Map<number, ts.CommentRange>()
+      const collect = (found: ts.CommentRange[] | undefined) => found?.forEach((range) => ranges.set(range.pos, range))
+      const visit = (node: ts.Node) => {
+        if (ts.isJSDoc(node)) return
+        const children = node.getChildren(file)
+        if (children.length === 0) {
+          collect(ts.getLeadingCommentRanges(source, node.getFullStart()))
+          collect(ts.getTrailingCommentRanges(source, node.getEnd()))
+        }
+        children.forEach(visit)
       }
+      visit(file)
+      const comments = [...ranges.values()]
+        .sort((left, right) => left.pos - right.pos)
+        .map((range) => ({ start: range.pos, end: range.end, text: source.slice(range.pos, range.end) }))
       const findings: string[] = []
       let group = ''
       let previousEnd = -1

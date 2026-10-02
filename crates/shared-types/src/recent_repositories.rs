@@ -6,6 +6,7 @@ use specta::Type;
 pub enum RecentRepositoryProfile {
     Release,
     Development,
+    #[serde(rename = "e2e")]
     E2e,
 }
 

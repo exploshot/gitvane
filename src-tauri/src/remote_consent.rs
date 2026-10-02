@@ -21,6 +21,8 @@ const MAX_PENDING_PREVIEWS: usize = 16;
 const PREVIEW_UNAVAILABLE: &str = "remote deployment consent preview unavailable";
 const PREVIEW_MISMATCH: &str = "remote deployment consent preview mismatch";
 const PREVIEW_STATE_UNAVAILABLE: &str = "remote deployment consent preview state unavailable";
+const CONSENT_MUTATION_STATE_UNAVAILABLE: &str =
+    "remote deployment consent mutation state unavailable";
 
 struct PendingPreview {
     request: RemoteDeploymentConsentRequest,
@@ -31,6 +33,7 @@ pub struct DeploymentConsentService {
     database: Arc<store::SqlStore>,
     artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     previews: Mutex<HashMap<String, PendingPreview>>,
+    consent_mutations: Mutex<()>,
     preview_capacity: Arc<Semaphore>,
 }
 
@@ -79,6 +82,7 @@ impl DeploymentConsentService {
             database,
             artifacts,
             previews: Mutex::new(HashMap::new()),
+            consent_mutations: Mutex::new(()),
             preview_capacity: Arc::new(Semaphore::new(MAX_PENDING_PREVIEWS)),
         }
     }
@@ -132,6 +136,25 @@ impl DeploymentConsentService {
         &self,
         approved_request: RemoteDeploymentConsentRequest,
     ) -> shared_errors::Result<RemoteDeploymentConsentGrant> {
+        self.grant_with_record(approved_request, |database, request| {
+            store::record_remote_deployment_consent(database, store::DurableGrantee::Gui, request)
+        })
+    }
+
+    fn grant_with_record<F>(
+        &self,
+        approved_request: RemoteDeploymentConsentRequest,
+        record: F,
+    ) -> shared_errors::Result<RemoteDeploymentConsentGrant>
+    where
+        F: FnOnce(
+            &store::SqlStore,
+            &RemoteDeploymentConsentRequest,
+        ) -> shared_errors::Result<RemoteDeploymentConsentGrant>,
+    {
+        let _mutation = self.consent_mutations.lock().map_err(|_| shared_errors::Error::Ipc {
+            detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned(),
+        })?;
         let request = {
             let mut previews = self.previews.lock().map_err(|_| shared_errors::Error::Ipc {
                 detail: PREVIEW_STATE_UNAVAILABLE.to_owned(),
@@ -154,14 +177,13 @@ impl DeploymentConsentService {
                 })?
                 .request
         };
-        store::record_remote_deployment_consent(
-            self.database.as_ref(),
-            store::DurableGrantee::Gui,
-            &request,
-        )
+        record(self.database.as_ref(), &request)
     }
 
     pub fn revoke(&self, target: &RemoteDeploymentTarget) -> shared_errors::Result<bool> {
+        let _mutation = self.consent_mutations.lock().map_err(|_| shared_errors::Error::Ipc {
+            detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned(),
+        })?;
         store::remove_remote_deployment_consent(
             self.database.as_ref(),
             store::DurableGrantee::Gui,

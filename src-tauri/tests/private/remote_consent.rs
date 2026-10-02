@@ -8,6 +8,7 @@ const OTHER_HOST: &str = "unapproved.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
 const UID: u32 = 1000;
+const REVOKE_BLOCKED_DEADLINE: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn request(host: &str, digest: char) -> RemoteDeploymentConsentRequest {
     let target = RemoteDeploymentTarget::new(host.to_owned(), Some(USER.to_owned()), PORT).unwrap();
@@ -78,6 +79,48 @@ fn expired_preview_cannot_be_approved() {
         Instant::now() - PREVIEW_TTL;
     assert!(matches!(service.grant(preview.clone()), Err(shared_errors::Error::Validation { .. })));
     assert!(matches!(service.evaluate(&preview), Err(RemoteConnectError::ConsentMissing)));
+}
+
+#[test]
+fn revocation_waits_for_an_in_flight_grant_write() {
+    let (_root, service) = service();
+    let service = Arc::new(service);
+    let preview = request(HOST, 'a');
+    let target = RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap();
+    service.remember_preview(preview.clone()).unwrap();
+    let reached_write = Arc::new(std::sync::Barrier::new(2));
+    let release_write = Arc::new(std::sync::Barrier::new(2));
+    let grant_service = Arc::clone(&service);
+    let grant_reached_write = Arc::clone(&reached_write);
+    let grant_release_write = Arc::clone(&release_write);
+    let grant = std::thread::spawn(move || {
+        grant_service.grant_with_record(preview, move |database, request| {
+            grant_reached_write.wait();
+            grant_release_write.wait();
+            store::record_remote_deployment_consent(database, store::DurableGrantee::Gui, request)
+        })
+    });
+    reached_write.wait();
+    let revoke_service = Arc::clone(&service);
+    let (revoke_started_tx, revoke_started_rx) = std::sync::mpsc::channel();
+    let (revoke_result_tx, revoke_result_rx) = std::sync::mpsc::channel();
+    let revoke = std::thread::spawn(move || {
+        revoke_started_tx.send(()).unwrap();
+        revoke_result_tx.send(revoke_service.revoke(&target)).unwrap();
+    });
+    revoke_started_rx.recv().unwrap();
+    assert!(matches!(
+        revoke_result_rx.recv_timeout(REVOKE_BLOCKED_DEADLINE),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
+    release_write.wait();
+    grant.join().unwrap().unwrap();
+    assert!(revoke_result_rx.recv().unwrap().unwrap());
+    revoke.join().unwrap();
+    assert!(matches!(
+        service.evaluate(&request(HOST, 'a')),
+        Err(RemoteConnectError::ConsentMissing)
+    ));
 }
 
 #[tokio::test]

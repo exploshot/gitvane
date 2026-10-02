@@ -31,6 +31,50 @@ async fn serialized() -> tokio::sync::MutexGuard<'static, ()> {
     LOCK.lock().await
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn retargeted_repository_symlink_cannot_break_a_lease_from_the_new_target() {
+    let _guard = serialized().await;
+    let first_root = tempfile::tempdir().unwrap();
+    let second_root = tempfile::tempdir().unwrap();
+    let alias_root = tempfile::tempdir().unwrap();
+    git(first_root.path(), &["init", "-b", "main"]);
+    git(second_root.path(), &["init", "-b", "main"]);
+    let alias = alias_root.path().join("repository-alias");
+    let first_repository = first_root.path().to_path_buf();
+    let second_repository = second_root.path().to_path_buf();
+    std::os::unix::fs::symlink(&first_repository, &alias).unwrap();
+    let alias_text = alias.to_str().unwrap();
+    let admitted_identity = git_engine::repository_identity(alias_text).unwrap();
+    let second_repository_text = second_repository.to_str().unwrap();
+    let second_identity = git_engine::repository_identity(second_repository_text).unwrap();
+    let leases = owner().leases();
+    let session = leases.open_session("AgentQ").unwrap();
+    let authority = Arc::new(FixtureAuthority {
+        canonical: second_repository.clone(),
+        common: second_identity,
+    });
+    let handle = leases.register_worktree(authority).unwrap();
+    let worker = leases.acquire(&session, &handle, "run-1181", Duration::from_secs(600)).unwrap();
+    let lease_id = worker.id().to_hex();
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(&second_repository, &alias).unwrap();
+
+    let result = workspace_runtime::agent_leases::break_agent_lease(
+        &admitted_identity,
+        &lease_id,
+        leases.as_ref(),
+    );
+
+    assert!(matches!(result, Err(shared_errors::Error::AgentLeaseNotFound { .. })));
+    let snapshot = leases.snapshot().unwrap();
+    assert!(snapshot.len() >= 1, "the retargeted repository lease must remain observable");
+    let surviving = snapshot.iter().find(|entry| entry.lease_id == worker.id());
+    assert!(matches!(surviving.map(|entry| entry.status), Some(agents::LeaseStatus::Active)));
+    drop(worker);
+    drop(session);
+}
+
 struct FixtureAuthority {
     canonical: PathBuf,
     common: PathBuf,

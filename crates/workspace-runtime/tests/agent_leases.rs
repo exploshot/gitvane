@@ -48,7 +48,7 @@ async fn break_lease_refuses_a_valid_id_scoped_to_a_different_repository() {
         Err(error) => panic!("failed to create tempdir: {error}"),
     };
     let (canonical_a, common_a) = repository(root_a.path());
-    let (canonical_b, _common_b) = repository(root_b.path());
+    let (canonical_b, common_b) = repository(root_b.path());
     let repo_b_str = match canonical_b.to_str() {
         Some(text) => text.to_owned(),
         None => panic!("fixture repository b path is not UTF-8"),
@@ -72,7 +72,7 @@ async fn break_lease_refuses_a_valid_id_scoped_to_a_different_repository() {
     };
     let lease_id = worker.id().to_hex();
 
-    let result = break_agent_lease(&repo_b_str, &lease_id, &leases);
+    let result = break_agent_lease(&common_b, &lease_id, &leases);
     match result {
         Err(shared_errors::Error::AgentLeaseNotFound { lease_id: refused }) => {
             assert_eq!(refused, lease_id);

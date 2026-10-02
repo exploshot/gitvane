@@ -197,8 +197,8 @@ fn conflicts_list_json_size_tracks_source_text() {
 
 #[test]
 fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
-    let ours = vec![u8::MAX; AGGREGATE_CONFLICT_SIDE_BYTES];
-    let theirs = vec![u8::MAX - 1; AGGREGATE_CONFLICT_SIDE_BYTES];
+    let ours = vec![u8::MIN; AGGREGATE_CONFLICT_SIDE_BYTES];
+    let theirs = vec![u8::MIN + 1; AGGREGATE_CONFLICT_SIDE_BYTES];
     let fixture = build_with_conflicts(&[
         (SHARED_FILE, &ours, &theirs),
         (SECOND_CONFLICT_FILE, &ours, &theirs),

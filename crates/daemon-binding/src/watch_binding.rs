@@ -240,13 +240,18 @@ impl DaemonWatchHub {
         let cleanup = tokio::task::spawn_blocking(move || native.release_window(&owner_id))
             .await
             .map_err(|_| invalid("remote watcher cleanup failed"))?;
-        if result.is_err() || cleanup.is_err() || queue_closed.is_err() || route_removed.is_err() {
+        let inactive = repository.checkpoint().is_err();
+        if (result.is_err() && !inactive)
+            || cleanup.is_err()
+            || queue_closed.is_err()
+            || route_removed.is_err()
+        {
             sink.discontinue();
         }
         cleanup?;
         route_removed?;
         queue_closed?;
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.load(Ordering::Acquire) || inactive {
             return Ok(());
         }
         result

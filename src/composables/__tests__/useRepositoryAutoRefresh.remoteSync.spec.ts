@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { isRemoteRepositoryEvent } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
@@ -27,7 +28,7 @@ let wrapper: VueWrapper | undefined
 
 function invalidatedEvent(sequence: string, sessionId = SESSION): RemoteRepositoryEvent {
   return {
-    schemaVersion: 1, endpoint: ENDPOINT, sessionId, incarnation: INCARNATION,
+    schemaVersion: 1, endpoint: `remote://${sessionId.length}-${sessionId}-${INCARNATION}/${GRANT}`, sessionId, incarnation: INCARNATION,
     event: { type: 'invalidated', epoch: '1', sequence, generation: '1', kind: 'changed' },
   }
 }
@@ -147,9 +148,16 @@ describe('remote invalidation settles the connection pill', () => {
     const connection = remoteConnections.recordFor(ENDPOINT)
     if (connection === null) throw new Error('Missing seeded remote connection')
     const replacementSession = `${connection.sessionId}-replacement`
-    remoteConnections.connections[ENDPOINT] = { ...connection, sessionId: replacementSession, health: { status: 'connected' } }
+    const replacementEndpoint = `remote://${replacementSession.length}-${replacementSession}-${INCARNATION}/${GRANT}`
+    remoteConnections.connections[replacementEndpoint] = {
+      ...connection, endpoint: replacementEndpoint, sessionId: replacementSession, health: { status: 'connected' },
+    }
+    store.repoPath = replacementEndpoint
+    remoteConnections.forget(ENDPOINT)
     await nextTick()
-    callback({ payload: invalidatedEvent('1', replacementSession) })
+    const replacementEvent = invalidatedEvent('1', replacementSession)
+    expect(isRemoteRepositoryEvent(replacementEvent)).toBe(true)
+    callback({ payload: replacementEvent })
     await flushPromises()
 
     expect(refresh).toHaveBeenCalledTimes(1)

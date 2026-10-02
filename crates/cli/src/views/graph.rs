@@ -28,8 +28,10 @@ pub fn render(
         return Ok(NO_COMMITS.to_owned());
     }
     let lane_bound = layout
-        .len()
-        .checked_add(opening_rails.len())
+        .iter()
+        .try_fold(opening_rails.len(), |count, row| {
+            count.checked_add(1)?.checked_add(row.edges.len())
+        })
         .ok_or_else(|| Error::Validation { reason: INVALID_LAYOUT.to_owned() })?;
     let lane_count = match layout
         .iter()

@@ -120,7 +120,7 @@ export function useGlobalSearch() {
     return flatResults.value[Math.max(bounded, GLOBAL_SEARCH_FIRST_INDEX)] ?? null
   })
 
-  watch(query, () => { activeIndex.value = GLOBAL_SEARCH_FIRST_INDEX })
+  watch(query, () => { activeIndex.value = GLOBAL_SEARCH_FIRST_INDEX }, { flush: 'sync' })
 
   function reset(): void {
     query.value = ''

@@ -23,6 +23,8 @@ type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
 const COUNT_POLL: Duration = Duration::from_millis(1);
 const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
+const STUCK_READ_BURST: usize = 32;
+const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
@@ -374,6 +376,27 @@ async fn stuck_cancelled_read_is_aborted_and_releases_server_capacity() -> TestR
     assert_eq!(state.finished.load(Ordering::SeqCst), 1);
     client.close().await?;
     timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_close_reaps_stuck_read_burst_within_one_grace_period() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.pending = STUCK_READ_BURST;
+    bounded.buffered_bytes = reservation(&bounded) * STUCK_READ_BURST;
+    let (mut socket, welcome, task) = raw(server(Arc::clone(&state), bounded)?).await?;
+    for index in 0..STUCK_READ_BURST {
+        let mut entry = request(&welcome)?;
+        entry.id = RequestId::new(index as u64 + 1)?;
+        entry.params = Operation::Stuck { value: index as u32 };
+        socket.send(Message::Text(serde_json::to_string(&entry)?.into())).await?;
+    }
+    count(&state.started, STUCK_READ_BURST).await?;
+    socket.close(None).await?;
+    timeout(SESSION_CLOSE_LIMIT, task).await???;
+    assert_eq!(state.started.load(Ordering::SeqCst), STUCK_READ_BURST);
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

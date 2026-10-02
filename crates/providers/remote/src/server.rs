@@ -176,6 +176,7 @@ impl ActiveRequests {
 
     async fn cancel_and_reap(&mut self) -> Result<()> {
         let now = Instant::now();
+        let deadline = now + READ_CANCELLATION_GRACE;
         for request in self.0.values_mut() {
             Self::request_cancellation(request, now);
         }
@@ -187,8 +188,8 @@ impl ActiveRequests {
                 Some(cancelled_at) => cancelled_at,
                 None => return Err(transport("read cancellation state is missing")),
             };
-            let elapsed = now.duration_since(cancelled_at);
-            let remaining = READ_CANCELLATION_GRACE.saturating_sub(elapsed);
+            let request_deadline = (cancelled_at + READ_CANCELLATION_GRACE).min(deadline);
+            let remaining = request_deadline.saturating_duration_since(Instant::now());
             match timeout(remaining, &mut request.task).await {
                 Ok(Ok(result)) => result?,
                 Ok(Err(error)) if error.is_cancelled() => {}

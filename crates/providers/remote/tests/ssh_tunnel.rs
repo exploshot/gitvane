@@ -16,6 +16,20 @@ const FIXTURE_MODE: &str = "GITVANE_FIXTURE_MODE";
 const HELPER: &str = "ssh_process_helper";
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 
+#[test]
+fn shutdown_reap_has_a_deadline_and_preserves_kill_and_cleanup_errors() {
+    let source = include_str!("../src/ssh_tunnel.rs");
+    assert!(source.contains("tokio::time::timeout(REAP_LIMIT, child.wait()).await"));
+    assert!(source.contains("(Err(_), Some(kill)) => Err(SshTunnelError::KillAndCleanupFailed"));
+    assert!(source.contains("cleanup: Box::new(SshTunnelError::CleanupTimeout)"));
+    let error = SshTunnelError::KillAndCleanupFailed {
+        kill: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        cleanup: Box::new(SshTunnelError::CleanupTimeout),
+    };
+    assert!(error.to_string().contains("permission denied"));
+    assert!(error.to_string().contains("cleanup did not finish"));
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     binary: PathBuf,

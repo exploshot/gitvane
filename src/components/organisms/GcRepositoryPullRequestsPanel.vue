@@ -24,7 +24,13 @@ async function load(repoPath: string | null): Promise<void> {
   const owner = ++generation
   if (repoPath === null) { state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
   state.value = { kind: 'loading' }
-  const link = await resolveRepositoryProviderLink(repoPath)
+  let link: RepositoryProviderLink
+  try {
+    link = await resolveRepositoryProviderLink(repoPath)
+  } catch (reason: unknown) {
+    if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+    return
+  }
   if (owner !== generation) return
   if (link.kind !== 'connected') { state.value = link; return }
   let result: Result<ProviderRepository, IpcError>

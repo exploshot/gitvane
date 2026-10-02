@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -9,7 +9,7 @@ import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { rebaseGroups } from '@/composables/useRebasePlan'
-import { REBASE_COPY, REBASE_RECOVERY_PHASES } from '@/constants/rebase'
+import { REBASE_COPY, REBASE_RECOVERY_PHASES, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useConflictStore } from '@/stores/conflict'
 import { useRepositoryStore } from '@/stores/repository'
@@ -31,6 +31,7 @@ watch(() => session.value?.busy, (busy, previous) => {
   if (previous === true && busy === false && repoPath.value !== null) void rebase.loadRecoveries(repoPath.value)
 })
 const recoveriesLoading = computed(() => session.value?.recoveryState === 'loading')
+const stepPage = ref(0)
 const locked = computed(() => session.value === null || session.value.busy ||
   session.value.execution !== null || session.value.executionFailed || loadState.value !== 'ready')
 const commitsByOid = computed(() => new Map(commitGraph.value.map((commit) => [commit.sha, commit])))
@@ -43,6 +44,13 @@ const rows = computed(() => {
     return { step, group: groups[index], summary: commit ? commit.summary : REBASE_COPY.unavailable }
   })
 })
+const pageCount = computed(() => Math.max(1, Math.ceil(rows.value.length / REBASE_STEP_PAGE_SIZE)))
+const currentPage = computed(() => Math.min(stepPage.value, pageCount.value - 1))
+const visibleRows = computed(() => rows.value.slice(
+  currentPage.value * REBASE_STEP_PAGE_SIZE,
+  (currentPage.value + 1) * REBASE_STEP_PAGE_SIZE,
+))
+watch(() => session.value?.plan, () => { stepPage.value = 0 })
 </script>
 
 <template>
@@ -101,14 +109,18 @@ const rows = computed(() => {
         </fieldset>
         <template v-if="session.plan">
           <p v-if="!rows.length" class="text-gc-13 text-tx2">{{ REBASE_COPY.empty }}</p>
+          <nav v-if="pageCount > 1" class="flex gap-gc-8" :aria-label="REBASE_COPY.heading">
+            <GcButton data-rebase-steps-previous :disabled="currentPage === 0" @click="stepPage = currentPage - 1">{{ REBASE_COPY.previousSteps }}</GcButton>
+            <GcButton data-rebase-steps-next :disabled="currentPage + 1 >= pageCount" @click="stepPage = currentPage + 1">{{ REBASE_COPY.nextSteps }}</GcButton>
+          </nav>
           <ol class="flex flex-col gap-gc-8">
             <GcRebaseStep
-              v-for="(row, index) in rows" :key="row.step.commitOid"
+              v-for="(row, index) in visibleRows" :key="row.step.commitOid"
               :step="row.step" :summary="row.summary" :group="row.group"
-              :first="index === 0" :last="index === rows.length - 1" :disabled="locked"
-              @action="rebase.changeAction(repoPath, index, $event)"
-              @message="rebase.changeMessage(repoPath, index, $event)"
-              @move="rebase.moveStep(repoPath, index, $event)"
+              :first="currentPage * REBASE_STEP_PAGE_SIZE + index === 0" :last="currentPage * REBASE_STEP_PAGE_SIZE + index === rows.length - 1" :disabled="locked"
+              @action="rebase.changeAction(repoPath, currentPage * REBASE_STEP_PAGE_SIZE + index, $event)"
+              @message="rebase.changeMessage(repoPath, currentPage * REBASE_STEP_PAGE_SIZE + index, $event)"
+              @move="rebase.moveStep(repoPath, currentPage * REBASE_STEP_PAGE_SIZE + index, $event)"
             />
           </ol>
           <GcButton :disabled="locked || recoveriesLoading || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>

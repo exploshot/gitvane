@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const ROOT_UID: u32 = 0;
 const UNTRUSTED_WRITE: u32 = 0o022;
+const UNTRUSTED_SOCKET_ACCESS: u32 = 0o077;
 const STICKY_BIT: u32 = 0o1000;
 const MODE_BITS: u32 = 0o7777;
 const PRIVATE_MODE: u32 = 0o700;
@@ -43,7 +44,10 @@ fn validate_socket(path: &Path) -> Result<(Dev, u64)> {
     let directory = agent_parent(parent, owner)?;
     let name = path.file_name().ok_or_else(invalid)?;
     let metadata = statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| invalid())?;
-    if FileType::from_raw_mode(metadata.st_mode) != FileType::Socket || metadata.st_uid != owner {
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::Socket
+        || metadata.st_uid != owner
+        || metadata.st_mode & UNTRUSTED_SOCKET_ACCESS != 0
+    {
         return Err(invalid());
     }
     Ok((metadata.st_dev, metadata.st_ino))

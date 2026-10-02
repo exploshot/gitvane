@@ -12,6 +12,23 @@ const OVERSIZED_MERGE_HEAD_BYTES: usize = 65 * 1024;
 const MERGE_HOOK_STDOUT: &str = "pre-merge-commit stdout failure reason";
 const MERGE_HOOK_STDERR: &str = "pre-merge-commit stderr failure reason";
 const OVERSIZED_HOOK_STDOUT_CHARS: usize = 4097;
+const OVERSIZED_CLEANUP_RECORD_BYTES: u64 = 64 * 1024 + 1;
+const MERGE_CLEANUP_RECORD: &str = "gitvane-merge-cleanup.json";
+const CLEANUP_RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
+
+#[test]
+fn oversized_sparse_merge_cleanup_record_is_rejected_before_json_parsing() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init(directory.path()).unwrap();
+    let record = std::fs::File::create(repository.path().join(MERGE_CLEANUP_RECORD)).unwrap();
+    record.set_len(OVERSIZED_CLEANUP_RECORD_BYTES).unwrap();
+
+    let result = git_engine::read_merge_cleanup_record(directory.path().to_str().unwrap());
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason }) if reason == CLEANUP_RECORD_TOO_LARGE
+    ));
+}
 
 fn refreshed_index(repo: &Repository) -> Index {
     let mut index = repo.index().unwrap();

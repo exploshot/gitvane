@@ -3,6 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+use std::{ffi::CString, io::Write, os::unix::ffi::OsStrExt, sync::mpsc, time::Duration};
+
 use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
@@ -21,6 +24,51 @@ const FEATURE_CONTENT: &str = "feature\n";
 const MAIN_CONTENT: &str = "main\n";
 const SHARED_HISTORY_COMMITS: usize = 200_000;
 const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
+#[cfg(unix)]
+const INTEGRATION_SESSION_FILE: &str = "gitvane-branch-integration.json";
+#[cfg(unix)]
+const OVERSIZED_SESSION_BYTES: usize = 16 * 1024 + 1;
+#[cfg(unix)]
+const SESSION_READ_DEADLINE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const SESSION_TOO_LARGE: &str = "branch integration session exceeds its bound";
+#[cfg(unix)]
+const FIFO_PERMISSIONS: libc::mode_t = 0o600;
+
+#[cfg(unix)]
+#[test]
+fn branch_integration_session_stops_reading_a_growing_marker_at_its_bound() {
+    let fixture = Fixture::new();
+    let marker = fixture.repository.path().join(INTEGRATION_SESSION_FILE);
+    let path = CString::new(marker.as_os_str().as_bytes()).expect("marker path");
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
+    let guard = fs::OpenOptions::new().read(true).write(true).open(&marker).expect("fifo guard");
+    let (close_tx, close_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    let writer_marker = marker.clone();
+    let writer = std::thread::spawn(move || {
+        let mut pipe = fs::OpenOptions::new().write(true).open(writer_marker).expect("fifo writer");
+        pipe.write_all(&vec![b' '; OVERSIZED_SESSION_BYTES]).expect("marker bytes");
+        close_rx.recv().expect("close signal");
+    });
+    let repository_path = fixture.path().to_owned();
+    let reader = std::thread::spawn(move || {
+        result_tx
+            .send(git_engine::list_branch_integration_sessions(&repository_path))
+            .expect("reader result");
+    });
+
+    let early_result = result_rx.recv_timeout(SESSION_READ_DEADLINE);
+    close_tx.send(()).expect("close writer");
+    drop(guard);
+    writer.join().expect("writer thread");
+    reader.join().expect("reader thread");
+    let result = early_result.expect("reader must stop before the writer closes");
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == SESSION_TOO_LARGE
+    ));
+}
 
 struct Fixture {
     directory: TempDir,

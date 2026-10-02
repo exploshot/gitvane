@@ -34,6 +34,7 @@ pub(crate) const SORT_KEY: &str = "sort";
 pub(crate) const SORT_DESCENDING: &str = "desc";
 
 const FIRST_PAGE: u32 = 1;
+const PAGE_AFTER_CAP: u32 = MAX_PR_INBOX_PAGES_PER_BUCKET + 1;
 const REFERENCE_SEPARATOR: char = '!';
 pub(crate) const ACCOUNT_ID_FIELD: &str = "account id";
 
@@ -89,7 +90,9 @@ impl GitlabAdapter {
                 if next_page <= current_page {
                     return Err(invalid(REPEATED_INBOX_PAGE));
                 }
-                if next_page > MAX_PR_INBOX_PAGES_PER_BUCKET {
+                let is_truncation_cursor =
+                    current_page == MAX_PR_INBOX_PAGES_PER_BUCKET && next_page == PAGE_AFTER_CAP;
+                if next_page > MAX_PR_INBOX_PAGES_PER_BUCKET && !is_truncation_cursor {
                     return Err(invalid(INVALID_INBOX_PAGE));
                 }
                 Some(PullRequestInboxCursor::next(self.scope(), bucket, &next_page.to_string())?)

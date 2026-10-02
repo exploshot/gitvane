@@ -305,7 +305,7 @@ const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
     const rightY = right.y + right.height / 2 - center.y
     return leftX * leftX + leftY * leftY - rightX * rightX - rightY * rightY
   }).slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
-  const prioritized = [selected, kept[0], kept[kept.length - 1], ...nearest]
+  const prioritized = [selected, kept[0], ...nearest]
     .filter((node): node is ReviewCanvasNode => node !== undefined)
   return [...new Set(prioritized)].slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
 })

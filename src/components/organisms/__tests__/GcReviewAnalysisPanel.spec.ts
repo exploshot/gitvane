@@ -13,7 +13,7 @@ import {
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
+import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -333,7 +333,7 @@ describe('GcReviewAnalysisPanel', () => {
     const card = wrapper.get('[data-review-fold="request-path:request-path"]')
     expect(card.get('.review-fold-summary').text()).toBe(REVIEW_ANALYSIS_COPY.foldCardSummary(0, 0))
     await card.trigger('click')
-    const batches = wrapper.emitted('setNodesExpanded') ?? []
+    const batches = (wrapper.emitted('setNodesExpanded') ?? []) as [SetReviewNodesExpandedRequest][]
     expect(batches.length).toBeGreaterThan(0)
     expect(batches).toHaveLength(1)
     const batch = batches[0]?.[0]
@@ -361,7 +361,7 @@ describe('GcReviewAnalysisPanel', () => {
     const wrapper = panel('1x', [], plan)
     await wrapper.get('[data-review-fold="request-path:request-path"]').trigger('click')
 
-    const batches = wrapper.emitted('setNodesExpanded') ?? []
+    const batches = (wrapper.emitted('setNodesExpanded') ?? []) as [SetReviewNodesExpandedRequest][]
     expect(batches).toHaveLength(2)
     expect(batches[0]?.[0]?.nodeIds).toHaveLength(REVIEW_NODE_EXPANSION_BATCH_LIMIT)
     expect(batches[1]?.[0]?.nodeIds).toHaveLength(1)

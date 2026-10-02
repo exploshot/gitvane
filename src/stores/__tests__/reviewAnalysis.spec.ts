@@ -44,6 +44,7 @@ const mockCommands = vi.hoisted(() => ({
   setReviewNodeExpanded: vi.fn(),
   rankPullRequestInbox: vi.fn(),
   getReviewFileDiff: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
@@ -163,6 +164,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   useReviewAnalysisStore().updateFailureToast({ kind: 'mount' })
   for (const command of Object.values(mockCommands)) command.mockReset()
+  let sequence = 0
+  mockCommands.issueJobSequence.mockImplementation(async () => ok(++sequence))
   mockCommands.getReviewDensity.mockResolvedValue(ok('1x'))
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
@@ -811,6 +814,7 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     const selected = store.selectAnchor({ filePath: 'src/old-name.ts', side: 'old', lineStart: 1, lineEnd: 1, baseOid, headOid, contextHash: 'a'.repeat(64), targetHash: 'b'.repeat(64) }, 'rename')
+    await flushPromises()
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
     await store.load(review, '3'.repeat(40))
     resolveDiff(ok(null))

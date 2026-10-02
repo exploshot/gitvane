@@ -162,6 +162,7 @@ describe('remote connect flow, driven through the real App shell', () => {
     await nextTick()
     await flushPromises()
 
+    await vi.waitFor(() => expect(wrapper.findAll(HEALTH_PILL_SELECTOR)).toHaveLength(1))
     const pills = wrapper.findAll(HEALTH_PILL_SELECTOR)
     expect(pills).toHaveLength(1)
     expect(pills[0]!.attributes('aria-label')).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)

@@ -119,6 +119,7 @@ fn approval_is_bound_to_the_only_unsettled_remote() {
     let temp = tempfile::tempdir().unwrap();
     isolated_environment!(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    repository.config().unwrap().set_bool("credential.useHttpPath", true).unwrap();
     let approvals = temp.path().join("approvals");
     let actions = temp.path().join("actions");
     let script = helper_script(
@@ -605,7 +606,7 @@ fn credential_cache_evicts_old_urls_after_reaching_its_bound() {
     let script = helper_script(
         temp.path(),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n",
+            "#!/bin/sh\nif [ \"$1\" = get ]; then printf '%s\\n' \"$1\" >> '{}'; printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n",
             log.display()
         ),
     );
@@ -624,6 +625,7 @@ fn credential_cache_evicts_old_urls_after_reaching_its_bound() {
             source.credential(&request).unwrap(),
             GitCredential::UserPassPlaintext { .. }
         ));
+        source.finish(true).unwrap();
         requested_remote_count += 1;
     }
     let oldest_url = "https://example.test/repository-0.git";

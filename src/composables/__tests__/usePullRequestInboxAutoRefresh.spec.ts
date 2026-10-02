@@ -192,6 +192,7 @@ describe('pull request inbox auto refresh', () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()
     const releases: Array<() => void> = []
+    load.mockClear()
     load.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve) }))
 
     emitChanged({ connectionIds: ['github|account-1'] })
@@ -212,6 +213,7 @@ describe('pull request inbox auto refresh', () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()
     let rejectFirst!: (reason: Error) => void
+    load.mockClear()
     load.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectFirst = reject }))
     load.mockResolvedValue(undefined)
 

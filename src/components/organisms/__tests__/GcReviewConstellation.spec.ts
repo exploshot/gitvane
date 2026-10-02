@@ -425,10 +425,13 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.text()).not.toContain('The saved analysis is stale.')
   })
 
-  it('draws section trees with the entry at the bottom and labelled arrows to children', () => {
+  it('draws section trees with the entry at the bottom and labelled arrows to children', async () => {
     const expected = visible('10x')
     expect(expected.sections).toHaveLength(4)
     const wrapper = canvas()
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
     expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(4)
     expect(wrapper.findAll('[data-review-canvas-file]')).toHaveLength(0)
     expect(wrapper.findAll('[data-review-canvas-node]')).toHaveLength(4)
@@ -741,7 +744,9 @@ describe('GcReviewConstellation', () => {
     }))
     const files = [{
       ...sourceFile,
-      sectionTree: { ...sourceFile.sectionTree, sections, branches: [] },
+      sectionTree: { ...sourceFile.sectionTree, sections, branches: sections.slice(1).map((child, index) => ({
+        parentId: sections[0]!.id, childId: child.id, order: index, explanation: `Review ${child.title}.`,
+      })) },
     }]
     const plan = {
       ...largeAnalysis(),

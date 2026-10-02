@@ -2,6 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'

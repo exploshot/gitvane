@@ -127,7 +127,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
     await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
     const back = wrapper.get('[data-ui="repo.settings.back"]')
-    await back.trigger('keydown', { key: '+', bubbles: true, cancelable: true })
+    await back.trigger('keydown', { key: '+' })
 
     expect(mutate).not.toHaveBeenCalled()
   })

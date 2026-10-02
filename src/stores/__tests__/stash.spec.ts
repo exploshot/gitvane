@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
@@ -6,7 +7,7 @@ import { STASH_COPY } from '@/constants/stash'
 import type { StashEntry, StashListing } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listStashes: vi.fn(), saveStash: vi.fn(), applyStash: vi.fn(), popStash: vi.fn(), dropStash: vi.fn(),
+  listStashes: vi.fn(), saveStash: vi.fn(), applyStash: vi.fn(), popStash: vi.fn(), dropStash: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -25,6 +26,8 @@ function listing(entries: StashEntry[]): StashListing {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  let sequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
   setActivePinia(createPinia())
   vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
 })
@@ -76,6 +79,7 @@ describe('useStashStore load', () => {
     const store = useStashStore()
     const first = store.load(REPO_PATH)
     const second = store.load(REPO_PATH)
+    await flushPromises()
     resolveSecond?.({ status: 'ok', data: listing([entry({ index: 1 })]) })
     await second
     resolveFirst?.({ status: 'ok', data: listing([entry({ index: 0 })]) })

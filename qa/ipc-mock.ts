@@ -621,6 +621,11 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   set_review_density: (): ReviewDensity => REVIEW_DENSITY,
   get_review_node_expansions: (): ReviewNodeId[] => REVIEW_EXPANDED_NODES,
   set_review_node_expanded: (): ReviewNodeId[] => REVIEW_EXPANDED_NODES,
+  set_review_nodes_expanded: (args) => {
+    const request = args?.request as { nodeIds: ReviewNodeId[]; expanded: boolean } | undefined
+    if (request === undefined) throw new Error('Missing review node expansion request')
+    return request.nodeIds.map(nodeId => ({ nodeId, expanded: request.expanded }))
+  },
   rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
   get_review_file_diff: reviewFileDiff,
   create_local_pull_request: (): LocalPullRequestCreateOutcome => ({

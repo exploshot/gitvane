@@ -18,17 +18,17 @@ import { available, entry, inspection, listing, subtreeEntry, subtreeListing } f
 import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
 
 const {
-  listSubmodules, inspectSubmodule, cancelJob, listSubtrees,
+  listSubmodules, inspectSubmodule, cancelJob, listSubtrees, issueJobSequence,
   initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
   addSubtree, pullSubtree,
 } = vi.hoisted(() => ({
-  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
+  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(), issueJobSequence: vi.fn(),
   initSubmodule: vi.fn(), syncSubmoduleUrl: vi.fn(), updateSubmoduleToRecordedCommit: vi.fn(), removeSubmodule: vi.fn(),
   addSubtree: vi.fn(), pullSubtree: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
-    listSubmodules, inspectSubmodule, cancelJob, listSubtrees,
+    listSubmodules, inspectSubmodule, cancelJob, listSubtrees, issueJobSequence,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
     addSubtree, pullSubtree,
   },
@@ -45,6 +45,9 @@ beforeEach(() => {
   removeSubmodule.mockReset()
   addSubtree.mockReset()
   pullSubtree.mockReset()
+  issueJobSequence.mockReset()
+  let sequence = 0
+  issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
   cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
 })
@@ -102,6 +105,7 @@ describe('submodule listing', () => {
     const replaced = entry({ path: 'vendor/other' })
     listSubmodules.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: listing({ entries: [replaced] }) })
     const first = submodules.load()
+    await flushPromises()
     await submodules.load()
     expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBMODULE_LIST_JOB_PREFIX), sequence: 1 }, reason: SUBMODULE_CANCELLATION_REASON })
     pending.resolve({ status: 'ok', data: listing() })
@@ -116,6 +120,7 @@ describe('submodule listing', () => {
     listSubmodules.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: listing() })
     cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Cancellation was refused' } })
     const first = submodules.load()
+    await flushPromises()
     await submodules.load()
     await flushPromises()
     expect(submodules.listState.value).toBe('error')
@@ -219,7 +224,7 @@ describe('submodule inspection', () => {
     await submodules.load()
     await submodules.select(PATH)
     expect(inspectSubmodule).toHaveBeenCalledOnce()
-    expect(inspectSubmodule).toHaveBeenCalledWith(REPO, PATH, { queryKey: expect.stringContaining(SUBMODULE_INSPECT_JOB_PREFIX), sequence: 1 })
+    expect(inspectSubmodule).toHaveBeenCalledWith(REPO, PATH, { queryKey: expect.stringContaining(SUBMODULE_INSPECT_JOB_PREFIX), sequence: 2 })
     expect(store.repoPath).toBe(REPO)
     expect(submodules.selectedEntry.value?.path).toBe(PATH)
     expect(submodules.checkout.value?.workdirPath).toBe('/repo/vendor/child')
@@ -247,6 +252,7 @@ describe('submodule inspection', () => {
     const other = entry({ path: 'vendor/other' })
     inspectSubmodule.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: inspection({ entry: other }) })
     const first = submodules.select(PATH)
+    await flushPromises()
     await submodules.select('vendor/other')
     expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBMODULE_INSPECT_JOB_PREFIX), sequence: 1 }, reason: SUBMODULE_CANCELLATION_REASON })
     pending.resolve({ status: 'ok', data: inspection() })
@@ -277,6 +283,7 @@ describe('submodule inspection', () => {
     const pending = inspectionPromise()
     inspectSubmodule.mockReturnValueOnce(pending.promise)
     const select = submodules.select(PATH)
+    await flushPromises()
     submodules.clearInspection()
     expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBMODULE_INSPECT_JOB_PREFIX), sequence: 1 }, reason: SUBMODULE_CANCELLATION_REASON })
     pending.resolve({ status: 'ok', data: inspection() })
@@ -322,8 +329,8 @@ describe('submodule inspection', () => {
     const pending = inspectionPromise()
     inspectSubmodule.mockReturnValueOnce(pending.promise)
     const refresh = submodules.reload()
-    expect(submodules.openable.value).toBe(false)
     await flushPromises()
+    expect(submodules.openable.value).toBe(false)
     expect(submodules.inspectState.value).toBe('loading')
     expect(submodules.selectedPath.value).toBe(PATH)
     expect(submodules.checkout.value?.matchesHeadPin).toBe(false)
@@ -403,7 +410,7 @@ describe('subtree listing', () => {
     const { submodules } = setup()
     listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry(), subtreeEntry({ prefix: 'vendor/other' })] }) })
     await submodules.reload()
-    expect(listSubtrees).toHaveBeenCalledWith(REPO, { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 1 })
+    expect(listSubtrees).toHaveBeenCalledWith(REPO, { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 2 })
     expect(submodules.subtrees.value).toHaveLength(2)
     expect(submodules.subtreeState.value).toBe('ready')
     expect(submodules.subtreeError.value).toBeNull()
@@ -440,8 +447,9 @@ describe('subtree listing', () => {
     const pending = subtreesPromise()
     listSubtrees.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry({ prefix: 'vendor/newer' })] }) })
     const first = submodules.reload()
+    await flushPromises()
     await submodules.reload()
-    expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 1 }, reason: SUBMODULE_CANCELLATION_REASON })
+    expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 2 }, reason: SUBMODULE_CANCELLATION_REASON })
     pending.resolve({ status: 'ok', data: subtreeListing() })
     await first
     expect(submodules.subtrees.value).toHaveLength(1)
@@ -699,6 +707,7 @@ describe('background reload', () => {
     listSubmodules.mockReturnValueOnce(first.promise)
     listSubtrees.mockReturnValueOnce(firstSubtrees.promise)
     const loading = submodules.reload()
+    await flushPromises()
     expect(submodules.listState.value).toBe('loading')
     expect(submodules.subtreeState.value).toBe('loading')
     first.resolve({ status: 'ok', data: listing() })

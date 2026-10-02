@@ -10,7 +10,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn() }))
+const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 const scopes: ReturnType<typeof effectScope>[] = []
 const sha = 'a'.repeat(40)
@@ -24,7 +24,7 @@ function setup() {
   const actions = scope.run(useRepositoryCommands)!
   return { repository, refresh, actions }
 }
-beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks() })
+beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks(); let sequence = 0; mocks.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop(); vi.restoreAllMocks() })
 
 describe('repository commands', () => {
@@ -254,6 +254,7 @@ it('cancels a running pull by its exact job and clears its mutation lock after c
   mocks.pullBranch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   mocks.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
   const pending = actions.pull('rebase')
+  await flushPromises()
   const job = actions.pullJob.value
   expect(job).not.toBeNull()
   await actions.cancelPull()

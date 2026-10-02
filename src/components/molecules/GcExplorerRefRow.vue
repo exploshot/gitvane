@@ -351,6 +351,7 @@ async function chooseContextAction(action: string): Promise<void> {
         </div>
       </form>
     </GcModal>
+    <p v-if="error !== null && !outcomeOpen" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
     <GcModal v-if="outcomeOpen" open :title="branchCopy.outcomeTitle" @close="actions.dismissOutcome()">
       <div class="flex flex-col gap-gc-8">
         <p v-if="error !== null" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>

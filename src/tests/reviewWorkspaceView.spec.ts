@@ -44,6 +44,7 @@ const commands = vi.hoisted(() => ({
   getReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   getReviewFileDiff: vi.fn(),
+  issueJobSequence: vi.fn(),
   listReviewMarks: vi.fn(),
   setReviewMark: vi.fn(),
   clearReviewMark: vi.fn(),
@@ -152,6 +153,8 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  let sequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
   useProvidersStore().accounts = [account]
   fixtureAnalysis.mockReset()
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
@@ -904,6 +907,7 @@ describe('GcReviewWorkspaceView', () => {
     const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
     wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
     wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
+    await flushPromises()
     expect(runtimeRequests()).toHaveLength(2)
     expect(store.active.fileDiffs.runtime?.error).toBeNull()
     finishDiff({ status: 'ok', data: recovered })
@@ -982,7 +986,7 @@ describe('GcReviewWorkspaceView', () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
 
     press(shortcutKey('openShortcutSheet'))
-    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1))
     expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
 
     press(shortcutKey('closePaneOrComposer'))

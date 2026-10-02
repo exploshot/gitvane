@@ -273,7 +273,7 @@ describe('NGG-32 generated IPC coverage', () => {
     const { registered, rust, generated } = liveSurface()
     const rustNames = rust.map(({ name }) => name)
     const generatedNames = generated.map(({ name }) => name)
-    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(9)
+    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(10)
     for (const name of REVIEW_ANALYSIS_COMMANDS) {
       expect(registered).toContain(name)
       expect(rustNames).toContain(name)

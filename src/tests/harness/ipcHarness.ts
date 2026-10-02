@@ -125,6 +125,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   setReviewDensity: notFixtured('setReviewDensity'),
   getReviewNodeExpansions: notFixtured('getReviewNodeExpansions'),
   setReviewNodeExpanded: notFixtured('setReviewNodeExpanded'),
+  setReviewNodesExpanded: notFixtured('setReviewNodesExpanded'),
   rankPullRequestInbox: notFixtured('rankPullRequestInbox'),
   getReviewFileDiff: notFixtured('getReviewFileDiff'),
 
@@ -143,6 +144,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getCommitGraphPage: notFixtured('getCommitGraphPage'),
   getJobProgress: notFixtured('getJobProgress'),
   cancelJob: notFixtured('cancelJob'),
+  issueJobSequence: notFixtured('issueJobSequence'),
   listBranches: notFixtured('listBranches'),
   previewBranchIntegration: notFixtured('previewBranchIntegration'),
   listBranchIntegrationSessions: notFixtured('listBranchIntegrationSessions'),

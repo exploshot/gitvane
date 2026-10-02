@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,8 +9,8 @@ import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { CommitNode, GraphPage } from '@/types/generated/bindings'
 
-const { getCommitGraphPage, cancelJob } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), cancelJob: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraphPage, cancelJob } }))
+const { getCommitGraphPage, cancelJob, issueJobSequence } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraphPage, cancelJob, issueJobSequence } }))
 const scopes: ReturnType<typeof effectScope>[] = []
 function node(index: number): CommitNode {
   const signature = { name: 'Reviewer', email: 'reviewer@example.test', timestamp: 100, offsetMinutes: 0 }
@@ -26,7 +27,7 @@ function setup(nodes: CommitNode[] = []) {
   const pages = scope.run(useGraphPages)!
   return { repository, pages }
 }
-beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); cancelJob.mockResolvedValue({ status: 'ok', data: {} }) })
+beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
@@ -108,6 +109,7 @@ describe('history snapshot paging', () => {
     getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve }))
     cancelJob.mockImplementationOnce(() => new Promise(resolve => { resolveCancel = resolve }))
     const loading = pages.loadMore()
+    await flushPromises()
     repository.repoPath = '/other'
     const newGraph = [node(9)]
     repository.commitGraph = newGraph
@@ -124,6 +126,7 @@ describe('history snapshot paging', () => {
     let resolve!: (value: unknown) => void
     getCommitGraphPage.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     const loading = pages.loadMore()
+    await flushPromises()
     const job = getCommitGraphPage.mock.calls[0]?.[2]
     await pages.cancel()
     expect(cancelJob).toHaveBeenCalledWith({ job, reason: 'requestedByUser' })
@@ -198,6 +201,7 @@ it.each(['refresh', 'dispose'])('sends an accepted cancellation when %s interrup
     return Promise.resolve({ status: 'ok', data: {} })
   })
   const loading = pages.loadMore()
+  await flushPromises()
   const job = getCommitGraphPage.mock.calls[0]?.[2]
   if (action === 'refresh') repository.graphRefreshRevision += 1
   else scopes[scopes.length - 1]!.stop()
@@ -224,6 +228,7 @@ it('replaces unfiltered history on solo, rejects a late response, and clears bac
   let finish!: (result: unknown) => void
   getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   const old = pages.loadMore()
+  await flushPromises()
   getCommitGraphPage.mockResolvedValueOnce(respond(page([node(2)], null, 'solo')))
   const filter = { hiddenRefs: [], soloRef: 'refs/heads/topic' }
   seedGraphFilter('/repo', filter)

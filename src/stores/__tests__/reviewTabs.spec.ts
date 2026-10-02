@@ -192,7 +192,7 @@ describe('independent provider review tabs', () => {
     await reviews.load(id)
 
     expect(Object.keys(reviews.records[id].drafts)).toEqual([nextHead])
-    expect(reviews.records[id].drafts[nextHead]).toBe(nextHeadDraft)
+    expect(reviews.records[id].drafts[nextHead]).toStrictEqual(nextHeadDraft)
     expect(reviews.records[id].drafts[HEAD]).toBeUndefined()
     expect(previousHeadDraft?.body).toBe('Old head draft')
   })

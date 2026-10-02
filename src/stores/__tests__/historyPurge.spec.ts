@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobId } from '@/types/generated/bindings'
@@ -5,7 +6,7 @@ import { HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(),
-  getJobProgress: vi.fn(), cancelJob: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -41,6 +42,8 @@ async function completedPurge() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  let sequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
   setActivePinia(createPinia())
   vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
 })
@@ -148,6 +151,7 @@ describe('history purge wizard state', () => {
     store.continueToConfirmation()
     store.confirmationName = 'example'
     const running = store.purge()
+    await flushPromises()
     expect(store.purgeJob).not.toBeNull()
     store.close()
     expect(store.repoPath).toBe(REPO)
@@ -263,6 +267,7 @@ describe('history purge wizard state', () => {
     commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     commands.cancelJob.mockResolvedValue({ status: 'error', error: IPC_ERROR })
     const running = store.purge()
+    await flushPromises()
     expect(store.purgeJob).not.toBeNull()
     expect(await store.cancelPurge()).toBe(false)
     expect(store.error).toEqual(IPC_ERROR)

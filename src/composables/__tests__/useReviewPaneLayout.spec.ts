@@ -83,7 +83,7 @@ describe('useReviewPaneLayout', () => {
   })
 
   it('reports failed persistence and clears the error after a successful write', () => {
-    const setItem = vi.fn((_key: string, _value: string) => { throw new Error('blocked') })
+    const setItem = vi.fn<(key: string, value: string) => void>((_key, _value) => { throw new Error('blocked') })
     vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem })
     const layout = setup(() => 'tab-1')
 

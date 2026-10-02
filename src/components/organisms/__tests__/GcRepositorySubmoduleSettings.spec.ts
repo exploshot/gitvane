@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
+import GcAddSubtreeForm from '@/components/molecules/GcAddSubtreeForm.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import { entry, subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
@@ -131,5 +132,25 @@ describe('GcRepositorySubmoduleSettings', () => {
     const prefix = document.querySelector<HTMLInputElement>(`[data-ui="${NAMESPACE}.subtrees.add-form.prefix"]`)
     if (prefix === null) throw new Error('Expected the add-subtree form to reopen')
     expect(prefix.value).toBe('')
+  })
+
+  it('discards a pending add-subtree form when the repository changes', async () => {
+    const wrapper = mountSettings({ repoPath: '/repo-one' })
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    const prefix = document.querySelector<HTMLInputElement>(`[data-ui="${NAMESPACE}.subtrees.add-form.prefix"]`)
+    if (prefix === null) throw new Error('Expected the add-subtree form to open')
+    const staleForm = wrapper.findComponent(GcAddSubtreeForm)
+    prefix.value = 'vendor/old'
+    prefix.dispatchEvent(new Event('input'))
+
+    await wrapper.setProps({ repoPath: '/repo-two' })
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)).toBeNull()
+    staleForm.vm.$emit('submit', 'vendor/old', 'https://example.com/old.git', 'HEAD', false)
+    expect(wrapper.emitted('addSubtree')).toBeUndefined()
+
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    const reopenedPrefix = document.querySelector<HTMLInputElement>(`[data-ui="${NAMESPACE}.subtrees.add-form.prefix"]`)
+    if (reopenedPrefix === null) throw new Error('Expected the add-subtree form to reopen')
+    expect(reopenedPrefix.value).toBe('')
   })
 })

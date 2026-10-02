@@ -314,6 +314,24 @@ describe('submodule inspector', () => {
     expect(wrapper.emitted('remove')).toHaveLength(1)
   })
 
+  it('discards a removal confirmation when the repository changes at the same path', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ repoPath: '/repo-one' })
+    await hook(wrapper, 'action-remove').trigger('click')
+    await nextTick()
+    const staleConfirm = teleportedNode('remove-confirm-confirm')
+
+    await wrapper.setProps({ repoPath: '/repo-two' })
+    expect(document.querySelector('[data-ui="submodule-inspector.remove-confirm-confirm"]')).toBeNull()
+    staleConfirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(wrapper.emitted('remove')).toBeUndefined()
+
+    await hook(wrapper, 'action-remove').trigger('click')
+    await nextTick()
+    teleportedNode('remove-confirm-confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(wrapper.emitted('remove')).toHaveLength(1)
+  })
+
   it('lists subtree rows with their prefix and short commits', () => {
     const subtrees = [subtreeEntry(), subtreeEntry({ prefix: 'vendor/other', splitCommit: null })]
     const wrapper = render({ subtrees })

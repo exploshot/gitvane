@@ -693,7 +693,7 @@ pub fn validate_review_draft_anchor_resolutions(
                     shared_types::DiffSide::Old => context.old_line_count,
                     shared_types::DiffSide::New => context.new_line_count,
                 })
-                .ok_or_else(|| Error::ReviewAnchor {
+                .ok_or(Error::ReviewAnchor {
                     reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
                 })?;
             if anchor.line_start == 0
@@ -707,11 +707,10 @@ pub fn validate_review_draft_anchor_resolutions(
             if anchor.side == shared_types::DiffSide::Old {
                 let source = git_engine::RevisionBlobSource::open(workdir)?;
                 let reader = source.revision(base_oid)?;
-                let text = reader.read_blob_text(&anchor.file_path)?.ok_or_else(|| {
-                    Error::ReviewAnchor {
+                let text =
+                    reader.read_blob_text(&anchor.file_path)?.ok_or(Error::ReviewAnchor {
                         reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                    }
-                })?;
+                    })?;
                 let revision = git_engine::RevisionText::from_text(&text)?;
                 let base_anchor = git_engine::build_anchor(
                     &git_engine::AnchorRequest {

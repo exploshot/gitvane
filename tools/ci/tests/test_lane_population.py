@@ -25,9 +25,9 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 631))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 17)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 399))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 656))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'b0355753310b75c36ffd883da3d6c972b9d14eb951fd7d3c894b1c40147869a2')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 400))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 659))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'fc770c2d616c53a3c35065fabc3e22b9bd0a4ef95e8f75dac3209f19b8a7784e')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:

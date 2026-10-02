@@ -41,3 +41,16 @@ fn moved_head_refusal_is_typed_on_the_wire() {
     assert_eq!(value["data"]["reason"]["kind"], "HeadMoved");
     assert_eq!(value["data"]["reason"]["data"]["observedHeadOid"], HEAD);
 }
+
+#[test]
+fn corrupt_local_pull_request_refusal_is_preserved_as_an_error() {
+    let result = ngg::local_check_commands::local_check_refusal(
+        git_engine::LocalPullRequestReadRefusal::Corrupt(
+            git_engine::LocalPullRequestCorruption::InvalidManifest,
+        ),
+    );
+
+    assert!(
+        matches!(result, Err(shared_errors::Error::Validation { reason }) if reason.contains("corrupt"))
+    );
+}

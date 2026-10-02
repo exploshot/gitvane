@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1897),
+    'git-engine': ('git_engine_integration', 1898),
     'gitvane-core': ('issue_tracker_origin', 20),
     'store': ('store_integration', 654),
     'ngg': ('ngg_integration', 412),
@@ -58,14 +58,18 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '5815fb5048f3b1472c73e12debaf255ec480e6a87a825a31f4e0daca107bfec1',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1896),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1897),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 653),
+}
+ADDED_TEST_NAMES = {
+    'git-engine': ('merge_output_limit::merge_driver_stderr_is_capped',),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
         'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
         'branches_batch::independent_pairs_stop_at_their_own_shared_history',
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
+        *ADDED_TEST_NAMES['git-engine'],
     ),
 }
 
@@ -206,7 +210,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        baseline_names = (
+            name for name in names
+            if (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+            and name not in ADDED_TEST_NAMES.get(package, ())
+        )
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:

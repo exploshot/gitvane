@@ -136,6 +136,8 @@ mod local_pull_request_merge;
 mod local_review_threads;
 #[path = "../managed_review.rs"]
 mod managed_review;
+#[path = "../merge_output_limit.rs"]
+mod merge_output_limit;
 #[path = "../merge_structural.rs"]
 mod merge_structural;
 #[path = "../mode_evidence.rs"]

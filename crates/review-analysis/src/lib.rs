@@ -68,6 +68,8 @@ const MAX_BUCKET_STATUSES_PER_ACCOUNT: usize = 2;
 pub const MAX_INBOX_ACCOUNT_STATUSES: usize = MAX_ACCOUNTS * MAX_BUCKET_STATUSES_PER_ACCOUNT;
 pub const MAX_INBOX_ACCOUNT_STATUS_BYTES: usize = 256 * 1024;
 pub const MAX_INBOX_ROW_BYTES: usize = 1024 * 1024;
+pub const MAX_INBOX_LABELS_PER_ROW: usize = 256;
+pub const MAX_INBOX_LABEL_ALLOCATION_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnchorVerification {
@@ -175,8 +177,28 @@ fn charge_inbox_row_bytes(remaining: &mut usize, value: &str) -> Result<()> {
     Ok(())
 }
 
+fn charge_inbox_label_allocation(remaining: &mut usize, labels: &[String]) -> Result<()> {
+    if labels.len() > MAX_INBOX_LABELS_PER_ROW {
+        return Err(invalid("inbox row label count exceeds its limit"));
+    }
+    let vector_bytes = labels
+        .len()
+        .checked_mul(std::mem::size_of::<String>())
+        .ok_or_else(|| invalid("inbox row label allocation exceeds its limit"))?;
+    *remaining = remaining
+        .checked_sub(vector_bytes)
+        .ok_or_else(|| invalid("inbox row label allocation exceeds its limit"))?;
+    for label in labels {
+        *remaining = remaining
+            .checked_sub(label.len())
+            .ok_or_else(|| invalid("inbox row label allocation exceeds its limit"))?;
+    }
+    Ok(())
+}
+
 fn validate_inbox_row_allocation(inputs: &[InboxRankingInput]) -> Result<()> {
     let mut remaining = MAX_INBOX_ROW_BYTES;
+    let mut label_allocation_remaining = MAX_INBOX_LABEL_ALLOCATION_BYTES;
     for input in inputs {
         let row = &input.row;
         let pull_request = &row.pull_request;
@@ -204,6 +226,7 @@ fn validate_inbox_row_allocation(inputs: &[InboxRankingInput]) -> Result<()> {
             charge_inbox_row_bytes(&mut remaining, value)?;
         }
         if let Some(labels) = &pull_request.labels {
+            charge_inbox_label_allocation(&mut label_allocation_remaining, labels)?;
             for label in labels {
                 charge_inbox_row_bytes(&mut remaining, label)?;
             }

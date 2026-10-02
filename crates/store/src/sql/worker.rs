@@ -650,9 +650,10 @@ impl SqlStore {
         &self,
         scope: ReviewAnalysisScope,
         generation: String,
+        capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
     ) -> Result<()> {
         self.call(move |connection| {
-            store::complete_review_analysis_publication(connection, &scope, &generation)
+            store::complete_review_analysis_publication(connection, &scope, &generation, &capture)
         })
         .await
     }

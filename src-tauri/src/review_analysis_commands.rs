@@ -954,13 +954,14 @@ async fn publish_captured_review(
                 &mut begin,
                 &mut publish,
             )?;
+            drop(begin);
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;
             }
             log_review_analysis_phase_durations(&durations);
             let generation = generation
                 .ok_or_else(|| invalid("review analysis publication generation is missing"))?;
-            Ok((analysis.scope, generation))
+            Ok((analysis.scope, generation, comparison))
         })
         .await?;
     if let Some(cancellation) = cancellation {
@@ -973,7 +974,7 @@ async fn publish_captured_review(
     }
     publication
         .store
-        .complete_review_analysis_publication(scope.clone(), generation)
+        .complete_review_analysis_publication(scope.clone(), generation, comparison)
         .await
         .map_err(IpcError::from)?;
     if let Some(cancellation) = cancellation {

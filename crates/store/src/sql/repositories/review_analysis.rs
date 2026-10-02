@@ -1044,7 +1044,8 @@ pub(crate) fn save_review_analysis(
     capture: &ReviewComparisonCapture,
     saved_at: i64,
 ) -> Result<()> {
-    save_review_analysis_contents(connection, analysis, inventory, capture, saved_at, true)
+    save_review_analysis_contents(connection, analysis, inventory, capture, saved_at, true, false)?;
+    Ok(())
 }
 
 fn save_review_analysis_contents(
@@ -1054,7 +1055,8 @@ fn save_review_analysis_contents(
     capture: &ReviewComparisonCapture,
     saved_at: i64,
     publish_pages: bool,
-) -> Result<()> {
+    staged: bool,
+) -> Result<String> {
     if saved_at < 0 {
         return Err(invalid("review analysis saved timestamp is invalid"));
     }
@@ -1072,19 +1074,24 @@ fn save_review_analysis_contents(
     let payload = bounded_chunk_bytes(&manifest, "manifest")?;
     let payload_bytes = i32::try_from(payload.len())
         .map_err(|_| invalid("review analysis JSON byte count is unrepresentable"))?;
-    diesel::update(
-        review_analysis::table
-            .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
-            .filter(review_analysis::is_valid.eq(true))
-            .filter(
-                review_analysis::effective_base_oid
-                    .ne(&owned.base_oid)
-                    .or(review_analysis::head_oid.ne(&owned.head_oid)),
-            ),
-    )
-    .set((review_analysis::is_valid.eq(false), review_analysis::invalidated_at.eq(Some(saved_at))))
-    .execute(connection)
-    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    if !staged {
+        diesel::update(
+            review_analysis::table
+                .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+                .filter(review_analysis::is_valid.eq(true))
+                .filter(
+                    review_analysis::effective_base_oid
+                        .ne(&owned.base_oid)
+                        .or(review_analysis::head_oid.ne(&owned.head_oid)),
+                ),
+        )
+        .set((
+            review_analysis::is_valid.eq(false),
+            review_analysis::invalidated_at.eq(Some(saved_at)),
+        ))
+        .execute(connection)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    }
     let existing: Option<RecordId> = review_analysis::table
         .filter(review_analysis::provider_account_id.eq(&owned.account_id))
         .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
@@ -1096,6 +1103,7 @@ fn save_review_analysis_contents(
         .first(connection)
         .optional()
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let existing = if staged { None } else { existing };
     let analysis_id = match existing {
         Some(existing) => {
             diesel::update(review_analysis::table.find(&existing))
@@ -1124,13 +1132,13 @@ fn save_review_analysis_contents(
                 head_oid: &owned.head_oid,
                 schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION,
                 generation: generation.as_str(),
-                is_valid: true,
+                is_valid: !staged,
                 payload: &payload,
                 payload_bytes,
                 reconciliation_digest: &capture.reconciliation_digest,
                 candidate_metadata: &capture.candidate_metadata,
                 saved_at,
-                invalidated_at: None,
+                invalidated_at: staged.then_some(saved_at),
                 order_rule_digest: &analysis.order_rule_digest,
             };
             diesel::insert_into(review_analysis::table)
@@ -1195,7 +1203,10 @@ fn save_review_analysis_contents(
             insert_page_sections(connection, &analysis_id, &page, ordinal)?;
         }
     }
-    prune(connection, &owned.pull_request_id, saved_at)
+    if !staged {
+        prune(connection, &owned.pull_request_id, saved_at)?;
+    }
+    Ok(generation.to_string())
 }
 
 fn insert_page_sections(
@@ -1329,11 +1340,13 @@ pub(crate) fn begin_review_analysis_publication(
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
     }
-    replace_current_review_comparison(connection, &analysis.scope, capture)?;
-    save_review_analysis_contents(connection, analysis, inventory, capture, saved_at, false)?;
+    let generation = save_review_analysis_contents(
+        connection, analysis, inventory, capture, saved_at, false, true,
+    )?;
     advance_publication_generation(connection, &state, next_projection_generation(&state)?)?;
-    get_review_analysis_manifest(connection, &analysis.scope)?
-        .ok_or_else(|| invalid("review analysis publication manifest is missing"))
+    let row = fetch_review_analysis_generation_row(connection, &analysis.scope, &generation)?
+        .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
+    decode_manifest(&row, &analysis.scope)
 }
 
 pub(crate) fn publish_review_analysis_stack(
@@ -1341,7 +1354,7 @@ pub(crate) fn publish_review_analysis_stack(
     scope: &ReviewAnalysisScope,
     page: &ReviewAnalysisPage,
 ) -> Result<ReviewAnalysisManifest> {
-    let row = fetch_review_analysis_row(connection, scope)?
+    let row = fetch_review_analysis_generation_row(connection, scope, &page.generation)?
         .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
     let mut manifest = decode_manifest(&row, scope)?;
     if manifest.complete || manifest.pending_stack_ids.first() != Some(&page.stack.id) {
@@ -1408,11 +1421,16 @@ pub(crate) fn complete_review_analysis_publication(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
     generation: &str,
+    capture: &ReviewComparisonCapture,
 ) -> Result<()> {
-    let row = fetch_review_analysis_row(connection, scope)?
+    let row = fetch_review_analysis_generation_row(connection, scope, generation)?
         .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
     let mut manifest = decode_manifest(&row, scope)?;
-    if manifest.generation != generation
+    if row.is_valid
+        || row.invalidated_at.is_none()
+        || row.reconciliation_digest != capture.reconciliation_digest
+        || row.candidate_metadata != capture.candidate_metadata
+        || manifest.generation != generation
         || manifest.complete
         || !manifest.pending_stack_ids.is_empty()
     {
@@ -1446,18 +1464,52 @@ pub(crate) fn complete_review_analysis_publication(
     {
         return Err(invalid("review analysis file index is incomplete"));
     }
+    replace_current_review_comparison(connection, scope, capture)?;
+    diesel::update(
+        review_analysis::table
+            .filter(review_analysis::pull_request_id.eq(&row.pull_request_id))
+            .filter(review_analysis::is_valid.eq(true)),
+    )
+    .set((
+        review_analysis::is_valid.eq(false),
+        review_analysis::invalidated_at.eq(Some(row.saved_at)),
+    ))
+    .execute(connection)
+    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
     manifest.complete = true;
     let payload = bounded_chunk_bytes(&manifest, "manifest")?;
     let payload_bytes = i32::try_from(payload.len())
         .map_err(|_| invalid("review analysis JSON byte count is unrepresentable"))?;
     diesel::update(review_analysis::table.find(&row.id))
         .set((
+            review_analysis::is_valid.eq(true),
+            review_analysis::invalidated_at.eq(None::<i64>),
             review_analysis::payload.eq(payload),
             review_analysis::payload_bytes.eq(payload_bytes),
         ))
         .execute(connection)
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    prune(connection, &row.pull_request_id, row.saved_at)?;
     Ok(())
+}
+
+fn fetch_review_analysis_generation_row(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    generation: &str,
+) -> Result<Option<DbReviewAnalysis>> {
+    let owned = resolve_scope(connection, scope)?;
+    review_analysis::table
+        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
+        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
+        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
+        .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .filter(review_analysis::generation.eq(generation))
+        .select(DbReviewAnalysis::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_TABLE, error))
 }
 
 fn fetch_review_analysis_row(

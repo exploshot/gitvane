@@ -318,7 +318,7 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
 }
 
 #[test]
-fn stack_publication_exposes_each_committed_chunk_before_completion() {
+fn staged_stack_publication_exposes_chunks_only_after_completion() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -349,11 +349,10 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
         .expect("first stack committed");
     assert_eq!(first.pending_stack_ids.len(), 1);
     assert!(!first.complete);
-    assert_eq!(
+    assert!(
         store::get_review_analysis_page(&mut connection, &scope(), 0)
-            .expect("first page readable")
-            .expect("first stack exists"),
-        pages[0]
+            .expect("first staged page remains hidden")
+            .is_none()
     );
     assert!(
         store::get_review_analysis_page(&mut connection, &scope(), 1)
@@ -363,11 +362,10 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
     let mut torn = pages[1].clone();
     torn.files.pop();
     assert!(publish_review_analysis_stack(&mut connection, &scope(), &torn).is_err());
-    assert_eq!(
+    assert!(
         get_review_analysis_manifest(&mut connection, &scope())
-            .expect("manifest after refused stack")
-            .expect("manifest remains"),
-        first,
+            .expect("staged manifest remains hidden")
+            .is_none()
     );
     assert!(
         store::get_review_analysis_page(&mut connection, &scope(), 1)
@@ -378,19 +376,88 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
         .expect("second stack committed");
     assert!(second.pending_stack_ids.is_empty());
     assert!(!second.complete);
-    assert_eq!(
+    assert!(
         store::get_review_analysis_page(&mut connection, &scope(), 1)
-            .expect("second page readable")
-            .expect("second stack exists"),
-        pages[1]
+            .expect("second staged page remains hidden")
+            .is_none()
     );
-    complete_review_analysis_publication(&mut connection, &scope(), &manifest.generation)
-        .expect("complete publication");
+    complete_review_analysis_publication(
+        &mut connection,
+        &scope(),
+        &manifest.generation,
+        &capture("main"),
+    )
+    .expect("complete publication");
+    assert_eq!(
+        store::get_review_analysis_page(&mut connection, &scope(), 0)
+            .expect("page after completion"),
+        Some(pages[0].clone())
+    );
     assert!(
         get_review_analysis_manifest(&mut connection, &scope())
             .expect("complete manifest readable")
             .expect("complete manifest exists")
             .complete
+    );
+}
+
+#[test]
+fn failed_staged_publication_keeps_the_last_complete_analysis_visible() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("initial publication baseline");
+    publish_review_analysis(
+        &mut connection,
+        &baseline,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("initial complete analysis");
+    let previous_manifest = get_review_analysis_manifest(&mut connection, &scope())
+        .expect("previous manifest lookup")
+        .expect("previous complete manifest");
+    assert!(previous_manifest.complete);
+    let previous_page = store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("previous page lookup")
+        .expect("previous complete page");
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("replacement publication baseline");
+    let replacement = analysis();
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &replacement,
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("replacement staged");
+    connection
+        .batch_execute(
+            "CREATE TRIGGER review_analysis_stage_failure BEFORE INSERT ON review_analysis_chunk \
+             BEGIN SELECT RAISE(ABORT, 'forced staged page failure'); END",
+        )
+        .expect("page failure trigger installed");
+    let page = replacement
+        .pages(&manifest.generation)
+        .next()
+        .expect("replacement page")
+        .expect("valid replacement page");
+    assert!(publish_review_analysis_stack(&mut connection, &scope(), &page).is_err());
+    let current_manifest = get_review_analysis_manifest(&mut connection, &scope())
+        .expect("current manifest lookup")
+        .expect("previous manifest remains current");
+    assert_eq!(current_manifest.generation, previous_manifest.generation);
+    assert!(current_manifest.complete);
+    assert_eq!(
+        store::get_review_analysis_page(&mut connection, &scope(), 0)
+            .expect("current page lookup")
+            .expect("previous page remains current"),
+        previous_page
     );
 }
 
@@ -432,6 +499,13 @@ fn streamed_section_page_populates_the_section_index() {
         file_id: "file-section".to_string(),
         section_id: "section-main".to_string(),
     };
+    complete_review_analysis_publication(
+        &mut connection,
+        &scope(),
+        &manifest.generation,
+        &capture("main"),
+    )
+    .expect("section publication complete");
     set_review_node_expanded(
         &mut connection,
         &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
@@ -443,8 +517,6 @@ fn streamed_section_page_populates_the_section_index() {
             .expect("analysis exists"),
         vec![node_id]
     );
-    complete_review_analysis_publication(&mut connection, &scope(), &manifest.generation)
-        .expect("section publication complete");
 }
 
 #[test]
@@ -474,10 +546,11 @@ fn sections_migration_preserves_pending_publication() {
     drop(connection);
     let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
         .expect("upgrade pending publication");
-    let restored = get_review_analysis_manifest(&mut connection, &scope())
-        .expect("pending manifest loaded")
-        .expect("pending manifest exists");
-    assert_eq!(restored, manifest);
+    assert!(
+        get_review_analysis_manifest(&mut connection, &scope())
+            .expect("previous manifest lookup")
+            .is_none()
+    );
     let page =
         analysis.pages(&manifest.generation).next().expect("section page").expect("valid page");
     publish_review_analysis_stack(&mut connection, &scope(), &page)
@@ -587,8 +660,8 @@ fn partition_manifest_and_first_chunk_exist_before_other_stack_details() {
     assert_eq!(first.pending_stack_ids[0], analysis.stacks[1].id);
     assert!(
         store::get_review_analysis_page(&mut connection, &scope(), 0)
-            .expect("first stack lookup")
-            .is_some()
+            .expect("first staged stack lookup")
+            .is_none()
     );
     assert!(
         store::get_review_analysis_page(&mut connection, &scope(), 1)

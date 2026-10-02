@@ -248,13 +248,16 @@ pub fn complete_review_analysis_publication(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
     generation: &str,
+    capture: &ReviewComparisonCapture,
 ) -> Result<()> {
     write_transaction(
         connection,
         PUBLISH_REVIEW_ANALYSIS_OPERATION,
         REVIEW_ANALYSIS_TABLE,
         |connection| {
-            review_analysis::complete_review_analysis_publication(connection, scope, generation)
+            review_analysis::complete_review_analysis_publication(
+                connection, scope, generation, capture,
+            )
         },
     )
 }

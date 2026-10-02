@@ -20,7 +20,7 @@ export const IPC_ERROR_CODES = [
   'agent_lease_not_found', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',
   'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',
-  'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement', 'history_purge_refused', 'history_purge_ref_moved', 'history_purge_malformed_remote_ref',
+  'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement', 'history_purge_refused', 'history_purge_ref_moved', 'history_purge_plan_changed', 'history_purge_malformed_remote_ref',
   'submodule_url_unusable', 'submodule_removal_refused', 'subtree_trailer_malformed', 'subtree_mutation_refused', 'subtree_rollback_failed', 'git_ref_not_found', 'stash_mutation_refused',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'view_state_recovery',

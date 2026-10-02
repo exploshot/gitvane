@@ -164,8 +164,7 @@ describe('computeStackPreviewGraph', () => {
   })
 
   it('computes ancestry deeper than the call stack', () => {
-    const fixture = stackPreviewFixture('deep-stack', [stackNodePreview('seed', 'clean')])
-    const edges: typeof fixture.afterEdges = []
+    const edges: StackPreview['afterEdges'] = []
     const nodes = Array.from({ length: STACK_ANCESTRY_SIZE_BOUND }, (_, index) => {
       const childNumber = STACK_ANCESTRY_SIZE_BOUND - index - 1
       const parentNumber = childNumber + 1

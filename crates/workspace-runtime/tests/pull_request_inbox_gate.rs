@@ -93,14 +93,14 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
 
     let complete = sweep_account(&store, &account, &source, &now).await.expect("complete sweep");
     assert_eq!(complete.len(), PR_INBOX_BUCKETS.len());
-    assert!(complete.len() >= 1, "bucket population");
+    assert!(!complete.is_empty(), "bucket population");
     assert!(complete.iter().all(|bucket| bucket.changed));
     assert!(complete.iter().all(|bucket| bucket.state.status == PullRequestInboxStatus::Complete));
 
     source.0.store(OFFLINE_MODE, Ordering::SeqCst);
     let failed = sweep_account(&store, &account, &source, &now).await.expect("failed sweep");
     assert_eq!(failed.len(), PR_INBOX_BUCKETS.len());
-    assert!(failed.len() >= 1, "bucket population");
+    assert!(!failed.is_empty(), "bucket population");
     assert!(failed.iter().all(|bucket| bucket.changed));
     assert!(failed.iter().all(|bucket| bucket.state.status == PullRequestInboxStatus::Failed));
     assert!(
@@ -111,7 +111,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
     let reclassified =
         sweep_account(&store, &account, &source, &now).await.expect("reclassified sweep");
     assert_eq!(reclassified.len(), PR_INBOX_BUCKETS.len());
-    assert!(reclassified.len() >= 1, "bucket population");
+    assert!(!reclassified.is_empty(), "bucket population");
     assert!(reclassified.iter().all(|bucket| bucket.changed));
     assert!(
         reclassified
@@ -121,7 +121,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
 
     let repeated = sweep_account(&store, &account, &source, &now).await.expect("repeated sweep");
     assert_eq!(repeated.len(), PR_INBOX_BUCKETS.len());
-    assert!(repeated.len() >= 1, "bucket population");
+    assert!(!repeated.is_empty(), "bucket population");
     assert!(repeated.iter().all(|bucket| !bucket.changed));
 
     let listing = store
@@ -134,7 +134,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
         .await
         .expect("persisted inbox states");
     assert_eq!(listing.states.len(), PR_INBOX_BUCKETS.len());
-    assert!(listing.states.len() >= 1, "persisted bucket population");
+    assert!(!listing.states.is_empty(), "persisted bucket population");
     assert!(listing.states.iter().all(|state| state.status == PullRequestInboxStatus::Failed));
     assert!(
         listing

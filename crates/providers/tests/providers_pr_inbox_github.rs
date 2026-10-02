@@ -384,8 +384,8 @@ async fn inbox_query_requests_view_and_row_facts() {
     let reviewer_size = variables["reviewerSize"].as_u64().expect("reviewer size");
     assert!(page_size >= 1);
     assert!(
-        1 + page_size * (1 + label_size + reviewer_size * 3 + reviewer_size * reviewer_size)
-            <= MAX_GITHUB_GRAPHQL_NODES
+        page_size * (1 + label_size + reviewer_size * 3 + reviewer_size * reviewer_size)
+            < MAX_GITHUB_GRAPHQL_NODES
     );
     let query = bodies[0]["query"].as_str().expect("query");
     assert!(query.contains("viewer { databaseId login }"));

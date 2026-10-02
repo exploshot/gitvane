@@ -268,6 +268,7 @@ async fn custom_mutation_rechecks_a_revoked_grant_after_admission() {
     let task = tokio::spawn(custom_repository_mutation_on(
         scheduler(),
         repo.to_str().unwrap().to_owned(),
+        GitOperationKind::Mutation,
         move || {
             admitted.send(()).expect("admission notification");
         },

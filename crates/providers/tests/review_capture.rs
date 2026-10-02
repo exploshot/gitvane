@@ -11,9 +11,10 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
-    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome,
-    ReviewCaptureRefusal, ReviewComparisonBaseSource, ReviewInventoryCompleteness,
-    ReviewInventoryTruncation, ReviewPatchCoverage,
+    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_GITLAB_REVIEW_VERSION_PAGES,
+    MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome, ReviewCaptureRefusal,
+    ReviewComparisonBaseSource, ReviewInventoryCompleteness, ReviewInventoryTruncation,
+    ReviewPatchCoverage,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
@@ -224,6 +225,15 @@ fn gitlab_version_with_id(id: u64) -> Value {
     let mut version = gitlab_version();
     version["id"] = Value::from(id);
     version
+}
+
+fn gitlab_empty_version_page(next_page: Option<usize>) -> TransportResult {
+    let next = next_page.map(|page| {
+        format!(
+            "https://gitlab.com/api/v4/projects/42/merge_requests/7/versions?page={page}&per_page={DEFAULT_PAGE_SIZE}"
+        )
+    });
+    paged_response(json!([]), next.as_deref())
 }
 
 #[tokio::test]
@@ -605,6 +615,43 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
         GitlabAdapter::new(client(scope.clone(), mismatch_transport.clone())).unwrap();
     assert!(mismatch_adapter.capture_review_inventory(&repository(&scope), 7).await.is_err());
     mismatch_transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn gitlab_review_capture_truncates_after_the_version_page_limit() {
+    let scope = gitlab_scope();
+    let mut replies = Vec::new();
+    for _ in 0..2 {
+        replies.push(response(gitlab_merge("1", HEAD, HEAD)));
+        replies.push(response(gitlab_branch()));
+        for page in 1..=MAX_GITLAB_REVIEW_VERSION_PAGES {
+            replies.push(gitlab_empty_version_page(Some(page + 1)));
+        }
+    }
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("an incomplete version listing must produce a truncated capture");
+    };
+    assert_eq!(
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
+    );
+    let version_requests =
+        transport.request_paths().iter().filter(|path| path.ends_with("/versions")).count();
+    assert_eq!(version_requests, 2 * MAX_GITLAB_REVIEW_VERSION_PAGES);
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn gitlab_rejects_a_branch_name_with_an_empty_ref_segment_before_sending() {
+    let scope = gitlab_scope();
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let result = adapter.retarget_target_branch(&repository(&scope), 7, HEAD, "foo//bar").await;
+    assert!(result.is_err());
+    assert_eq!(transport.request_paths().len(), 0);
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 use gitvane_core::review_drafts::save_review_draft_impl;
-use gitvane_core::stack_convert::stack_with_import_to_dto;
+use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_submission_sources::persist_observed_sources;
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::DiffSide;
@@ -8,7 +8,7 @@ use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentDto, ReviewDraftVerdictDto, SaveReviewDraftRequest,
 };
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use store::{
     CommitOid, StackEdgeRecord, StackNodeRecord, StackProvenanceRecord,
     StackProviderBindingDetails, StackRecord, StoredProviderKind, StoredProviderRequestState,
@@ -153,4 +153,223 @@ async fn source_persistence_refuses_a_stack_changed_after_its_read() {
         persisted.stack.nodes[0].provider_binding.as_ref().expect("binding").source_repository_id,
         None
     );
+}
+
+struct SubmissionProviderFixture;
+
+impl gitvane_core::stack_submission::SubmissionProvider for SubmissionProviderFixture {
+    fn accounts(
+        &self,
+    ) -> gitvane_core::provider_commands::ProviderFuture<
+        '_,
+        shared_types::provider::ProviderAccountListing,
+    > {
+        Box::pin(async {
+            Ok(shared_types::provider::ProviderAccountListing {
+                accounts: Vec::new(),
+                unavailable: Vec::new(),
+            })
+        })
+    }
+
+    fn connection<'a>(
+        &'a self,
+        _id: &'a str,
+    ) -> gitvane_core::provider_commands::ProviderFuture<
+        'a,
+        Arc<dyn gitvane_core::stack_submission::SubmissionConnection>,
+    > {
+        Box::pin(async {
+            Err(Error::Validation { reason: PROVIDER_CONNECTION_UNEXPECTED.to_string() })
+        })
+    }
+
+    fn report_credential_warning(&self, warning: String) {
+        eprintln!("{warning}");
+    }
+}
+
+struct SubmissionCredentialFixture;
+
+impl git_engine::CredentialSource for SubmissionCredentialFixture {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential> {
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_string(),
+            username: request.username_from_url().map(str::to_string),
+        })
+    }
+}
+
+struct SubmissionRepositoryCredentials;
+
+impl git_engine::RepositoryCredentials for SubmissionRepositoryCredentials {
+    fn for_repository(
+        &self,
+        _repository: &std::path::Path,
+    ) -> Arc<dyn git_engine::CredentialSource> {
+        Arc::new(SubmissionCredentialFixture)
+    }
+}
+
+struct SubmissionJobContext;
+
+impl gitvane_core::stack_commands::StackJobContext for SubmissionJobContext {
+    fn cancellation_requested(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+const PROVIDER_CONNECTION_UNEXPECTED: &str = "unbound submission requested a provider connection";
+const SUBMISSION_TRUNK: &str = "main";
+const SUBMISSION_BRANCH: &str = "stack/topic";
+const SUBMISSION_STACK_ID: &str = "shared-submission";
+const SUBMISSION_ACTION_COUNT: usize = 1;
+const SUBMISSION_JOB_SEQUENCE: u32 = 1;
+const SUBMISSION_COMMIT_MESSAGE: &str = "fixture";
+const SUBMISSION_USER_NAME: &str = "Fixture";
+const SUBMISSION_USER_EMAIL: &str = "fixture@example.test";
+
+fn submission_git(path: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "commit.gpgsign=false", "-C"])
+        .arg(path)
+        .args(args)
+        .output()
+        .expect("git invocation");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).expect("git output is UTF-8").trim().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_stack_submission_pushes_and_journals_without_tauri() {
+    use gitvane_core::stack_submission::{
+        SubmissionProvider, confirm_stack_submission_impl, preview_stack_submission_impl,
+    };
+    use shared_types::{
+        JobId, Stack, StackEdge, StackId, StackNode, StackProvenance, StackSubmissionOutcome,
+        StackSubmissionPreviewRequest,
+    };
+
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let local = directory.path().join("local");
+    let remote = directory.path().join("remote.git");
+    std::fs::create_dir(&local).expect("local directory");
+    std::fs::create_dir(&remote).expect("remote directory");
+    submission_git(&remote, &["init", "--bare"]);
+    submission_git(&local, &["init", "-b", SUBMISSION_TRUNK]);
+    submission_git(&local, &["config", "user.name", SUBMISSION_USER_NAME]);
+    submission_git(&local, &["config", "user.email", SUBMISSION_USER_EMAIL]);
+    std::fs::write(local.join("main.txt"), SUBMISSION_TRUNK).expect("trunk file");
+    submission_git(&local, &["add", "."]);
+    submission_git(&local, &["commit", "-m", SUBMISSION_COMMIT_MESSAGE]);
+    let trunk_oid = submission_git(&local, &["rev-parse", "HEAD"]);
+    submission_git(&local, &["remote", "add", "origin", remote.to_str().expect("remote path")]);
+    submission_git(&local, &["push", "origin", SUBMISSION_TRUNK]);
+    submission_git(&local, &["checkout", "-b", SUBMISSION_BRANCH]);
+    std::fs::write(local.join("topic.txt"), SUBMISSION_BRANCH).expect("topic file");
+    submission_git(&local, &["add", "."]);
+    submission_git(&local, &["commit", "-m", SUBMISSION_COMMIT_MESSAGE]);
+    let tip_oid = submission_git(&local, &["rev-parse", "HEAD"]);
+    submission_git(&local, &["checkout", SUBMISSION_TRUNK]);
+
+    let identity = git_engine::repository_identity(local.to_str().expect("local path"))
+        .expect("repository identity")
+        .to_str()
+        .expect("identity path")
+        .to_string();
+    let stack = Stack {
+        id: StackId::new(SUBMISSION_STACK_ID.to_string()),
+        repository_identity: identity.clone(),
+        trunk_branch: SUBMISSION_TRUNK.to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![StackNode {
+            branch_name: SUBMISSION_BRANCH.to_string(),
+            tip_oid: tip_oid.clone(),
+            provider_binding: None,
+        }],
+        edges: vec![StackEdge {
+            child_branch: SUBMISSION_BRANCH.to_string(),
+            parent_branch: SUBMISSION_TRUNK.to_string(),
+            fork_oid: trunk_oid,
+            primary: true,
+        }],
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("submission store"));
+    store
+        .write_stack(
+            stack_to_stored(&stack, INITIAL_TIMESTAMP, INITIAL_TIMESTAMP).expect("stack record"),
+        )
+        .await
+        .expect("stored stack");
+    let provider: Arc<dyn SubmissionProvider> = Arc::new(SubmissionProviderFixture);
+    let credentials: Arc<dyn git_engine::RepositoryCredentials> =
+        Arc::new(SubmissionRepositoryCredentials);
+    let preview_path = local.clone();
+    let preview_identity = PathBuf::from(&identity);
+    let preview_store = Arc::clone(&store);
+    let preview_provider = Arc::clone(&provider);
+    let preview_credentials = Arc::clone(&credentials);
+    let preview = tokio::task::spawn_blocking(move || {
+        preview_stack_submission_impl(
+            &preview_store,
+            preview_provider.as_ref(),
+            preview_credentials.as_ref(),
+            &preview_identity,
+            StackSubmissionPreviewRequest {
+                repo_path: preview_path.to_str().expect("preview path").to_string(),
+                stack_id: StackId::new(SUBMISSION_STACK_ID.to_string()),
+                root_branch: None,
+            },
+        )
+    })
+    .await
+    .expect("preview task")
+    .expect("submission preview");
+    assert_eq!(preview.planned_actions.len(), SUBMISSION_ACTION_COUNT);
+    let job =
+        JobId { query_key: SUBMISSION_STACK_ID.to_string(), sequence: SUBMISSION_JOB_SEQUENCE };
+    let confirm_path = local.clone();
+    let confirm_store = Arc::clone(&store);
+    let receipt = tokio::task::spawn_blocking(move || {
+        confirm_stack_submission_impl(
+            &confirm_path,
+            confirm_store,
+            provider,
+            credentials,
+            preview,
+            job,
+            &SubmissionJobContext,
+        )
+    })
+    .await
+    .expect("confirmation task")
+    .expect("confirmation result");
+    assert_eq!(receipt.outcome, StackSubmissionOutcome::Completed);
+    assert_eq!(
+        submission_git(&remote, &["rev-parse", "--verify", "refs/heads/stack/topic"]),
+        tip_oid
+    );
+    let operation = store
+        .find_stack_operation(
+            store::RecordId::parse(receipt.operation_id.as_str()).expect("operation id"),
+            identity,
+        )
+        .await
+        .expect("stored operation")
+        .expect("operation exists");
+    assert_eq!(operation.state, store::StackOperationStateRecord::Completed);
+    assert_eq!(operation.steps.len(), SUBMISSION_ACTION_COUNT);
+    assert_eq!(operation.steps[0].state, store::StoredStackStepState::Applied);
 }

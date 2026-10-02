@@ -1607,6 +1607,7 @@ async fn journaled_provider_action(
                 preview: &preview,
                 repositories: &repositories,
                 credentials: &NoNetworkCredentials,
+                report_warning: &|warning| eprintln!("{warning}"),
             },
         )
         .unwrap();

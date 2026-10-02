@@ -597,7 +597,7 @@ pub fn settle_repository_credentials<T>(
     settlement.result
 }
 
-fn report_credential_warning(warning: Option<String>) {
+pub(crate) fn report_credential_warning(warning: Option<String>) {
     if let Some(warning) = warning {
         if let Some(app) = CREDENTIAL_WARNING_APP.get() {
             if let Err(error) = app.emit(CREDENTIAL_WARNING_EVENT, &warning) {

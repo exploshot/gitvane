@@ -44,6 +44,20 @@ describe('useRemoteDirectoryBrowser', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
   })
 
+  it('refreshes a cached directory when the caller requests fresh remote contents', async () => {
+    mockCommands.listRemoteDirectory
+      .mockResolvedValueOnce({ status: 'ok', data: listingOf('/home/ada', ['old']) })
+      .mockResolvedValueOnce({ status: 'ok', data: listingOf('/home/ada', ['old', 'new']) })
+    const browser = useRemoteDirectoryBrowser()
+
+    await browser.list(COORDS, '/home/ada')
+    await browser.list(COORDS, '/home/ada', { forceRefresh: true })
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+    expect(browser.listing.value?.entries.length).toBeGreaterThan(0)
+    expect(browser.listing.value?.entries.some(entry => entry.name === 'new')).toBe(true)
+  })
+
   it('re-issues the round trip for a different path even under the same host', async () => {
     mockCommands.listRemoteDirectory.mockResolvedValue({ status: 'ok', data: listingOf('/home/ada', []) })
     const browser = useRemoteDirectoryBrowser()

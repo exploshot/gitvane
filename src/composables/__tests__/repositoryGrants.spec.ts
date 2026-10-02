@@ -98,4 +98,22 @@ describe('useRepositoryGrants', () => {
     expect(grants.error.value).toEqual(IPC_ERROR)
     expect(listRepositoryGrants).not.toHaveBeenCalled()
   })
+
+  it('rejects a second revoke until the active request clears its identity', async () => {
+    let resolveRevoke: (value: unknown) => void = () => {}
+    revokeRepositoryGrant.mockImplementationOnce(() => new Promise(resolve => { resolveRevoke = resolve }))
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_B], unreadableCount: 0 } })
+    const grants = useRepositoryGrants()
+
+    const first = grants.revoke('a')
+    const second = await grants.revoke('b')
+
+    expect(second).toBe(false)
+    expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
+    expect(grants.revokingIdentity.value).toBe('a')
+
+    resolveRevoke({ status: 'ok', data: true })
+    await first
+    expect(grants.revokingIdentity.value).toBeNull()
+  })
 })

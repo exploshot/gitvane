@@ -13,6 +13,7 @@ export function useRepositoryGrants() {
   const revokingIdentity = ref<string | null>(null)
   const staleIdentity = ref<string | null>(null)
   let generation = 0
+  let revocationSequence = 0
 
   async function load(): Promise<void> {
     const request = ++generation
@@ -51,6 +52,8 @@ export function useRepositoryGrants() {
   }
 
   async function revoke(identity: string): Promise<boolean> {
+    if (revokingIdentity.value !== null) return false
+    const request = ++revocationSequence
     revokingIdentity.value = identity
     staleIdentity.value = null
     error.value = null
@@ -67,7 +70,7 @@ export function useRepositoryGrants() {
       error.value = worktreeError(reason)
       return false
     } finally {
-      revokingIdentity.value = null
+      if (request === revocationSequence) revokingIdentity.value = null
     }
   }
 

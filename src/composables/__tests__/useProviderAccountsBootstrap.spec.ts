@@ -87,4 +87,19 @@ describe('useProviderAccountsBootstrap', () => {
     expect(providers.accountsLoading).toBe(false)
     expect(providers.error).toBe(PROVIDER_COPY.operationFailed)
   })
+
+  it('retries account loading after a rejected request settles', async () => {
+    commands.listProviderAccounts
+      .mockRejectedValueOnce(new Error('bridge closed'))
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: STORED_ACCOUNTS, unavailable: [] } })
+    const pinia = createPinia()
+    const providers = useProvidersStore(pinia)
+
+    expect(STORED_ACCOUNTS.length).toBeGreaterThan(0)
+    await bootstrapProviderAccounts()
+    await bootstrapProviderAccounts()
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(providers.accounts).toHaveLength(STORED_ACCOUNTS.length)
+  })
 })

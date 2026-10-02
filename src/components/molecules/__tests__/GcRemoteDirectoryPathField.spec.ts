@@ -106,6 +106,27 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
   })
 
+  it('refreshes the root listing when browsing again', async () => {
+    mockCommands.listRemoteDirectory
+      .mockResolvedValueOnce(ok('/home/ada', [
+        { name: 'existing', kind: 'directory', isGitRepository: true },
+      ]))
+      .mockResolvedValueOnce(ok('/home/ada', [
+        { name: 'existing', kind: 'directory', isGitRepository: true },
+        { name: 'added-remotely', kind: 'directory', isGitRepository: true },
+      ]))
+    const wrapper = mountField()
+
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.directory-entry"]').trigger('click')
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('added-remotely')
+  })
+
   it('surfaces truncation instead of silently showing a short list', async () => {
     mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
       { name: 'project', kind: 'directory', isGitRepository: false },

@@ -1,3 +1,7 @@
+use std::cell::Cell;
+use std::fmt;
+
+use serde::de::{self, DeserializeSeed, EnumAccess, SeqAccess, VariantAccess, Visitor};
 use shared_errors::{Error, Result};
 
 pub const PR_QUERY_MAX_DEPTH: usize = 8;
@@ -24,7 +28,7 @@ pub enum PrQueryState {
     Locked,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum PrQuery {
     And(Vec<PrQuery>),
@@ -43,6 +47,235 @@ pub enum PrQuery {
     HasConflict(bool),
     IsStacked(bool),
     StackedOnMyBranches(String),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(field_identifier, rename_all = "camelCase")]
+enum PrQueryVariant {
+    And,
+    Or,
+    Not,
+    Author,
+    State,
+    Label,
+    RepoPattern,
+    RepoIdEquals,
+    TitleContains,
+    HeadOidEquals,
+    Assignee,
+    ReviewRequested,
+    CiStatus,
+    HasConflict,
+    IsStacked,
+    StackedOnMyBranches,
+}
+
+const PR_QUERY_VARIANTS: &[&str] = &[
+    "and",
+    "or",
+    "not",
+    "author",
+    "state",
+    "label",
+    "repoPattern",
+    "repoIdEquals",
+    "titleContains",
+    "headOidEquals",
+    "assignee",
+    "reviewRequested",
+    "ciStatus",
+    "hasConflict",
+    "isStacked",
+    "stackedOnMyBranches",
+];
+
+struct PrQuerySeed<'a> {
+    clauses: &'a Cell<usize>,
+    depth: usize,
+}
+
+impl<'de> serde::Deserialize<'de> for PrQuery {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let clauses = Cell::new(0);
+        PrQuerySeed { clauses: &clauses, depth: ROOT_DEPTH }.deserialize(deserializer)
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for PrQuerySeed<'_> {
+    type Value = PrQuery;
+
+    fn deserialize<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        if self.depth > PR_QUERY_MAX_DEPTH {
+            return Err(de::Error::custom(TOO_DEEP));
+        }
+        if self.clauses.get() >= PR_QUERY_MAX_CLAUSES {
+            return Err(de::Error::custom(TOO_MANY_CLAUSES));
+        }
+        self.clauses.set(self.clauses.get() + 1);
+        deserializer.deserialize_enum(
+            "PrQuery",
+            PR_QUERY_VARIANTS,
+            PrQueryVisitor { clauses: self.clauses, depth: self.depth },
+        )
+    }
+}
+
+struct PrQueryVisitor<'a> {
+    clauses: &'a Cell<usize>,
+    depth: usize,
+}
+
+impl<'de> Visitor<'de> for PrQueryVisitor<'_> {
+    type Value = PrQuery;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a pull request query clause")
+    }
+
+    fn visit_enum<A>(self, data: A) -> std::result::Result<Self::Value, A::Error>
+    where
+        A: EnumAccess<'de>,
+    {
+        let (variant, access) = data.variant::<PrQueryVariant>()?;
+        let child = PrQuerySeed { clauses: self.clauses, depth: self.depth + 1 };
+        match variant {
+            PrQueryVariant::And => {
+                access.newtype_variant_seed(PrQueryGroupSeed { child }).map(PrQuery::And)
+            }
+            PrQueryVariant::Or => {
+                access.newtype_variant_seed(PrQueryGroupSeed { child }).map(PrQuery::Or)
+            }
+            PrQueryVariant::Not => {
+                access.newtype_variant_seed(child).map(|query| PrQuery::Not(Box::new(query)))
+            }
+            PrQueryVariant::Author => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::Author),
+            PrQueryVariant::State => access.newtype_variant().map(PrQuery::State),
+            PrQueryVariant::Label => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_LABEL_BYTES })
+                .map(PrQuery::Label),
+            PrQueryVariant::RepoPattern => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::RepoPattern),
+            PrQueryVariant::RepoIdEquals => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::RepoIdEquals),
+            PrQueryVariant::TitleContains => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::TitleContains),
+            PrQueryVariant::HeadOidEquals => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::HeadOidEquals),
+            PrQueryVariant::Assignee => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::Assignee),
+            PrQueryVariant::ReviewRequested => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::ReviewRequested),
+            PrQueryVariant::CiStatus => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::CiStatus),
+            PrQueryVariant::HasConflict => access.newtype_variant().map(PrQuery::HasConflict),
+            PrQueryVariant::IsStacked => access.newtype_variant().map(PrQuery::IsStacked),
+            PrQueryVariant::StackedOnMyBranches => access
+                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
+                .map(PrQuery::StackedOnMyBranches),
+        }
+    }
+}
+
+struct PrQueryGroupSeed<'a> {
+    child: PrQuerySeed<'a>,
+}
+
+impl<'de> DeserializeSeed<'de> for PrQueryGroupSeed<'_> {
+    type Value = Vec<PrQuery>;
+
+    fn deserialize<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(PrQueryGroupVisitor { child: self.child })
+    }
+}
+
+struct PrQueryGroupVisitor<'a> {
+    child: PrQuerySeed<'a>,
+}
+
+impl<'de> Visitor<'de> for PrQueryGroupVisitor<'_> {
+    type Value = Vec<PrQuery>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a nonempty pull request query group")
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> std::result::Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut clauses = Vec::new();
+        while let Some(clause) = sequence.next_element_seed(PrQuerySeed {
+            clauses: self.child.clauses,
+            depth: self.child.depth,
+        })? {
+            clauses.push(clause);
+        }
+        if clauses.is_empty() {
+            return Err(de::Error::custom(PR_QUERY_EMPTY_GROUP));
+        }
+        Ok(clauses)
+    }
+}
+
+struct PrQueryTextSeed {
+    budget: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for PrQueryTextSeed {
+    type Value = String;
+
+    fn deserialize<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_str(PrQueryTextVisitor { budget: self.budget })
+    }
+}
+
+struct PrQueryTextVisitor {
+    budget: usize,
+}
+
+impl<'de> Visitor<'de> for PrQueryTextVisitor {
+    type Value = String;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("bounded pull request query text")
+    }
+
+    fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        validate_text(value, self.budget).map_err(E::custom)?;
+        Ok(value.to_owned())
+    }
+
+    fn visit_string<E>(self, value: String) -> std::result::Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        validate_text(&value, self.budget).map_err(E::custom)?;
+        Ok(value)
+    }
 }
 
 impl PrQuery {

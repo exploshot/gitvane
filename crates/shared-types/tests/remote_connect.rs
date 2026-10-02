@@ -1,8 +1,19 @@
-use shared_errors::{RemoteConnectError, RemoteConnectPhase};
+use shared_errors::{RemoteConnectError, RemoteConnectPhase, SshHostSpecsError};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_connect::*;
 use shared_types::remote_events::{InvalidationKind, InvalidationMethod, RepositoryInvalidation};
+use shared_types::remote_host_specs::{BYTES_PER_KIBIBYTE, MIN_CPU_COUNT, RemoteHostSpecs};
 use shared_types::remote_protocol::*;
+
+#[test]
+fn remote_host_specs_reject_bidi_controls_in_kernel_text() {
+    let result =
+        RemoteHostSpecs::new(MIN_CPU_COUNT, BYTES_PER_KIBIBYTE, "Linux \u{202e}6.8".to_string());
+    assert!(matches!(result, Err(SshHostSpecsError::MalformedOutput)));
+    assert!(
+        RemoteHostSpecs::new(MIN_CPU_COUNT, BYTES_PER_KIBIBYTE, "Linux 6.8".to_string()).is_ok()
+    );
+}
 
 fn intent() -> serde_json::Value {
     serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,"repository":{"label":"Fixture repository","path":"/srv/fixture-repo"}})

@@ -120,6 +120,58 @@ impl DraftCommentRepository {
         Ok(updated > 0)
     }
 
+    pub(crate) fn relocate_if_current(
+        conn: &mut SqliteConnection,
+        expected_draft: &crate::sql::records::ReviewDraftRecord,
+        expected_comment: &StoredDraftComment,
+        line_start: i32,
+        line_end: i32,
+        anchor_head_oid: &CommitOid,
+        updated_at: i64,
+    ) -> Result<bool> {
+        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
+        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
+
+        let matching_draft = review_draft_dsl::review_draft
+            .filter(review_draft_dsl::id.eq(&expected_draft.id))
+            .filter(review_draft_dsl::pull_request_id.eq(&expected_draft.pull_request_id))
+            .filter(review_draft_dsl::local_repository_id.eq(&expected_draft.local_repository_id))
+            .filter(review_draft_dsl::worktree_id.eq(&expected_draft.worktree_id))
+            .filter(review_draft_dsl::base_oid.eq(&expected_draft.base_oid))
+            .filter(review_draft_dsl::head_oid.eq(&expected_draft.head_oid))
+            .filter(review_draft_dsl::state.eq(expected_draft.state))
+            .filter(review_draft_dsl::verdict.eq(expected_draft.verdict))
+            .filter(review_draft_dsl::body.eq(&expected_draft.body))
+            .filter(review_draft_dsl::updated_at.eq(expected_draft.updated_at))
+            .select(review_draft_dsl::id);
+        let expected = &expected_comment.comment;
+        let updated = diesel::update(
+            draft_comment_dsl::draft_comment
+                .filter(draft_comment_dsl::id.eq(&expected.id))
+                .filter(draft_comment_dsl::review_draft_id.eq(&expected.review_draft_id))
+                .filter(draft_comment_dsl::path.eq(&expected.path))
+                .filter(draft_comment_dsl::side.eq(expected.side))
+                .filter(draft_comment_dsl::line_start.eq(expected.line_start))
+                .filter(draft_comment_dsl::line_end.eq(expected.line_end))
+                .filter(draft_comment_dsl::context_hash.eq(&expected.context_hash))
+                .filter(draft_comment_dsl::body.eq(&expected.body))
+                .filter(draft_comment_dsl::anchor_head_oid.eq(&expected.anchor_head_oid))
+                .filter(draft_comment_dsl::anchor_state.eq(expected_comment.anchor_state))
+                .filter(draft_comment_dsl::updated_at.eq(expected.updated_at))
+                .filter(diesel::dsl::exists(matching_draft)),
+        )
+        .set((
+            draft_comment_dsl::line_start.eq(line_start),
+            draft_comment_dsl::line_end.eq(line_end),
+            draft_comment_dsl::anchor_head_oid.eq(anchor_head_oid),
+            draft_comment_dsl::anchor_state.eq(AnchorState::Fresh),
+            draft_comment_dsl::updated_at.eq(updated_at),
+        ))
+        .execute(conn)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
+        Ok(updated > 0)
+    }
+
     fn review_draft_id_for(
         conn: &mut SqliteConnection,
         comment_id: &RecordId,

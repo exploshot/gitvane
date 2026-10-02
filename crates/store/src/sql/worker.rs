@@ -1267,6 +1267,29 @@ impl SqlStore {
         .await
     }
 
+    pub async fn relocate_draft_comment_if_current(
+        &self,
+        expected_draft: ReviewDraftRecord,
+        expected_comment: StoredDraftComment,
+        line_start: i32,
+        line_end: i32,
+        anchor_head_oid: CommitOid,
+        relocated_at: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::relocate_draft_comment_if_current(
+                connection,
+                &expected_draft,
+                &expected_comment,
+                line_start,
+                line_end,
+                &anchor_head_oid,
+                relocated_at,
+            )
+        })
+        .await
+    }
+
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
         self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
     }

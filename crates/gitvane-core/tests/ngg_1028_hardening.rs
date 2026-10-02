@@ -1,4 +1,6 @@
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gitvane_core::cli_provider::resolve_linked_account;
 use gitvane_core::repository_provider_links::{
@@ -6,7 +8,7 @@ use gitvane_core::repository_provider_links::{
 };
 use gitvane_core::review_drafts::{apply_review_draft_anchors, plan_review_draft_anchors};
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, delete_stack_impl};
-use providers::contract::time::SystemClock;
+use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
@@ -36,6 +38,28 @@ const RELOCATED_START: u32 = 3;
 const RELOCATED_END: u32 = 4;
 const LINE_SHIFT: i64 = 2;
 const EXPECTED_STALE_COMMENTS: usize = 1;
+const REPLACEMENT_LINE: i32 = 20;
+
+struct SavingClock {
+    database_path: PathBuf,
+    draft: ReviewDraftRecord,
+    comment: DraftCommentRecord,
+    saved: AtomicBool,
+}
+
+impl Clock for SavingClock {
+    fn unix_seconds(&self) -> shared_errors::Result<i64> {
+        if !self.saved.swap(true, Ordering::SeqCst) {
+            let mut connection = store::open_migrated(&self.database_path)?;
+            store::save_review_draft(
+                &mut connection,
+                &self.draft,
+                std::slice::from_ref(&self.comment),
+            )?;
+        }
+        Ok(INITIAL_TIMESTAMP + 1)
+    }
+}
 
 fn profile(web_origin: &str) -> ProviderProfile {
     let api_origin = format!("{web_origin}/api/v4");
@@ -246,6 +270,125 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
         Err(Error::RecordNotFound { table, detail })
             if table == store::DRAFT_COMMENT_TABLE && detail.contains(comment_id.as_str())
     ));
+}
+
+#[tokio::test]
+async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let sql = store::open_app_sql_store(root.path()).expect("fixture store");
+    let local_id = RecordId::generate().expect("local repository id");
+    sql.upsert_repository(RepositoryRecord {
+        id: local_id.clone(),
+        canonical_git_dir: LocalDirectoryPath::parse(
+            root.path().to_str().expect("fixture root path"),
+        )
+        .expect("canonical path"),
+        display_name: "repository".to_owned(),
+        last_opened_at: INITIAL_TIMESTAMP,
+        pinned_rank: None,
+    })
+    .await
+    .expect("local repository stored");
+    let account = profile_account(&format!("https://{HOST}:443"));
+    sql.upsert_provider_account(account.clone()).await.expect("account stored");
+    let provider_repository_id = RecordId::generate().expect("provider repository id");
+    sql.upsert_provider_repository(ProviderRepositoryRecord {
+        id: provider_repository_id.clone(),
+        provider_account_id: account.id,
+        remote_repository_id: "repository-1183".to_owned(),
+        display_name: "repository".to_owned(),
+        full_path: "group/repository".to_owned(),
+    })
+    .await
+    .expect("provider repository stored");
+    let pull_request_id = RecordId::generate().expect("pull request id");
+    sql.upsert_pull_request(PullRequestRecord {
+        id: pull_request_id.clone(),
+        provider_repository_id,
+        remote_pull_request_id: "request-1183".to_owned(),
+        number: 1,
+        title: "Review".to_owned(),
+        state: PullRequestState::Open,
+        head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
+        fetched_at: INITIAL_TIMESTAMP,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+    })
+    .await
+    .expect("pull request stored");
+    let draft_id = RecordId::generate().expect("draft id");
+    let comment_id = RecordId::generate().expect("comment id");
+    let draft = ReviewDraftRecord {
+        id: draft_id.clone(),
+        pull_request_id,
+        local_repository_id: local_id,
+        worktree_id: None,
+        base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
+        head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
+        state: ReviewDraftState::Drafting,
+        verdict: ReviewDraftVerdict::Pending,
+        body: "Review body".to_owned(),
+        updated_at: INITIAL_TIMESTAMP,
+    };
+    let comment = DraftCommentRecord {
+        id: comment_id.clone(),
+        review_draft_id: draft_id.clone(),
+        path: RepoRelativePath::parse("src/lib.rs").expect("comment path"),
+        side: store::DiffSide::Modified,
+        line_start: 1,
+        line_end: 2,
+        context_hash: "original-context".to_owned(),
+        body: "Comment".to_owned(),
+        anchor_head_oid: CommitOid::parse(PREVIOUS_HEAD_OID).expect("previous head"),
+        updated_at: INITIAL_TIMESTAMP,
+    };
+    sql.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft saved");
+    let plan =
+        plan_review_draft_anchors(&sql, draft_id.as_str().to_owned()).await.expect("anchor plan");
+    let requests = plan.stale_requests();
+    assert!(requests.len() >= EXPECTED_STALE_COMMENTS);
+    assert_eq!(requests.len(), EXPECTED_STALE_COMMENTS);
+
+    let mut replacement_draft = draft;
+    replacement_draft.updated_at = INITIAL_TIMESTAMP + 1;
+    let mut replacement_comment = comment;
+    replacement_comment.line_start = REPLACEMENT_LINE;
+    replacement_comment.line_end = REPLACEMENT_LINE;
+    replacement_comment.context_hash = "replacement-context".to_owned();
+    replacement_comment.anchor_head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
+    replacement_comment.updated_at = INITIAL_TIMESTAMP + 1;
+    let clock = SavingClock {
+        database_path: store::sql_database_path(root.path()),
+        draft: replacement_draft,
+        comment: replacement_comment,
+        saved: AtomicBool::new(false),
+    };
+    let resolution = AnchorResolution::Relocated {
+        anchor: ReviewAnchor {
+            file_path: "src/lib.rs".to_owned(),
+            side: DiffSide::New,
+            line_start: RELOCATED_START,
+            line_end: RELOCATED_END,
+            base_oid: BASE_OID.to_owned(),
+            head_oid: HEAD_OID.to_owned(),
+            context_hash: "old-context".to_owned(),
+            target_hash: "target".to_owned(),
+        },
+        confidence: AnchorConfidence::ContextExact,
+        line_shift: LINE_SHIFT,
+    };
+    let result = apply_review_draft_anchors(&sql, plan, vec![resolution], &clock).await;
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    let comments = sql.list_draft_comments(draft_id).await.expect("comments loaded");
+    assert!(comments.len() >= EXPECTED_STALE_COMMENTS);
+    assert_eq!(comments.len(), EXPECTED_STALE_COMMENTS);
+    assert_eq!(comments[0].comment.line_start, REPLACEMENT_LINE);
+    assert_eq!(comments[0].comment.context_hash, "replacement-context");
+    assert_eq!(comments[0].anchor_state, store::AnchorState::Fresh);
 }
 
 struct NoCancellation;

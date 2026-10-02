@@ -368,3 +368,11 @@ async fn empty_definitions_are_not_run_and_do_not_create_a_worktree() {
     assert_eq!(run.verdict, LocalCheckVerdict::NotRun);
     fixture.assert_untouched_and_cleaned();
 }
+
+#[tokio::test]
+async fn empty_definitions_reject_an_invalid_head_oid() {
+    let fixture = Fixture::new();
+    let path = fixture.path().to_str().expect("fixture path");
+    let result = run_local_check_suite(path, PR_ID, "invalid", Vec::new()).await;
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}

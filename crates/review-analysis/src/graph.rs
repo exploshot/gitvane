@@ -36,6 +36,10 @@ const MAX_IMPORT_SEGMENTS: usize = 16;
 const RUST_IMPORT_SEGMENT_LIMIT_REASON: &str =
     "review Rust import exceeds the segment resolution limit";
 const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TEST_SUBJECT_INDEX_PREFIXES: usize = 65_536;
+const MAX_TEST_SUBJECT_INDEX_BYTES: usize = 16 * 1024 * 1024;
+const TEST_SUBJECT_INDEX_ENTRY_OVERHEAD_BYTES: usize =
+    std::mem::size_of::<(String, String)>() + std::mem::size_of::<usize>() * 4;
 const GLOB_ANY: char = '*';
 const GLOB_ONE: char = '?';
 const GLOB_CLASS_START: char = '[';
@@ -691,14 +695,40 @@ fn test_relations(
     nodes: &[NodeFacts],
     builder: &mut RelationBuilder,
 ) -> usize {
-    let mut subjects: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    let mut prefix_count = 0usize;
+    let mut index_bytes = 0usize;
+    for file in files.iter().filter(|file| !test_kind(file.change_kind)) {
+        let Some(stem) = path_stem(&file.path) else {
+            continue;
+        };
+        for directory in directory_prefixes(&file.path) {
+            prefix_count = prefix_count.saturating_add(1);
+            index_bytes = index_bytes.saturating_add(
+                stem.len()
+                    .saturating_add(directory.len())
+                    .saturating_add(TEST_SUBJECT_INDEX_ENTRY_OVERHEAD_BYTES),
+            );
+            if prefix_count > MAX_TEST_SUBJECT_INDEX_PREFIXES
+                || index_bytes > MAX_TEST_SUBJECT_INDEX_BYTES
+            {
+                builder.truncated = true;
+                return 0;
+            }
+        }
+    }
+    let mut subjects: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         if test_kind(file.change_kind) {
             continue;
         }
         if let Some(stem) = path_stem(&file.path) {
             for directory in directory_prefixes(&file.path) {
-                subjects.entry((stem.to_owned(), directory)).or_default().push(index);
+                subjects
+                    .entry(stem.to_owned())
+                    .or_default()
+                    .entry(directory.to_owned())
+                    .or_default()
+                    .push(index);
             }
         }
     }
@@ -717,7 +747,9 @@ fn test_relations(
         let mut subject_index = None;
         for directory in directory_prefixes(&file.path).into_iter().rev() {
             directory_lookups = directory_lookups.saturating_add(1);
-            if let Some(candidates) = subjects.get(&(stem.to_owned(), directory)) {
+            if let Some(candidates) =
+                subjects.get(stem).and_then(|directories| directories.get(directory))
+            {
                 let matching_extensions = candidates
                     .iter()
                     .filter(|index| {
@@ -761,18 +793,19 @@ fn test_subject_stem(path: &str) -> Option<&str> {
     Some(stem)
 }
 
-fn directory_prefixes(path: &str) -> Vec<String> {
-    let mut prefixes = vec![String::new()];
-    let mut current = String::new();
-    for component in path_directory(path).split('/') {
+fn directory_prefixes(path: &str) -> Vec<&str> {
+    let directory = path_directory(path);
+    let mut prefixes = vec![""];
+    let mut end = 0usize;
+    for component in directory.split('/') {
         if component.is_empty() {
             continue;
         }
-        if !current.is_empty() {
-            current.push('/');
+        if end > 0 {
+            end = end.saturating_add(1);
         }
-        current.push_str(component);
-        prefixes.push(current.clone());
+        end = end.saturating_add(component.len());
+        prefixes.push(&directory[..end]);
     }
     prefixes
 }

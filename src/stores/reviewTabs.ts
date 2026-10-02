@@ -136,6 +136,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const record = this.records[id]
       if (record === undefined) return
       this.invalidateTasks(record, true, PR_LOAD_TASK_KINDS)
+      const identityKey = record.identityKey ?? taskIdentity(record.context)
+      const toasts = useToastStore()
+      toasts.remove(`provider-review-files:${identityKey}`)
+      toasts.remove(`provider-review-refresh:${identityKey}`)
+      toasts.remove(`provider-review-operation:${identityKey}`)
       useReviewAnalysisStore().closeReview(record.context)
       delete this.records[id]
       delete this.jobLogs[id]

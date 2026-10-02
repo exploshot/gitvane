@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { TOAST_LIMIT } from '@/constants/toasts'
 import { useToastStore } from '@/stores/toasts'
 beforeEach(() => setActivePinia(createPinia()))
 it('deduplicates notification keys and does not let stale dismissals remove replacements', () => {
@@ -11,6 +12,18 @@ it('deduplicates notification keys and does not let stale dismissals remove repl
   expect(store.items[0]?.id).toBe(latest)
   store.dismiss(latest)
   expect(store.items).toHaveLength(0)
+})
+it('retains only the most recent distinct notifications', () => {
+  const store = useToastStore()
+  const submitted = TOAST_LIMIT + 2
+  for (let index = 0; index < submitted; index += 1) {
+    store.show({ key: `provider-error:${index}`, kind: 'error', message: `Failure ${index}` })
+  }
+
+  expect(store.sequence).toBeGreaterThanOrEqual(submitted)
+  expect(store.items).toHaveLength(TOAST_LIMIT)
+  expect(store.items[0]?.key).toBe(`provider-error:${submitted - TOAST_LIMIT}`)
+  expect(store.items.at(-1)?.key).toBe(`provider-error:${submitted - 1}`)
 })
 it('runs retry only once while pending and preserves a replacement notification', async () => {
   let resolve: () => void = () => { throw new Error('retry did not start') }

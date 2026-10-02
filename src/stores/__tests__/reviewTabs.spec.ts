@@ -129,6 +129,37 @@ describe('independent provider review tabs', () => {
     navigation.closeTab(repo)
     expect(shell.activeView).toBe('home')
   })
+  it('removes provider errors owned by a review tab when that tab closes', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), toasts = useToastStore()
+    const first = open(7), second = open(8)
+    const firstDetail = review(7)
+    firstDetail.request.changedFiles = 0
+    firstDetail.files = { items: [], nextCursor: null }
+    firstDetail.diagnostics = ['Files: File list unavailable']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: firstDetail })
+    await reviews.load(first)
+    await reviews.load(second)
+    commands.syncPullRequests.mockResolvedValue({ status: 'error', error: { message: 'Provider unavailable' } })
+    await reviews.sync(first)
+    commands.submitProviderReview.mockResolvedValue({ status: 'error', error: { message: 'Provider operation unavailable' } })
+    await reviews.submit(second)
+
+    const providerFailures = toasts.items.filter(toast => toast.key.startsWith('provider-review-'))
+    expect(providerFailures.length).toBeGreaterThanOrEqual(3)
+    const firstFailureKeys = providerFailures.filter(toast => toast.key.startsWith('provider-review-files:')
+      || toast.key.startsWith('provider-review-refresh:')).map(toast => toast.key)
+    const secondFailureKeys = providerFailures.filter(toast => toast.key.startsWith('provider-review-operation:'))
+      .map(toast => toast.key)
+    expect(firstFailureKeys.length).toBeGreaterThanOrEqual(2)
+    expect(secondFailureKeys.length).toBeGreaterThanOrEqual(1)
+
+    workspace.closeTab(first)
+
+    const remainingFailures = toasts.items.filter(toast => toast.key.startsWith('provider-review-'))
+    expect(remainingFailures.length).toBeGreaterThanOrEqual(1)
+    expect(remainingFailures.some(toast => firstFailureKeys.includes(toast.key))).toBe(false)
+    expect(remainingFailures.some(toast => secondFailureKeys.includes(toast.key))).toBe(true)
+  })
   it('preserves nonempty files/comments, pagination, selection, section and draft/action across tabs', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(), second = open(8)

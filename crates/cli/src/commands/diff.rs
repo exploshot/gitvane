@@ -58,8 +58,13 @@ pub async fn run(
     let mut paths = paths;
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
-    let paths =
-        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
+    let paths = paths
+        .iter()
+        .map(|path| diff_path_argument(target, path))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|path| !path.is_empty())
+        .collect::<Vec<_>>();
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
@@ -88,8 +93,13 @@ pub async fn hunks(
     let mut paths = paths;
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, true)?;
-    let paths =
-        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
+    let paths = paths
+        .iter()
+        .map(|path| diff_path_argument(target, path))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|path| !path.is_empty())
+        .collect::<Vec<_>>();
     let diff_target = target_selector(target, staged, commit, range).await?;
     let mut requested = paths.into_iter();
     let (files, filtered) = match (requested.next(), requested.next()) {

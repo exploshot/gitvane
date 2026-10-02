@@ -1,14 +1,25 @@
 use super::sanitize;
 use shared_types::{BranchRef, CommitNode, GraphLayoutRow};
+use std::collections::HashMap;
 
 const SHORT_SHA_LEN: usize = 7;
 const NO_COMMITS: &str = "No commits.\n";
 const LANE_SPACING: usize = 2;
 
+pub type GraphRefIndex<'a> = HashMap<&'a str, Vec<&'a str>>;
+
+pub fn ref_index(branches: &[BranchRef]) -> GraphRefIndex<'_> {
+    let mut index = GraphRefIndex::new();
+    for branch in branches {
+        index.entry(branch.target_sha.as_str()).or_default().push(branch.name.as_str());
+    }
+    index
+}
+
 pub fn render(
     commits: &[CommitNode],
     layout: &[GraphLayoutRow],
-    branches: &[BranchRef],
+    refs_by_sha: &GraphRefIndex<'_>,
     opening_rails: &[Option<usize>],
 ) -> String {
     if commits.is_empty() {
@@ -40,10 +51,11 @@ pub fn render(
         output.push_str(rails.iter().collect::<String>().trim_end());
         output.push(' ');
         output.push_str(&sanitize(&commit.sha.chars().take(SHORT_SHA_LEN).collect::<String>()));
-        let labels: Vec<_> = branches
-            .iter()
-            .filter(|branch| branch.target_sha == commit.sha)
-            .map(|branch| sanitize(&branch.name))
+        let labels: Vec<_> = refs_by_sha
+            .get(commit.sha.as_str())
+            .into_iter()
+            .flatten()
+            .map(|name| sanitize(name))
             .collect();
         if !labels.is_empty() {
             output.push_str(" (");

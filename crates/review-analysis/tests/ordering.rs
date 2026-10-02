@@ -76,6 +76,9 @@ const ESCAPED_STRING_SYMBOL: &str = "phantom_dependency";
 const OVERSIZED_RELATED_COMPONENT_FILES: usize = 41;
 const OVERSIZED_RELATED_COMPONENT_MAXIMUM: u32 = 40;
 const EXPECTED_RELATED_STACK_FLOOR: usize = 1;
+const DERIVATION_SOURCE_GLOB: &str = "src/[c]aller_one.rs";
+const DERIVATION_DERIVED_GLOB: &str = "src/[c]aller_two.rs";
+const EXPECTED_DERIVATION_RELATION_COUNT: usize = 1;
 
 struct Fixture {
     directory: TempDir,
@@ -690,6 +693,38 @@ fn relation_extraction_links_definition_import_and_test_edges() {
         previous = Some(current);
     }
     assert_eq!(compared, EXPECTED_RELATION_COUNT - 1);
+}
+
+#[test]
+fn derivation_rules_match_bracket_character_classes() {
+    let fixture = fixture();
+    let rules = rules_with(
+        ReviewOrderRuleTable {
+            derivations: vec![ReviewDerivationRule {
+                kind: ReviewRelationKind::GeneratedFrom,
+                source_glob: DERIVATION_SOURCE_GLOB.to_string(),
+                derived_glob: DERIVATION_DERIVED_GLOB.to_string(),
+            }],
+            ..Default::default()
+        },
+        Vec::new(),
+    );
+    let analysis = analyze_with(&fixture, &rules);
+    let source = file_node(&analysis, CALLER_ONE_PATH);
+    let derived = file_node(&analysis, CALLER_TWO_PATH);
+    let relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            relation.kind == ReviewRelationKind::GeneratedFrom
+                && relation.from_node_id == source
+                && relation.to_node_id == derived
+        })
+        .count();
+
+    assert!(analysis.files.len() >= FIXTURE_FILE_COUNT);
+    assert!(analysis.relations.len() >= EXPECTED_RELATION_COUNT);
+    assert_eq!(relations, EXPECTED_DERIVATION_RELATION_COUNT);
 }
 
 fn rust_import_fixture(files: &[(&str, &str, &str)]) -> Fixture {

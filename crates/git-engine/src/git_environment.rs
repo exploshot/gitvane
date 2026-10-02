@@ -39,10 +39,10 @@ const MAX_FETCH_CONFIG_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_FETCH_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const MAX_PULL_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_PULL_CONFIG_ERROR_BYTES: usize = 16 * 1024;
-const CONFIG_READ_BUFFER_BYTES: usize = 8 * 1024;
-const CONFIG_STDOUT_UNAVAILABLE: &str = "Git configuration stdout pipe is unavailable";
-const CONFIG_STDERR_UNAVAILABLE: &str = "Git configuration stderr pipe is unavailable";
-const CONFIG_STDERR_READER_FAILED: &str = "Git configuration stderr reader failed";
+const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
+const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
+const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
+const PROCESS_STDERR_READER_FAILED: &str = "Git subprocess stderr reader failed";
 const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -123,7 +123,7 @@ pub(crate) fn configured_hooks_path(
     let mut command = Command::new(GIT_PROGRAM);
     command.args([GIT_CONFIG, GIT_CONFIG_PATH, GIT_CONFIG_GET, HOOKS_PATH_CONFIG]);
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_config_output(
+    let output = capture_capped_output(
         &mut command,
         HOOKS_PATH_OPERATION,
         MAX_HOOKS_CONFIG_OUTPUT_BYTES,
@@ -167,7 +167,7 @@ pub(crate) fn configured_pull_value(
     let mut command = Command::new(GIT_PROGRAM);
     command.args([GIT_CONFIG, GIT_CONFIG_GET, key]);
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_config_output(
+    let output = capture_capped_output(
         &mut command,
         PULL_CONFIG_OPERATION,
         MAX_PULL_CONFIG_OUTPUT_BYTES,
@@ -201,7 +201,7 @@ pub(crate) fn caller_fetch_values(
     let mut command = Command::new(GIT_PROGRAM);
     command.args([GIT_CONFIG, GIT_CONFIG_GET_ALL, key]);
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_config_output(
+    let output = capture_capped_output(
         &mut command,
         FETCH_CONFIG_OPERATION,
         MAX_FETCH_CONFIG_OUTPUT_BYTES,
@@ -227,7 +227,7 @@ pub(crate) fn caller_fetch_values(
     Ok(value.split('\n').map(str::to_owned).collect())
 }
 
-fn capture_capped_config_output(
+pub(crate) fn capture_capped_output(
     command: &mut Command,
     operation: &'static str,
     stdout_limit: usize,
@@ -242,17 +242,17 @@ fn capture_capped_config_output(
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| Error::Git { operation, detail: CONFIG_STDOUT_UNAVAILABLE.to_owned() })?;
+        .ok_or_else(|| Error::Git { operation, detail: PROCESS_STDOUT_UNAVAILABLE.to_owned() })?;
     let stderr = child
         .stderr
         .take()
-        .ok_or_else(|| Error::Git { operation, detail: CONFIG_STDERR_UNAVAILABLE.to_owned() })?;
+        .ok_or_else(|| Error::Git { operation, detail: PROCESS_STDERR_UNAVAILABLE.to_owned() })?;
     let stderr_reader = thread::spawn(move || read_capped_output(stderr, stderr_limit));
     let stdout_result = read_capped_output(stdout, stdout_limit);
     let status_result = child.wait();
     let stderr_result = stderr_reader
         .join()
-        .map_err(|_| Error::Git { operation, detail: CONFIG_STDERR_READER_FAILED.to_owned() })?;
+        .map_err(|_| Error::Git { operation, detail: PROCESS_STDERR_READER_FAILED.to_owned() })?;
     let (stdout, stdout_exceeded) =
         stdout_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
     let (stderr, stderr_exceeded) =
@@ -270,7 +270,7 @@ fn capture_capped_config_output(
 
 fn read_capped_output(mut input: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
-    let mut buffer = [0; CONFIG_READ_BUFFER_BYTES];
+    let mut buffer = [0; OUTPUT_READ_BUFFER_BYTES];
     let mut exceeded = false;
     loop {
         let read = input.read(&mut buffer)?;

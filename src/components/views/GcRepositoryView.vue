@@ -335,9 +335,15 @@ const inspectorHeading = computed(() => submodulePath.value !== null ? SUBMODULE
 const inspectorEntries = computed(() => inspectionPath.value !== null ? inspectionFiles.value : diffFileSummaries.value)
 const fileQuery = ref('')
 const workingComparison = computed<WorkingComparison>(() => inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex')
+const REPOSITORY_STAGING_SHORTCUT_BLOCKED_SELECTOR = [
+  'a[href]', 'button', 'input', 'select', 'textarea', '[role="button"]',
+  '[role="link"]', '[role="menuitem"]', '[contenteditable="true"]', '[contenteditable=""]',
+].join(', ')
 function onWorkspaceStagingShortcut(event: KeyboardEvent): void {
   if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return
+  if (event.target instanceof Element && event.target.closest(REPOSITORY_STAGING_SHORTCUT_BLOCKED_SELECTOR) !== null) return
+  if (settingsOpen.value) return
   const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
   if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (!canStage.value || workingDiffPath.value === null) return

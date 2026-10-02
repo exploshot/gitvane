@@ -87,10 +87,11 @@ const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
+const HISTORY_INDEX_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const GIT_SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(35);
-const GIT_SHUTDOWN_DRAIN_TIMEOUT_TITLE: &str = "GitVane shutdown is taking longer than expected";
-const GIT_SHUTDOWN_DRAIN_TIMEOUT_MESSAGE: &str = concat!(
-    "Git operations are still running. Force quit and risk losing their results? ",
+const SHUTDOWN_DRAIN_TIMEOUT_TITLE: &str = "GitVane shutdown is taking longer than expected";
+const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE: &str = concat!(
+    "Git or history-index work is still running. Force quit and risk losing its results? ",
     "Choose No to keep waiting."
 );
 const GIT_SHUTDOWN_RETRY_TITLE: &str = "GitVane — Git shutdown failed; retry closing";
@@ -368,18 +369,42 @@ fn handle_run_event(
                 }
                 let history =
                     Arc::clone(app.state::<Arc<ngg::history_index::HistoryIndexService>>().inner());
-                match tauri::async_runtime::spawn_blocking(move || history.shutdown()).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => eprintln!("history index shutdown failed: {error}"),
-                    Err(error) => eprintln!("history index shutdown worker failed: {error}"),
-                }
-                match ngg::shutdown::bounded_drain(
-                    ngg::ipc::dispatch::shutdown_jobs_and_drain(),
-                    GIT_SHUTDOWN_DRAIN_DEADLINE,
+                let mut history_shutdown =
+                    tauri::async_runtime::spawn_blocking(move || history.shutdown());
+                let history_shutdown_timed_out = match ngg::shutdown::bounded_history_shutdown(
+                    &mut history_shutdown,
+                    HISTORY_INDEX_SHUTDOWN_DEADLINE,
                 )
                 .await
                 {
-                    Ok(()) => {
+                    Ok(Ok(Ok(()))) => false,
+                    Ok(Ok(Err(error))) => {
+                        eprintln!("history index shutdown failed: {error}");
+                        false
+                    }
+                    Ok(Err(error)) => {
+                        eprintln!("history index shutdown worker failed: {error}");
+                        false
+                    }
+                    Err(ngg::shutdown::DrainError::Timeout) => {
+                        eprintln!("history index shutdown timed out");
+                        true
+                    }
+                };
+                let drain_result = ngg::shutdown::bounded_drain(
+                    ngg::ipc::dispatch::shutdown_jobs_and_drain(),
+                    GIT_SHUTDOWN_DRAIN_DEADLINE,
+                )
+                .await;
+                let drain_result = match (history_shutdown_timed_out, drain_result) {
+                    (true, Err(ngg::shutdown::DrainError::Operation(error))) => {
+                        eprintln!("Git job shutdown failed: {}", error.message);
+                        Err(ngg::shutdown::DrainError::Timeout)
+                    }
+                    (_, result) => result,
+                };
+                match drain_result {
+                    Ok(()) if !history_shutdown_timed_out => {
                         let cache = Arc::clone(
                             app.state::<Arc<ngg::graph_cache::GraphCacheService>>().inner(),
                         );
@@ -403,19 +428,25 @@ fn handle_run_event(
                             }
                         }
                     }
-                    Err(ngg::shutdown::DrainError::Timeout) => {
-                        eprintln!("Git job shutdown timed out");
+                    Err(ngg::shutdown::DrainError::Timeout) | Ok(()) => {
+                        if history_shutdown_timed_out {
+                            eprintln!("history index shutdown timed out before the Git job drain");
+                        } else {
+                            eprintln!("Git job shutdown timed out");
+                        }
                         let dialog_app = app.clone();
                         let dialog_exiting = Arc::clone(&exiting);
                         let dialog_drained = Arc::clone(&drained);
                         let dialog_force_exit_requested = Arc::clone(&force_exit_requested);
+                        let dialog_history_shutdown =
+                            history_shutdown_timed_out.then_some(history_shutdown);
                         let force_exit_code = match code {
                             Some(code) => code,
                             None => NORMAL_EXIT_CODE,
                         };
                         app.dialog()
-                            .message(GIT_SHUTDOWN_DRAIN_TIMEOUT_MESSAGE)
-                            .title(GIT_SHUTDOWN_DRAIN_TIMEOUT_TITLE)
+                            .message(SHUTDOWN_DRAIN_TIMEOUT_MESSAGE)
+                            .title(SHUTDOWN_DRAIN_TIMEOUT_TITLE)
                             .kind(MessageDialogKind::Warning)
                             .buttons(MessageDialogButtons::YesNo)
                             .show(move |force_quit| {
@@ -427,6 +458,21 @@ fn handle_run_event(
                                     let drain_exiting = Arc::clone(&dialog_exiting);
                                     let drain_drained = Arc::clone(&dialog_drained);
                                     tauri::async_runtime::spawn(async move {
+                                        if let Some(history_shutdown) = dialog_history_shutdown {
+                                            match history_shutdown.await {
+                                                Ok(Ok(())) => {}
+                                                Ok(Err(error)) => {
+                                                    eprintln!(
+                                                        "history index shutdown failed: {error}"
+                                                    );
+                                                }
+                                                Err(error) => {
+                                                    eprintln!(
+                                                        "history index shutdown worker failed: {error}"
+                                                    );
+                                                }
+                                            }
+                                        }
                                         match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
                                             Ok(()) => {
                                                 let cache = Arc::clone(

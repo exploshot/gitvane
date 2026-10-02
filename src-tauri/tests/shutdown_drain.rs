@@ -9,3 +9,11 @@ async fn bounded_drain_reports_a_stuck_operation() {
 
     assert!(matches!(result, Err(ngg::shutdown::DrainError::Timeout)));
 }
+
+#[tokio::test]
+async fn bounded_history_shutdown_reports_a_stuck_worker() {
+    let mut shutdown = Box::pin(pending::<Result<(), ()>>());
+    let result = ngg::shutdown::bounded_history_shutdown(&mut shutdown, DRAIN_DEADLINE).await;
+
+    assert!(matches!(result, Err(ngg::shutdown::DrainError::Timeout)));
+}

@@ -12,6 +12,20 @@ use crate::ipc::dispatch::{
 use gitvane_core::stack_journal::block_on;
 
 const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8";
+const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
+
+pub fn local_check_refusal(
+    refusal: git_engine::LocalPullRequestReadRefusal,
+) -> Result<LocalCheckRunRefusal, Error> {
+    match refusal {
+        git_engine::LocalPullRequestReadRefusal::NamespaceLimit { .. } => {
+            Ok(LocalCheckRunRefusal::NotOpen)
+        }
+        git_engine::LocalPullRequestReadRefusal::Corrupt(cause) => {
+            Err(Error::Validation { reason: format!("{CORRUPT_LOCAL_PULL_REQUEST}: {cause:?}") })
+        }
+    }
+}
 
 fn identity(path: &std::path::Path) -> Result<LocalRepositoryIdentity, Error> {
     let path = path
@@ -43,8 +57,8 @@ fn run_local_checks_impl(
         git_engine::OpenLocalPullRequestOutcome::Missing => {
             return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::Missing });
         }
-        git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
-            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::NotOpen });
+        git_engine::OpenLocalPullRequestOutcome::Refused(refusal) => {
+            return Ok(RunLocalChecksOutcome::Refused { reason: local_check_refusal(refusal)? });
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;

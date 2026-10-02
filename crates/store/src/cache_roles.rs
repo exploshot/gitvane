@@ -266,36 +266,30 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
     let mut residues = Vec::new();
     let directory_entries =
         Dir::read_from(directory).map_err(store_err("read_directory", CACHE_PATH_SUBJECT))?;
-    let mut entries = Vec::new();
     for entry in directory_entries {
         let entry = entry.map_err(store_err("read_directory", CACHE_PATH_SUBJECT))?;
-        entries.push(
-            entry
-                .file_name()
-                .to_str()
-                .map_err(|_| {
-                    store_failure("claim_inactive", CACHE_OPERATION, "cache filename is not UTF-8")
-                })?
-                .to_owned(),
-        );
-    }
-    let (quarantines, candidates): (Vec<_>, Vec<_>) =
-        entries.into_iter().partition(|name| name.starts_with(QUARANTINE_PREFIX));
-    for quarantine_name in quarantines {
-        let outcome = cleanup_quarantine(directory, &quarantine_name)?;
-        match outcome {
-            QuarantineCleanup::Removed => removed_inactive += 1,
-            QuarantineCleanup::Active => {
-                retained_active += 1;
-                residues.push(CacheCleanupResidue::Active { location: quarantine_name });
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| {
+                store_failure("claim_inactive", CACHE_OPERATION, "cache filename is not UTF-8")
+            })?
+            .to_owned();
+        if name.starts_with(QUARANTINE_PREFIX) {
+            let outcome = cleanup_quarantine(directory, &name)?;
+            match outcome {
+                QuarantineCleanup::Removed => removed_inactive += 1,
+                QuarantineCleanup::Active => {
+                    retained_active += 1;
+                    residues.push(CacheCleanupResidue::Active { location: name });
+                }
+                QuarantineCleanup::Invalid => {
+                    retained_invalid += 1;
+                    residues.push(CacheCleanupResidue::Invalid { location: name });
+                }
             }
-            QuarantineCleanup::Invalid => {
-                retained_invalid += 1;
-                residues.push(CacheCleanupResidue::Invalid { location: quarantine_name });
-            }
+            continue;
         }
-    }
-    for name in candidates {
         let Some(candidate) = parse_cache_file(&name) else {
             continue;
         };

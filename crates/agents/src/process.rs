@@ -49,6 +49,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RETAIN_INTERVAL: Duration = Duration::from_millis(100);
 const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
 const RETAIN_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
+const CLEANUP_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
 const INVALID_PROFILE: &str = "worker process profile is invalid";
@@ -300,8 +301,8 @@ fn settle(
             }
         }
     }
+    failure = merge(failure, child.cleanup(CLEANUP_DEADLINE));
     let observed = if fenced { Ok(WorkerOutcome::Fenced {}) } else { leader.outcome() };
-    child.disarm();
     drop(permit);
     failure = merge(failure, observed.and_then(|observed| record(outcome, observed)));
     completed(failure)
@@ -319,15 +320,36 @@ impl ProcessGuard {
     fn child_mut(&mut self) -> WorkerResult<&mut Child> {
         self.child.as_mut().ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))
     }
-    fn disarm(&mut self) {
-        self.child = None;
+    fn cleanup(&mut self, deadline: Duration) -> WorkerResult<()> {
+        let signal = signal_group(self.group, Signal::KILL);
+        let started = Instant::now();
+        let mut reaped = false;
+        let mut wait_failure = None;
+        while started.elapsed() < deadline {
+            match self.child_mut()?.try_wait() {
+                Ok(Some(_)) => {
+                    reaped = true;
+                    break;
+                }
+                Ok(None) => thread::sleep(POLL_INTERVAL),
+                Err(error) => {
+                    wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, error));
+                    break;
+                }
+            }
+        }
+        if reaped {
+            self.child = None;
+        } else if wait_failure.is_none() {
+            wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        completed(merge(signal.err(), completed(wait_failure)))
     }
 }
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
-        if let Some(child) = self.child.as_mut() {
+        if self.child.is_some() {
             let _ = kill_process_group(self.group, Signal::KILL);
-            let _ = child.wait();
         }
     }
 }

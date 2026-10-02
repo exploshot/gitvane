@@ -43,6 +43,7 @@ const STDERR_TEXT: &str = "diagnostic";
 const LAUNCH_MARKER: &str = "launched";
 const REGISTER_AND_ACQUIRE_VALIDATIONS: usize = 2;
 const PROBE_WAIT: Duration = Duration::from_secs(8);
+const DESTRUCTOR_WAIT: Duration = Duration::from_secs(1);
 const SHORT_DRAIN: Duration = Duration::from_millis(100);
 const MONITOR_THREAD: &str = "gitvane-worker-process";
 const PANIC_TRIGGER: &str = "monitor-panic-trigger";
@@ -361,6 +362,63 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
     assert!(matches!(error.error, WorkerError::JoinFailed));
     assert!(group_gone(ids[0]));
     assert!(service.snapshot().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
+    struct PanickingAuthority(PathBuf);
+    impl WorktreeAuthority for PanickingAuthority {
+        fn canonical_path(&self) -> &Path {
+            &self.0
+        }
+        fn common_repository_path(&self) -> &Path {
+            &self.0
+        }
+        fn validate(&self) -> LeaseResult<()> {
+            if std::thread::current().name() == Some(MONITOR_THREAD)
+                && self.0.join(PANIC_TRIGGER).exists()
+            {
+                panic!("controlled monitor panic");
+            }
+            Ok(())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let authority = Arc::new(PanickingAuthority(root.path().canonicalize().unwrap()));
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let worktree = service.register_worktree(authority).unwrap();
+    let script = format!(
+        "exec perl -MPOSIX -e '$child = fork(); defined $child or die; \
+         if (!$child) {{ setpgid(0, 0) or die; exec \"sleep\", \"60\" }} \
+         setpgid(0, $child) or die; $| = 1; print \"$$ $child\\n\"; \
+         open my $marker, \">\", \"{PANIC_TRIGGER}\" or die; close $marker; sleep 60'"
+    );
+    let (process, mut output) = start_owned_process(
+        service,
+        worktree,
+        "fixture-owner",
+        "process-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&script)),
+            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 2);
+    let original_group = Pid::from_raw(ids[0]).unwrap();
+    let escaped_group = Pid::from_raw(ids[1]).unwrap();
+    assert!(matches!(test_kill_process_group(original_group), Err(Errno::SRCH)));
+    let completion = tokio::time::timeout(DESTRUCTOR_WAIT, process.wait()).await;
+    let _stopped = kill_process_group(escaped_group, Signal::KILL);
+    if completion.is_err() {
+        let _recovered = tokio::time::timeout(WAIT, process.wait()).await;
+    }
+    assert!(completion.is_ok());
+    assert!(matches!(completion.unwrap().unwrap_err().error, WorkerError::JoinFailed));
 }
 
 fn text(updates: &[WorkerOutputUpdate], wanted: WorkerStream) -> String {

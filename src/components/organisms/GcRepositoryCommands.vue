@@ -90,7 +90,7 @@ function anchorButton(): HTMLButtonElement | null {
   return root.value?.querySelector<HTMLButtonElement>(selector) ?? null
 }
 async function openBranch(start: string): Promise<void> {
-  if (busy.value) return
+  if (props.locked || busy.value) return
   actions.clearFeedback()
   trigger.value = anchorButton()
   active.value = 'branch'
@@ -143,6 +143,7 @@ async function deleteBranch(): Promise<void> {
 }
 watch(deleteTarget, () => { deleteConfirmed.value = false })
 watch(pending, value => { pendingAction.value = value ? active.value : null }, { flush: 'sync' })
+watch(() => props.locked, locked => { if (locked) close(false) }, { flush: 'sync' })
 watch(active, value => {
   positioned.value = false
   removeListeners()

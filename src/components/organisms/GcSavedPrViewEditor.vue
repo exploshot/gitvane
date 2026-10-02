@@ -15,6 +15,7 @@ import {
   SAVED_PR_VIEW_DEFAULT_BOOLEAN,
   SAVED_PR_VIEW_DEFAULT_STATE,
   SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS,
+  SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS,
   SAVED_PR_VIEW_STATE_OPTIONS,
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
@@ -56,6 +57,7 @@ function defaultClause(): SavedPrViewDraftClause {
 const title = computed(() => (props.entry === null ? SAVED_PR_VIEW_COPY.createTitle : SAVED_PR_VIEW_COPY.editTitle))
 const query = computed<PrQuery | null>(() => {
   if (!rawMode.value) return savedPrViewDraftToQuery(clauses.value, operator.value)
+  if (rawQuery.value.length > SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS) return null
   try {
     const parsed: unknown = JSON.parse(rawQuery.value)
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -189,6 +191,13 @@ function onNegatedChange(index: number, event: Event): void {
   if (target instanceof HTMLInputElement) setNegated(index, target.checked)
 }
 
+function onRawQueryInput(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLTextAreaElement)) return
+  target.value = target.value.slice(0, SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS)
+  rawQuery.value = target.value
+}
+
 function onFieldChange(index: number, event: Event): void {
   const target = event.target
   if (!(target instanceof HTMLSelectElement)) return
@@ -228,7 +237,13 @@ function submit(): void {
 
       <label v-if="rawMode" class="saved-view-field">
         <span>{{ SAVED_PR_VIEW_COPY.rawQueryLabel }}</span>
-        <textarea v-model="rawQuery" :data-ui="`${namespace}.raw-query`" rows="8" />
+        <textarea
+          :value="rawQuery"
+          :maxlength="SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS"
+          :data-ui="`${namespace}.raw-query`"
+          rows="8"
+          @input="onRawQueryInput"
+        />
         <span>{{ SAVED_PR_VIEW_COPY.rawQueryHelp }}</span>
       </label>
 

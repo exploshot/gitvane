@@ -3,7 +3,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
-import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS } from '@/constants/savedPrViews'
+import {
+  SAVED_PR_VIEW_COPY,
+  SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS,
+  SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS,
+} from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
@@ -208,5 +212,22 @@ describe('GcSavedPrViewEditor', () => {
     expect(wrapper.get('[data-ui="editor.submit"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-ui="editor.submit"]').trigger('click')
     expect(wrapper.emitted('submit')?.[0][0]).toMatchObject({ filter })
+  })
+
+  it('caps raw query input before parsing or previewing it', async () => {
+    const filter: PrQuery = { not: { and: [{ state: 'open' }, { author: 'ada' }] } }
+    const { wrapper } = mountEditor(entryOf(filter))
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+    const previewCalls = mockCommands.previewSavedPrViewMatches.mock.calls.length
+    const oversizedQuery = `{"state":"open","author":"${'a'.repeat(SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS)}"}`
+
+    await wrapper.get<HTMLTextAreaElement>('[data-ui="editor.raw-query"]').setValue(oversizedQuery)
+    expect(wrapper.get<HTMLTextAreaElement>('[data-ui="editor.raw-query"]').element.value.length).toBe(SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS)
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls.length).toBe(previewCalls)
+    expect(wrapper.get('[data-ui="editor.submit"]').attributes('disabled')).toBeDefined()
   })
 })

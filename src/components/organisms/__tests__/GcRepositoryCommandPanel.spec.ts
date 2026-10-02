@@ -42,6 +42,19 @@ describe('repository command panels', () => {
     expect(document.activeElement).toBe(trigger.element)
   })
 
+  it('refuses the exposed branch action while locked and closes an open panel when locking starts', async () => {
+    const wrapper = setup()
+    await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(true)
+
+    await wrapper.setProps({ locked: true })
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+
+    await (wrapper.vm as unknown as { openBranch: (start: string) => Promise<void> }).openBranch('a'.repeat(40))
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+  })
+
   it('dismisses outside pointer and focus interactions without redirecting focus', async () => {
     const wrapper = setup()
     const outside = document.createElement('button')

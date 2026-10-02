@@ -62,6 +62,7 @@ const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
 const STREAMED_CURSOR_FIELDS: usize = 3;
 const STREAMED_CURSOR_KEY_BYTES: usize = 32;
+const STREAMED_CURSOR_KEY_READ_LIMIT: usize = STREAMED_CURSOR_KEY_BYTES + 1;
 const STREAMED_CURSOR_MAC_BYTES: usize = 16;
 const STREAMED_CURSOR_SEPARATOR_COUNT: usize = STREAMED_CURSOR_FIELDS - 1;
 const MAX_STREAMED_CURSOR_PAYLOAD_BYTES: usize = (MAX_RESPONSE_BYTES
@@ -3600,13 +3601,8 @@ fn portable_position_token(
 fn streamed_cursor_key(repo: &Repository) -> Result<[u8; STREAMED_CURSOR_KEY_BYTES], Error> {
     let path = repo.commondir().join(STREAMED_CURSOR_KEY_FILE);
     let mut key = [0; STREAMED_CURSOR_KEY_BYTES];
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            if bytes.len() != key.len() {
-                return Err(invalid("log cursor key has an invalid length"));
-            }
-            key.copy_from_slice(&bytes);
-        }
+    match File::open(&path) {
+        Ok(file) => key = read_streamed_cursor_key(file)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             getrandom::fill(&mut key).map_err(git_log_failure)?;
             let mut builder = tempfile::Builder::new();
@@ -3626,17 +3622,26 @@ fn streamed_cursor_key(repo: &Repository) -> Result<[u8; STREAMED_CURSOR_KEY_BYT
                         .map_err(git_log_failure)?;
                 }
                 Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let bytes = std::fs::read(&path).map_err(git_log_failure)?;
-                    if bytes.len() != key.len() {
-                        return Err(invalid("log cursor key has an invalid length"));
-                    }
-                    key.copy_from_slice(&bytes);
+                    key = read_streamed_cursor_key(File::open(&path).map_err(git_log_failure)?)?;
                 }
                 Err(error) => return Err(git_log_failure(error.error)),
             }
         }
         Err(error) => return Err(git_log_failure(error)),
     }
+    Ok(key)
+}
+
+fn read_streamed_cursor_key(file: File) -> Result<[u8; STREAMED_CURSOR_KEY_BYTES], Error> {
+    let mut bytes = Vec::with_capacity(STREAMED_CURSOR_KEY_READ_LIMIT);
+    file.take(STREAMED_CURSOR_KEY_READ_LIMIT as u64)
+        .read_to_end(&mut bytes)
+        .map_err(git_log_failure)?;
+    let mut key = [0; STREAMED_CURSOR_KEY_BYTES];
+    if bytes.len() != key.len() {
+        return Err(invalid("log cursor key has an invalid length"));
+    }
+    key.copy_from_slice(&bytes);
     Ok(key)
 }
 

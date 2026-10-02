@@ -74,8 +74,8 @@ use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
-    PullRequestInboxBucket, PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
-    StoredStackStepState,
+    PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
+    StoredProviderKind, StoredStackStepState,
 };
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;

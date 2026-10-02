@@ -282,9 +282,20 @@ fn is_executable_file(candidate: &Path) -> std::io::Result<bool> {
     }
     let candidate = CString::new(candidate.as_os_str().as_bytes())
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    Ok(unsafe {
-        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
-    })
+    let access_result = unsafe {
+        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS)
+    };
+    if access_result == 0 {
+        return Ok(true);
+    }
+    executable_access_failure(std::io::Error::last_os_error())
+}
+
+fn executable_access_failure(error: std::io::Error) -> std::io::Result<bool> {
+    match error.raw_os_error() {
+        Some(code) if code == libc::EACCES || code == libc::ENOENT => Ok(false),
+        _ => Err(error),
+    }
 }
 
 impl RemoteConnectionService {

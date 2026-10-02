@@ -71,6 +71,18 @@ fn ssh_discovery_propagates_unexpected_candidate_inspection_errors() {
 }
 
 #[test]
+fn ssh_executable_check_ignores_only_missing_or_inaccessible_candidates() {
+    let missing = executable_access_failure(std::io::Error::from_raw_os_error(libc::ENOENT));
+    let inaccessible = executable_access_failure(std::io::Error::from_raw_os_error(libc::EACCES));
+    let inspection_failure =
+        executable_access_failure(std::io::Error::from_raw_os_error(libc::EIO));
+
+    assert!(matches!(missing, Ok(false)));
+    assert!(matches!(inaccessible, Ok(false)));
+    assert_eq!(inspection_failure.err().and_then(|error| error.raw_os_error()), Some(libc::EIO));
+}
+
+#[test]
 fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     let (queue, mut receiver) = ReconnectQueue::new();
     let first_key = ("session-0".to_owned(), "incarnation-0".to_owned());

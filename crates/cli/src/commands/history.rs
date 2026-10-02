@@ -194,6 +194,7 @@ fn patterns(path: &Path) -> Result<Vec<SecretPattern>, Failure> {
     }
     Ok(contents
         .split(|byte| *byte == b'\n')
+        .map(|line| if line.ends_with(b"\r") { &line[..line.len() - 1] } else { line })
         .filter(|line| !line.is_empty())
         .map(|line| match line.strip_prefix(REPLACE_REGEX_PREFIX) {
             Some(pattern) if !pattern.is_empty() => {

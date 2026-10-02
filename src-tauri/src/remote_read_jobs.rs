@@ -70,6 +70,7 @@ pub(super) struct ReadJobs {
     pub(super) jobs: HashMap<JobId, ReadJob>,
     order: VecDeque<JobId>,
     local: HashMap<JobId, usize>,
+    sequences: HashMap<String, u32>,
     registrations: u64,
 }
 impl ReadJobs {
@@ -98,6 +99,9 @@ impl ReadJobs {
             if exclusive && !terminal(&entry.progress.phase) {
                 return Err(invalid(TRANSPORT_RUNNING));
             }
+        }
+        if self.sequences.get(&job.query_key).is_some_and(|sequence| *sequence >= job.sequence) {
+            return Err(invalid(STALE_SEQUENCE));
         }
         while self.jobs.len() >= READ_JOB_CAPACITY {
             let mut removable = None;
@@ -136,6 +140,7 @@ impl ReadJobs {
             cancellation: None,
             progress,
         };
+        self.sequences.insert(job.query_key.clone(), job.sequence);
         self.jobs.insert(job.clone(), entry);
         self.order.push_back(job.clone());
         Ok((stop, registration))

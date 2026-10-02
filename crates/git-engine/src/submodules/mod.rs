@@ -1259,9 +1259,7 @@ fn owned_git_directory(
         .and_then(Path::to_str)
         .ok_or(SubmoduleRefusal::GitdirEscapesRepository)?;
     let mut resolver = Resolver::new(root);
-    let Located::Opened(file) = resolver.locate(relative, OpenMode::Read) else {
-        return Err(SubmoduleRefusal::GitdirEscapesRepository);
-    };
+    let file = gitdir_metadata::opened_file(resolver.locate(relative, OpenMode::Read))?;
     if !gitdir_metadata::is_directory(file.metadata())? {
         return Err(SubmoduleRefusal::GitdirEscapesRepository);
     }

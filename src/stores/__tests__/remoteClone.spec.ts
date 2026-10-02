@@ -241,6 +241,37 @@ describe('useRemoteCloneStore terminal retention', () => {
     expect(store.jobFor(`terminal-remote-job-${jobCount - 1}`)?.status).toBe('succeeded')
     expect(store.jobFor('terminal-remote-job-0')).toBeNull()
   })
+
+  it('retains the last job to finish when completions reverse creation order', () => {
+    const store = useRemoteCloneStore()
+    const jobCount = MAX_RETAINED_TERMINAL_REMOTE_JOBS + 1
+    const jobIds = Array.from({ length: jobCount }, (_, index) => `reverse-terminal-job-${index}`)
+    for (const jobId of jobIds) {
+      store.jobs[jobId] = {
+        jobId, sessionId: SESSION, incarnation: INCARNATION,
+        url: DRAFT.url, destination: DRAFT.destination,
+        status: 'running', stage: null, completedUnits: 0, totalUnits: null,
+        headOid: null, failure: null, failureDetail: null, lastSequence: 0,
+      }
+    }
+    for (const jobId of jobIds.slice(1)) {
+      store.applyProgressFrame(frame({
+        jobId,
+        update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } },
+      }))
+    }
+    const oldestJobId = jobIds[0]
+    expect(oldestJobId).toBeDefined()
+    store.applyProgressFrame(frame({
+      jobId: oldestJobId,
+      update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } },
+    }))
+    const retainedJobs = Object.values(store.jobs)
+    expect(retainedJobs.length).toBeGreaterThan(0)
+    expect(retainedJobs).toHaveLength(MAX_RETAINED_TERMINAL_REMOTE_JOBS)
+    expect(store.jobFor(oldestJobId ?? '')?.status).toBe('succeeded')
+    expect(store.jobFor(jobIds[1] ?? '')).toBeNull()
+  })
 })
 
 describe('useRemoteCloneStore applyProgressFrame sequencing', () => {

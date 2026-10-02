@@ -49,6 +49,8 @@ pub enum RemoteConnectError {
     Cancelled,
     #[error("remote launcher supervisor stopped before ownership was discharged")]
     SupervisorStopped,
+    #[error("retained remote cleanup error limit reached")]
+    CleanupRetentionLimitReached,
     #[error("remote connection failed ({primary}); cleanup also failed ({cleanup})")]
     CleanupFailed {
         #[source]

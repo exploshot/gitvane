@@ -121,6 +121,33 @@ async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
 }
 
 #[tokio::test]
+async fn prunable_missing_worktree_does_not_block_checks_in_the_repository() {
+    let fixture = Fixture::new();
+    let stale_parent = tempfile::tempdir().expect("stale worktree parent");
+    let stale_path = stale_parent.path().join("linked");
+    let repository = Repository::open(fixture.path()).expect("open fixture");
+    repository.worktree("stale", &stale_path, None).expect("create linked worktree");
+    fs::remove_dir_all(&stale_path).expect("remove linked worktree directory");
+    let worktrees = git_engine::list_worktrees(fixture.path().to_str().expect("fixture path"))
+        .expect("list worktrees");
+    assert!(!worktrees.is_empty(), "worktree population");
+    assert!(worktrees.iter().any(|worktree| worktree.prunable));
+
+    let run = run_local_check_suite(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("test", "cat tracked.txt", 10)],
+    )
+    .await
+    .expect("healthy repository check remains runnable");
+
+    assert_eq!(run.checks.len(), 1, "check population");
+    assert_eq!(run.verdict, LocalCheckVerdict::Green);
+    assert_eq!(run.checks[0].status, LocalCheckStatus::Passed);
+}
+
+#[tokio::test]
 async fn sleeping_check_times_out_and_cleans_its_worktree() {
     let fixture = Fixture::new();
     let run = run_local_check_suite(

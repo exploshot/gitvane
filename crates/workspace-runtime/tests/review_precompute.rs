@@ -219,23 +219,26 @@ async fn opening_after_cancellation_enqueues_exactly_one_replacement() {
 }
 
 #[tokio::test]
-async fn precompute_scheduling_failure_does_not_change_the_completed_sync_result() {
+async fn precompute_scheduling_failure_reaches_the_sync_caller() {
     let summary = PrSyncSummary::Synced {
         pages_walked: 1,
         status: PrSyncStatus::Complete,
         provider_account_id: "account".into(),
         team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
     };
-    let queue = ReviewPrecomputeQueue::default();
     let failure = shared_errors::Error::SchedulerSaturated {
         queued: REVIEW_PRECOMPUTE_CAPACITY as u32,
         capacity: REVIEW_PRECOMPUTE_CAPACITY as u32,
     };
-    queue.record_failure("pr", "head", failure.clone()).expect("record per-PR failure");
-    let completed = complete_pr_sync_with_precompute(summary.clone(), async { Err(failure) }).await;
-    assert_eq!(completed, summary);
-    let reported = queue.progress("pr", "head").expect_err("typed per-PR failure");
-    assert_eq!(reported.code(), "review_precompute_failed");
+    let reported = complete_pr_sync_with_precompute(summary, async { Err(failure.clone()) })
+        .await
+        .expect_err("scheduling failure reaches sync caller");
+    assert!(matches!(
+        reported,
+        shared_errors::Error::SchedulerSaturated { queued, capacity }
+            if queued == REVIEW_PRECOMPUTE_CAPACITY as u32
+                && capacity == REVIEW_PRECOMPUTE_CAPACITY as u32
+    ));
 }
 
 #[test]

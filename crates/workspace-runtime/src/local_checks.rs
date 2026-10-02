@@ -93,13 +93,21 @@ pub async fn run_local_check_suite(
     })?;
     let mut repository_roots = vec![repository_identity];
     for worktree in git_engine::list_worktrees(repo_path)? {
-        repository_roots.push(Path::new(&worktree.path).canonicalize().map_err(|error| {
-            Error::Repo {
-                operation: TASK,
-                path: Some(PathBuf::from(worktree.path)),
-                detail: error.to_string(),
+        if worktree.prunable {
+            continue;
+        }
+        let worktree_path = Path::new(&worktree.path);
+        match worktree_path.canonicalize() {
+            Ok(path) => repository_roots.push(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: TASK,
+                    path: Some(PathBuf::from(worktree.path)),
+                    detail: error.to_string(),
+                });
             }
-        })?);
+        }
     }
     let search_path = std::env::var_os(PATH_VARIABLE)
         .ok_or_else(|| Error::Validation { reason: PROGRAM_NOT_FOUND.to_owned() })?;

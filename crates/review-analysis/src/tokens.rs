@@ -169,9 +169,7 @@ impl CommentLineStates {
             .and_then(|line| line.checked_sub(1))
             .and_then(|line| self.0.get(line))
             .is_some_and(|state| {
-                state.python_triple_quote.is_some()
-                    || state.quote == Some('`')
-                    || state.go_raw_string
+                state.python_triple_quote.is_some() || state.template_literal || state.go_raw_string
             })
     }
 }
@@ -452,6 +450,8 @@ struct CommentLexState {
     block_comment: bool,
     quote: Option<char>,
     python_triple_quote: Option<char>,
+    template_literal: bool,
+    template_expression_depth: Option<usize>,
     go_raw_string: bool,
     escaped: bool,
 }
@@ -681,6 +681,23 @@ fn comment_free_line(
     let mut code = vec![b' '; bytes.len()];
     let mut index = 0;
     while index < bytes.len() {
+        if family == LanguageFamily::Script
+            && comment_state.template_literal
+            && comment_state.template_expression_depth.is_none()
+        {
+            if bytes[index] == b'`' {
+                comment_state.template_literal = false;
+                index += 1;
+            } else if bytes[index] == b'\\' {
+                index = index.saturating_add(2).min(bytes.len());
+            } else if bytes.get(index..index + 2) == Some(b"${") {
+                comment_state.template_expression_depth = Some(0);
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
         if family == LanguageFamily::Go && comment_state.go_raw_string {
             if bytes[index] == b'`' {
                 comment_state.go_raw_string = false;
@@ -736,13 +753,35 @@ fn comment_free_line(
         }
         if character == '"'
             || (family == LanguageFamily::Go && character == '\'')
-            || (family == LanguageFamily::Script && matches!(character, '\'' | '`'))
+            || (family == LanguageFamily::Script && character == '\'')
             || (family == LanguageFamily::Python && character == '\'')
         {
             comment_state.quote = Some(character);
             code[index] = bytes[index];
             index += 1;
             continue;
+        }
+        if family == LanguageFamily::Script && character == '`' {
+            comment_state.template_literal = true;
+            index += 1;
+            continue;
+        }
+        if family == LanguageFamily::Script
+            && let Some(depth) = comment_state.template_expression_depth
+        {
+            if character == '}' {
+                if depth == 0 {
+                    comment_state.template_expression_depth = None;
+                } else {
+                    comment_state.template_expression_depth = Some(depth - 1);
+                    code[index] = bytes[index];
+                }
+                index += 1;
+                continue;
+            }
+            if character == '{' {
+                comment_state.template_expression_depth = Some(depth.saturating_add(1));
+            }
         }
         if family == LanguageFamily::Python && character == PYTHON_COMMENT_MARKER {
             break;

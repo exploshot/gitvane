@@ -30,7 +30,8 @@ const MULTIBYTE_TEXT: &str = "🦀";
 fn profile_list_refuses_oversized_persisted_keys() {
     let root = tempfile::tempdir().unwrap();
     let path = sql_database_path(root.path());
-    let mut connection = open_migrated(&path).unwrap();
+    drop(open_migrated(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
     let oversized_key = "x".repeat(OVERSIZED_KEY_BYTES);
     let payload = vec![DURABLE_RECORD_ENCODING_VERSION];
     connection

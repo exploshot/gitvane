@@ -921,6 +921,32 @@ async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
 }
 
 #[tokio::test]
+async fn resolve_local_repository_id_preserves_unreadable_grant_errors() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_B_NAME);
+    seed_known_clone(&store, &clone).await;
+    let identity = repository_identity_from_directory(&clone.worktree).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &clone.worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    let local_directory =
+        LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("canonical git directory");
+    let repository = store
+        .find_repository_by_canonical_git_dir(local_directory)
+        .await
+        .expect("repository query")
+        .expect("repository record");
+    std::fs::remove_dir_all(&clone.worktree).expect("remove admitted worktree");
+
+    let error = resolve_local_repository_id_impl(&store, repository.id.as_str().to_string())
+        .await
+        .expect_err("an unreadable grant must preserve its admission error");
+
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+}
+
+#[tokio::test]
 async fn resolve_reverse_link_reports_not_local_when_repository_is_uncached() {
     let (_temp_dir, store) = setup_store().await;
     seed_provider_account(&store, GITHUB_HOST, "1001").await;

@@ -1,9 +1,18 @@
 use std::future::Future;
 use std::time::Duration;
 
-pub async fn bounded_drain<F, E>(drain: F, deadline: Duration) -> Option<Result<(), E>>
+pub enum DrainError<E> {
+    Operation(E),
+    Timeout,
+}
+
+pub async fn bounded_drain<F, E>(drain: F, deadline: Duration) -> Result<(), DrainError<E>>
 where
     F: Future<Output = Result<(), E>>,
 {
-    tokio::time::timeout(deadline, drain).await.ok()
+    match tokio::time::timeout(deadline, drain).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(DrainError::Operation(error)),
+        Err(_) => Err(DrainError::Timeout),
+    }
 }

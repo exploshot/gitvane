@@ -7,5 +7,5 @@ const DRAIN_DEADLINE: Duration = Duration::from_millis(1);
 async fn bounded_drain_reports_a_stuck_operation() {
     let result = ngg::shutdown::bounded_drain(pending::<Result<(), ()>>(), DRAIN_DEADLINE).await;
 
-    assert!(result.is_none());
+    assert!(matches!(result, Err(ngg::shutdown::DrainError::Timeout)));
 }

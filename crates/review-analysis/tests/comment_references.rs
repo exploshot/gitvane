@@ -9,6 +9,8 @@ const COMMENT_CASE_COUNT: usize = 5;
 const EXPECTED_REFERENCE_FLOOR: usize = 1;
 const EXPECTED_TEMPLATE_REFERENCE_FLOOR: usize = 1;
 const PYTHON_TRIPLE_QUOTE_CASE_COUNT: usize = 4;
+const SPACED_HUNK_COUNT: usize = 2;
+const EXPECTED_SPACED_HUNK_REFERENCE_FLOOR: usize = 1;
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -33,7 +35,8 @@ fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     };
     let scopes_source = source_lines.join("\n");
     let scopes = tokens::rust_module_scopes(&scopes_source).expect("scope scan succeeds");
-    tokens::tokenize_hunk(path, &hunk, &scopes, Some(&scopes_source))
+    let comment_states = tokens::comment_line_states(tokens::language_family(path), &scopes_source);
+    tokens::tokenize_hunk(path, &hunk, &scopes, Some(&comment_states))
         .expect("hunk tokenization succeeds")
 }
 
@@ -61,8 +64,55 @@ fn tokenize_late_hunk(source: &str, first_line: usize) -> tokens::HunkTokens {
         lines,
     };
     let scopes = tokens::rust_module_scopes(source).expect("scope scan succeeds");
-    tokens::tokenize_hunk("src/file.rs", &hunk, &scopes, Some(source))
-        .expect("hunk tokenization succeeds")
+    tokens::tokenize_hunk("src/file.rs", &hunk, &scopes, None).expect("hunk tokenization succeeds")
+}
+
+#[test]
+fn spaced_script_hunks_share_precomputed_comment_states() {
+    let source = concat!(
+        "/* first comment\n",
+        "phantom_first\n",
+        "*/\n",
+        "const first_value = first_source;\n",
+        "\n",
+        "/* second comment\n",
+        "phantom_second\n",
+        "*/\n",
+        "const second_value = second_source;\n",
+    );
+    let states = tokens::comment_line_states(tokens::LanguageFamily::Script, source);
+    let scopes = Vec::new();
+    let hunks = [
+        (4, "const first_value = first_source;", "first_source", "phantom_first"),
+        (9, "const second_value = second_source;", "second_source", "phantom_second"),
+    ];
+    assert_eq!(hunks.len(), SPACED_HUNK_COUNT);
+    let mut population = 0usize;
+    for (line_number, content, expected, hidden) in hunks {
+        let line = DiffLine {
+            origin: DiffLineOrigin::Addition,
+            old_lineno: None,
+            new_lineno: Some(line_number),
+            content: content.to_string(),
+            raw_content: Vec::new(),
+        };
+        let hunk = DiffHunk {
+            selection: None,
+            header: String::new(),
+            old_start: 0,
+            old_lines: 0,
+            new_start: line_number,
+            new_lines: 1,
+            lines: vec![line],
+        };
+        let tokens = tokens::tokenize_hunk("src/file.ts", &hunk, &scopes, Some(&states))
+            .expect("script hunk tokenization succeeds");
+        population += tokens.references.len();
+        assert!(tokens.references.len() >= EXPECTED_SPACED_HUNK_REFERENCE_FLOOR);
+        assert!(tokens.references.contains(expected));
+        assert!(!tokens.references.contains(hidden));
+    }
+    assert!(population >= EXPECTED_SPACED_HUNK_REFERENCE_FLOOR);
 }
 
 #[test]

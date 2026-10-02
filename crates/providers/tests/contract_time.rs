@@ -95,6 +95,22 @@ fn parsed_timestamps_obey_the_epoch_bounds_after_their_offsets() {
 }
 
 #[test]
+fn leap_seconds_must_match_a_recorded_utc_insertion() {
+    assert!(Timestamp::parse("2026-10-02T12:00:60Z", FIELD).is_err());
+    assert_eq!(
+        Timestamp::parse("2016-12-31T23:59:60Z", FIELD).unwrap().epoch_seconds(),
+        1_483_228_800
+    );
+}
+
+#[test]
+fn timestamp_offsets_require_exact_iso_shapes() {
+    assert!(Timestamp::parse("2026-10-02T12:00:00+12:3:0", FIELD).is_err());
+    assert!(Timestamp::parse("2026-10-02T12:00:00+12:30", FIELD).is_ok());
+    assert!(Timestamp::parse("2026-10-02T12:00:00+1230", FIELD).is_err());
+}
+
+#[test]
 fn adding_seconds_is_bounded_rather_than_wrapping() {
     let base = Timestamp::from_epoch_seconds(1_700_000_000).unwrap();
     assert_eq!(base.plus_seconds(0).unwrap(), base);

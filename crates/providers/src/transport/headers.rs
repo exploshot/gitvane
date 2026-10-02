@@ -48,6 +48,9 @@ pub(crate) fn decimal(digits: &[u8]) -> u64 {
 }
 
 pub fn read_numeric_header(headers: &HeaderMap, name: &str) -> HeaderReading {
+    if headers.get_all(name).iter().count() > 1 {
+        return HeaderReading::Malformed;
+    }
     let Some(value) = headers.get(name) else {
         return HeaderReading::Absent;
     };

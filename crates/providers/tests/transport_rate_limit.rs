@@ -452,6 +452,18 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
     );
 }
 
+#[test]
+fn conflicting_duplicate_remaining_headers_are_rejected() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("duplicate-remaining");
+    let mut duplicated = headers(&[("x-ratelimit-remaining", "10")]);
+    duplicated
+        .append(HeaderName::from_static("x-ratelimit-remaining"), HeaderValue::from_static("0"));
+    let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &duplicated, &now()).unwrap();
+    assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+}
+
 fn remaining_for(ledger: &RateLimitLedger, account: &str) -> Option<u64> {
     match ledger.verdict(&scope(account), &now()).unwrap().status {
         RateLimitStatus::Available { remaining } => remaining,

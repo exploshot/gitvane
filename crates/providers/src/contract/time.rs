@@ -35,6 +35,8 @@ const FEBRUARY_DAYS: i64 = 28;
 const MAX_HOUR: i64 = 23;
 const MAX_MINUTE: i64 = 59;
 const MAX_SECOND: i64 = 60;
+const OFFSET_COLON_LENGTH: usize = 6;
+const OFFSET_COLON_POSITION: usize = 2;
 const MAX_OFFSET_HOURS: i64 = 23;
 const MIN_YEAR: i64 = 1_970;
 const MAX_YEAR: i64 = 9_999;
@@ -48,6 +50,35 @@ const MAX_CLOCK_SECONDS: u64 = i64::MAX as u64;
 const MAX_REPORTED_SECONDS: i64 = u32::MAX as i64;
 const EPOCH_FIELD: &str = "epoch seconds";
 const UNAVAILABLE_CLOCK: &str = "the system clock is before the unix epoch";
+const LEAP_SECOND_DATES: [(i64, i64, i64); 27] = [
+    (1972, 6, 30),
+    (1972, 12, 31),
+    (1973, 12, 31),
+    (1974, 12, 31),
+    (1975, 12, 31),
+    (1976, 12, 31),
+    (1977, 12, 31),
+    (1978, 12, 31),
+    (1979, 12, 31),
+    (1981, 6, 30),
+    (1982, 6, 30),
+    (1983, 6, 30),
+    (1985, 6, 30),
+    (1987, 12, 31),
+    (1989, 12, 31),
+    (1990, 12, 31),
+    (1992, 6, 30),
+    (1993, 6, 30),
+    (1994, 6, 30),
+    (1995, 12, 31),
+    (1997, 6, 30),
+    (1998, 12, 31),
+    (2005, 12, 31),
+    (2008, 12, 31),
+    (2012, 6, 30),
+    (2015, 6, 30),
+    (2016, 12, 31),
+];
 
 pub const MIN_EPOCH_SECONDS: i64 = 0;
 pub const MAX_EPOCH_SECONDS: i64 = 253_402_300_799;
@@ -71,6 +102,11 @@ impl Timestamp {
         let (year, month, day) = calendar_date(date, field)?;
         let (clock, offset_seconds) = split_offset(&remainder[1..], field)?;
         let (hour, minute, second) = clock_time(clock, field)?;
+        if second == MAX_SECOND
+            && !valid_leap_second(year, month, day, hour, minute, offset_seconds)
+        {
+            return Err(rejected(field));
+        }
         let days = days_from_civil(year, month, day);
         let epoch_seconds =
             days * SECONDS_PER_DAY + hour * SECONDS_PER_HOUR + minute * SECONDS_PER_MINUTE + second
@@ -188,16 +224,45 @@ fn split_offset<'a>(remainder: &'a str, field: &str) -> Result<(&'a str, i64)> {
     let (clock, offset) = remainder.split_at(position);
     let sign = if offset.as_bytes().first() == Some(&MINUS) { -1 } else { 1 };
     let digits = &offset[1..];
-    let normalized = digits.replace(TIME_SEPARATOR, "");
-    if normalized.len() != 4 {
+    if digits.len() != OFFSET_COLON_LENGTH
+        || digits.as_bytes()[OFFSET_COLON_POSITION] != TIME_SEPARATOR as u8
+        || !digits
+            .bytes()
+            .enumerate()
+            .filter(|(index, _)| *index != OFFSET_COLON_POSITION)
+            .all(|(_, byte)| byte.is_ascii_digit())
+    {
         return Err(rejected(field));
     }
-    let hours = numeric(Some(&normalized[..2]), 2, field)?;
-    let minutes = numeric(Some(&normalized[2..]), 2, field)?;
+    let hour_digits = &digits[..2];
+    let minute_digits = &digits[3..];
+    let hours = numeric(Some(hour_digits), 2, field)?;
+    let minutes = numeric(Some(minute_digits), 2, field)?;
     if hours > MAX_OFFSET_HOURS || minutes > MAX_MINUTE {
         return Err(rejected(field));
     }
     Ok((clock, sign * (hours * SECONDS_PER_HOUR + minutes * SECONDS_PER_MINUTE)))
+}
+
+fn valid_leap_second(
+    year: i64,
+    month: i64,
+    day: i64,
+    hour: i64,
+    minute: i64,
+    offset_seconds: i64,
+) -> bool {
+    let effective_utc = days_from_civil(year, month, day) * SECONDS_PER_DAY
+        + hour * SECONDS_PER_HOUR
+        + minute * SECONDS_PER_MINUTE
+        + MAX_SECOND
+        - offset_seconds;
+    if effective_utc.rem_euclid(SECONDS_PER_DAY) != 0 {
+        return false;
+    }
+    let (utc_year, utc_month, utc_day) =
+        civil_from_days(effective_utc.div_euclid(SECONDS_PER_DAY) - 1);
+    LEAP_SECOND_DATES.contains(&(utc_year, utc_month, utc_day))
 }
 
 fn numeric(part: Option<&str>, width: usize, field: &str) -> Result<i64> {

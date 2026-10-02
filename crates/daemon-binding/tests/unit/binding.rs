@@ -171,6 +171,29 @@ async fn failed_worker_launch_removes_its_repository_lease_entry() {
 }
 
 #[test]
+fn failed_worker_launch_preserves_shared_repository_lease_entry() {
+    let (root, scope, _, binding) = fixture();
+    let admission = Arc::new(scope.admit(root.path()).unwrap());
+    let task_id = WorkerTaskId::try_from("shared-launch-task".to_owned()).unwrap();
+    let active =
+        binding.worker_repository_lease(Arc::clone(&admission), "active-worker", &task_id).unwrap();
+    let failed =
+        binding.worker_repository_lease(Arc::clone(&admission), "failed-worker", &task_id).unwrap();
+    assert!(Arc::ptr_eq(&active, &failed));
+
+    remove_worker_repository_lease(&binding.worker_repository_leases, admission.common(), &failed)
+        .unwrap();
+    drop(failed);
+
+    let entries = lock(&binding.worker_repository_leases).unwrap();
+    assert_eq!(entries.len(), 1);
+    drop(entries);
+
+    let next = binding.worker_repository_lease(admission, "next-worker", &task_id).unwrap();
+    assert!(Arc::ptr_eq(&active, &next));
+}
+
+#[test]
 fn repository_lease_insert_prunes_dead_entries() {
     let (root, scope, _, binding) = fixture();
     let second_root = tempfile::tempdir().unwrap();

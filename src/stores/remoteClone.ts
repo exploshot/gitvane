@@ -40,6 +40,8 @@ export interface CloneDraft {
 interface RemoteCloneState {
   jobs: Record<string, CloneJobRecord>
   pendingFrames: Record<string, CloneProgressFrame[]>
+  pendingSessionId: string | null
+  pendingIncarnation: string | null
   starting: boolean
   cancelling: Record<string, boolean>
   startError: IpcError | null
@@ -48,7 +50,7 @@ interface RemoteCloneState {
 }
 
 export const useRemoteCloneStore = defineStore('remoteClone', {
-  state: (): RemoteCloneState => ({ jobs: {}, pendingFrames: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, remoteConnectReturnIntent: null }),
+  state: (): RemoteCloneState => ({ jobs: {}, pendingFrames: {}, pendingSessionId: null, pendingIncarnation: null, starting: false, cancelling: {}, startError: null, cancelErrors: {}, remoteConnectReturnIntent: null }),
   getters: {
     jobFor(state) {
       return (jobId: string): CloneJobRecord | null => state.jobs[jobId] ?? null
@@ -69,6 +71,8 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     async startClone(sessionId: string, incarnation: string, draft: CloneDraft): Promise<string | null> {
       this.startError = null
       if (this.starting) return null
+      this.pendingSessionId = sessionId
+      this.pendingIncarnation = incarnation
       this.starting = true
       try {
         const result = await commands.startRemoteClone(sessionId, incarnation, buildCloneRequest(draft))
@@ -98,6 +102,8 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         return null
       } finally {
         this.pendingFrames = {}
+        this.pendingSessionId = null
+        this.pendingIncarnation = null
         this.starting = false
       }
     },
@@ -113,7 +119,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
           this.cancelErrors[jobId] = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
           return false
         }
-        job.status = 'cancelling'
+        if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
         return true
       } catch (reason: unknown) {
         this.cancelErrors[jobId] = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
@@ -125,11 +131,11 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     applyProgressFrame(frame: CloneProgressFrame): void {
       const job = this.jobs[frame.jobId]
       if (job === undefined) {
-        if (!this.starting) return
+        if (!this.starting || frame.sessionId !== this.pendingSessionId || frame.incarnation !== this.pendingIncarnation) return
         const buffered = this.pendingFrames[frame.jobId]
         if (buffered === undefined && Object.keys(this.pendingFrames).length >= MAX_PENDING_REMOTE_JOB_IDS) return
-        if (buffered !== undefined && buffered.length >= MAX_PENDING_REMOTE_FRAMES_PER_JOB) return
         const frames = buffered ?? []
+        if (frames.length >= MAX_PENDING_REMOTE_FRAMES_PER_JOB) frames.shift()
         frames.push(frame)
         this.pendingFrames[frame.jobId] = frames
         return

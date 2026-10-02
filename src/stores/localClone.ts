@@ -69,6 +69,7 @@ export const useLocalCloneStore = defineStore('localClone', {
             if (TERMINAL_STATUSES.includes(insertedJob.status)) break
             applyCloneUpdate(insertedJob, bufferedEvent.update)
           }
+          if (TERMINAL_STATUSES.includes(insertedJob.status)) this.pruneTerminalJobs()
         }
         return jobId
       } catch (reason: unknown) {
@@ -114,14 +115,15 @@ export const useLocalCloneStore = defineStore('localClone', {
       }
       if (TERMINAL_STATUSES.includes(job.status)) return
       applyCloneUpdate(job, event.update)
-      if (TERMINAL_STATUSES.includes(job.status)) {
-        const terminalJobIds = Object.values(this.jobs)
-          .filter(candidate => TERMINAL_STATUSES.includes(candidate.status))
-          .map(candidate => candidate.jobId)
-        while (terminalJobIds.length > MAX_RETAINED_TERMINAL_JOBS) {
-          const oldestJobId = terminalJobIds.shift()
-          if (oldestJobId !== undefined) delete this.jobs[oldestJobId]
-        }
+      if (TERMINAL_STATUSES.includes(job.status)) this.pruneTerminalJobs()
+    },
+    pruneTerminalJobs(): void {
+      const terminalJobIds = Object.values(this.jobs)
+        .filter(candidate => TERMINAL_STATUSES.includes(candidate.status))
+        .map(candidate => candidate.jobId)
+      while (terminalJobIds.length > MAX_RETAINED_TERMINAL_JOBS) {
+        const oldestJobId = terminalJobIds.shift()
+        if (oldestJobId !== undefined) delete this.jobs[oldestJobId]
       }
     },
   },

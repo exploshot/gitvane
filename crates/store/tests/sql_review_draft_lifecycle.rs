@@ -478,6 +478,48 @@ fn relocating_a_comment_on_a_submitting_draft_is_refused() {
     assert_eq!(stored[0].comment.anchor_head_oid, stale_anchor);
 }
 
+#[test]
+fn conditional_relocation_refuses_a_submitting_draft() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    let stale_anchor = seeded_oid(STALE_ANCHOR_SEED);
+    seed_chain(&mut connection, &head);
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &stale_anchor);
+    store::save_review_draft(&mut connection, &draft, std::slice::from_ref(&comment))
+        .expect("draft written");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Drafting,
+        ReviewDraftState::Submitting,
+        DISCARDED_AT,
+    )
+    .expect("drafting to submitting");
+    let current_draft = store::find_review_draft(&mut connection, &draft.id)
+        .expect("draft lookup")
+        .expect("draft exists");
+    let comments = store::list_draft_comments(&mut connection, &draft.id).expect("comment listing");
+    assert_eq!(comments.len(), SINGLE_ROW);
+
+    let relocated_head = seeded_oid(RELOCATED_HEAD_SEED);
+    let refused = store::relocate_draft_comment_if_current(
+        &mut connection,
+        &current_draft,
+        &comments[0],
+        RELOCATED_START,
+        RELOCATED_END,
+        &relocated_head,
+        DISCARDED_AT + 1,
+    );
+    assert!(refused.is_err());
+    let stored = store::list_draft_comments(&mut connection, &draft.id).expect("comment listing");
+    assert_eq!(stored.len(), SINGLE_ROW);
+    assert_eq!(stored[0].anchor_state, AnchorState::Stale);
+    assert_eq!(stored[0].comment.anchor_head_oid, stale_anchor);
+}
+
 // NGG-343: append is the ninth draft-content writer; without this guard a
 // comment can be appended to a draft the provider already has a receipt for.
 #[test]

@@ -132,6 +132,7 @@ impl DraftCommentRepository {
         use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
         use crate::sql::schema::review_draft::dsl as review_draft_dsl;
 
+        ReviewDraftRepository::ensure_content_mutable(conn, &expected_draft.id)?;
         let matching_draft = review_draft_dsl::review_draft
             .filter(review_draft_dsl::id.eq(&expected_draft.id))
             .filter(review_draft_dsl::pull_request_id.eq(&expected_draft.pull_request_id))

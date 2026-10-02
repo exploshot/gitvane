@@ -107,6 +107,37 @@ describe('useRemoteCloneStore startClone', () => {
     return startPromise
   })
 
+  it('retains completion after the pending frame buffer fills', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useRemoteCloneStore()
+    const startPromise = store.startClone(SESSION, INCARNATION, DRAFT)
+    for (let index = 0; index < MAX_PENDING_REMOTE_FRAMES_PER_JOB; index += 1) {
+      store.applyProgressFrame(frame({ sequence: String(index + 1) }))
+    }
+    store.applyProgressFrame(frame({
+      sequence: String(MAX_PENDING_REMOTE_FRAMES_PER_JOB + 1),
+      update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } },
+    }))
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    expect(await startPromise).toBe(JOB)
+    expect(store.jobFor(JOB)?.status).toBe('succeeded')
+  })
+
+  it('ignores frames from another session while a start is pending', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useRemoteCloneStore()
+    const startPromise = store.startClone(SESSION, INCARNATION, DRAFT)
+    store.applyProgressFrame(frame({ sessionId: 'other-session', jobId: 'other-job' }))
+    expect(Object.keys(store.pendingFrames)).toHaveLength(0)
+    store.applyProgressFrame(frame({ update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
+    expect(Object.keys(store.pendingFrames).length).toBeGreaterThan(0)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    expect(await startPromise).toBe(JOB)
+    expect(store.jobFor(JOB)?.status).toBe('succeeded')
+  })
+
   it('bounds remote job ids buffered while start is pending', () => {
     let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
     commands.startRemoteClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
@@ -122,6 +153,19 @@ describe('useRemoteCloneStore startClone', () => {
 })
 
 describe('useRemoteCloneStore cancelClone', () => {
+  it('preserves completion received while cancellation is pending', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let resolveCancel: (value: { status: 'ok'; data: { jobId: string; accepted: boolean } }) => void = () => {}
+    commands.cancelRemoteClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const store = useRemoteCloneStore()
+    await store.startClone(SESSION, INCARNATION, DRAFT)
+    const cancelPromise = store.cancelClone(JOB)
+    store.applyProgressFrame(frame({ sequence: '1', update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
+    resolveCancel({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    expect(await cancelPromise).toBe(true)
+    expect(store.jobFor(JOB)?.status).toBe('succeeded')
+  })
+
   it('retains a rejected cancellation message for the modal', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     commands.cancelRemoteClone.mockRejectedValue({ code: 'git', message: 'Remote cancellation timed out' })

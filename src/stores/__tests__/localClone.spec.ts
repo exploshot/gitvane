@@ -28,6 +28,27 @@ beforeEach(() => {
 })
 
 describe('useLocalCloneStore startClone', () => {
+  it('caps terminal jobs completed before each start response', async () => {
+    const store = useLocalCloneStore()
+    const jobCount = MAX_RETAINED_TERMINAL_JOBS + 2
+    for (let index = 0; index < jobCount; index += 1) {
+      const jobId = `buffered-terminal-${index}`
+      let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+      commands.startLocalClone.mockImplementationOnce(() => new Promise(resolve => { resolveStart = resolve }))
+      const startPromise = store.startClone(DRAFT)
+      store.applyProgressEvent(event({
+        jobId,
+        update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } },
+      }))
+      resolveStart({ status: 'ok', data: { jobId, destination: DRAFT.destination } })
+      expect(await startPromise).toBe(jobId)
+    }
+    expect(Object.values(store.jobs).length).toBeGreaterThan(0)
+    expect(Object.values(store.jobs)).toHaveLength(MAX_RETAINED_TERMINAL_JOBS)
+    expect(store.jobFor('buffered-terminal-0')).toBeNull()
+    expect(store.jobFor(`buffered-terminal-${jobCount - 1}`)?.status).toBe('succeeded')
+  })
+
   it('starts a job keyed by the returned job id on success', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     const store = useLocalCloneStore()

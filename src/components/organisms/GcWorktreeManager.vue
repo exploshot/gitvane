@@ -86,6 +86,9 @@ function worktreeActions(row: WorktreeRow, blockedReason: string | null): Contex
   ]
 }
 const worktreeOpenError = ref<IpcError | null>(null)
+watch(() => [store.activeTabId, repoPath.value] as const, () => {
+  worktreeOpenError.value = null
+})
 const loadedGeneration = new Map<TabId, number>()
 watch(() => [store.activeTabId, Object.keys(store.tabStates)] as const, ([activeTabId, parkedTabIds]) => {
   const openTabIds = activeTabId === null

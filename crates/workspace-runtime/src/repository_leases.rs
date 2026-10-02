@@ -142,6 +142,9 @@ pub trait RepositoryLeaseTestHook: Send + Sync {
     fn release_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
         None
     }
+    fn publication_unlock_failure(&self) -> Option<LeaseError> {
+        None
+    }
 }
 
 pub struct RepositoryLocalLeaseBackend {
@@ -399,10 +402,13 @@ fn unlock_during_drop(file: &File, backend: &RepositoryLocalLeaseBackend) {
 }
 pub struct RepositoryLocalPublicationPermit<'a> {
     permit: &'a RepositoryLocalLeasePermit,
+    active: bool,
 }
 impl Drop for RepositoryLocalPublicationPermit<'_> {
     fn drop(&mut self) {
-        unlock_during_drop(&self.permit.control, &self.permit.backend);
+        if self.active {
+            unlock_during_drop(&self.permit.control, &self.permit.backend);
+        }
     }
 }
 impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
@@ -429,6 +435,16 @@ impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
             Err(fenced(&self.permit.grant))
         }
     }
+    fn release(mut self) -> LeaseResult<()> {
+        self.active = false;
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) =
+            self.permit.backend.hook.as_ref().and_then(|hook| hook.publication_unlock_failure())
+        {
+            return Err(error);
+        }
+        flock(&self.permit.control, FlockOperation::Unlock).map_err(io)
+    }
 }
 impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
     type Publication<'a>
@@ -445,7 +461,7 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
             Err(error) if error == Errno::WOULDBLOCK => return Err(pending(&self.grant)),
             Err(error) => return Err(io(error)),
         }
-        let guard = RepositoryLocalPublicationPermit { permit: self };
+        let guard = RepositoryLocalPublicationPermit { permit: self, active: true };
         guard.checkpoint()?;
         Ok(guard)
     }

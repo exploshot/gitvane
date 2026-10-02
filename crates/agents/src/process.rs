@@ -17,6 +17,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -67,12 +68,14 @@ const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal"
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
+const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
 
 #[derive(Debug, Clone)]
 pub struct WorkerProcessProfile {
     executable: PathBuf,
+    executable_descriptor: Option<Arc<File>>,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
@@ -96,7 +99,25 @@ impl WorkerProcessProfile {
         {
             return Err(invalid(INVALID_PROFILE));
         }
-        Ok(Self { executable, arguments, environment, working_directory: None })
+        Ok(Self {
+            executable,
+            executable_descriptor: None,
+            arguments,
+            environment,
+            working_directory: None,
+        })
+    }
+
+    pub fn new_pinned(
+        executable: File,
+        arguments: Vec<OsString>,
+        environment: Vec<(OsString, OsString)>,
+    ) -> WorkerResult<Self> {
+        let path =
+            Path::new(EXECUTABLE_DESCRIPTOR_DIRECTORY).join(executable.as_raw_fd().to_string());
+        let mut profile = Self::new(path, arguments, environment)?;
+        profile.executable_descriptor = Some(Arc::new(executable));
+        Ok(profile)
     }
 
     pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
@@ -516,8 +537,23 @@ fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Chil
         .stderr(Stdio::piped());
     if let Some(pinned) = &profile.working_directory {
         let pinned = Arc::clone(pinned);
+        let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
         unsafe {
-            command.pre_exec(move || fchdir(pinned.as_ref()).map_err(std::io::Error::from));
+            command.pre_exec(move || {
+                if let Some(descriptor) = &executable_descriptor {
+                    fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
+                        .map_err(std::io::Error::from)?;
+                }
+                fchdir(pinned.as_ref()).map_err(std::io::Error::from)
+            });
+        }
+    } else if let Some(descriptor) = &profile.executable_descriptor {
+        let descriptor = Arc::clone(descriptor);
+        unsafe {
+            command.pre_exec(move || {
+                fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
+                    .map_err(std::io::Error::from)
+            });
         }
     } else {
         command.current_dir(directory);

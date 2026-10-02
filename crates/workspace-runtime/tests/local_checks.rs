@@ -1,7 +1,14 @@
 #![cfg(unix)]
 
+use agents::{
+    LeaseService, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    WorkerTiming, WorktreeAuthority, start_owned_process,
+};
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::WorkerProcessWaitError;
@@ -9,7 +16,7 @@ use shared_errors::{Error, WorkerError};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
 use workspace_runtime::local_checks::{
-    WorktreeDirectoryIdentity, classify_wait, finish_check, run_local_check_suite,
+    WorktreeDirectoryIdentity, classify_wait, finish_check, resolve_program, run_local_check_suite,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -24,6 +31,16 @@ const NONZERO_EXIT: u8 = 7;
 const OUTPUT_BURST_COUNT: usize = 100;
 const OUTPUT_BURST_PAUSE: &str = "0.02";
 const OUTPUT_TAIL: &str = "diagnostic-tail-marker";
+const EXECUTABLE_NAME: &str = "check-script";
+const EXECUTABLE_ORIGINAL_EXIT: &str = "#!/bin/sh\nexit 0\n";
+const EXECUTABLE_REPLACEMENT: &str = "#!/bin/sh\nexit 7\n";
+const PINNED_WORKER_TTL: Duration = Duration::from_secs(20);
+const PINNED_WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
+const PINNED_WORKER_RUNTIME: Duration = Duration::from_secs(10);
+const PINNED_WORKER_STOP_WINDOW: Duration = Duration::from_secs(1);
+const PINNED_OUTPUT_UPDATES: usize = 8;
+const PINNED_WORKER_OWNER: &str = "local-check-test";
+const PINNED_WORKER_TASK: &str = "pinned-executable";
 
 #[test]
 fn pinned_worktree_identity_rejects_same_path_directory_replacement() {
@@ -36,6 +53,74 @@ fn pinned_worktree_identity_rejects_same_path_directory_replacement() {
     fs::rename(&worktree, &replacement).expect("move original worktree");
     fs::create_dir(&worktree).expect("replacement worktree");
     assert!(!identity.matches(&worktree));
+}
+
+struct ProcessAuthority(PathBuf);
+
+impl WorktreeAuthority for ProcessAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn common_repository_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn validate(&self) -> Result<(), agents::LeaseError> {
+        if self.0.is_dir() { Ok(()) } else { Err(agents::LeaseError::AuthorityRefused) }
+    }
+}
+
+#[tokio::test]
+async fn validated_local_check_executable_stays_pinned_after_path_replacement() {
+    let directory = tempfile::tempdir().expect("executable directory");
+    let executable_path = directory.path().join(EXECUTABLE_NAME);
+    fs::write(&executable_path, EXECUTABLE_ORIGINAL_EXIT).expect("write original executable");
+    fs::set_permissions(&executable_path, fs::Permissions::from_mode(0o755))
+        .expect("make executable");
+    let search_path = std::env::join_paths([directory.path()]).expect("encode path");
+    let pinned = resolve_program(&search_path, EXECUTABLE_NAME, &[]).expect("validate executable");
+    let original_path = directory.path().join("original");
+    fs::rename(&executable_path, original_path).expect("replace executable path");
+    fs::write(&executable_path, EXECUTABLE_REPLACEMENT).expect("replace executable");
+    fs::set_permissions(&executable_path, fs::Permissions::from_mode(0o755))
+        .expect("make replacement executable");
+    assert_ne!(
+        pinned.metadata().expect("pinned executable metadata").ino(),
+        fs::metadata(&executable_path).expect("replacement metadata").ino()
+    );
+    let root = tempfile::tempdir().expect("worker root");
+    let canonical = root.path().canonicalize().expect("canonical worker root");
+    let service = Arc::new(
+        LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("lease service"),
+    );
+    let handle = service
+        .register_worktree(Arc::new(ProcessAuthority(canonical)))
+        .expect("register worker root");
+    let profile =
+        WorkerProcessProfile::new_pinned(pinned, Vec::new(), Vec::new()).expect("pinned profile");
+    let (process, _output) = start_owned_process(
+        service,
+        handle,
+        PINNED_WORKER_OWNER,
+        PINNED_WORKER_TASK,
+        WorkerTiming { ttl: PINNED_WORKER_TTL, heartbeat_interval: PINNED_WORKER_HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(profile),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: PINNED_WORKER_RUNTIME,
+                termination_grace: PINNED_WORKER_STOP_WINDOW,
+                drain_deadline: PINNED_WORKER_STOP_WINDOW,
+                output_updates: PINNED_OUTPUT_UPDATES,
+            },
+        },
+    )
+    .expect("start pinned process");
+    assert_eq!(
+        process.wait().await.expect("wait for pinned process"),
+        WorkerOutcome::Exited { code: 0 }
+    );
 }
 
 struct Fixture {

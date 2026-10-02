@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 159;
+const EXPECTED_ERROR_CODE_COUNT: usize = 160;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -77,6 +77,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Transport,
         ),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
+        (
+            Error::TagCountLimitExceeded { operation: "list_tags", limit: 1 },
+            "tag_count_limit_exceeded",
+            ErrorClass::Refused,
+        ),
         (
             Error::StructuralHelperUnavailable {
                 path: PathBuf::from("helper"),

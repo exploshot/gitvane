@@ -1511,6 +1511,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_not_found", IpcErrorCode::RepositoryNotFound),
         ("git", IpcErrorCode::Git),
         ("output_limit_exceeded", IpcErrorCode::Git),
+        ("tag_count_limit_exceeded", IpcErrorCode::Git),
         ("structural_helper_unavailable", IpcErrorCode::StructuralHelperUnavailable),
         ("diff", IpcErrorCode::Diff),
         ("worktree_wip_unrelated_histories", IpcErrorCode::Diff),

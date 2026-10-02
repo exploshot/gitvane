@@ -30,6 +30,20 @@ fn refused(reason: ReviewCaptureRejection) -> Error {
     Error::ReviewCapture { reason }
 }
 
+enum CommitPairProbe {
+    Present,
+    Missing,
+    Unavailable(Error),
+}
+
+fn probe_commit_pair(path: &str, base_oid: &str, head_oid: &str) -> CommitPairProbe {
+    match review_commit_pair_present(path, base_oid, head_oid) {
+        Ok(true) => CommitPairProbe::Present,
+        Ok(false) => CommitPairProbe::Missing,
+        Err(error) => CommitPairProbe::Unavailable(error),
+    }
+}
+
 pub fn select_review_inventory(
     fence: &ReviewInventoryFence,
     linked_repository: Option<&str>,
@@ -47,13 +61,15 @@ pub fn select_review_inventory(
     };
     let base_oid = fence.base_oid.as_str();
     let head_oid = fence.before.head_oid.as_str();
-    if !review_commit_pair_present(path, base_oid, head_oid)? {
-        return if incomplete {
-            Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable))
-        } else {
-            Ok(ReviewInventorySelection::Provider)
-        };
-    }
+    match probe_commit_pair(path, base_oid, head_oid) {
+        CommitPairProbe::Present => {}
+        CommitPairProbe::Missing if incomplete => {
+            return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
+        }
+        CommitPairProbe::Missing => return Ok(ReviewInventorySelection::Provider),
+        CommitPairProbe::Unavailable(error) if incomplete => return Err(error),
+        CommitPairProbe::Unavailable(_error) => return Ok(ReviewInventorySelection::Provider),
+    };
     let inventory =
         ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(path, base_oid, head_oid)?;
     if inventory.is_empty() {

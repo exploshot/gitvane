@@ -90,6 +90,17 @@ fn incomplete_provider_inventory_requires_a_linked_repository() {
 }
 
 #[test]
+fn complete_provider_inventory_survives_an_unavailable_linked_repository() {
+    let (_directory, mut fence) = fixture(1);
+    fence.provider_complete = true;
+    assert_eq!(
+        select_review_inventory(&fence, Some("/missing-linked-repository"))
+            .expect("complete provider inventory"),
+        ReviewInventorySelection::Provider
+    );
+}
+
+#[test]
 fn moving_comparison_fence_is_refused() {
     let (directory, mut fence) = fixture(1);
     fence.after.head_oid = fence.before.target_tip.clone();

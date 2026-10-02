@@ -540,7 +540,7 @@ fn cycle_breaking_keeps_acyclic_dependents_after_the_cycle() {
     );
     let analysis = analyze(&fixture);
 
-    assert!(!symbol_relations.is_empty());
+    assert!(analysis.files.len() >= 3);
     assert!(
         file_of(&analysis, ALPHA).ranking.order_rank
             < file_of(&analysis, DEPENDENT).ranking.order_rank

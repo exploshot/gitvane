@@ -24,6 +24,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 const REPO_PATH = '/work/repository'
+const OTHER_REPO_PATH = '/work/other-repository'
 const LOCAL_PULL_REQUEST_POPULATION_FLOOR = 1
 const record: LocalPullRequestRecord = {
   repository_identity: 'repository-1',
@@ -199,6 +200,29 @@ describe('local pull requests', () => {
     })
     expect(await store.create(REPO_PATH, { title: 'Refused', baseRef: 'main', headRef: 'feature' })).toBeNull()
     expect(store.createError).toContain('changed')
+  })
+
+  it('ignores a completed create after the repository generation changes', async () => {
+    const pending = deferred<unknown>()
+    commands.createLocalPullRequest.mockReturnValueOnce(pending.promise)
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Listed', data: { records: [secondRecord] } },
+    })
+    const store = useLocalPullRequestsStore()
+    store.repoPath = REPO_PATH
+    const creating = store.create(REPO_PATH, { title: record.title, baseRef: 'main', headRef: 'feature' })
+
+    expect(await store.load(OTHER_REPO_PATH)).toBe(true)
+    pending.resolve({
+      status: 'ok',
+      data: { kind: 'Created', data: { record, projection: { kind: 'Current' } } },
+    })
+
+    expect(await creating).toBeNull()
+    expect(store.repoPath).toBe(OTHER_REPO_PATH)
+    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(store.records).toEqual([secondRecord])
   })
 
   it('opens the authoritative record before rendering its revision-bound diff', async () => {

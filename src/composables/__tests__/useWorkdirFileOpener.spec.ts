@@ -43,4 +43,16 @@ describe('useWorkdirFileOpener', () => {
     await opener.reveal(REPO_PATH, '../outside.ts')
     expect(opener.error.value).toEqual(refusal)
   })
+
+  it('records rejected IPC calls as IpcErrors for both actions', async () => {
+    const opener = useWorkdirFileOpener()
+    openWorkdirFile.mockRejectedValueOnce(new Error('open bridge disconnected'))
+    revealWorkdirFile.mockRejectedValueOnce(new Error('reveal bridge disconnected'))
+
+    await opener.open(REPO_PATH, FILE_PATH)
+    expect(opener.error.value).toEqual({ code: 'ipc', message: 'open bridge disconnected' })
+
+    await opener.reveal(REPO_PATH, FILE_PATH)
+    expect(opener.error.value).toEqual({ code: 'ipc', message: 'reveal bridge disconnected' })
+  })
 })

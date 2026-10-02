@@ -35,6 +35,10 @@ const DIGEST_FIELD_SEPARATOR: u8 = 0x1f;
 const DIGEST_RECORD_SEPARATOR: u8 = 0x1e;
 const DIGEST_DOMAIN: &str = "ngg.review-order-rule-table.v1";
 
+fn signal_weight_is_in_range(weight: i64) -> bool {
+    (-MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE..=MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE).contains(&weight)
+}
+
 #[derive(
     Debug,
     Clone,
@@ -187,7 +191,7 @@ impl ReviewSignal {
     }
 
     pub fn accepts_weight(self, weight: i64) -> bool {
-        if weight.abs() > MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE {
+        if !signal_weight_is_in_range(weight) {
             return false;
         }
         if self.is_penalty() { weight <= 0 } else { weight >= 0 }
@@ -522,7 +526,7 @@ impl ReviewOrderRuleTable {
             ));
         }
         for entry in &self.signal_weights {
-            if entry.weight.abs() > MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE {
+            if !signal_weight_is_in_range(entry.weight) {
                 return Err(rejected(
                     table_source,
                     ReviewOrderRulesRejection::SignalWeightOutOfRange {

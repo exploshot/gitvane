@@ -1,15 +1,16 @@
 use std::collections::BTreeSet;
 
+use shared_errors::{Error, ReviewOrderRuleSource, ReviewOrderRulesRejection};
 use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue,
     MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_PATH_BYTES,
-    NormalizedPullRequest, PrInboxRow, PrQueryState, REVIEW_ANALYSIS_SCHEMA_VERSION,
-    REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT, REVIEW_RELATION_KINDS,
-    REVIEW_ROLE_COUNT, REVIEW_ROLES, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, RankedInboxRow,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPageValidator, ReviewAnalysisScope,
-    ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewDerivationRule, ReviewFile,
-    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE, NormalizedPullRequest, PrInboxRow, PrQueryState,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT,
+    REVIEW_RELATION_KINDS, REVIEW_ROLE_COUNT, REVIEW_ROLES, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS,
+    RankedInboxRow, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPageValidator,
+    ReviewAnalysisScope, ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewDerivationRule,
+    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
     ReviewInventoryTruncationReason, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
     ReviewNodeId, ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride,
     ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority, ReviewRelation, ReviewRelationEvidence,
@@ -1528,4 +1529,27 @@ fn review_order_rules_round_trip_and_reject_every_broken_table() {
         broken.len(),
         "each broken rule table must produce its own source-scoped rejection message"
     );
+}
+
+#[test]
+fn review_order_rejects_minimum_signed_penalty_weight_without_panicking() {
+    let mut rules = ReviewOrderRules::default();
+    let penalty = rules
+        .global
+        .signal_weights
+        .iter_mut()
+        .find(|entry| entry.signal == ReviewSignal::GeneratedOrLockfile)
+        .expect("default table includes generated-file penalty");
+    assert!(penalty.signal.accepts_weight(-MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE));
+    assert!(!penalty.signal.accepts_weight(i64::MIN));
+    penalty.weight = i64::MIN;
+
+    let error = rules.validated().expect_err("minimum signed penalty weight is out of range");
+    assert!(matches!(
+        error,
+        Error::ReviewOrderRules {
+            table_source: ReviewOrderRuleSource::Global,
+            reason: ReviewOrderRulesRejection::SignalWeightOutOfRange { signal, weight },
+        } if signal == ReviewSignal::GeneratedOrLockfile.name() && weight == i64::MIN
+    ));
 }

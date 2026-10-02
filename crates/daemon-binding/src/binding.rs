@@ -837,10 +837,21 @@ impl DaemonReadBinding {
             CloneOperation::Start(clone_request) => {
                 ensure_active(&session)?;
                 clone_request.ensure_network_transport()?;
+                ensure_clone_destination_outside_grants(&self.scope, clone_request.destination())?;
                 let job_id = RemoteCloneJobId::try_from(random_id()?)?;
                 let publisher: Arc<dyn CloneProgressPublisher> =
                     Arc::new(DaemonCloneProgress(session.clone_progress.clone()));
-                CloneResult::Start(session.clone_jobs.start(job_id, clone_request, publisher)?)
+                let scope = Arc::clone(&self.scope);
+                CloneResult::Start(session.clone_jobs.start_with_run(
+                    job_id,
+                    clone_request,
+                    publisher,
+                    move |process, progress| {
+                        process.run_with_parent_guard(progress, |destination, parent| {
+                            scope.guard_clone_destination(Path::new(destination.as_str()), parent)
+                        })
+                    },
+                )?)
             }
             CloneOperation::Cancel(job_id) => {
                 ensure_active(&session)?;
@@ -1054,6 +1065,25 @@ impl DaemonReadBinding {
         held.insert(admission.common().to_path_buf(), Arc::downgrade(&permit));
         Ok(permit)
     }
+}
+
+fn ensure_clone_destination_outside_grants(
+    scope: &RepositoryScope,
+    destination: &shared_types::remote_clone::CloneDestination,
+) -> Result<()> {
+    let canonical_parent = Path::new(destination.parent()).canonicalize().map_err(|_| {
+        Error::RemoteClone { reason: shared_errors::RemoteCloneRefusal::InvalidDestination }
+    })?;
+    let canonical_destination = canonical_parent.join(destination.final_segment());
+    if scope.list()?.iter().any(|(_, entry)| {
+        canonical_destination.starts_with(&entry.canonical)
+            || entry.canonical.starts_with(&canonical_destination)
+    }) {
+        return Err(Error::RemoteClone {
+            reason: shared_errors::RemoteCloneRefusal::InvalidDestination,
+        });
+    }
+    Ok(())
 }
 
 fn remove_worker_repository_lease(

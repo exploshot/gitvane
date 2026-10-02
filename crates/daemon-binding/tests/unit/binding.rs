@@ -1040,6 +1040,24 @@ async fn host_clone_start_dispatches_through_execute_with_the_session_host_grant
 }
 
 #[tokio::test]
+async fn host_clone_rejects_destination_inside_an_admitted_repository() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let host_grant = binding.host_grant(&session.session_id).unwrap();
+    binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let destination = root.path().join("nested-clone");
+    let operation = CloneOperation::Start(clone_request(&destination));
+    let request = host_clone_request(&session, host_grant, 1, operation);
+
+    assert!(matches!(
+        binding.execute(request, Cancellation::default()).await,
+        Err(Error::RemoteClone { reason: shared_errors::RemoteCloneRefusal::InvalidDestination })
+    ));
+    assert!(!destination.exists());
+}
+
+#[tokio::test]
 async fn host_clone_start_refuses_a_local_transport_source() {
     let (root, _, _, binding) = fixture();
     let session = welcome("session-first-12345678");

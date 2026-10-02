@@ -19,6 +19,7 @@ import {
   REVIEW_CANVAS_NODE_COPY,
   REVIEW_CONSTELLATION_COPY,
   REVIEW_DENSITY_COPY,
+  REVIEW_NODE_EXPANSION_BATCH_LIMIT,
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_CARD_PREVIEW_LINES,
@@ -41,7 +42,7 @@ import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import { REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffHunk, ReviewAnalysis, ReviewAnchor, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation } from '@/types/generated/bindings'
+import type { DiffFile, DiffHunk, ReviewAnalysis, ReviewAnchor, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -547,9 +548,34 @@ describe('GcReviewConstellation', () => {
     expect(group.nodeIds.length).toBeGreaterThan(0)
     expect(fold.text()).toContain(REVIEW_ANALYSIS_COPY.foldCardSummary(group.sectionCount, group.changedLineCount))
     await fold.trigger('click')
-    expect(wrapper.emitted('setNodeExpanded')).toEqual(group.nodeIds.map((nodeId) => [
-      { scope: analysis().scope, nodeId, expanded: true },
-    ]))
+    expect(wrapper.emitted('setNodesExpanded')).toEqual([[
+      { scope: analysis().scope, nodeIds: group.nodeIds, expanded: true },
+    ]])
+    expect(wrapper.emitted('setNodeExpanded')).toBeUndefined()
+  })
+
+  it('splits a large folded group into bounded expansion requests', () => {
+    const wrapper = canvas('1x')
+    const fold = wrapper.findAllComponents(GcReviewFoldCard)[0]
+    expect(fold).toBeDefined()
+    if (fold === undefined) throw new Error('Missing fold card')
+    const group = fold.props('group')
+    const nodeIds: ReviewNodeId[] = Array.from({ length: REVIEW_NODE_EXPANSION_BATCH_LIMIT + 1 }, (_, index) => (
+      { kind: 'file', fileId: `file-${index}` }
+    ))
+    expect(nodeIds.length).toBeGreaterThan(REVIEW_NODE_EXPANSION_BATCH_LIMIT)
+
+    fold.vm.$emit('unfold', { ...group, nodeIds })
+
+    const batches = (wrapper.emitted('setNodesExpanded') ?? []) as [SetReviewNodesExpandedRequest][]
+    expect(batches.length).toBeGreaterThan(0)
+    expect(batches).toHaveLength(2)
+    expect(batches[0]?.[0]?.nodeIds).toHaveLength(REVIEW_NODE_EXPANSION_BATCH_LIMIT)
+    expect(batches[1]?.[0]?.nodeIds).toHaveLength(1)
+    expect(batches.every(([request]) => request.expanded)).toBe(true)
+    expect(batches.map(([request]) => request.scope)).toEqual([analysis().scope, analysis().scope])
+    expect(batches.flatMap(([request]) => request.nodeIds)).toEqual(nodeIds)
+    expect(wrapper.emitted('setNodeExpanded')).toBeUndefined()
   })
 
   it('changes density through the frozen request', async () => {

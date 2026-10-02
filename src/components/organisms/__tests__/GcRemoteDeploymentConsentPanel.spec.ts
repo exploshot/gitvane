@@ -95,6 +95,24 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     })
   })
 
+  it('blocks repeated revocation and keeps confirmation open when revocation is stale', async () => {
+    listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 0 } })
+    let finishRevoke!: (result: { status: 'ok'; data: boolean }) => void
+    revokeRemoteDeploymentConsent.mockReturnValue(new Promise(resolve => { finishRevoke = resolve }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent-grants.row.revoke"]').trigger('click')
+    const confirm = wrapper.get('[data-ui="remote-consent-grants.confirm.confirm"]')
+    const rows = wrapper.findAll('[data-ui="remote-consent-grants.row"]')
+    expect(rows.length).toBeGreaterThanOrEqual(1)
+    await confirm.trigger('click')
+    await confirm.trigger('click')
+    expect(revokeRemoteDeploymentConsent).toHaveBeenCalledTimes(1)
+    finishRevoke({ status: 'ok', data: false })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="remote-consent-grants.confirm.confirm"]').exists()).toBe(true)
+  })
+
   it('cancelling the confirmation revokes nothing', async () => {
     listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 0 } })
     const wrapper = mountPanel()

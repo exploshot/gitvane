@@ -387,8 +387,7 @@ async function reparentPausedBranch(): Promise<void> {
 
 async function undoRestack(): Promise<void> {
   if (props.repoPath === null || operation.value === null) return
-  await stacks.restoreBackup(props.repoPath, operation.value.id)
-  confirmingUndo.value = false
+  if (await stacks.restoreBackup(props.repoPath, operation.value.id)) confirmingUndo.value = false
 }
 
 async function restorePoint(operationId: string): Promise<void> {

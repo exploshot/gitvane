@@ -13,6 +13,7 @@ const {
   grants, unreadableCount, listing, listError, list, revokingKey, staleKey, revoke,
 } = useRemoteDeploymentConsent()
 const pendingRevoke = ref<RemoteDeploymentConsentGrant | null>(null)
+const revocationPending = ref(false)
 
 onMounted(list)
 
@@ -21,19 +22,22 @@ function requestRevoke(grant: RemoteDeploymentConsentGrant): void {
 }
 
 function cancelRevoke(): void {
+  if (revocationPending.value) return
   pendingRevoke.value = null
 }
 
 async function confirmRevoke(): Promise<void> {
   const grant = pendingRevoke.value
-  if (grant === null) return
+  if (grant === null || revocationPending.value) return
+  revocationPending.value = true
   const target = {
     schemaVersion: grant.schemaVersion, host: grant.host, user: grant.user, port: grant.port,
     ...(grant.proxyCommand == null ? {} : { proxyCommand: grant.proxyCommand }),
     ...(grant.proxyJump == null ? {} : { proxyJump: grant.proxyJump }),
   }
-  await revoke(target, remoteDeploymentConsentKey(grant))
-  pendingRevoke.value = null
+  try {
+    if (await revoke(target, remoteDeploymentConsentKey(grant))) pendingRevoke.value = null
+  } finally { revocationPending.value = false }
 }
 </script>
 
@@ -81,8 +85,8 @@ async function confirmRevoke(): Promise<void> {
       <div class="flex flex-col gap-gc-12">
         <p data-ui="remote-consent-grants.confirm.body" class="text-gc-13 text-tx">{{ copy.confirmBody }}</p>
         <div class="flex gap-gc-8">
-          <GcButton data-ui="remote-consent-grants.confirm.cancel" variant="secondary" autofocus @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
-          <GcButton data-ui="remote-consent-grants.confirm.confirm" variant="primary" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
+          <GcButton data-ui="remote-consent-grants.confirm.cancel" variant="secondary" autofocus :disabled="revocationPending" @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
+          <GcButton data-ui="remote-consent-grants.confirm.confirm" variant="primary" :disabled="revocationPending" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
         </div>
       </div>
     </GcModal>

@@ -29,6 +29,7 @@ pub mod review_draft_commands;
 pub mod review_mark_commands;
 pub mod review_repository;
 pub mod saved_pr_view_commands;
+pub mod shutdown;
 pub mod stack_commands;
 pub mod stack_submission;
 

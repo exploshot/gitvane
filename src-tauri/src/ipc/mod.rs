@@ -923,10 +923,18 @@ pub async fn break_local_agent_worktree_lease(
     repo_path: String,
     lease_id: String,
 ) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        let leases = crate::desktop_workers::current()?.leases();
-        workspace_runtime::agent_leases::break_agent_lease(&repo_path, &lease_id, leases.as_ref())
-    })
+    dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |repository_identity| {
+            let leases = crate::desktop_workers::current()?.leases();
+            workspace_runtime::agent_leases::break_agent_lease(
+                &repository_identity,
+                &lease_id,
+                leases.as_ref(),
+            )
+        },
+    )
     .await
 }
 

@@ -12,6 +12,7 @@ use std::time::Duration;
 use providers_remote::TransportLimits;
 use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
@@ -86,6 +87,13 @@ const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
+const GIT_SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(35);
+const GIT_SHUTDOWN_DRAIN_TIMEOUT_TITLE: &str = "GitVane shutdown is taking longer than expected";
+const GIT_SHUTDOWN_DRAIN_TIMEOUT_MESSAGE: &str = concat!(
+    "Git operations are still running. Force quit and risk losing their results? ",
+    "Choose No to keep waiting."
+);
+const GIT_SHUTDOWN_RETRY_TITLE: &str = "GitVane — Git shutdown failed; retry closing";
 const REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED: &str = "repository watcher window cleanup failed";
 const MAX_IN_FLIGHT_OAUTH_CALLBACKS: usize = 16;
 const OAUTH_CALLBACK_CAPACITY_EXHAUSTED: &str = "provider sign-in callback capacity exhausted";
@@ -317,9 +325,13 @@ fn handle_run_event(
     event: tauri::RunEvent,
     exiting: &Arc<AtomicBool>,
     drained: &Arc<AtomicBool>,
+    force_exit_requested: &Arc<AtomicBool>,
 ) {
     match event {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
+            if force_exit_requested.swap(false, Ordering::AcqRel) {
+                return;
+            }
             if drained.load(Ordering::Acquire) {
                 return;
             }
@@ -335,6 +347,7 @@ fn handle_run_event(
             let app = app.clone();
             let drained = Arc::clone(drained);
             let exiting = Arc::clone(exiting);
+            let force_exit_requested = Arc::clone(force_exit_requested);
             tauri::async_runtime::spawn(async move {
                 let precompute = Arc::clone(
                     app.state::<Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>()
@@ -360,8 +373,13 @@ fn handle_run_event(
                     Ok(Err(error)) => eprintln!("history index shutdown failed: {error}"),
                     Err(error) => eprintln!("history index shutdown worker failed: {error}"),
                 }
-                match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
-                    Ok(()) => {
+                match ngg::shutdown::bounded_drain(
+                    ngg::ipc::dispatch::shutdown_jobs_and_drain(),
+                    GIT_SHUTDOWN_DRAIN_DEADLINE,
+                )
+                .await
+                {
+                    Some(Ok(())) => {
                         let cache = Arc::clone(
                             app.state::<Arc<ngg::graph_cache::GraphCacheService>>().inner(),
                         );
@@ -376,16 +394,38 @@ fn handle_run_event(
                             None => app.exit(NORMAL_EXIT_CODE),
                         }
                     }
-                    Err(error) => {
+                    Some(Err(error)) => {
                         eprintln!("Git job shutdown failed: {}", error.message);
                         exiting.store(false, Ordering::Release);
                         for window in app.webview_windows().values() {
-                            if let Err(title_error) =
-                                window.set_title("GitVane — Git shutdown failed; retry closing")
-                            {
+                            if let Err(title_error) = window.set_title(GIT_SHUTDOWN_RETRY_TITLE) {
                                 eprintln!("cannot display Git shutdown failure: {title_error}");
                             }
                         }
+                    }
+                    None => {
+                        eprintln!("Git job shutdown timed out");
+                        let dialog_app = app.clone();
+                        let dialog_exiting = Arc::clone(&exiting);
+                        let dialog_force_exit_requested = Arc::clone(&force_exit_requested);
+                        let force_exit_code = match code {
+                            Some(code) => code,
+                            None => NORMAL_EXIT_CODE,
+                        };
+                        app.dialog()
+                            .message(GIT_SHUTDOWN_DRAIN_TIMEOUT_MESSAGE)
+                            .title(GIT_SHUTDOWN_DRAIN_TIMEOUT_TITLE)
+                            .kind(MessageDialogKind::Warning)
+                            .buttons(MessageDialogButtons::YesNo)
+                            .show(move |force_quit| {
+                                if force_quit {
+                                    dialog_force_exit_requested.store(true, Ordering::Release);
+                                    dialog_app.exit(force_exit_code);
+                                } else {
+                                    dialog_exiting.store(false, Ordering::Release);
+                                    dialog_app.exit(force_exit_code);
+                                }
+                            });
                     }
                 }
             });
@@ -526,5 +566,8 @@ fn main() {
     };
     let exiting = Arc::new(AtomicBool::new(false));
     let drained = Arc::new(AtomicBool::new(false));
-    app.run(move |app, event| handle_run_event(app, event, &exiting, &drained));
+    let force_exit_requested = Arc::new(AtomicBool::new(false));
+    app.run(move |app, event| {
+        handle_run_event(app, event, &exiting, &drained, &force_exit_requested)
+    });
 }

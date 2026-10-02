@@ -28,6 +28,8 @@ const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 const RELATIVE_SELF: &str = ".";
 const RELATIVE_PARENT: &str = "..";
 const MAX_IMPORT_SEGMENTS: usize = 16;
+const RUST_IMPORT_SEGMENT_LIMIT_REASON: &str =
+    "review Rust import exceeds the segment resolution limit";
 const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 const GLOB_ANY: char = '*';
 const GLOB_ONE: char = '?';
@@ -329,15 +331,15 @@ fn rust_import_candidates(
     specifier: &str,
     module_declaration: bool,
     module_scope: &[String],
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     if !importer.ends_with(RUST_MODULE_FILE_SUFFIX) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let source_root = if importer.starts_with(RUST_SOURCE_PREFIX) {
         RUST_SOURCE_DIRECTORY.to_string()
     } else {
         let Some((prefix, _)) = importer.split_once(RUST_SOURCE_SEPARATOR) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         format!("{prefix}/{RUST_SOURCE_DIRECTORY}")
     };
@@ -355,7 +357,7 @@ fn rust_import_candidates(
             path_directory(importer).to_string()
         }
         Some(_) => importer.trim_end_matches(RUST_MODULE_FILE_SUFFIX).to_string(),
-        None => return Vec::new(),
+        None => return Ok(Vec::new()),
     };
     let module_directory = if importer == format!("{crate_root}{RUST_MODULE_FILE_SUFFIX}") {
         crate_root.clone()
@@ -367,8 +369,11 @@ fn rust_import_candidates(
     let segments = specifier
         .split(RUST_MODULE_SEPARATOR)
         .filter(|segment| !segment.is_empty())
-        .take(MAX_IMPORT_SEGMENTS)
+        .take(MAX_IMPORT_SEGMENTS + 1)
         .collect::<Vec<_>>();
+    if segments.len() > MAX_IMPORT_SEGMENTS {
+        return Err(invalid(RUST_IMPORT_SEGMENT_LIMIT_REASON));
+    }
     let mut first = 0;
     let mut base = match segments.first().copied() {
         Some(RUST_CRATE_ROOT) => {
@@ -384,10 +389,10 @@ fn rust_import_candidates(
     };
     while segments.get(first).copied() == Some(RUST_SUPER_ROOT) {
         if base == crate_root {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let Some((parent, _)) = base.rsplit_once('/') else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         base = parent.to_string();
         first += 1;
@@ -405,7 +410,7 @@ fn rust_import_candidates(
             candidates.push(format!("{crate_root}/{joined}{RUST_MODULE_DIRECTORY_SUFFIX}"));
         }
     }
-    candidates
+    Ok(candidates)
 }
 
 fn script_import_candidate(importer: &str, specifier: &str) -> Option<String> {
@@ -580,7 +585,11 @@ fn symbol_relations(
     Ok(())
 }
 
-fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
+fn import_relations(
+    files: &[FileFacts],
+    nodes: &[NodeFacts],
+    builder: &mut RelationBuilder,
+) -> Result<()> {
     let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
     let mut by_script_key: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_typescript_key: BTreeMap<String, usize> = BTreeMap::new();
@@ -601,11 +610,11 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                 )
             {
                 if builder.truncated {
-                    return;
+                    return Ok(());
                 }
                 let mut target = None;
                 for candidate in
-                    rust_import_candidates(&file.path, specifier, module_declaration, module_scope)
+                    rust_import_candidates(&file.path, specifier, module_declaration, module_scope)?
                 {
                     let matched = by_path.get(candidate.as_str()).copied();
                     if matched.is_some() {
@@ -645,6 +654,7 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
             }
         }
     }
+    Ok(())
 }
 
 fn test_relations(
@@ -837,7 +847,7 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     let file_nodes = files.len();
     let mut builder = RelationBuilder::new();
     symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
-    import_relations(files, &nodes, &mut builder);
+    import_relations(files, &nodes, &mut builder)?;
     let test_subject_directory_lookups = test_relations(files, &nodes, &mut builder);
     derivation_relations(files, &nodes, table, &mut builder);
     sibling_relations(files, &nodes, &mut builder);

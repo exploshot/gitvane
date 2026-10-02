@@ -1095,15 +1095,15 @@ pub fn refresh_stack_restore_checkouts_impl(
 pub fn create_stack_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
-    repo_path: String,
+    _repo_path: String,
     stack: Stack,
     canonical: PathBuf,
     _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
-    let target = repo_path.clone();
-    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    let workspace = restack_workspace(&canonical)?;
+    let repository_identity = workspace.repository_identity;
     verify_stack_repository_identity(&stack, &repository_identity, CREATE_STACK_COMMAND)?;
-    validated_stack(&target, &stack)?;
+    validated_stack(&workspace.repo_path, &stack)?;
     let stack_id = stack.id.as_str().to_string();
     let existing = block_on(store.load_stack(stack_id.clone(), repository_identity.clone()))?;
     if existing.is_some() {

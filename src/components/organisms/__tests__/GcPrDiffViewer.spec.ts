@@ -251,6 +251,26 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('moves keyboard focus to a directory whose path contains a quote', async () => {
+    vi.stubGlobal('CSS', { escape: (value: string) => value.replaceAll('"', '\\"') })
+    const quotedPath = 'dir"quoted/file.ts'
+    const quotedFiles: ProviderChangedFile[] = [
+      { path: quotedPath, previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false, patch: null },
+    ]
+    const wrapper = mount(GcPrDiffViewer, {
+      attachTo: document.body,
+      props: { files: quotedFiles, selectedPath: quotedPath },
+    })
+
+    await wrapper.get('[role="tree"]').trigger('keydown', { key: 'ArrowLeft' })
+
+    const directoryRow = wrapper.findAll('[data-directory-node]')
+      .find(row => row.attributes('data-directory-node') === 'dir"quoted')
+    if (directoryRow === undefined) throw new Error('Quoted directory row was not rendered')
+    expect(document.activeElement).toBe(directoryRow.element)
+    wrapper.unmount()
+  })
+
   it('traverses directory rows and file rows on ArrowDown in the rendered row order', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
     const expectedOrder = renderedRowOrder(wrapper)

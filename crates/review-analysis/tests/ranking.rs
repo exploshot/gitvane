@@ -1,7 +1,7 @@
 use review_analysis::{
     InboxCiUrgency, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
-    MAX_INBOX_ACCOUNT_STATUS_BYTES, MAX_INBOX_ACCOUNT_STATUSES, MAX_INBOX_ROW_BYTES,
-    rank_pull_request_inbox,
+    MAX_INBOX_ACCOUNT_STATUS_BYTES, MAX_INBOX_ACCOUNT_STATUSES, MAX_INBOX_LABEL_ALLOCATION_BYTES,
+    MAX_INBOX_LABELS_PER_ROW, MAX_INBOX_ROW_BYTES, rank_pull_request_inbox,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
@@ -158,6 +158,22 @@ fn ranking_rejects_combined_row_bytes_before_ranking() {
     assert!(rows.len() >= 2);
     rows[0].row.pull_request.title = "x".repeat(MAX_INBOX_ROW_BYTES / 2 + 1);
     rows[1].row.pull_request.title = "x".repeat(MAX_INBOX_ROW_BYTES / 2 + 1);
+
+    assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn ranking_rejects_excessive_empty_label_count_before_cloning() {
+    let mut rows = inputs(10);
+    rows[0].row.pull_request.labels = Some(vec![String::new(); MAX_INBOX_LABELS_PER_ROW + 1]);
+
+    assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn ranking_rejects_excessive_estimated_label_allocation() {
+    let mut rows = inputs(10);
+    rows[0].row.pull_request.labels = Some(vec!["x".repeat(MAX_INBOX_LABEL_ALLOCATION_BYTES + 1)]);
 
     assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
 }

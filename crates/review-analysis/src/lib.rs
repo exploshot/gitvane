@@ -72,6 +72,7 @@ pub const MAX_INBOX_ACCOUNT_STATUS_BYTES: usize = 256 * 1024;
 pub const MAX_INBOX_ROW_BYTES: usize = 1024 * 1024;
 pub const MAX_INBOX_LABELS_PER_ROW: usize = 256;
 pub const MAX_INBOX_LABEL_ALLOCATION_BYTES: usize = 512 * 1024;
+pub const MAX_REVIEW_ANALYSIS_INVENTORY_FILES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnchorVerification {
@@ -280,6 +281,12 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     }
     if inventory.files.is_empty() {
         return Err(invalid("review analysis inventory is empty"));
+    }
+    if inventory.files.len() > MAX_REVIEW_ANALYSIS_INVENTORY_FILES {
+        return Err(Error::ReviewAnalysisInventoryLimitExceeded {
+            actual: inventory.files.len(),
+            maximum: MAX_REVIEW_ANALYSIS_INVENTORY_FILES,
+        });
     }
     Ok(())
 }

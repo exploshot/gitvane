@@ -7,7 +7,8 @@ use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
-    analyze_pull_request, analyze_pull_request_with_rules_and_publication, project_review_density,
+    MAX_REVIEW_ANALYSIS_INVENTORY_FILES, analyze_pull_request,
+    analyze_pull_request_with_rules_and_publication, project_review_density,
     validate_review_analysis,
 };
 use shared_errors::Error;
@@ -785,4 +786,23 @@ fn large_inventory_reaches_repository_access() {
         analyze_pull_request(directory.path().to_str().expect("fixture path is UTF-8"), &inventory)
             .expect_err("non-repository directory must be reported");
     assert!(matches!(error, Error::Repo { .. }));
+}
+
+#[test]
+fn oversized_inventory_is_rejected_before_repository_access() {
+    let fixture = fixture();
+    let actual = MAX_REVIEW_ANALYSIS_INVENTORY_FILES + 1;
+    let inventory = inventory_with_file_count(&fixture.inventory, actual);
+    let directory = tempfile::tempdir().expect("non-repository directory");
+    let error =
+        analyze_pull_request(directory.path().to_str().expect("fixture path is UTF-8"), &inventory)
+            .expect_err("oversized inventory must be rejected before repository access");
+
+    assert!(matches!(
+        error,
+        Error::ReviewAnalysisInventoryLimitExceeded {
+            actual: received,
+            maximum: MAX_REVIEW_ANALYSIS_INVENTORY_FILES,
+        } if received == actual
+    ));
 }

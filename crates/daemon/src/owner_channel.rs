@@ -1,13 +1,15 @@
 use crate::owned_runtime::{Result, io};
 use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd, RawFd};
 use tokio::io::unix::AsyncFd;
+
+const MIN_DUPLICATE_FD: RawFd = 0;
 
 pub struct OwnerChannel(AsyncFd<OwnedFd>);
 impl OwnerChannel {
-    pub fn retain() -> Result<OwnedFd> {
-        let input =
-            rustix::io::dup(std::io::stdin()).map_err(|error| io("retain_owner", error.into()))?;
+    pub fn retain(input: impl AsFd) -> Result<OwnedFd> {
+        let input = rustix::io::fcntl_dupfd_cloexec(input, MIN_DUPLICATE_FD)
+            .map_err(|error| io("retain_owner", error.into()))?;
         let metadata = fstat(&input).map_err(|error| io("owner_type", error.into()))?;
         if !matches!(FileType::from_raw_mode(metadata.st_mode), FileType::Fifo | FileType::Socket) {
             return Err(io("owner_type", std::io::ErrorKind::InvalidInput.into()));

@@ -110,7 +110,8 @@ fn write_probe() -> Result<()> {
     std::io::stdout().lock().write_all(&encoded).map_err(|_| invalid())
 }
 fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
-    let input = if owned { Some(owner_channel::OwnerChannel::retain()?) } else { None };
+    let input =
+        if owned { Some(owner_channel::OwnerChannel::retain(std::io::stdin())?) } else { None };
     let credentials = Arc::new(host_transport::prepare()?);
     let workers = worker_catalog::host()?;
     let executor = tokio::runtime::Builder::new_multi_thread()

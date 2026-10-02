@@ -241,6 +241,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const filter = this.filter
       this.loading = true
       this.pages = { authored: null, reviewRequested: null }
+      this.rankedRows = []
+      this.rankingError = null
       this.unfilteredCounts = null
       this.unfilteredAllCount = null
       useToastStore().remove(PR_INBOX_COUNT_ERROR_TOAST_KEY)
@@ -297,7 +299,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           this.rankedRows = ranking.rows
           this.rankingError = null
         } catch {
-          if (generation === this.generation && bucket === this.bucket) this.rankingError = PR_INBOX_COPY.operationFailed
+          if (generation === this.generation && bucket === this.bucket) {
+            this.rankedRows = []
+            this.rankingError = PR_INBOX_COPY.operationFailed
+          }
         }
       } catch (reason: unknown) {
         if (generation === this.generation) {

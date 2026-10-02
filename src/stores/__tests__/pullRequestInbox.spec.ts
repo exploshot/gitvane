@@ -100,6 +100,28 @@ describe('pull request inbox store', () => {
     expect(store.rows).toHaveLength(3)
   })
 
+  it('clears the previous ranking when a later ranking request fails', async () => {
+    const first = inboxRow(1)
+    const second = inboxRow(2)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [first, second])))
+    mockCommands.rankPullRequestInbox.mockResolvedValueOnce(ok({
+      policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false,
+      rows: [
+        { row: first, rankScore: 1, scoreBreakdown },
+        { row: second, rankScore: 9, scoreBreakdown },
+      ],
+    })).mockRejectedValueOnce(new Error('ranking unavailable'))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.rankedRows.length).toBeGreaterThan(0)
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([2, 1])
+
+    await store.load()
+
+    expect(store.rankedRows).toEqual([])
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([1, 2])
+  })
+
   it('loads every connected account into the authored bucket without forcing a sweep', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()

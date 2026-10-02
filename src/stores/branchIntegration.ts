@@ -270,6 +270,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       try {
         const result = await commands.listBranchIntegrationMovedCommits(repoPath, request.expectedSourceOid,
           request.expectedTargetOid, this.movedCommitIds.length, BRANCH_INTEGRATION_COMMIT_PAGE_SIZE)
+        if (this.repositoryPath !== repoPath || this.movedRequest !== request || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${result.error.message}`
         else if (result.data.length === 0) this.error = BRANCH_INTEGRATION_COPY.commitListFailed
         else this.movedCommitIds = [...this.movedCommitIds, ...result.data]

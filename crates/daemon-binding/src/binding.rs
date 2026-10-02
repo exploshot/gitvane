@@ -373,14 +373,14 @@ where
         if started.elapsed() >= WATCH_RETRY_HEALTHY_INTERVAL {
             attempts = 0;
         }
+        if repository.checkpoint().is_err() {
+            return outcome.map(|_| ());
+        }
         let last_error = match outcome {
             Ok(WatchOutcome::Revoked) => return Ok(()),
             Ok(WatchOutcome::Restart) => None,
             Err(error) => Some(error),
         };
-        if repository.checkpoint().is_err() {
-            return Ok(());
-        }
         attempts += 1;
         if attempts >= WATCH_RETRY_MAX_ATTEMPTS {
             let reason = match last_error {

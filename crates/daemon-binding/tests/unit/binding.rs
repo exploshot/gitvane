@@ -3,6 +3,7 @@ use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const CLONE_DESTINATION_EXTENSION: &str = "clone";
+const WATCH_CLEANUP_FAILURE: &str = "native watcher cleanup failed";
 
 struct NoopCloneProgressPublisher;
 
@@ -764,6 +765,39 @@ async fn watcher_revocation_cancels_pending_backoff() {
     assert!(worker.await.unwrap().is_ok());
     tokio::time::advance(WATCH_RETRY_MAX_BACKOFF).await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn watcher_cleanup_error_after_revocation_is_propagated() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-watch-cleanup-revoke-123456");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let repository =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
+    let cancelled = repository.clone();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let mut entered = Some(entered);
+    let worker = tokio::spawn(async move {
+        run_watch_with_retry(&repository, move || {
+            let cancelled = cancelled.clone();
+            let entered = entered.take();
+            async move {
+                if let Some(entered) = entered {
+                    let _ = entered.send(());
+                }
+                cancelled.revoked().await;
+                Err(Error::Validation { reason: WATCH_CLEANUP_FAILURE.to_owned() })
+            }
+        })
+        .await
+    });
+    started.await.unwrap();
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await.unwrap());
+    assert!(matches!(
+        worker.await.unwrap(),
+        Err(Error::Validation { reason }) if reason == WATCH_CLEANUP_FAILURE
+    ));
 }
 
 fn mutation_request(

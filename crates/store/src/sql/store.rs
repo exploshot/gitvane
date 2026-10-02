@@ -507,7 +507,7 @@ pub fn upsert_provider_repository(
     unwrap_transaction(
         UPSERT_PROVIDER_REPOSITORY_OPERATION,
         PROVIDER_REPOSITORY_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+        connection.immediate_transaction::<(), SqlTransactionError, _>(|connection| {
             ProviderRepositoryRepository::upsert(connection, record)?;
             Ok(())
         }),
@@ -687,7 +687,7 @@ fn write_repository_provider_link(
     unwrap_transaction(
         operation,
         REPOSITORY_PROVIDER_LINK_TABLE,
-        connection.transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
+        connection.immediate_transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
             |connection| {
                 if let Some(expected) = expected_link {
                     let current = RepositoryProviderLinkRepository::find_by_provider_repository(

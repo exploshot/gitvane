@@ -379,18 +379,20 @@ pub fn register_pull_request_cache(
     unwrap_transaction(
         REGISTER_CACHE_OPERATION,
         PROVIDER_ACCOUNT_TABLE,
-        connection.transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(|conn| {
-            let account = register_account(conn, &account_registration)?;
-            let repository = register_account_repository(
-                conn,
-                &account.id,
-                &registration.remote_repository_id,
-                &registration.display_name,
-                &registration.full_path,
-            )?;
+        connection.immediate_transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(
+            |conn| {
+                let account = register_account(conn, &account_registration)?;
+                let repository = register_account_repository(
+                    conn,
+                    &account.id,
+                    &registration.remote_repository_id,
+                    &registration.display_name,
+                    &registration.full_path,
+                )?;
 
-            Ok(RegisteredPullRequestCache { account, repository })
-        }),
+                Ok(RegisteredPullRequestCache { account, repository })
+            },
+        ),
     )
 }
 

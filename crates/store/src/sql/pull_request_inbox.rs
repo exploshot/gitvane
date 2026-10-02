@@ -228,29 +228,31 @@ pub fn apply_pull_request_inbox_page(
     unwrap_transaction(
         APPLY_INBOX_PAGE_OPERATION,
         PULL_REQUEST_INBOX_ENTRY_TABLE,
-        connection.transaction::<PullRequestInboxPageOutcome, SqlTransactionError, _>(|conn| {
-            fence(conn, APPLY_INBOX_PAGE_OPERATION, sweep)?;
-            let mut outcome = PullRequestInboxPageOutcome {
-                applied: 0,
-                skipped_stale: 0,
-                skipped_path_conflict: 0,
-            };
-            let mut changed_repositories = BTreeSet::new();
-            for item in items {
-                match apply_item(conn, sweep, item, observed_at)? {
-                    ItemDisposition::Applied(repository_id) => {
-                        outcome.applied += 1;
-                        changed_repositories.insert(repository_id);
+        connection.immediate_transaction::<PullRequestInboxPageOutcome, SqlTransactionError, _>(
+            |conn| {
+                fence(conn, APPLY_INBOX_PAGE_OPERATION, sweep)?;
+                let mut outcome = PullRequestInboxPageOutcome {
+                    applied: 0,
+                    skipped_stale: 0,
+                    skipped_path_conflict: 0,
+                };
+                let mut changed_repositories = BTreeSet::new();
+                for item in items {
+                    match apply_item(conn, sweep, item, observed_at)? {
+                        ItemDisposition::Applied(repository_id) => {
+                            outcome.applied += 1;
+                            changed_repositories.insert(repository_id);
+                        }
+                        ItemDisposition::SkippedStale => outcome.skipped_stale += 1,
+                        ItemDisposition::SkippedPathConflict => outcome.skipped_path_conflict += 1,
                     }
-                    ItemDisposition::SkippedStale => outcome.skipped_stale += 1,
-                    ItemDisposition::SkippedPathConflict => outcome.skipped_path_conflict += 1,
                 }
-            }
-            for repository_id in changed_repositories {
-                PullRequestRepository::recompute_stack_membership(conn, &repository_id)?;
-            }
-            Ok(outcome)
-        }),
+                for repository_id in changed_repositories {
+                    PullRequestRepository::recompute_stack_membership(conn, &repository_id)?;
+                }
+                Ok(outcome)
+            },
+        ),
     )
 }
 

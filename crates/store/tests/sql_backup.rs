@@ -91,6 +91,25 @@ async fn a_restored_store_keeps_serving_writes() {
     assert_eq!(row_count(&sql_store).await, ROWS_AFTER_MUTATION);
 }
 
+#[tokio::test]
+async fn concurrent_restores_of_one_database_keep_the_snapshot_intact() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let first = store::open_app_sql_store(&app_data_dir).expect("first store opened");
+    first.upsert_repository(repository()).await.expect("first repository written");
+    first.backup_to(backup_path.clone()).await.expect("backup taken");
+    first.upsert_repository(second_repository()).await.expect("second repository written");
+    let second = store::open_app_sql_store(&app_data_dir).expect("second store opened");
+
+    let (first_restore, second_restore) =
+        tokio::join!(first.restore_from(backup_path.clone()), second.restore_from(backup_path),);
+    first_restore.expect("first restore completed");
+    second_restore.expect("second restore completed");
+    assert_eq!(row_count(&first).await, ROWS_BEFORE_BACKUP);
+    assert_eq!(row_count(&second).await, ROWS_BEFORE_BACKUP);
+}
+
 async fn store_with_one_repository(app_data_dir: &std::path::Path) -> SqlStore {
     let sql_store = store::open_app_sql_store(app_data_dir).expect("sql store opened");
     sql_store.upsert_repository(repository()).await.expect("first repository written");

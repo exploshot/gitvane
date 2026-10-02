@@ -1,3 +1,4 @@
+use shared_errors::Error;
 use store::JobSequenceLedger;
 
 const PREVIOUS_MARK_CAPACITY: usize = 65_536;
@@ -8,6 +9,9 @@ const TEST_MARK_CAPACITY: usize = 2;
 const STRESS_KEY_COUNT: usize = 1_024;
 const STRESS_KEY_BYTES: usize = 256;
 const STRESS_DATABASE_BYTES: u64 = 64 * 1_024;
+const HISTORY_PAGE_LIMIT: i64 = 32_768;
+const OVERFLOW_KEY_BYTES: usize = 16 * 1_024;
+const LEDGER_WRITE_OPERATION: &str = "write";
 
 #[test]
 fn fresh_keys_remain_available_after_previous_mark_capacity() {
@@ -148,4 +152,25 @@ fn evicted_history_retains_mark_after_many_distinct_keys() {
     assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
     ledger.put(FIRST_KEY, 4).unwrap();
     assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(4));
+}
+
+#[test]
+fn attached_history_is_capped_and_a_full_history_refuses_eviction_atomically() {
+    let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
+    assert_eq!(ledger.history_page_limit().unwrap(), HISTORY_PAGE_LIMIT);
+    ledger.put(FIRST_KEY, 1).unwrap();
+    let large_key = "k".repeat(OVERFLOW_KEY_BYTES);
+    ledger.put(&large_key, 2).unwrap();
+    let pages = ledger.history_page_count().unwrap();
+    assert!(pages > 0);
+    assert_eq!(ledger.set_history_page_limit(pages).unwrap(), pages);
+
+    match ledger.put("overflow", 3) {
+        Err(Error::Store { operation, .. }) => assert_eq!(operation, LEDGER_WRITE_OPERATION),
+        other => panic!("expected a typed history overflow error, got {other:?}"),
+    }
+    assert_eq!(ledger.history_page_count().unwrap(), pages);
+    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
+    assert_eq!(ledger.get(&large_key).unwrap(), Some(2));
+    assert_eq!(ledger.get("overflow").unwrap(), None);
 }

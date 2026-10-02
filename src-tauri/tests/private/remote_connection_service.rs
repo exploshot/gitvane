@@ -3,6 +3,7 @@ use crate::remote_connections::tests::{service_connector, service_window, window
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::RpcResponse;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 use tokio::sync::Notify;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -38,6 +39,35 @@ fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
     let discovered = discover_ssh_binary_in(&search_path).unwrap();
 
     assert_eq!(discovered, executable);
+}
+
+#[test]
+fn ssh_discovery_propagates_unexpected_candidate_inspection_errors() {
+    let first_candidate = PathBuf::from("first/ssh");
+    let candidates: Vec<PathBuf> = vec![first_candidate.clone(), PathBuf::from("second/ssh")];
+
+    let result = discover_ssh_binary_from_candidates(
+        candidates,
+        |candidate: &Path| -> std::io::Result<bool> {
+            if candidate == first_candidate {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "candidate metadata denied",
+                ))
+            } else {
+                Ok(false)
+            }
+        },
+    );
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Repo {
+            operation: SSH_CANDIDATE_INSPECTION_OPERATION,
+            path: Some(path),
+            ..
+        }) if path == first_candidate
+    ));
 }
 
 #[test]

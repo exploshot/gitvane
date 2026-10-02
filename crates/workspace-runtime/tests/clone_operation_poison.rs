@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 mod clone_operation {
     include!("../src/clone_operation.rs");
 

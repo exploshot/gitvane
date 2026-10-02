@@ -117,7 +117,7 @@ fn request_for(url: &str) -> CredentialRequest {
 #[test]
 fn process_group_kill_failure_is_preserved() {
     let result =
-        crate::git_config_credentials::process_group_kill_result(Err(rustix::io::Errno::PERM));
+        providers::git_config_credentials::process_group_kill_result(Err(rustix::io::Errno::PERM));
 
     assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
 }

@@ -638,33 +638,27 @@ pub struct ActionExecutionContext<'a> {
 }
 
 pub fn submission_run_action(
-    repo_path: &str,
-    remote_name: &str,
     action: &StackSubmissionAction,
     sync_step: Option<&StackProviderSyncStep>,
-    preview: &StackSubmissionPreview,
-    repositories: &BoundRepositories,
-    credentials: &dyn CredentialSource,
-    report_warning: &dyn Fn(String),
+    context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
     match action {
-        StackSubmissionAction::LeasePush { layer, lease_fence } => Ok(
-            match {
-                let settlement = workspace_runtime::credential_settlement::settle_credentials(
-                    credentials,
-                    git_engine::lease_push_submission_layer(
-                        repo_path,
-                        remote_name,
-                        layer,
-                        lease_fence,
-                        credentials,
-                    ),
-                );
-                if let Some(warning) = settlement.warning {
-                    report_warning(warning);
-                }
-                settlement.result?
-            } {
+        StackSubmissionAction::LeasePush { layer, lease_fence } => {
+            let settlement = workspace_runtime::credential_settlement::settle_credentials(
+                context.credentials,
+                git_engine::lease_push_submission_layer(
+                    context.repo_path,
+                    context.remote_name,
+                    layer,
+                    lease_fence,
+                    context.credentials,
+                ),
+            );
+            if let Some(warning) = settlement.warning {
+                (context.report_warning)(warning);
+            }
+            let outcome = settlement.result?;
+            Ok(match outcome {
                 git_engine::SubmissionLeasePushOutcome::Pushed
                 | git_engine::SubmissionLeasePushOutcome::AlreadyApplied => ActionResult::Applied,
                 git_engine::SubmissionLeasePushOutcome::Rejected {
@@ -685,11 +679,12 @@ pub fn submission_run_action(
                         observed_remote_tip,
                     }))
                 }
-            },
-        ),
+            })
+        }
         StackSubmissionAction::RetargetBase { branch_name, binding, projected_base } => {
-            let bound = bound_for(repositories, binding)?;
-            let expected_head = preview
+            let bound = bound_for(context.repositories, binding)?;
+            let expected_head = context
+                .preview
                 .layers_bottom_to_top
                 .iter()
                 .find(|layer| layer.branch_name == *branch_name)
@@ -707,7 +702,7 @@ pub fn submission_run_action(
             else {
                 return Err(step_mismatch());
             };
-            let bound = bound_for(repositories, binding)?;
+            let bound = bound_for(context.repositories, binding)?;
             Ok(provider_outcome(
                 block_on(bound.connection.adapter().unstack_pull_request(
                     &bound.identity,
@@ -722,7 +717,7 @@ pub fn submission_run_action(
             else {
                 return Err(step_mismatch());
             };
-            let bound = bound_for(repositories, binding)?;
+            let bound = bound_for(context.repositories, binding)?;
             Ok(provider_outcome(
                 block_on(bound.connection.adapter().add_to_native_stack(
                     &bound.identity,
@@ -741,7 +736,7 @@ pub fn submission_run_action(
                 return Err(step_mismatch());
             };
             let binding = bindings.first().ok_or_else(step_mismatch)?;
-            let bound = bound_for(repositories, binding)?;
+            let bound = bound_for(context.repositories, binding)?;
             if binding.provider != repository.provider
                 || binding.remote_repository_id != repository.remote_repository_id
             {
@@ -769,16 +764,7 @@ pub fn execute_submission_action(
     context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
     journal.set_step_state(operation_id, ordinal, StackStepState::Dispatching, now_unix_ms()?)?;
-    let result = match submission_run_action(
-        context.repo_path,
-        context.remote_name,
-        action,
-        sync_step,
-        context.preview,
-        context.repositories,
-        context.credentials,
-        context.report_warning,
-    ) {
+    let result = match submission_run_action(action, sync_step, context) {
         Ok(result) => result,
         Err(error) => classify_action_error(error, action),
     };

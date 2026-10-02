@@ -790,7 +790,7 @@ fn build_file(
         let old_comment_states =
             old_source.as_deref().map(|source| tokens::comment_line_states(family, source));
         let new_comment_states = (family == LanguageFamily::Python)
-            .then(|| source.as_deref())
+            .then_some(source.as_deref())
             .flatten()
             .map(|source| tokens::comment_line_states(family, source));
         let mut section_id_occurrences = BTreeMap::new();

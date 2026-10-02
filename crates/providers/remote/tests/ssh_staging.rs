@@ -315,7 +315,7 @@ async fn cleanup_refuses_unknown_children_and_preserves_them() {
     let unrelated = stages[0].join("unrelated");
     fs::write(&unrelated, b"must survive").unwrap();
     let refusal = staged.cleanup().await;
-    let error = refusal.err().expect("cleanup must refuse unrelated child");
+    let error = refusal.expect_err("cleanup must refuse unrelated child");
     let shared_errors::RemoteConnectError::StagingCleanup { path, source } = &error else {
         panic!("cleanup must retain its staging path")
     };

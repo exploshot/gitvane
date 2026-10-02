@@ -279,7 +279,7 @@ fn unreadable_linked_checkout_and_admin_remain_listed_with_typed_state() {
         fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME),
     ];
     for directory in directories {
-        let expected_path = if directory == PathBuf::from(&added.worktree.path) {
+        let expected_path = if directory.as_path() == Path::new(&added.worktree.path) {
             added.worktree.path.clone()
         } else {
             directory.to_str().expect("admin path must be UTF-8").to_string()

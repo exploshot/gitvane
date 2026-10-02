@@ -571,7 +571,7 @@ fn terminate(child: &mut std::process::Child, isolated_group: bool) -> Result<()
 }
 
 #[cfg(unix)]
-pub(super) fn process_group_kill_result(result: std::result::Result<(), Errno>) -> Result<()> {
+pub fn process_group_kill_result(result: std::result::Result<(), Errno>) -> Result<()> {
     match result {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
         Err(_) => Err(helper_io()),

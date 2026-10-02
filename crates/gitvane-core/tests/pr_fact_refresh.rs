@@ -169,6 +169,7 @@ async fn pull_request_sync_clock_failure_records_failed_state_at_last_valid_time
     assert!(matches!(result, Err(Error::Validation { reason }) if reason == "clock unavailable"));
     let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
     let population = targets.targets.len();
+    assert!(population >= 1);
     assert_eq!(population, 1);
     let scope = store::PullRequestSyncScope {
         provider_account_id: targets.targets[0].provider_account_id.clone(),
@@ -225,6 +226,19 @@ impl HttpTransport for UnusedTransport {
                 body: Vec::new(),
             })
         })
+    }
+}
+
+struct BlockingTransport {
+    requests: AtomicUsize,
+    entered: tokio::sync::Notify,
+}
+
+impl HttpTransport for BlockingTransport {
+    fn send(&self, _: reqwest::Request) -> ResponseFuture<'_> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        self.entered.notify_one();
+        Box::pin(async { std::future::pending::<TransportResult>().await })
     }
 }
 
@@ -1538,4 +1552,63 @@ async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
     assert_eq!(retried.provider_account_id, "account");
     assert_eq!(retried.outcome, PrFactRefreshOutcome::TargetListingFailed);
     queue.cancel("account").await;
+}
+
+#[tokio::test]
+async fn cancelling_fact_refresh_drops_an_in_flight_provider_sync() {
+    let seed_transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([gitlab_merge_request("checking", "checking", false)])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let seed_connection = connection_with_transport(seed_transport);
+    let repository = ProviderRepository {
+        connection_id: seed_connection.account.connection_id.clone(),
+        remote_id: "42".to_owned(),
+        full_path: "example/project".to_owned(),
+        web_url: "https://gitlab.com/example/project".to_owned(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    sync_pull_requests_for_adapter(
+        &sql,
+        &seed_connection.adapter,
+        &seed_connection.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = targets.targets.len();
+    assert!(population >= 1);
+    assert_eq!(population, 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+
+    let blocking_transport = Arc::new(BlockingTransport {
+        requests: AtomicUsize::new(0),
+        entered: tokio::sync::Notify::new(),
+    });
+    let refreshing_connection = Arc::new(connection_with_transport(blocking_transport.clone()));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let emit: FactRefreshEmitter = Arc::new(move |event| {
+        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_owned() })
+    });
+    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
+    let account_id = targets.targets[0].provider_account_id.as_str().to_owned();
+    queue.enqueue(account_id.clone(), refreshing_connection, emit).await;
+
+    tokio::time::timeout(EVENT_TIMEOUT, blocking_transport.entered.notified()).await.unwrap();
+    queue.cancel(&account_id).await;
+    tokio::task::yield_now().await;
+
+    assert_eq!(blocking_transport.requests.load(Ordering::SeqCst), 1);
+    assert!(receiver.try_recv().is_err());
 }

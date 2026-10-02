@@ -5,6 +5,8 @@ use gitvane_core::issue_trackers::{
 };
 use providers::issue_tracker::TrackerIssueQuery;
 
+const GENERATION_REQUEST_COUNT: usize = 128;
+
 fn key(connection_id: &str) -> IssueListKey {
     (
         "/repo".to_owned(),
@@ -30,7 +32,7 @@ fn cached(request_version: u64, fetched_at_millis: u64) -> CachedIssueList {
 async fn older_issue_page_response_cannot_replace_a_newer_cached_response() {
     let cache = IssueListCache::default();
     let key = key("connection-a");
-    let generation = cache.generation("connection-a").await;
+    let generation = cache.begin_request("connection-a").await.expect("request begins");
     let older_version = cache.next_request_version().expect("version allocates");
     let newer_version = cache.next_request_version().expect("version allocates");
 
@@ -40,22 +42,24 @@ async fn older_issue_page_response_cannot_replace_a_newer_cached_response() {
             .await,
         IssueListInsert::Inserted
     ));
-    assert!(matches!(
-        cache
-            .insert_if_current(key.clone(), "connection-a", generation, cached(older_version, 100),)
-            .await,
-        IssueListInsert::NewerEntry
-    ));
+    let IssueListInsert::NewerEntry(winner) = cache
+        .insert_if_current(key.clone(), "connection-a", generation, cached(older_version, 100))
+        .await
+    else {
+        panic!("older response must observe the newer cache entry");
+    };
+    assert_eq!(winner.fetched_at_millis, 200);
     let retained = cache.get(&key).await.expect("newer page remains cached");
     assert_eq!(retained.fetched_at_millis, 200);
     assert_eq!(retained.request_version, newer_version);
+    cache.finish_request("connection-a").await.expect("request finishes");
 }
 
 #[tokio::test]
 async fn older_failed_request_cannot_remove_a_newer_cached_response() {
     let cache = IssueListCache::default();
     let key = key("connection-a");
-    let generation = cache.generation("connection-a").await;
+    let generation = cache.begin_request("connection-a").await.expect("request begins");
     let older_version = cache.next_request_version().expect("version allocates");
     let newer_version = cache.next_request_version().expect("version allocates");
     assert!(matches!(
@@ -69,6 +73,7 @@ async fn older_failed_request_cannot_remove_a_newer_cached_response() {
 
     let retained = cache.get(&key).await.expect("newer page remains cached");
     assert_eq!(retained.request_version, newer_version);
+    cache.finish_request("connection-a").await.expect("request finishes");
 }
 
 #[tokio::test]
@@ -76,8 +81,8 @@ async fn invalidating_one_connection_keeps_other_pages_and_rejects_its_old_reque
     let cache = IssueListCache::default();
     let key_a = key("connection-a");
     let key_b = key("connection-b");
-    let generation_a = cache.generation("connection-a").await;
-    let generation_b = cache.generation("connection-b").await;
+    let generation_a = cache.begin_request("connection-a").await.expect("request begins");
+    let generation_b = cache.begin_request("connection-b").await.expect("request begins");
     let request_a = cache.next_request_version().expect("version allocates");
     let request_b = cache.next_request_version().expect("version allocates");
     for (key, connection_id, generation, request_version) in [
@@ -101,11 +106,33 @@ async fn invalidating_one_connection_keeps_other_pages_and_rejects_its_old_reque
 
     assert!(cache.get(&key_a).await.is_some());
     assert!(cache.get(&key_b).await.is_none());
-    assert_eq!(cache.generation("connection-a").await, generation_a);
+    assert_eq!(
+        cache.generation("connection-a").await.expect("generation remains active"),
+        generation_a
+    );
     assert!(matches!(
         cache
             .insert_if_current(key_b, "connection-b", generation_b, cached(request_b + 1, 300),)
             .await,
         IssueListInsert::Invalidated
     ));
+    cache.finish_request("connection-a").await.expect("request finishes");
+    cache.finish_request("connection-b").await.expect("request finishes");
+}
+
+#[tokio::test]
+async fn finished_issue_list_requests_retire_generation_records() {
+    let cache = IssueListCache::default();
+    let connection_ids = (0..GENERATION_REQUEST_COUNT)
+        .map(|index| format!("connection-{index}"))
+        .collect::<Vec<_>>();
+    let population = connection_ids.len();
+    assert!(population >= 1);
+
+    for connection_id in &connection_ids {
+        cache.begin_request(connection_id).await.expect("request begins");
+        cache.finish_request(connection_id).await.expect("request finishes");
+    }
+
+    assert_eq!(cache.tracked_generation_count().await, 0);
 }

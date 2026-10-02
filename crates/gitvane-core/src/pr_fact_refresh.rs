@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use providers::contract::time::{Clock, SystemClock};
@@ -59,12 +60,40 @@ enum FactRefreshRunState {
 enum FactRefreshResult {
     Completed { should_backoff: bool },
     TargetListingFailed,
+    Cancelled,
+}
+
+struct RefreshCancellation {
+    cancelled: AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+impl RefreshCancellation {
+    fn new() -> Self {
+        Self { cancelled: AtomicBool::new(false), wake: tokio::sync::Notify::new() }
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    async fn cancelled(&self) {
+        while !self.is_cancelled() {
+            self.wake.notified().await;
+        }
+    }
 }
 
 struct QueuedConnection<C> {
     state: FactRefreshRunState,
     connection: Arc<C>,
     wake: Arc<tokio::sync::Notify>,
+    cancellation: Arc<RefreshCancellation>,
 }
 
 pub struct FactRefreshQueue<C: FactRefreshConnection> {
@@ -85,6 +114,9 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
     ) {
         let mut pending = self.pending.lock().await;
         if let Some(queued) = pending.get_mut(&provider_account_id) {
+            if matches!(queued.state, FactRefreshRunState::Cancelled) {
+                queued.cancellation = Arc::new(RefreshCancellation::new());
+            }
             queued.state = FactRefreshRunState::RerunRequested;
             queued.connection = connection;
             queued.wake.notify_one();
@@ -96,32 +128,55 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 state: FactRefreshRunState::Running,
                 connection,
                 wake: Arc::new(tokio::sync::Notify::new()),
+                cancellation: Arc::new(RefreshCancellation::new()),
             },
         );
         let queue = Arc::clone(self);
         tokio::spawn(async move {
             loop {
-                let connection = {
+                let (connection, cancellation) = {
                     let mut pending = queue.pending.lock().await;
                     if pending.get(&provider_account_id).is_some_and(|queued| {
                         matches!(queued.state, FactRefreshRunState::Cancelled)
                     }) {
                         pending.remove(&provider_account_id);
                     }
-                    pending.get(&provider_account_id).map(|queued| Arc::clone(&queued.connection))
+                    pending.get(&provider_account_id).map(|queued| {
+                        (Arc::clone(&queued.connection), Arc::clone(&queued.cancellation))
+                    })
                 };
-                let Some(connection) = connection else {
+                let Some((connection, cancellation)) = connection else {
                     break;
                 };
-                let refresh_result =
-                    match queue.refresh(&provider_account_id, &connection, &emit).await {
-                        Ok(result) => result,
-                        Err(error) => {
-                            eprintln!("PR fact refresh event failed: {error}");
-                            queue.pending.lock().await.remove(&provider_account_id);
+                let refresh_result = match queue
+                    .refresh(&provider_account_id, &connection, &emit, &cancellation)
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => {
+                        eprintln!("PR fact refresh event failed: {error}");
+                        queue.pending.lock().await.remove(&provider_account_id);
+                        break;
+                    }
+                };
+                if cancellation.is_cancelled()
+                    || matches!(refresh_result, FactRefreshResult::Cancelled)
+                {
+                    let mut pending = queue.pending.lock().await;
+                    match pending.get_mut(&provider_account_id) {
+                        Some(queued)
+                            if matches!(queued.state, FactRefreshRunState::RerunRequested) =>
+                        {
+                            queued.state = FactRefreshRunState::Running;
+                            queued.wake = Arc::new(tokio::sync::Notify::new());
+                            continue;
+                        }
+                        _ => {
+                            pending.remove(&provider_account_id);
                             break;
                         }
-                    };
+                    }
+                }
                 let retry_delay =
                     match queue.retry_delay(&provider_account_id, refresh_result).await {
                         Ok(delay) => delay,
@@ -196,6 +251,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
     pub async fn cancel(&self, provider_account_id: &str) {
         if let Some(queued) = self.pending.lock().await.get_mut(provider_account_id) {
             queued.state = FactRefreshRunState::Cancelled;
+            queued.cancellation.cancel();
             queued.wake.notify_one();
         }
     }
@@ -231,13 +287,20 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         provider_account_id: &str,
         connection: &C,
         emit: &FactRefreshEmitter,
+        cancellation: &RefreshCancellation,
     ) -> Result<FactRefreshResult> {
         let mut cursor = None;
         let mut should_backoff = false;
         loop {
+            if cancellation.is_cancelled() {
+                return Ok(FactRefreshResult::Cancelled);
+            }
             let page = match self.sql.list_pull_request_cache_targets(cursor).await {
                 Ok(page) => page,
                 Err(error) => {
+                    if cancellation.is_cancelled() {
+                        return Ok(FactRefreshResult::Cancelled);
+                    }
                     eprintln!("PR fact refresh target listing failed: {error}");
                     emit(PrFactRefreshEvent {
                         provider_account_id: provider_account_id.to_owned(),
@@ -246,7 +309,13 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     return Ok(FactRefreshResult::TargetListingFailed);
                 }
             };
+            if cancellation.is_cancelled() {
+                return Ok(FactRefreshResult::Cancelled);
+            }
             for target in page.targets {
+                if cancellation.is_cancelled() {
+                    return Ok(FactRefreshResult::Cancelled);
+                }
                 if !target.needs_fact_refresh
                     || target.provider_account_id.as_str() != provider_account_id
                 {
@@ -260,14 +329,20 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     web_url: connection.account().web_origin.clone(),
                     can_write: false,
                 };
-                let result = sync_pull_requests_for_adapter_full(
+                let sync = sync_pull_requests_for_adapter_full(
                     &self.sql,
                     connection.adapter(),
                     connection.account(),
                     &repository,
                     &SystemClock,
-                )
-                .await;
+                );
+                let result = tokio::select! {
+                    _ = cancellation.cancelled() => return Ok(FactRefreshResult::Cancelled),
+                    result = sync => result,
+                };
+                if cancellation.is_cancelled() {
+                    return Ok(FactRefreshResult::Cancelled);
+                }
                 let outcome = match result {
                     Ok(summary) => PrFactRefreshOutcome::from_sync_summary(&summary),
                     Err(error) => PrFactRefreshOutcome::SyncFailed {

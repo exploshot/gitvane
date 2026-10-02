@@ -16,6 +16,8 @@ const OVERFLOW_QUEUE_VALUE: usize = 99;
 const GROUP_EXECUTE_ONLY: u32 = 0o010;
 const OWNER_EXECUTE_ONLY: u32 = 0o100;
 
+type SharedEmit = Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync>;
+
 #[test]
 fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
     let temporary = tempfile::tempdir().unwrap();
@@ -135,7 +137,7 @@ fn reconnect_queue_accepts_shared_emit_callback_for_overflow() {
     }
     let emitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = Arc::clone(&emitted);
-    let emit: Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync> = Arc::new(move |_| {
+    let emit: SharedEmit = Arc::new(move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
         Ok(())
     });

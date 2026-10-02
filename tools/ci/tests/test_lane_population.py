@@ -135,6 +135,7 @@ class LanePopulationTests(unittest.TestCase):
                     names.append(name)
         self.assertIn('merge_cleanup_verifies_recovery_contents_after_rename_before_deletion', names)
         self.assertIn('merge_cleanup_removes_recovery_before_branch_and_registration', names)
+        self.assertIn('production_watcher_comment_lines_are_ticket_pointers', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

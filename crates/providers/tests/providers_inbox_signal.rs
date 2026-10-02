@@ -326,7 +326,7 @@ async fn gitlab_without_a_total_reports_changed_on_every_poll() {
 }
 
 #[tokio::test]
-async fn gitlab_unchanged_top_fingerprint_still_requests_an_inbox_sweep() {
+async fn gitlab_matching_fingerprints_report_unchanged_across_buckets() {
     let transport = ScriptedTransport::new(vec![
         listed(OLDER_UPDATE, "3"),
         listed(OLDER_UPDATE, "2"),
@@ -356,7 +356,7 @@ async fn gitlab_unchanged_top_fingerprint_still_requests_an_inbox_sweep() {
     assert_eq!(first.signal, InboxSignal::Changed { poll_interval: None });
     assert_eq!(first.pending.len(), 2);
     assert_eq!(adapter.conditional_validators().unwrap().len(), 2);
-    assert_eq!(unchanged.signal, InboxSignal::Changed { poll_interval: None });
+    assert_eq!(unchanged.signal, InboxSignal::Unchanged { poll_interval: None });
     assert_eq!(unchanged.pending.len(), 0);
     assert_eq!(updated.signal, InboxSignal::Changed { poll_interval: None });
     assert_eq!(updated.pending.len(), 1);

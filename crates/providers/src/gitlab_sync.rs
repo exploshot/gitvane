@@ -317,8 +317,7 @@ impl GitlabAdapter {
             .map(|diff| wire::optional_commit_oid(diff, "base_sha"))
             .transpose()?
             .flatten();
-        if files > 0
-            && changes.len() == files
+        if changes.len() == files
             && expected_count == Some(files as u64)
             && response_head_oid.as_deref() == Some(head_oid)
             && base_oid.is_none_or(|expected| response_base_oid.as_deref() == Some(expected))

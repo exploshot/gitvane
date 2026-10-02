@@ -1732,6 +1732,33 @@ async fn gitlab_change_size_counts_unified_diff_lines() {
 }
 
 #[tokio::test]
+async fn gitlab_empty_merge_request_diff_with_matching_zero_count_is_complete() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([]), None, &[]),
+        gitlab_changes_coverage(0, false),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+
+    let size = adapter
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(size, GitlabChangeSize::Counted { additions: 0, deletions: 0 });
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn gitlab_stale_change_coverage_cannot_confirm_counts_for_a_new_head() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);

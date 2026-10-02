@@ -93,7 +93,7 @@ pub fn break_repository_lease(
     lease_id: &str,
 ) -> Result<RepositoryLeaseView, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
-    break_repository_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
+    break_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
 }
 
 #[cfg(feature = "lease-test-support")]
@@ -103,10 +103,10 @@ pub fn break_repository_lease_after<T>(
     lease_id: &str,
     after_break: impl FnOnce() -> T,
 ) -> Result<(RepositoryLeaseView, T), Error> {
-    break_repository_lease_after(backend, admission, lease_id, after_break)
+    break_lease_after(backend, admission, lease_id, after_break)
 }
 
-fn break_repository_lease_after<T>(
+fn break_lease_after<T>(
     backend: &RepositoryLocalLeaseBackend,
     admission: &Arc<RepositoryAdmission>,
     lease_id: &str,

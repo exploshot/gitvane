@@ -90,6 +90,7 @@ const CONFIG_CONSUMER_SECTION_COUNT: usize = 1;
 const RESTRICTED_VISIBILITY_RELATION_COUNT: usize = 1;
 const MULTILINE_RUST_IMPORT_RELATION_COUNT: usize = 1;
 const JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT: usize = 1;
+const OVERLONG_IDENTIFIER_PREFIX_BYTES: usize = 128;
 const DOTTED_TEST_SUBJECT_FILE_COUNT: usize = 3;
 const DOTTED_TEST_SUBJECT_RELATION_COUNT: usize = 1;
 const PYTHON_EXTENSION_FILE_COUNT: usize = 3;
@@ -1033,6 +1034,90 @@ fn javascript_import_specifier_resolves_to_changed_typescript_source() {
 
     assert!(sources.len() >= JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT);
     assert!(sources.contains(TARGET));
+}
+
+#[test]
+fn overlong_identifiers_with_a_shared_prefix_do_not_create_symbol_relations() {
+    const DEFINITION: &str = "src/definition.ts";
+    const CALLER: &str = "src/caller.ts";
+    const EXPECTED_FILES: usize = 2;
+    let prefix = "a".repeat(OVERLONG_IDENTIFIER_PREFIX_BYTES);
+    let files = [
+        (
+            DEFINITION,
+            "export function before() {}\n".to_string(),
+            format!("export function {prefix}A() {{}}\n"),
+        ),
+        (
+            CALLER,
+            "export const beforeCall = 0;\n".to_string(),
+            format!("export const result = {prefix}B();\n"),
+        ),
+    ];
+    let fixture = dynamic_fixture(
+        &files
+            .iter()
+            .map(|(path, base, _)| ((*path).to_string(), base.clone()))
+            .collect::<Vec<_>>(),
+        &files
+            .iter()
+            .map(|(path, _, head)| ((*path).to_string(), head.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let analysis = analyze(&fixture);
+
+    assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(!analysis.relations.iter().any(|relation| {
+        relation.kind == ReviewRelationKind::SymbolDefUse
+            && relation.from_node_id == file_node(&analysis, DEFINITION)
+            && relation.to_node_id == file_node(&analysis, CALLER)
+    }));
+}
+
+#[test]
+fn require_specifier_ignores_an_earlier_string_literal() {
+    const IMPORTER: &str = "src/importer.ts";
+    const TARGET: &str = "src/target.ts";
+    const EXPECTED_FILES: usize = 2;
+    const EXPECTED_IMPORTS: usize = 1;
+    let files = [
+        (TARGET, "export const before = 0;\n", "export const target = 1;\n"),
+        (
+            IMPORTER,
+            "export const beforeImport = 0;\n",
+            "const label = \"x\"; const m = require(\"./target\");\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let imports = import_sources(&analysis, IMPORTER);
+
+    assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(imports.len() >= EXPECTED_IMPORTS);
+    assert_eq!(imports, BTreeSet::from([TARGET.to_string()]));
+}
+
+#[test]
+fn jsx_specifier_resolves_to_changed_tsx_source() {
+    const IMPORTER: &str = "src/importer.tsx";
+    const TARGET: &str = "src/Widget.tsx";
+    const EXPECTED_FILES: usize = 2;
+    const EXPECTED_IMPORTS: usize = 1;
+    let files = [
+        (TARGET, "export const Widget = 0;\n", "export const Widget = 1;\n"),
+        (
+            IMPORTER,
+            "export const before = 0;\n",
+            "import { Widget } from './Widget.jsx';\nexport const current = Widget;\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let imports = import_sources(&analysis, IMPORTER);
+
+    assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(imports.len() >= EXPECTED_IMPORTS);
+    assert_eq!(imports, BTreeSet::from([TARGET.to_string()]));
 }
 
 #[test]

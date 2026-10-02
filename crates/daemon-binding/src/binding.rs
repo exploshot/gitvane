@@ -110,8 +110,48 @@ fn session_owner_scope(session: &RemoteSessionId, incarnation: &RemoteIncarnatio
 struct Grant {
     admission: Arc<RepositoryAdmission>,
     active: AtomicBool,
+    operations: AtomicUsize,
+    operations_drained: Notify,
     revoked: Cancellation,
     label: Option<ProtocolText>,
+}
+
+struct GrantOperation {
+    grant: Arc<Grant>,
+}
+
+impl GrantOperation {
+    fn begin(grant: Arc<Grant>) -> Result<Self> {
+        grant.operations.fetch_add(1, Ordering::SeqCst);
+        let operation = Self { grant };
+        operation.checkpoint()?;
+        Ok(operation)
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        if self.grant.active.load(Ordering::SeqCst) { Ok(()) } else { Err(refusal(GRANT_REFUSED)) }
+    }
+}
+
+impl Drop for GrantOperation {
+    fn drop(&mut self) {
+        self.grant.operations.fetch_sub(1, Ordering::SeqCst);
+        self.grant.operations_drained.notify_waiters();
+    }
+}
+
+impl Grant {
+    async fn drain(&self) {
+        loop {
+            let notified = self.operations_drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.operations.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
 }
 struct Session {
     incarnation: RemoteIncarnationId,
@@ -338,7 +378,7 @@ where
         }
         match outcome {
             Ok(WatchOutcome::Revoked) => return Ok(()),
-            Ok(WatchOutcome::Restart) => {}
+            Ok(WatchOutcome::Restart) => last_error = None,
             Err(error) => last_error = Some(error),
         }
         if repository.checkpoint().is_err() {
@@ -684,6 +724,8 @@ impl DaemonReadBinding {
         let grant = Arc::new(Grant {
             admission: admitted.admission,
             active: AtomicBool::new(true),
+            operations: AtomicUsize::new(0),
+            operations_drained: Notify::new(),
             revoked: Cancellation::default(),
             label: None,
         });
@@ -697,20 +739,25 @@ impl DaemonReadBinding {
         Ok(id)
     }
 
-    pub fn revoke_grant(
+    pub async fn revoke_grant(
         &self,
         session_id: &RemoteSessionId,
         grant_id: &RemoteGrantId,
     ) -> Result<bool> {
         let session = self.session(session_id)?;
-        let mut grants = lock(&session.grants)?;
-        ensure_active(&session)?;
-        let Some(grant) = grants.remove(grant_id) else { return Ok(false) };
-        grant.active.store(false, Ordering::Release);
-        grant.revoked.request();
-        cancel_workers(&session, Some(grant_id))?;
         let owner = history_owner(session_id, &session.incarnation, grant_id)?;
+        let grant = {
+            let mut grants = lock(&session.grants)?;
+            ensure_active(&session)?;
+            let Some(grant) = grants.remove(grant_id) else { return Ok(false) };
+            grant.active.store(false, Ordering::SeqCst);
+            grant.revoked.request();
+            grant
+        };
+        let workers = cancel_workers(&session, Some(grant_id));
         self.fence_history_owners(owner.key());
+        grant.drain().await;
+        workers?;
         Ok(true)
     }
 
@@ -1385,6 +1432,8 @@ impl ReadHandler for DaemonReadBinding {
                     Arc::new(Grant {
                         admission: Arc::clone(admission),
                         active: AtomicBool::new(true),
+                        operations: AtomicUsize::new(0),
+                        operations_drained: Notify::new(),
                         revoked: Cancellation::default(),
                         label: Some(label.clone()),
                     }),
@@ -1546,6 +1595,7 @@ impl ReadHandler for DaemonReadBinding {
             return self.execute_host_clone(request, cancellation).await;
         }
         let (session, grant) = self.grant(&request)?;
+        let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
         let stop = RequestStop {
             job: job_id(&session, &request.id.value().to_string()),
             cancellation: cancellation.clone(),
@@ -1585,10 +1635,7 @@ impl ReadHandler for DaemonReadBinding {
         let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
         let checkpoint = move || {
             ensure_active(&session)?;
-            if !grant.active.load(Ordering::Acquire) {
-                return Err(refusal(GRANT_REFUSED));
-            }
-            Ok(())
+            operation_guard.checkpoint()
         };
         let method = request.params.method();
         let pull = matches!(

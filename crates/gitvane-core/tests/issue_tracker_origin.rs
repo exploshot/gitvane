@@ -477,6 +477,55 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
 }
 
 #[tokio::test]
+async fn evicted_in_flight_project_list_returns_successful_fetch() {
+    let cache = Arc::new(ProjectListCache::new());
+    let connection_ids: Vec<_> =
+        (0..=PROJECT_LIST_CACHE_CAPACITY).map(|index| format!("connection-{index}")).collect();
+    assert!(connection_ids.len() > PROJECT_LIST_CACHE_CAPACITY);
+    let (started_sender, started_receiver) = tokio::sync::oneshot::channel();
+    let (release_sender, release_receiver) = tokio::sync::oneshot::channel();
+    let slow_cache = Arc::clone(&cache);
+    let slow_id = connection_ids[0].clone();
+    let slow = tokio::spawn(async move {
+        slow_cache
+            .get_or_fetch(&slow_id, &[], false, || async move {
+                started_sender.send(()).unwrap();
+                release_receiver.await.unwrap();
+                let fetched: Result<Result<HashSet<String>, TrackerIssueListFailure>, Error> =
+                    Ok(Ok(HashSet::from(["SLOW".to_owned()])));
+                fetched
+            })
+            .await
+    });
+    started_receiver.await.unwrap();
+
+    for connection_id in &connection_ids[1..PROJECT_LIST_CACHE_CAPACITY] {
+        cache
+            .get_or_fetch(connection_id, &[], false, || -> std::future::Ready<
+                    Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
+                > {
+                std::future::ready(Ok(Ok(HashSet::new())))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    cache
+        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &[], false, || -> std::future::Ready<
+                Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
+            > {
+            std::future::ready(Ok(Ok(HashSet::new())))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+    release_sender.send(()).unwrap();
+    let fetched = slow.await.unwrap().unwrap().unwrap();
+    assert!(fetched.contains("SLOW"));
+}
+
+#[tokio::test]
 async fn slow_project_list_fetch_does_not_block_another_connection() {
     let cache = Arc::new(ProjectListCache::new());
     let (started_sender, started_receiver) = tokio::sync::oneshot::channel();

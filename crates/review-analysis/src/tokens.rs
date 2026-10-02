@@ -156,6 +156,9 @@ pub(crate) struct RustLineScope {
     lex_state: RustLexState,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct CommentLineStates(Vec<CommentLexState>);
+
 pub(crate) fn path_extension(path: &str) -> Option<&str> {
     let name = path.rsplit('/').next()?;
     let (_, extension) = name.rsplit_once('.')?;
@@ -419,6 +422,18 @@ struct CommentLexState {
     quote: Option<char>,
     python_triple_quote: Option<char>,
     escaped: bool,
+}
+
+pub(crate) fn comment_line_states(family: LanguageFamily, source: &str) -> CommentLineStates {
+    let mut states = Vec::new();
+    let mut rust_state = RustLexState::Code;
+    let mut comment_state = CommentLexState::default();
+    for line in source.lines() {
+        states.push(comment_state);
+        let _ = comment_free_line(family, line, &mut rust_state, &mut comment_state);
+    }
+    states.push(comment_state);
+    CommentLineStates(states)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -885,22 +900,22 @@ pub(crate) fn tokenize_hunk(
     path: &str,
     hunk: &DiffHunk,
     module_scopes: &[RustLineScope],
-    source: Option<&str>,
+    comment_line_states: Option<&CommentLineStates>,
 ) -> Result<HunkTokens> {
     let family = language_family(path);
     let mut tokens =
         HunkTokens { function_context: function_context(&hunk.header), ..HunkTokens::default() };
     let mut comment_lex_state = CommentLexState::default();
     if family != LanguageFamily::Rust
-        && let Some(source) = source
+        && let Some(states) = comment_line_states
     {
         let preceding_lines = usize::try_from(hunk.new_start.saturating_sub(1)).map_err(|_| {
             Error::Validation { reason: "review hunk line index does not fit in usize".to_string() }
         })?;
-        let mut rust_lex_state = RustLexState::Code;
-        for line in source.lines().take(preceding_lines) {
-            let _ = comment_free_line(family, line, &mut rust_lex_state, &mut comment_lex_state);
-        }
+        let state_index = preceding_lines.min(states.0.len().saturating_sub(1));
+        comment_lex_state = *states.0.get(state_index).ok_or_else(|| Error::Validation {
+            reason: "review comment lexer state is unavailable".to_string(),
+        })?;
     }
     for line in &hunk.lines {
         let content = line.content.as_str();

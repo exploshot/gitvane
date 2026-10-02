@@ -741,6 +741,11 @@ fn build_file(
         } else {
             Vec::new()
         };
+        let comment_states = if family == LanguageFamily::Rust {
+            None
+        } else {
+            source.as_deref().map(|source| tokens::comment_line_states(family, source))
+        };
         let mut section_id_occurrences = BTreeMap::new();
         for hunk in &diff_file.hunks {
             let (fingerprint, content_anchor) = section_fingerprints(&inventory_file.path, hunk);
@@ -764,7 +769,7 @@ fn build_file(
                     &inventory_file.path,
                     hunk,
                     &module_scopes,
-                    source.as_deref(),
+                    comment_states.as_ref(),
                 )?,
             });
         }

@@ -3131,7 +3131,8 @@ fn restored_large_invalid_head_backlog_prunes_in_bounded_batches() {
              invalidated_at, generation, order_rule_digest\
          ) \
          SELECT printf('%032x', value), ?, ?, ?, ?, printf('%040x', value), \
-             ?, 0, x'7b7d', 2, ?, '{{}}', ?, ? + value, '', '' \
+             ?, 0, x'7b7d', 2, ?, '{{}}', ?, ? + value, \
+             printf('%032x', value), '' \
          FROM sequence"
     );
     diesel::sql_query(insert)
@@ -3155,6 +3156,13 @@ fn restored_large_invalid_head_backlog_prunes_in_bounded_batches() {
     drop(connection);
 
     let mut connection = open_in(directory.path());
+    let restored: i64 = review_analysis::table
+        .filter(review_analysis::pull_request_id.eq(&review_scope.pull_request_id))
+        .filter(review_analysis::is_valid.eq(false))
+        .count()
+        .get_result(&mut connection)
+        .expect("restored invalid analysis count");
+    assert_eq!(restored, RESTORED_INVALID_HEAD_COUNT);
     replace_current_review_comparison(
         &mut connection,
         &review_scope,

@@ -39,6 +39,14 @@ const PARTIAL_FILE: &str = "partial.txt";
 const FILTER_MARKER: &str = "filter-ran";
 #[cfg(unix)]
 const CHECKOUT_BRANCH: &str = "older";
+#[cfg(unix)]
+const CORRUPT_GITLINK_ACTION: &str = "printf 'gitdir: /invalid\\n' > \"$GIT_WORK_TREE/.git\"";
+#[cfg(unix)]
+const PARTIAL_FILE_ACTION: &str = "printf 'partial\\n' > \"$GIT_WORK_TREE/partial.txt\"";
+#[cfg(unix)]
+const OVERSIZED_GITLINK_BYTES: usize = 1024 * 1024;
+#[cfg(unix)]
+const WORKTREE_LINK_TOO_LONG: &str = "worktree link file exceeds maximum length";
 
 struct Fixture {
     root: TempDir,
@@ -84,14 +92,9 @@ fn commit_file(repo: &Repository, message: &str) -> Oid {
 }
 
 #[cfg(unix)]
-fn failing_filtered_commit(fixture: &Fixture, corrupt_gitlink: bool) -> Oid {
+fn failing_filtered_commit(fixture: &Fixture, action: &str) -> Oid {
     let script = fixture.root.path().join("filter.sh");
     let marker = fixture.root.path().join(FILTER_MARKER);
-    let action = if corrupt_gitlink {
-        "printf 'gitdir: /invalid\\n' > \"$GIT_WORK_TREE/.git\""
-    } else {
-        "printf 'partial\\n' > \"$GIT_WORK_TREE/partial.txt\""
-    };
     script_fixture::write_executable(
         &script,
         &format!("#!/bin/sh\nprintf 'ran\\n' > '{}'\n{action}\nexit 1\n", marker.display()),
@@ -207,7 +210,7 @@ fn checkout_branch_runs_post_checkout_hook_with_attached_head() {
 #[test]
 fn failed_partial_worktree_add_removes_filter_created_content() {
     let fixture = Fixture::new();
-    let commit = failing_filtered_commit(&fixture, false);
+    let commit = failing_filtered_commit(&fixture, PARTIAL_FILE_ACTION);
     let error = add_detached_worktree(
         fixture.path(),
         WORKTREE_NAME,
@@ -228,7 +231,7 @@ fn failed_partial_worktree_add_removes_filter_created_content() {
 #[test]
 fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
     let fixture = Fixture::new();
-    let commit = failing_filtered_commit(&fixture, true);
+    let commit = failing_filtered_commit(&fixture, CORRUPT_GITLINK_ACTION);
     let error = add_detached_worktree(
         fixture.path(),
         WORKTREE_NAME,
@@ -244,6 +247,37 @@ fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
             assert!(!rollback_detail.is_empty());
         }
         other => panic!("expected rollback failure, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn oversized_worktree_gitlink_is_refused_during_failed_add_rollback() {
+    let fixture = Fixture::new();
+    let action = format!(
+        "dd if=/dev/zero of=\"$GIT_WORK_TREE/.git\" bs={OVERSIZED_GITLINK_BYTES} count=1 2>/dev/null"
+    );
+    let commit = failing_filtered_commit(&fixture, &action);
+    let error = add_detached_worktree(
+        fixture.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        &commit.to_string(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("required smudge filter must fail");
+    assert!(fixture.root.path().join(FILTER_MARKER).exists());
+    let gitlink = fixture.root.path().join(WORKTREE_PATH).join(".git");
+    assert_eq!(
+        std::fs::metadata(&gitlink).expect("oversized gitlink must remain").len(),
+        OVERSIZED_GITLINK_BYTES as u64
+    );
+    match error {
+        Error::WorktreeRollbackFailed { original, rollback_detail } => {
+            assert!(matches!(*original, Error::Worktree { operation: "add", .. }));
+            assert!(rollback_detail.contains(WORKTREE_LINK_TOO_LONG));
+        }
+        other => panic!("expected typed rollback refusal, got {other:?}"),
     }
 }
 

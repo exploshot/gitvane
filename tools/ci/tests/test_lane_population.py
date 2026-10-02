@@ -17,8 +17,8 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1883))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1882)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1884))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1883)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 19))
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 640))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'fb0682bade2a50fccf900c474bea0cc06cf4265c5bdb2c5912928fa74b43cb87')
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1883),
+            ('git-engine', 'git_engine_integration', 1884),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -49,7 +49,7 @@ class LanePopulationTests(unittest.TestCase):
 
     def test_restored_inventory_requires_every_original_test(self):
         names = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]
-        self.assertEqual(len(names), 14)
+        self.assertEqual(len(names), 15)
         module.assert_restored_commit_row_tests(names)
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
             module.assert_restored_commit_row_tests(names[1:])

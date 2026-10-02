@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -110,6 +111,8 @@ const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const BRANCH_CHECKOUT_FLAG: &str = "1";
 const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
 const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
+const MAX_WORKTREE_LINK_BYTES: usize = 8192;
+const WORKTREE_LINK_TOO_LONG: &str = "worktree link file exceeds maximum length";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -889,18 +892,28 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
 }
 
 fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
-    match std::fs::read_to_string(path) {
-        Ok(value) => Ok(Some(value.trim_end_matches('\n').to_string())),
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
         Err(error)
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
             ) =>
         {
-            Ok(None)
+            return Ok(None);
         }
-        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if bytes.len() > MAX_WORKTREE_LINK_BYTES {
+        return Err(worktree_err(PRUNE_OPERATION, WORKTREE_LINK_TOO_LONG));
     }
+    let value = String::from_utf8(bytes)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    Ok(Some(value.trim_end_matches('\n').to_string()))
 }
 
 fn remove_created_directory(path: &Path) -> Result<(), Error> {

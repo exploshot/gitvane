@@ -28,10 +28,14 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT: &str = "12345";
+const VIEWER_LOGIN: &str = "octocat";
 const GRAPHQL_URL: &str = "https://api.github.com/graphql";
 const AUTHORED_SEARCH: &str = "is:pr is:open archived:false author:@me sort:created-desc";
 const REVIEW_REQUESTED_SEARCH: &str =
     "is:pr is:open archived:false review-requested:@me sort:created-desc";
+const BUCKET_MISMATCH_REASON: &str = "pull request inbox item does not match the requested bucket";
+const VIEWER_MISMATCH_REASON: &str =
+    "pull request inbox viewer does not match the authenticated account";
 const SECONDARY_LIMIT_BODY: &str =
     "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
 
@@ -156,6 +160,7 @@ fn raw_reply(status: StatusCode, body: Vec<u8>, headers: &[(&str, &str)]) -> Tra
 fn search_reply(nodes: Vec<Value>, end_cursor: Option<&str>) -> TransportResult {
     let body = json!({
         "data": {
+            "viewer": { "databaseId": ACCOUNT.parse::<u64>().unwrap(), "login": VIEWER_LOGIN },
             "search": {
                 "nodes": nodes,
                 "pageInfo": { "hasNextPage": end_cursor.is_some(), "endCursor": end_cursor }
@@ -194,7 +199,7 @@ impl Node {
             "isDraft": self.draft,
             "headRefOid": OID_A,
             "baseRefOid": OID_B,
-            "author": { "login": "octocat" },
+            "author": { "login": VIEWER_LOGIN },
             "reviewDecision": Value::Null,
             "updatedAt": "2026-09-12T12:00:00Z",
             "repository": {
@@ -231,6 +236,13 @@ fn assert_validation(result: Result<PullRequestInboxPage>) {
     assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
 }
 
+fn assert_validation_reason(result: Result<PullRequestInboxPage>, expected: &str) {
+    match result {
+        Err(Error::Validation { reason }) => assert_eq!(reason, expected),
+        other => panic!("expected {expected}: {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn an_authored_page_spans_repositories_and_sends_the_authored_search() {
     let scope = cloud_scope();
@@ -264,19 +276,93 @@ async fn an_authored_page_spans_repositories_and_sends_the_authored_search() {
 #[tokio::test]
 async fn a_review_requested_page_sends_the_team_inclusive_search() {
     let scope = cloud_scope();
-    let transport = ScriptedTransport::new(vec![search_reply(
-        vec![Node::open(6001, 3, 42, "octocat/hello-world").json()],
-        None,
-    )]);
+    let mut direct = Node::open(6001, 3, 42, "octocat/hello-world").json();
+    direct["reviewRequests"]["nodes"] = json!([{
+        "requestedReviewer": { "__typename": "User", "login": VIEWER_LOGIN }
+    }]);
+    let mut team = Node::open(6003, 5, 42, "octocat/hello-world").json();
+    team["reviewRequests"]["nodes"] = json!([{
+        "requestedReviewer": {
+            "__typename": "Team",
+            "slug": "reviewers",
+            "members": {
+                "nodes": [{ "login": VIEWER_LOGIN }],
+                "pageInfo": { "hasNextPage": false }
+            }
+        }
+    }]);
+    let transport = ScriptedTransport::new(vec![search_reply(vec![direct, team], None)]);
     let adapter = adapter(&scope, transport.clone());
 
     let page = fetch_first(&adapter, PrInboxBucket::ReviewRequested).await.unwrap();
 
-    assert_eq!(page.items().len(), 1);
+    const EXPECTED_ITEMS: usize = 2;
+    assert_eq!(page.items().len(), EXPECTED_ITEMS);
     let bodies = transport.bodies();
     assert_eq!(bodies.len(), 1);
     assert_eq!(bodies[0]["variables"]["search"], REVIEW_REQUESTED_SEARCH);
     transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
+    let scope = cloud_scope();
+    let mut other_author = Node::open(6004, 6, 42, "octocat/hello-world").json();
+    other_author["author"]["login"] = json!("someone-else");
+    let mut other_reviewer = Node::open(6005, 7, 42, "octocat/hello-world").json();
+    other_reviewer["reviewRequests"]["nodes"] = json!([{
+        "requestedReviewer": { "__typename": "User", "login": "someone-else" }
+    }]);
+    let mut other_team = Node::open(6006, 8, 42, "octocat/hello-world").json();
+    other_team["reviewRequests"]["nodes"] = json!([{
+        "requestedReviewer": {
+            "__typename": "Team",
+            "slug": "other-team",
+            "members": {
+                "nodes": [{ "login": "someone-else" }],
+                "pageInfo": { "hasNextPage": false }
+            }
+        }
+    }]);
+    let transport = ScriptedTransport::new(vec![
+        search_reply(vec![other_author], None),
+        search_reply(vec![other_reviewer], None),
+        search_reply(vec![other_team], None),
+        raw_reply(
+            StatusCode::OK,
+            serde_json::to_vec(&json!({
+                "data": {
+                    "viewer": { "databaseId": 99999, "login": VIEWER_LOGIN },
+                    "search": {
+                        "nodes": [Node::open(6007, 9, 42, "octocat/hello-world").json()],
+                        "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+                    }
+                }
+            }))
+            .unwrap(),
+            &[],
+        ),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+
+    assert_validation_reason(
+        fetch_first(&adapter, PrInboxBucket::Authored).await,
+        BUCKET_MISMATCH_REASON,
+    );
+    assert_validation_reason(
+        fetch_first(&adapter, PrInboxBucket::ReviewRequested).await,
+        BUCKET_MISMATCH_REASON,
+    );
+    assert_validation_reason(
+        fetch_first(&adapter, PrInboxBucket::ReviewRequested).await,
+        BUCKET_MISMATCH_REASON,
+    );
+    assert_validation_reason(
+        fetch_first(&adapter, PrInboxBucket::Authored).await,
+        VIEWER_MISMATCH_REASON,
+    );
+    const EXPECTED_REQUESTS: usize = 4;
+    transport.assert_exhausted(EXPECTED_REQUESTS);
 }
 
 #[tokio::test]
@@ -292,18 +378,16 @@ async fn inbox_query_requests_view_and_row_facts() {
     let bodies = transport.bodies();
     assert!(!bodies.is_empty());
     let query = bodies[0]["query"].as_str().expect("query");
-    for fact in [
-        "assignees(",
-        "statusCheckRollup",
-        "mergeable",
-        "stackEntry",
-        "additions",
-        "deletions",
-        "headRefName",
-        "baseRefName",
-    ] {
-        assert!(query.contains(fact), "missing {fact}");
-    }
+    assert!(query.contains("viewer { databaseId login }"));
+    assert!(query.contains("assignees("));
+    assert!(query.contains("members("));
+    assert!(query.contains("statusCheckRollup"));
+    assert!(query.contains("mergeable"));
+    assert!(query.contains("stackEntry"));
+    assert!(query.contains("additions"));
+    assert!(query.contains("deletions"));
+    assert!(query.contains("headRefName"));
+    assert!(query.contains("baseRefName"));
 }
 
 #[tokio::test]

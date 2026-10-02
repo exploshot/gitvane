@@ -18,6 +18,7 @@ const OPERATION: &str = "dependency insights";
 const SERVICE_UNAVAILABLE: &str = "dependency insights service is not initialized";
 const SERVICE_DUPLICATE: &str = "dependency insights service was initialized twice";
 const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
+const REQUEST_SCAN_LOCK: &str = "dependency scan registry lock is poisoned";
 const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 pub const MAX_REQUEST_SELECTIONS: usize = 4096;
@@ -58,6 +59,7 @@ fn invalid(detail: &str) -> Error {
 #[derive(Default)]
 pub struct RequestGenerations {
     requests: Mutex<BTreeMap<String, SelectionGeneration>>,
+    active_scans: Mutex<BTreeMap<(String, u32), Weak<()>>>,
 }
 
 struct SelectionGeneration {
@@ -70,6 +72,7 @@ pub struct RequestGeneration {
     selection_id: String,
     generation: u32,
     active: Arc<()>,
+    _online_scan: Option<Arc<()>>,
 }
 
 impl RequestGenerations {
@@ -102,7 +105,25 @@ impl RequestGenerations {
             selection_id: scope.selection_id.clone(),
             generation: scope.generation,
             active,
+            _online_scan: None,
         })
+    }
+
+    pub fn begin_online_scan(
+        &self,
+        scope: &DependencyAnalysisScope,
+    ) -> shared_errors::Result<RequestGeneration> {
+        let mut request = self.begin(scope)?;
+        let key = (request.selection_id.clone(), request.generation);
+        let mut active_scans = self.active_scans.lock().map_err(|_| invalid(REQUEST_SCAN_LOCK))?;
+        active_scans.retain(|_, active| active.strong_count() > 0);
+        if active_scans.get(&key).is_some_and(|active| active.strong_count() > 0) {
+            return Err(superseded(&request.selection_id));
+        }
+        let scan = Arc::new(());
+        active_scans.insert(key, Arc::downgrade(&scan));
+        request._online_scan = Some(scan);
+        Ok(request)
     }
 
     pub fn checkpoint(&self, request: &RequestGeneration) -> shared_errors::Result<()> {
@@ -127,6 +148,13 @@ fn superseded(selection_id: &str) -> Error {
 pub fn begin_request(scope: &DependencyAnalysisScope) -> shared_errors::Result<RequestGeneration> {
     scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
     requests().begin(scope)
+}
+
+pub fn begin_online_scan(
+    scope: &DependencyAnalysisScope,
+) -> shared_errors::Result<RequestGeneration> {
+    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
+    requests().begin_online_scan(scope)
 }
 
 fn requests() -> &'static RequestGenerations {

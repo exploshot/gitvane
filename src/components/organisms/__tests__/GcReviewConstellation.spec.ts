@@ -24,6 +24,7 @@ import {
   REVIEW_CANVAS_CARD_PREVIEW_LINES,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
+  REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
   REVIEW_CANVAS_MINIMAP,
@@ -273,6 +274,20 @@ function overflowRelationAnalysis(): ReviewAnalysis {
       })
     }
   }
+  return { ...plan, relations }
+}
+
+function focusedOverflowRelationAnalysis(): ReviewAnalysis {
+  const plan = largeAnalysis()
+  const focusFile = plan.files[0]
+  if (focusFile === undefined) throw new Error('Missing focused relation file')
+  const relations: ReviewRelation[] = plan.files.slice(1).map((file) => ({
+    fromNodeId: { kind: 'file', fileId: focusFile.id },
+    toNodeId: { kind: 'file', fileId: file.id },
+    kind: RELATION_EDGE_TEST_KIND,
+    weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
+    evidence: { kind: 'sharedSymbol', symbol: file.id },
+  }))
   return { ...plan, relations }
 }
 
@@ -1199,6 +1214,19 @@ describe('constellation QA regressions', () => {
     expect(wrapper.get('.review-constellation-relation-edge').classes()).toContain('active')
     await runtime.trigger('mouseleave')
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
+  })
+
+  it('bounds the nearest rendered relations for a focused high-degree node', async () => {
+    const plan = focusedOverflowRelationAnalysis()
+    expect(plan.relations.length).toBeGreaterThan(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    const focus = wrapper.get('[data-review-canvas-node="section:file-0:section-0"]')
+    await focus.trigger('mouseenter')
+    const rendered = wrapper.findAll('.review-constellation-relation-edge')
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
+    const renderedIds = rendered.map((edge) => edge.attributes('data-review-canvas-relation-edge'))
+    expect(new Set(renderedIds).size).toBe(rendered.length)
   })
 
   it('omits a focused relation when both endpoints are outside the actual viewport', async () => {

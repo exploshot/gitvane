@@ -872,6 +872,7 @@ fn split_commit_lookup_error_is_a_typed_git_error() {
         .join("objects")
         .join(&split_oid_text[..2])
         .join(&split_oid_text[2..]);
+    std::fs::remove_file(&object_path).unwrap();
     std::fs::write(object_path, b"corrupt loose object").unwrap();
 
     let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();

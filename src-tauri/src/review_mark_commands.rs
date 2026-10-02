@@ -24,7 +24,7 @@ pub async fn set_review_mark(
     )
     .await?;
     store
-        .set_review_mark(request.scope.clone(), request.node_id, content_anchor)
+        .set_review_mark_for_current_scope(request.scope.clone(), request.node_id, content_anchor)
         .await
         .map_err(IpcError::from)?;
     store.list_review_marks(request.scope).await.map_err(IpcError::from)

@@ -8,11 +8,13 @@ use shared_types::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
+use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 
 pub type TrackerService = gitvane_core::issue_trackers::TrackerService;
 
 const ISSUE_BROWSER_FAILED: &str = "could not open the issue in your browser";
+const ISSUE_TRACKER_REPOSITORY_PATH_INVALID: &str =
+    "issue tracker repository path is not valid UTF-8";
 
 #[derive(Debug, serde::Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -82,8 +84,11 @@ async fn admitted_bindings(
     store: Arc<store::SqlStore>,
     repo_path: String,
 ) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        gitvane_core::issue_trackers::get_bindings_impl(&store, &repo_path)
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |canonical| {
+        let canonical = canonical.into_os_string().into_string().map_err(|_| {
+            Error::Validation { reason: ISSUE_TRACKER_REPOSITORY_PATH_INVALID.to_owned() }
+        })?;
+        gitvane_core::issue_trackers::get_bindings_impl(&store, &canonical)
     })
     .await
 }

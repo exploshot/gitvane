@@ -182,7 +182,6 @@ fn submission_push_remote(
                 matches.push(remote.name.clone())
             }
             Ok(_) => {}
-            Err(Error::Validation { .. }) => {}
             Err(error) => return Err(error),
         }
     }

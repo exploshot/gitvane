@@ -819,6 +819,24 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
     ));
 }
 
+#[test]
+fn bound_remote_selection_propagates_malformed_push_url() {
+    let fixture = BareRemoteFixture::new();
+    let repositories = scripted_repositories(ScriptedProviderTransport::new(Vec::new()));
+    git(
+        &fixture.local,
+        &["remote", "set-url", "origin", "https://github.com/fixture/repository.git"],
+    );
+    git(&fixture.local, &["remote", "add", "backup", "/tmp/backup.git"]);
+    git(&fixture.local, &["remote", "set-url", "--push", "backup", "https://github.com/"]);
+    let result = submission_push_remote(
+        fixture.local.to_str().unwrap(),
+        &fixture_stack(&fixture),
+        &repositories,
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
 #[tokio::test]
 async fn observed_state_refuses_a_binding_whose_fork_origin_disagrees_with_the_provider() {
     let transport = ScriptedProviderTransport::new(vec![

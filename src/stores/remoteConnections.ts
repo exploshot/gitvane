@@ -189,7 +189,9 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       try {
         const registered = await this.ensureWindowRegistered()
         if (!registered) return null
+        const generation = this.windowRegistrationGeneration
         const result = await commands.connect(intent)
+        if (generation !== this.windowRegistrationGeneration || !this.windowRegistered) return null
         if (result.status === 'error') {
           this.connectFailure = result.error.remoteConnect ?? null
           this.connectError = result.error.message
@@ -240,7 +242,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     applyEvent(event: RemoteRepositoryEvent): void {
       const record = this.connections[event.endpoint]
       if (record === undefined) {
-        if (this.connecting && event.event.type !== 'invalidated') {
+        if (this.connecting) {
           const pending = earlyEvents.get(toRaw(this)) ?? []
           if (pending.length < MAX_EARLY_EVENTS) earlyEvents.set(toRaw(this), [...pending, event])
         }

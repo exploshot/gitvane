@@ -188,6 +188,26 @@ describe('pull request inbox auto refresh', () => {
     expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
   })
 
+  it('serializes inbox change reloads and coalesces a burst into one follow-up', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { load } = await setup()
+    const releases: Array<() => void> = []
+    load.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve) }))
+
+    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: ['github|account-1'] })
+
+    expect(load).toHaveBeenCalledTimes(1)
+    releases[0]?.()
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    releases[1]?.()
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
   it('reloads after a changed poll when the registered event was missed', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()

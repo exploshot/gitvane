@@ -858,6 +858,40 @@ fn mcp_status_reply_bounds_large_changed_file_sets() {
 }
 
 #[test]
+fn mcp_success_reply_fits_the_serialized_json_rpc_budget() {
+    const FILE_COUNT: usize = 700;
+    const FILE_NAME_PADDING: usize = 180;
+    const MIN_FIXTURE_POPULATION: usize = 600;
+
+    let fixture = common::repository();
+    for index in 0..FILE_COUNT {
+        let name = format!("mcp-outer-{index:04}-{}.txt", "x".repeat(FILE_NAME_PADDING));
+        std::fs::write(fixture.path.join(name), "changed\n").unwrap();
+    }
+    let population = std::fs::read_dir(&fixture.path)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("mcp-outer-"))
+        .count();
+    assert!(population >= MIN_FIXTURE_POPULATION);
+
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1336, "method": "tools/call",
+        "params": {"name": "status", "arguments": {}}
+    }));
+    let serialized = serde_json::to_vec(&response).unwrap();
+    assert!(serialized.len() <= MCP_OUTPUT_BUDGET_BYTES, "reply length: {}", serialized.len());
+    let structured = &response["result"]["structuredContent"];
+    let text = response["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(text).unwrap(), *structured);
+    assert_eq!(structured["warning"], "MCP tool output was truncated to the reply limit");
+    let entries = structured["result"]["data"]["entries"].as_array().unwrap();
+    assert!(!entries.is_empty());
+    assert!(entries.len() < population);
+}
+
+#[test]
 fn mcp_warning_shares_the_result_reply_budget() {
     let result = json!({"detail": "x".repeat(MCP_OUTPUT_BUDGET_BYTES / 2)});
     let original_warning =

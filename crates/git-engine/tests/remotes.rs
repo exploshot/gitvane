@@ -2,6 +2,7 @@ use crate::common;
 
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
@@ -90,6 +91,32 @@ const CALLER_FETCH_CASE: &str = "GITVANE_CALLER_FETCH_CASE";
 const CALLER_REFSPEC: &str = "+refs/heads/side:refs/remotes/origin/side";
 const CALLER_TRACKING: &str = "refs/remotes/origin/side";
 const CALLER_SIDE: &str = "refs/heads/side";
+const FETCH_CONFIG_REPETITIONS: usize = 8_000;
+const FETCH_CONFIG_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
+
+#[test]
+fn caller_fetch_refspecs_reject_oversized_config_output() {
+    let fixture = BareRemoteFixture::new("caller-fetch-output-limit");
+    let config_path = fixture.local.path().join("config");
+    let repeated = format!("\tfetch = {FETCH_REFSPEC}\n").repeat(FETCH_CONFIG_REPETITIONS);
+    assert!(repeated.len() > FETCH_CONFIG_OUTPUT_LIMIT_BYTES);
+    let mut config = fs::OpenOptions::new().append(true).open(config_path).unwrap();
+    config.write_all(format!("\n[remote \"{ORIGIN}\"]\n{repeated}").as_bytes()).unwrap();
+
+    let error = git_engine::configured_fetch_refspecs(
+        repo_path(&fixture),
+        ORIGIN,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::OutputLimitExceeded {
+            operation: "read_fetch_config",
+            limit: FETCH_CONFIG_OUTPUT_LIMIT_BYTES,
+        }
+    ));
+}
 
 #[test]
 fn caller_no_tags_matches_stock_git() {

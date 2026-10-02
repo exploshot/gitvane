@@ -230,3 +230,25 @@ fn every_pr_query_variant_round_trips_through_validated_json() {
         assert_eq!(&decoded, variant);
     }
 }
+
+#[test]
+fn deserialization_stops_at_clause_depth_and_text_budgets() {
+    let clauses = vec![r#"{"state":"open"}"#; PR_QUERY_MAX_CLAUSES * PR_QUERY_MAX_CLAUSES];
+    let wide = format!(r#"{{"and":[{}]}}"#, clauses.join(","));
+    let error = serde_json::from_str::<PrQuery>(&wide).expect_err("overwide query");
+    assert!(error.column() < wide.len() / 2);
+
+    let mut deep = r#"{"state":"open"}"#.to_string();
+    for _ in 0..PR_QUERY_MAX_DEPTH {
+        deep = format!(r#"{{"not":{deep}}}"#);
+    }
+    assert!(serde_json::from_str::<PrQuery>(&deep).is_err());
+
+    for (predicate, budget) in
+        [("author", PR_QUERY_MAX_TEXT_BYTES), ("label", PR_QUERY_MAX_LABEL_BYTES)]
+    {
+        let text = "x".repeat(budget + 1);
+        let wire = format!(r#"{{"{predicate}":"{text}"}}"#);
+        assert!(serde_json::from_str::<PrQuery>(&wire).is_err());
+    }
+}

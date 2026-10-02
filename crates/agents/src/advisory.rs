@@ -47,6 +47,7 @@ impl AdvisoryPublication {
         )
         .map_err(fault)?;
         let directory = File::from(descriptor);
+        let publication_lock = lock_directory(&directory)?;
         let owner_descriptor = openat(
             &directory,
             ADVISORY_OWNER_LOCK,
@@ -54,8 +55,12 @@ impl AdvisoryPublication {
             Mode::RUSR | Mode::WUSR,
         )
         .map_err(fault)?;
-        let owner_lock = File::from(owner_descriptor);
+        let mut owner_lock = File::from(owner_descriptor);
         flock(&owner_lock, FlockOperation::NonBlockingLockExclusive).map_err(fault)?;
+        owner_lock.set_len(0).map_err(fault)?;
+        owner_lock.write_all(lease_id.to_hex().as_bytes()).map_err(fault)?;
+        owner_lock.sync_all().map_err(fault)?;
+        drop(publication_lock);
         let mut publication = Self { directory, _owner_lock: owner_lock, lease_id, active: false };
         publication.refresh(service)?;
         Ok(publication)
@@ -151,28 +156,7 @@ impl AdvisoryPublication {
     }
 
     fn lock(&self) -> WorkerResult<File> {
-        let descriptor = openat(
-            &self.directory,
-            ADVISORY_LOCK,
-            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )
-        .map_err(fault)?;
-        let file = File::from(descriptor);
-        let started = Instant::now();
-        loop {
-            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => return Ok(file),
-                Err(Errno::WOULDBLOCK) => {
-                    let remaining = ADVISORY_LOCK_TIMEOUT.saturating_sub(started.elapsed());
-                    if remaining.is_zero() {
-                        return Err(WorkerError::AdvisoryLockTimedOut);
-                    }
-                    thread::sleep(ADVISORY_LOCK_RETRY.min(remaining));
-                }
-                Err(error) => return Err(fault(error)),
-            }
-        }
+        lock_directory(&self.directory)
     }
 
     fn read_existing(&self) -> WorkerResult<Option<Vec<u8>>> {
@@ -192,6 +176,31 @@ impl AdvisoryPublication {
             .read_to_end(&mut bytes)
             .map_err(fault)?;
         Ok(Some(bytes))
+    }
+}
+
+fn lock_directory(directory: &File) -> WorkerResult<File> {
+    let descriptor = openat(
+        directory,
+        ADVISORY_LOCK,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(fault)?;
+    let file = File::from(descriptor);
+    let started = Instant::now();
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(Errno::WOULDBLOCK) => {
+                let remaining = ADVISORY_LOCK_TIMEOUT.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err(WorkerError::AdvisoryLockTimedOut);
+                }
+                thread::sleep(ADVISORY_LOCK_RETRY.min(remaining));
+            }
+            Err(error) => return Err(fault(error)),
+        }
     }
 }
 

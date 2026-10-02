@@ -96,6 +96,25 @@ describe('useReviewLineComments', () => {
     expect(lineComments.actionError.value).toBeNull()
   })
 
+  it('keeps newer composer text when an earlier anchor lookup finishes', async () => {
+    seedAvailableRecord()
+    let resolveHash!: (value: { status: 'ok'; data: string }) => void
+    commands.computeAnchorContextHash.mockImplementation(() => new Promise((resolve) => { resolveHash = resolve }))
+    const lineComments = makeComments()
+    const line = addedLine(12)
+    lineComments.openComposer('src/index.ts', line, null, () => {})
+    lineComments.setComposerBody('src/index.ts', line, 'submitted note')
+
+    const saving = lineComments.saveLineComment('src/index.ts', line, 'submitted note')
+    lineComments.setComposerBody('src/index.ts', line, 'newer note')
+    resolveHash({ status: 'ok', data: CONTEXT_HASH })
+    await saving
+
+    expect(useReviewDraftsStore().records[TAB_ID]?.draft?.comments[0]?.body).toBe('submitted note')
+    expect(lineComments.composerBody('src/index.ts', line)).toBe('newer note')
+    expect(lineComments.commentingLine.value).toEqual(line)
+  })
+
   it('refuses to save when baseOid is null', async () => {
     seedAvailableRecord()
     const drafts = useReviewDraftsStore()

@@ -25,8 +25,9 @@ const SCRIPT_INDEX_SUFFIX: &str = "/index";
 const TEST_FILE_SUFFIX: &str = ".test";
 const SPEC_FILE_SUFFIX: &str = ".spec";
 const STORY_FILE_SUFFIX: &str = ".stories";
-const JAVASCRIPT_EXTENSION: &str = "js";
-const JAVASCRIPT_SUFFIX: &str = ".js";
+const JAVASCRIPT_RESOLUTION_EXTENSIONS: [&str; 2] = ["js", "jsx"];
+const JSX_RESOLUTION_EXTENSION: &str = ".jsx";
+const TSX_RESOLUTION_EXTENSION: &str = ".tsx";
 const TYPESCRIPT_DECLARATION_SUFFIX: &str = ".d.ts";
 const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 const RELATIVE_SELF: &str = ".";
@@ -654,8 +655,17 @@ fn import_relations(
                             .copied();
                     }
                     if target.is_none()
-                        && path_extension(&resolved) == Some(JAVASCRIPT_EXTENSION)
-                        && let Some(typescript_key) = resolved.strip_suffix(JAVASCRIPT_SUFFIX)
+                        && resolved.ends_with(JSX_RESOLUTION_EXTENSION)
+                        && let Some(stem) = resolved.strip_suffix(JSX_RESOLUTION_EXTENSION)
+                    {
+                        let typescript_react_path = format!("{stem}{TSX_RESOLUTION_EXTENSION}");
+                        target = by_path.get(typescript_react_path.as_str()).copied();
+                    }
+                    if target.is_none()
+                        && path_extension(&resolved).is_some_and(|extension| {
+                            JAVASCRIPT_RESOLUTION_EXTENSIONS.contains(&extension)
+                        })
+                        && let Some((typescript_key, _)) = resolved.rsplit_once('.')
                     {
                         target = by_typescript_key.get(typescript_key).copied();
                     }

@@ -7,6 +7,8 @@ pub enum SshConfigError {
         #[source]
         source: std::io::Error,
     },
+    #[error("ssh config is not a regular file")]
+    NonRegularFile,
     #[error("ssh config exceeds its {maximum}-byte size limit")]
     TooLarge { maximum: usize },
     #[error("ssh config line {line} exceeds its {maximum}-byte length limit")]

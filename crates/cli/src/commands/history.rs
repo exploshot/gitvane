@@ -115,7 +115,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
         HistoryCommand::PurgeFinalize { purge_id, yes } => {
             if !yes {
                 require_terminal()?;
-                confirm(&format!("Finalize purge {purge_id}? This cannot be undone.\n"))?;
+                confirm(&finalize_prompt(&purge_id))?;
             }
             let result = target
                 .mutate(MutationOperation::FinalizeHistoryPurge { purge_id: purge_id.clone() })
@@ -133,6 +133,10 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
             Output::new(LIST_COMMAND, &result, views::history_purges(manifests))
         }
     }
+}
+
+pub fn finalize_prompt(purge_id: &str) -> String {
+    format!("Finalize purge {}? This cannot be undone.\n", views::sanitize(purge_id))
 }
 
 fn matcher(path: &Path) -> Result<PathMatcher, Failure> {

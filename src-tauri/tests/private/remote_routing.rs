@@ -102,6 +102,7 @@ const HOST_BUSY: &str = "Remote request capacity is busy; request was not starte
 const MISMATCH_KEY: &str = "ngg-243:routing:mismatch";
 const MUTATION_KEY: &str = "ngg-243:routing:mutation";
 const CLOSED_KEY: &str = "ngg-243:routing:closed";
+const FENCED_KEY: &str = "ngg-1335:routing:fenced";
 const CANCEL_KEY: &str = "ngg-243:routing:cancel";
 const SUPERSEDE_KEY: &str = "ngg-243:routing:supersede";
 const LOCAL_KEY: &str = "ngg-243:routing:local";
@@ -1162,6 +1163,36 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
     let observed = harness.observed(0);
     assert_eq!(observed.len(), 2, "expected vs actual host index reads");
     assert_eq!(observed, [PROGRESS_COMMAND; 2]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn read_job_returns_the_fence_error_after_the_host_response() {
+    let harness = Harness::new(1).await;
+    {
+        let script = &harness.scripts[0].0;
+        let route = harness.route(MAIN);
+        let endpoint = harness.endpoint.as_str();
+        let job = job_id(FENCED_KEY, 1);
+        let operation = ReadOperation::CommitIndexProgress { snapshot: SNAPSHOT.to_owned() };
+        let pending = read_job(route, endpoint, operation, Some(job.clone()));
+        tokio::pin!(pending);
+        tokio::select! {
+            () = script.blocked.notified() => {}
+            result = &mut pending => panic!("index read finished before the host: {result:?}"),
+        }
+        recover(&harness.registry.state).closed = true;
+        script.gate.notify_one();
+
+        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(
+            poll_job(route, &job).unwrap().phase,
+            cancelled_phase(JobCancellationReason::SchedulerShutdown)
+        );
+        assert_eq!(harness.observed(0), [PROGRESS_COMMAND]);
+
+        recover(&harness.registry.state).closed = false;
+    }
     harness.finish().await;
 }
 

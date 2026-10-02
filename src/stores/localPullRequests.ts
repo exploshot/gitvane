@@ -327,6 +327,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         review.record = markRaw(diff.data.data.diff.record)
         review.files = markRaw(diff.data.data.diff.files)
         review.threads = []
+        review.threadsLoading = false
         review.threadsError = null
         review.checkRun = null
         review.checkVerdict = null
@@ -337,7 +338,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (review.selectedPath !== null && !review.files.some((file) => file.newPath === review.selectedPath || file.oldPath === review.selectedPath)) {
           review.selectedPath = null
         }
-        return true
+        if (review.section === 'comments') await this.loadThreads(tabId)
+        return this.reviews[tabId] === review && review.generation === generation
       } catch (reason: unknown) {
         if (this.reviews[tabId] === review && review.generation === generation) {
           const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
@@ -354,6 +356,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     async loadThreads(tabId: string): Promise<boolean> {
       const review = this.reviews[tabId]
       if (review === undefined || review.record === null || review.threadsLoading) return false
+      const threadsBeforeLoad = review.threads
       review.threadsLoading = true
       review.threadsError = null
       const tasks = useBackgroundTasksStore()
@@ -365,6 +368,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           localPullRequestId: review.identity.localPullRequestId,
           expectedRevisionOid: review.record.revision_oid,
         })
+        if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
         if (result.status === 'error') {
           const message = result.error.message
           review.threadsError = message
@@ -378,14 +382,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           return false
         }
         review.threads = markRaw(result.data.result.threads)
+        review.threadsLoading = false
         return true
       } catch (reason: unknown) {
+        if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
         const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         review.threadsError = message
         tasks.fail(taskId, message, retryAlways(() => { void this.loadThreads(tabId) }))
         return false
       } finally {
-        review.threadsLoading = false
+        if (this.reviews[tabId] === review && review.threads === threadsBeforeLoad) review.threadsLoading = false
         if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
       }
     },

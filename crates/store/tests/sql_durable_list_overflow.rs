@@ -1,10 +1,15 @@
 use shared_errors::Error;
 use store::{
     LocalDirectoryPath, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
-    RECORD_ID_LENGTH, REPOSITORY_LIST_LIMIT, RecordId, WORKTREE_LIST_LIMIT,
+    RECORD_ID_LENGTH, REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, RecordId, ReviewDraftState,
+    WORKTREE_LIST_LIMIT,
 };
 
-use crate::sql_support::{open_in, provider_account, repository, scratch, worktree};
+use crate::sql_support::{
+    open_in, provider_account, repository, review_draft, scratch, seed_chain, seeded_oid, worktree,
+};
+
+const DRAFT_HEAD_SEED: &str = "ab";
 
 fn record_id(index: i64) -> RecordId {
     RecordId::parse(&format!("{index:0width$x}", width = RECORD_ID_LENGTH)).expect("record id")
@@ -124,5 +129,52 @@ fn provider_account_lists_report_the_first_record_beyond_their_limits() {
         store::find_provider_accounts_by_host(&mut connection, &record.host),
         "provider_account_find",
         PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+    );
+}
+
+#[test]
+fn review_draft_lists_report_the_first_record_beyond_their_limit() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(DRAFT_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let mut record = review_draft(&head, ReviewDraftState::Drafting);
+    let mut inserted = 0usize;
+
+    for index in 0..REVIEW_DRAFT_LIST_LIMIT {
+        record.id = record_id(index);
+        store::save_review_draft(&mut connection, &record, &[]).expect("draft written");
+        inserted += 1;
+    }
+    assert!(inserted > 0);
+    assert_eq!(inserted, usize::try_from(REVIEW_DRAFT_LIST_LIMIT).expect("draft limit"));
+    assert_eq!(
+        store::list_review_drafts_for_pull_request(&mut connection, &record.pull_request_id)
+            .expect("full pull request draft list")
+            .len(),
+        inserted
+    );
+    assert_eq!(
+        store::list_review_drafts_by_state(&mut connection, ReviewDraftState::Drafting)
+            .expect("full state draft list")
+            .len(),
+        inserted
+    );
+
+    record.id = record_id(REVIEW_DRAFT_LIST_LIMIT);
+    store::save_review_draft(&mut connection, &record, &[]).expect("overflow draft written");
+    assert_eq!(
+        store::find_review_draft(&mut connection, &record.id).expect("draft found"),
+        Some(record.clone())
+    );
+    assert_limit_error(
+        store::list_review_drafts_for_pull_request(&mut connection, &record.pull_request_id),
+        "review_draft_list",
+        REVIEW_DRAFT_LIST_LIMIT,
+    );
+    assert_limit_error(
+        store::list_review_drafts_by_state(&mut connection, ReviewDraftState::Drafting),
+        "review_draft_list",
+        REVIEW_DRAFT_LIST_LIMIT,
     );
 }

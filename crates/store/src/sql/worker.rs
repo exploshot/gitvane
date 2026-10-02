@@ -226,6 +226,11 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
             PEER_RESTORE_REFUSED.to_string(),
         ));
     }
+    let path = state.path.clone();
+    with_migration_lock(&path, || restore_database_locked(state, source))
+}
+
+fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
     let candidate = RestoreCandidate::stage(&state.path, source)?;
     state.connection = None;
     let applied = candidate.apply(&state.path);

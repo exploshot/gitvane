@@ -160,6 +160,22 @@ impl RemoteWatchQueue {
         Ok(latest)
     }
 
+    pub async fn next_coalesced_after(
+        &self,
+        binding: &RemoteWatchBinding,
+        previous_sequence: u64,
+    ) -> Result<RemoteInvalidation> {
+        let event = self.next_coalesced(binding).await?;
+        match event {
+            RemoteInvalidation::Changed { sequence, .. }
+                if previous_sequence.checked_add(1) != Some(sequence) =>
+            {
+                Ok(RemoteInvalidation::ResyncRequired { sequence })
+            }
+            event => Ok(event),
+        }
+    }
+
     pub fn close(&self, binding: &RemoteWatchBinding) -> Result<()> {
         self.validate_binding(binding)?;
         let mut state = self.lock()?;

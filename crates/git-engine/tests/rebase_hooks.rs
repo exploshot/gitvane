@@ -23,6 +23,8 @@ const OLD_SESSION_RESERVE_BYTES: usize = 256;
 const EXTRA_COMMITS_FOR_SIZE_TEST: usize = 4;
 const EXPECTED_SIZE_TEST_STEPS: usize = 6;
 const OVERSIZED_REBASE_STDERR_BYTES: usize = 131072;
+const HOOKS_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
+const OVERSIZED_HOOKS_PATH_BYTES: usize = HOOKS_CONFIG_OUTPUT_LIMIT_BYTES + 1;
 const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
 
 struct Fixture {
@@ -72,6 +74,29 @@ impl Fixture {
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(HOOK_MODE)).unwrap();
     }
+}
+
+#[test]
+fn caller_hooks_path_rejects_oversized_config_output() {
+    let fixture = Fixture::new();
+    let plan = fixture.plan();
+    let oversized_path = "x".repeat(OVERSIZED_HOOKS_PATH_BYTES);
+    fixture.repository.config().unwrap().set_str(HOOKS_CONFIG, &oversized_path).unwrap();
+
+    let error = git_engine::execute_rebase_plan(
+        fixture.path(),
+        plan,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::OutputLimitExceeded {
+            operation: "resolve_hooks_path",
+            limit: HOOKS_CONFIG_OUTPUT_LIMIT_BYTES,
+        }
+    ));
 }
 
 fn commit(repository: &Repository, message: &str, path: &str, contents: &str) -> Oid {

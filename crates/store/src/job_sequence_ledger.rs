@@ -13,11 +13,14 @@ const WRITE: &str = "write";
 const INJECTED_WRITE_FAILURE: &str = "injected ledger failure";
 const DATABASE_FILE: &str = "sequences.sqlite";
 const HISTORY_FILE: &str = "sequence_history.sqlite";
+const HISTORY_SCHEMA: &str = "history";
 const MARK_CAPACITY: usize = 131_072;
 const DATABASE_PAGE_BYTES: i64 = 4_096;
 const MAX_DATABASE_PAGES: i64 = 32_768;
 const PAGE_SIZE_PRAGMA: &str = "page_size";
 const MAX_PAGE_COUNT_PRAGMA: &str = "max_page_count";
+#[cfg(feature = "test-fixtures")]
+const PAGE_COUNT_PRAGMA: &str = "page_count";
 const CREATE_TABLE: &str =
     "CREATE TABLE job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
 const CREATE_HISTORY_TABLE: &str = "CREATE TABLE history.job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
@@ -78,6 +81,22 @@ impl JobSequenceLedger {
         connection
             .execute(ATTACH_HISTORY, params![history_path])
             .map_err(store_err(CREATE, TABLE))?;
+        connection
+            .pragma_update(Some(HISTORY_SCHEMA), PAGE_SIZE_PRAGMA, DATABASE_PAGE_BYTES)
+            .map_err(store_err(CREATE, TABLE))?;
+        let history_pages: i64 = connection
+            .pragma_update_and_check(
+                Some(HISTORY_SCHEMA),
+                MAX_PAGE_COUNT_PRAGMA,
+                MAX_DATABASE_PAGES,
+                |row| row.get(0),
+            )
+            .map_err(store_err(CREATE, TABLE))?;
+        if history_pages != MAX_DATABASE_PAGES {
+            return Err(Error::Validation {
+                reason: "job sequence history page limit was not applied".to_owned(),
+            });
+        }
         connection.execute_batch(CREATE_HISTORY_TABLE).map_err(store_err(CREATE, TABLE))?;
         Ok(Self {
             connection,
@@ -164,5 +183,28 @@ impl JobSequenceLedger {
         let file = self._directory.path().join(DATABASE_FILE);
         let metadata = file.metadata().map_err(store_err(READ, TABLE))?;
         Ok(metadata.len())
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn history_page_limit(&self) -> Result<i64, Error> {
+        self.connection
+            .pragma_query_value(Some(HISTORY_SCHEMA), MAX_PAGE_COUNT_PRAGMA, |row| row.get(0))
+            .map_err(store_err(READ, TABLE))
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn history_page_count(&self) -> Result<i64, Error> {
+        self.connection
+            .pragma_query_value(Some(HISTORY_SCHEMA), PAGE_COUNT_PRAGMA, |row| row.get(0))
+            .map_err(store_err(READ, TABLE))
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn set_history_page_limit(&self, pages: i64) -> Result<i64, Error> {
+        self.connection
+            .pragma_update_and_check(Some(HISTORY_SCHEMA), MAX_PAGE_COUNT_PRAGMA, pages, |row| {
+                row.get(0)
+            })
+            .map_err(store_err(WRITE, TABLE))
     }
 }

@@ -10,6 +10,9 @@ use workspace_runtime::repository_scope::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const GIT_DIRECTORY: &str = ".git";
 const TEMPORARY_GIT_DIRECTORY: &str = ".git-temporary";
+const BEFORE_FIRST_INVALIDATION_SEQUENCE: u64 = 0;
+const FIRST_INVALIDATION_SEQUENCE: u64 = 1;
+const COALESCED_INVALIDATION_SEQUENCE: u64 = 2;
 
 fn owner() -> Result<RemoteWatchOwner, shared_errors::Error> {
     Ok(RemoteWatchOwner {
@@ -167,6 +170,27 @@ async fn coalesced_queue_delivers_latest_sequence_once_per_backlog() -> TestResu
         RemoteInvalidation::Changed { sequence: published, ref_changes: None }
     );
     assert!(tokio::time::timeout(Duration::from_millis(20), queue.next(&binding)).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn coalesced_stream_gap_before_first_event_requires_resync() -> TestResult {
+    let (_root, _scope, queue, _) = fixture()?;
+    let binding = queue.binding().clone();
+    queue.publish(&binding)?;
+    queue.publish(&binding)?;
+    assert_eq!(
+        queue.next_coalesced_after(&binding, BEFORE_FIRST_INVALIDATION_SEQUENCE).await?,
+        RemoteInvalidation::ResyncRequired { sequence: COALESCED_INVALIDATION_SEQUENCE }
+    );
+
+    let (_root, _scope, queue, _) = fixture()?;
+    let binding = queue.binding().clone();
+    queue.publish(&binding)?;
+    assert_eq!(
+        queue.next_coalesced_after(&binding, BEFORE_FIRST_INVALIDATION_SEQUENCE).await?,
+        RemoteInvalidation::Changed { sequence: FIRST_INVALIDATION_SEQUENCE, ref_changes: None }
+    );
     Ok(())
 }
 

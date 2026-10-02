@@ -19,6 +19,22 @@ fn write_config(home: &Path, contents: &str) {
     fs::write(ssh_dir.join("config"), contents).unwrap();
 }
 
+fn assert_non_regular_file_returns_promptly(home: &Path) {
+    let home = home.to_path_buf();
+    let (sender, receiver) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        sender.send(list_ssh_config_hosts_at(&home)).unwrap();
+    });
+    let outcome = receiver.recv_timeout(Duration::from_secs(3));
+
+    match outcome {
+        Ok(Err(SshConfigError::NonRegularFile)) => {}
+        Ok(other) => panic!("expected SshConfigError::NonRegularFile, got {other:?}"),
+        Err(error) => panic!("config reader blocked on a non-regular file: {error:?}"),
+    }
+    reader.join().unwrap();
+}
+
 #[test]
 fn parses_a_realistic_multi_host_config() {
     let root = tempfile::tempdir().unwrap();
@@ -242,34 +258,53 @@ fn a_config_file_larger_than_the_size_limit_fails_with_a_typed_error() {
 }
 
 #[test]
-fn a_streaming_config_is_rejected_before_the_writer_closes() {
+fn an_oversized_config_is_rejected_while_the_writer_remains_open() {
     let root = tempfile::tempdir().unwrap();
     let ssh_dir = root.path().join(".ssh");
     fs::create_dir_all(&ssh_dir).unwrap();
     let config = ssh_dir.join("config");
-    let status = Command::new("mkfifo").arg(&config).status().unwrap();
-    assert!(status.success());
-    assert_eq!(fs::metadata(&config).unwrap().len(), 0);
+    let mut writer =
+        fs::OpenOptions::new().write(true).create(true).truncate(true).open(&config).unwrap();
+    writer.write_all(&vec![b'#'; MAX_SSH_CONFIG_FILE_BYTES]).unwrap();
+    writer.write_all(b"#").unwrap();
 
     let home = root.path().to_path_buf();
     let (sender, receiver) = mpsc::channel();
     let reader = std::thread::spawn(move || {
         sender.send(list_ssh_config_hosts_at(&home)).unwrap();
     });
-    let mut writer = fs::OpenOptions::new().write(true).open(&config).unwrap();
-    writer.write_all(&vec![b'#'; MAX_SSH_CONFIG_FILE_BYTES]).unwrap();
-    writer.write_all(b"#").unwrap();
     let outcome = receiver.recv_timeout(Duration::from_secs(3));
-    drop(writer);
-    reader.join().unwrap();
 
     match outcome {
         Ok(Err(SshConfigError::TooLarge { maximum })) => {
             assert_eq!(maximum, MAX_SSH_CONFIG_FILE_BYTES)
         }
-        Ok(other) => panic!("expected capped TooLarge before EOF, got {other:?}"),
-        Err(error) => panic!("config reader waited for EOF after limit: {error:?}"),
+        Ok(other) => panic!("expected capped TooLarge before writer close, got {other:?}"),
+        Err(error) => panic!("config reader waited for writer close after limit: {error:?}"),
     }
+    drop(writer);
+    reader.join().unwrap();
+}
+
+#[test]
+fn config_and_included_fifos_without_writers_are_rejected_before_open() {
+    let root = tempfile::tempdir().unwrap();
+    let ssh_dir = root.path().join(".ssh");
+    fs::create_dir_all(&ssh_dir).unwrap();
+    let config = ssh_dir.join("config");
+    let status = Command::new("mkfifo").arg(&config).status().unwrap();
+    assert!(status.success());
+    assert_non_regular_file_returns_promptly(root.path());
+
+    let root = tempfile::tempdir().unwrap();
+    let ssh_dir = root.path().join(".ssh");
+    fs::create_dir_all(&ssh_dir).unwrap();
+    let included = ssh_dir.join("included.conf");
+    let status = Command::new("mkfifo").arg(&included).status().unwrap();
+    assert!(status.success());
+    write_config(root.path(), "Include included.conf\n");
+
+    assert_non_regular_file_returns_promptly(root.path());
 }
 
 #[test]

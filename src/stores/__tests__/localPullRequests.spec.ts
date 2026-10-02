@@ -16,6 +16,7 @@ const commands = vi.hoisted(() => ({
   openLocalPullRequest: vi.fn(),
   listLocalPullRequests: vi.fn(),
   readLocalPullRequestDiff: vi.fn(),
+  listLocalReviewThreads: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -60,6 +61,25 @@ beforeEach(() => {
 })
 
 describe('local pull requests', () => {
+  it('allows another thread load after a successful load', async () => {
+    commands.listLocalReviewThreads
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [{ id: 'first' }] } } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [{ id: 'second' }] } } })
+    const store = useLocalPullRequestsStore()
+    store.registerReview('comments-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const review = store.reviews['comments-tab']
+    if (review === undefined) throw new Error('local review state is missing')
+    review.record = record
+
+    expect(await store.loadThreads('comments-tab')).toBe(true)
+    expect(review.threadsLoading).toBe(false)
+    expect(await store.loadThreads('comments-tab')).toBe(true)
+
+    expect(commands.listLocalReviewThreads).toHaveBeenCalledTimes(2)
+    expect(review.threads.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(review.threads[0]?.id).toBe('second')
+  })
+
   it('loads the local pull request list without treating a refusal as empty', async () => {
     commands.listLocalPullRequests.mockResolvedValue({
       status: 'ok',
@@ -246,6 +266,37 @@ describe('local pull requests', () => {
       id: record.id,
       expected_revision_oid: record.revision_oid,
     })
+  })
+
+  it('reloads visible comments after refreshing a local review', async () => {
+    commands.openLocalPullRequest.mockResolvedValue({
+      status: 'ok', data: { kind: 'Found', data: { record } },
+    })
+    commands.readLocalPullRequestDiff.mockResolvedValue({
+      status: 'ok', data: { kind: 'Found', data: { diff: { record, files: [file] } } },
+    })
+    const lateThreads = deferred<unknown>()
+    commands.listLocalReviewThreads
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [{ id: 'before' }] } } })
+      .mockReturnValueOnce(lateThreads.promise)
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [{ id: 'after' }] } } })
+    const store = useLocalPullRequestsStore()
+    store.registerReview('comments-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const review = store.reviews['comments-tab']
+    if (review === undefined) throw new Error('local review state is missing')
+    review.record = record
+    store.showSection('comments-tab', 'comments')
+    expect(await store.loadThreads('comments-tab')).toBe(true)
+    expect(review.threads.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    const staleLoad = store.loadThreads('comments-tab')
+    expect(await store.loadReview('comments-tab')).toBe(true)
+    lateThreads.resolve({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [{ id: 'stale' }] } } })
+    expect(await staleLoad).toBe(false)
+    expect(commands.listLocalReviewThreads).toHaveBeenCalledTimes(3)
+    expect(review.section).toBe('comments')
+    expect(review.threads.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(review.threads[0]?.id).toBe('after')
   })
 
   it('preserves a cached local review and offers retry through a toast after refresh failure', async () => {

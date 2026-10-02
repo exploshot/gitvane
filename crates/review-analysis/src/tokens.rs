@@ -266,19 +266,20 @@ fn identifiers(line: &str, family: LanguageFamily, initial_state: CommentLexStat
         let part = inside_string.is_none()
             && (character.is_ascii_alphanumeric() || character == IDENTIFIER_JOINER);
         if part {
-            if current.len() < MAX_SYMBOL_BYTES {
+            if current.len() <= MAX_SYMBOL_BYTES {
                 current.push(character);
             }
             continue;
         }
-        if !current.is_empty() {
+        if !current.is_empty() && current.len() <= MAX_SYMBOL_BYTES {
             tokens.push(std::mem::take(&mut current));
             if tokens.len() >= MAX_LINE_TOKENS {
                 return tokens;
             }
         }
+        current.clear();
     }
-    if !current.is_empty() && tokens.len() < MAX_LINE_TOKENS {
+    if !current.is_empty() && current.len() <= MAX_SYMBOL_BYTES && tokens.len() < MAX_LINE_TOKENS {
         tokens.push(current);
     }
     tokens
@@ -354,22 +355,12 @@ fn public_surface_line(line: &str) -> bool {
         || trimmed.contains(PUBLIC_SURFACE_MARKER)
 }
 
-fn quoted_specifier(line: &str) -> Option<String> {
-    let mut specifier = String::new();
-    let mut inside = false;
-    for character in line.chars() {
-        if matches!(character, '"' | '\'') {
-            if inside {
-                return (!specifier.is_empty()).then_some(specifier);
-            }
-            inside = true;
-            continue;
-        }
-        if inside {
-            specifier.push(character);
-        }
-    }
-    None
+fn quoted_specifier(expression: &str) -> Option<String> {
+    let expression = expression.trim_start();
+    let quote = expression.chars().next().filter(|character| matches!(character, '"' | '\''))?;
+    let content = expression.strip_prefix(quote)?;
+    let end = content.find(quote)?;
+    (!content[..end].is_empty()).then(|| content[..end].to_string())
 }
 
 fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)> {
@@ -377,13 +368,19 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
     match family {
         LanguageFamily::Rust => None,
         LanguageFamily::Script => {
-            if !trimmed.starts_with(SCRIPT_SIDE_EFFECT_IMPORT_PREFIX)
-                && !trimmed.contains(SCRIPT_IMPORT_MARKER)
-                && !trimmed.contains(SCRIPT_REQUIRE_MARKER)
-            {
-                return None;
-            }
-            quoted_specifier(trimmed).map(|specifier| (specifier, false))
+            let declaration_specifier = (trimmed.starts_with("import ")
+                || trimmed.starts_with("export "))
+            .then(|| trimmed.split_once(SCRIPT_IMPORT_MARKER).map(|(_, expression)| expression))
+            .flatten();
+            let expression = declaration_specifier
+                .or_else(|| {
+                    trimmed.split_once(SCRIPT_REQUIRE_MARKER).map(|(_, expression)| expression)
+                })
+                .or_else(|| {
+                    trimmed.split_once(SCRIPT_IMPORT_MARKER).map(|(_, expression)| expression)
+                })
+                .or_else(|| trimmed.strip_prefix(SCRIPT_SIDE_EFFECT_IMPORT_PREFIX))?;
+            quoted_specifier(expression).map(|specifier| (specifier, false))
         }
         LanguageFamily::Python | LanguageFamily::Go | LanguageFamily::Unknown => None,
     }

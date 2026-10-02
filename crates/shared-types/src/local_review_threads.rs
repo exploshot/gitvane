@@ -93,6 +93,15 @@ pub struct LocalReviewThreadMutation {
     pub revision_oid: LocalPullRequestRevisionOid,
     pub thread: LocalReviewThread,
     pub projection: LocalPullRequestProjection,
+    pub projection_failure: Option<LocalReviewProjectionFailure>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewProjectionFailure {
+    pub operation: String,
+    pub table: String,
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]

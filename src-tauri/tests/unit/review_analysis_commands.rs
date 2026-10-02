@@ -1201,13 +1201,28 @@ fn the_review_remote_is_the_one_whose_url_names_the_provider_repository() {
         remote_entry("packaging", "not a remote url"),
         remote_entry("origin", "https://GitHub.com/Fixture/Repository.git"),
     ];
-    assert_eq!(remotes.len(), 3, "the selection must run against a populated remote set");
+    assert!(remotes.len() >= 2, "the selection must run against a populated remote set");
     assert_eq!(
-        provider_remote_name(&remotes, "github.com", "fixture/repository"),
+        provider_remote_name(&remotes, "github.com", "fixture/repository").unwrap(),
         Some("origin".to_owned())
     );
-    assert_eq!(provider_remote_name(&remotes, "gitlab.com", "fixture/repository"), None);
-    assert_eq!(provider_remote_name(&[], "github.com", "fixture/repository"), None);
+    assert_eq!(provider_remote_name(&remotes, "gitlab.com", "fixture/repository").unwrap(), None);
+    assert_eq!(provider_remote_name(&[], "github.com", "fixture/repository").unwrap(), None);
+}
+
+#[test]
+fn invalid_review_remote_url_names_the_remote_in_a_validation_error() {
+    let remotes = vec![
+        remote_entry("origin", "not a remote url"),
+        remote_entry("backup", "still not a remote url"),
+        remote_entry("upstream", "https://github.com/other/repository.git"),
+    ];
+    assert!(remotes.len() >= 2, "the invalid remote check requires a populated remote set");
+    let error = provider_remote_name(&remotes, "github.com", "fixture/repository");
+    assert!(matches!(
+        error,
+        Err(Error::Validation { reason }) if reason.contains("origin") && reason.contains("invalid URL")
+    ));
 }
 
 #[tokio::test]

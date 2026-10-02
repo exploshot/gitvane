@@ -64,9 +64,10 @@ pub use local_review::{
 };
 pub use local_review_threads::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalReviewAnchorOutcome,
-    LocalReviewAuthor, LocalReviewComment, LocalReviewThread, LocalReviewThreadListOutcome,
-    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
-    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
+    LocalReviewAuthor, LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
+    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest,
 };
 
 pub mod identity;

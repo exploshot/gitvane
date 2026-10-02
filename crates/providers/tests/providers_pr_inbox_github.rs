@@ -394,12 +394,13 @@ async fn a_repeated_cursor_is_rejected() {
         search_reply(vec![], Some("cursor_cycle_b")),
         search_reply(vec![], Some("cursor_cycle_a")),
     ]);
-    let adapter = adapter(&scope, transport.clone());
-    let first = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
-    let second =
-        fetch(&adapter, PrInboxBucket::Authored, first.next().cloned().unwrap()).await.unwrap();
+    let cycle_adapter = self::adapter(&scope, transport.clone());
+    let first = fetch_first(&cycle_adapter, PrInboxBucket::Authored).await.unwrap();
+    let second = fetch(&cycle_adapter, PrInboxBucket::Authored, first.next().cloned().unwrap())
+        .await
+        .unwrap();
     let cycle_error =
-        fetch(&adapter, PrInboxBucket::Authored, second.next().cloned().unwrap()).await;
+        fetch(&cycle_adapter, PrInboxBucket::Authored, second.next().cloned().unwrap()).await;
 
     assert_validation(cycle_error);
     transport.assert_exhausted(3);

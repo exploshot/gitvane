@@ -297,7 +297,7 @@ fn production_watcher_comment_lines_are_ticket_pointers() {
     assert!(!source.contains("*/"));
     let comment_lines: Vec<_> =
         source.lines().map(str::trim).filter(|line| line.starts_with("//")).collect();
-    assert!(comment_lines.len() >= 1);
+    assert!(!comment_lines.is_empty());
     assert!(comment_lines.iter().all(|line| {
         line.strip_prefix("// see NGG-").is_some_and(|tickets| {
             tickets.split("/NGG-").all(|ticket| {

@@ -17,17 +17,17 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1881))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1880)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1883))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1882)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 19))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 639))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '56f2b4b21b8d6cf0c19f9571e07b40a3b65149c2a6ba81374e4e9f96720aceb6')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 638))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 640))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'fb0682bade2a50fccf900c474bea0cc06cf4265c5bdb2c5912928fa74b43cb87')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 639))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 19)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 412))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 689))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '95004f530a832eb6ce50774e149ac464bea9d531f2ebabf70e8e58df8daac854')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 690))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'bb5800bfb5b55037c0cfa21f06e718dfe1bef069900e4f8ae5613927d5c4737d')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1881),
+            ('git-engine', 'git_engine_integration', 1883),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -107,6 +107,7 @@ class LanePopulationTests(unittest.TestCase):
                 if 'target_os = "macos"' not in attributes:
                     names.append(name)
         self.assertGreaterEqual(len(names), 598)
+        self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
@@ -136,6 +137,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('merge_cleanup_verifies_recovery_contents_after_rename_before_deletion', names)
         self.assertIn('merge_cleanup_removes_recovery_before_branch_and_registration', names)
         self.assertIn('production_watcher_comment_lines_are_ticket_pointers', names)
+        self.assertIn('poisoned_ref_change_lock_emits_terminal_error_and_retires_subscription', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

@@ -1,3 +1,5 @@
+use std::io::Read;
+
 use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, WorktreeLockStatus};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -13,6 +15,8 @@ use crate::worktrees::{get_worktree_state, list_worktrees};
 
 const OPERATION: &str = "merge_cleanup";
 const RECORD: &str = "gitvane-merge-cleanup.json";
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+const RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
 const MERGE_HEAD: &str = "MERGE_HEAD";
 const CURRENT_BRANCH: &str = "the current branch cannot be cleaned up";
 const NOT_LOCAL_BRANCH: &str = "cleanup requires a local branch";
@@ -673,17 +677,27 @@ pub fn record_merge_cleanup(
     let repo = open_repository(repo_path)?;
     let data = serde_json::to_vec(candidate)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    if data.len() as u64 > MAX_RECORD_BYTES {
+        return Err(Error::Validation { reason: RECORD_TOO_LARGE.to_owned() });
+    }
     std::fs::write(record_path(&repo), data)
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
 pub fn read_merge_cleanup_record(repo_path: &str) -> Result<Option<MergeCleanupCandidate>, Error> {
     let repo = open_repository(repo_path)?;
-    let data = match std::fs::read(record_path(&repo)) {
-        Ok(data) => data,
+    let file = match std::fs::File::open(record_path(&repo)) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Error::Validation { reason: error.to_string() }),
     };
+    let mut data = Vec::new();
+    file.take(MAX_RECORD_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    if data.len() as u64 > MAX_RECORD_BYTES {
+        return Err(Error::Validation { reason: RECORD_TOO_LARGE.to_owned() });
+    }
     serde_json::from_slice(&data)
         .map(Some)
         .map_err(|error| Error::Validation { reason: error.to_string() })

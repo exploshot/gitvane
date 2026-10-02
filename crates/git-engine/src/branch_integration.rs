@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -129,15 +130,14 @@ fn remove_session(repo: &Repository) -> Result<(), Error> {
 
 fn read_session(repo: &Repository) -> Result<Option<SessionMarker>, Error> {
     let path = session_path(repo);
-    let metadata = match fs::metadata(&path) {
-        Ok(metadata) => metadata,
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
     };
-    if metadata.len() > MAX_SESSION_BYTES {
-        return Err(Error::Validation { reason: SESSION_TOO_LARGE.to_owned() });
-    }
-    let bytes = fs::read(path)
+    let mut bytes = Vec::new();
+    file.take(MAX_SESSION_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     if bytes.len() as u64 > MAX_SESSION_BYTES {
         return Err(Error::Validation { reason: SESSION_TOO_LARGE.to_owned() });

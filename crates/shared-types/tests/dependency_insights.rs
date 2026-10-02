@@ -24,6 +24,7 @@ const DEPENDENCY_INSIGHTS_SOURCE: &str = include_str!("../src/dependency_insight
 const BYTES_PER_GIBIBYTE: u64 = 1024 * 1024 * 1024;
 const MILLIS_PER_HOUR: i64 = 3_600 * 1_000;
 const FETCHED_AT_MILLIS: i64 = 1_700_000_000_000;
+const UNIX_EPOCH_MILLIS: i64 = 0;
 
 const _: () = assert!(MIN_ADVISORY_CORPUS_BYTES < DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES);
 const _: () = assert!(DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES < MAX_ADVISORY_CORPUS_BYTES);
@@ -451,6 +452,16 @@ fn provenance_freshness_is_invalid_when_fetched_at_is_in_the_future() {
     assert_eq!(
         fetched_now.freshness_at(FETCHED_AT_MILLIS, ADVISORY_FRESHNESS_HORIZON_HOURS),
         AdvisoryFreshness::Fresh
+    );
+}
+
+#[test]
+fn provenance_freshness_is_invalid_when_fetched_at_is_negative() {
+    let fetched_before_epoch =
+        AdvisoryProvenance { fetched_at_millis: Some(-1), ..AdvisoryProvenance::default() };
+    assert_eq!(
+        fetched_before_epoch.freshness_at(UNIX_EPOCH_MILLIS, ADVISORY_FRESHNESS_HORIZON_HOURS),
+        AdvisoryFreshness::Invalid
     );
 }
 

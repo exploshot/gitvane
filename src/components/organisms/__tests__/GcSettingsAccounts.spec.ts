@@ -64,6 +64,19 @@ describe('GcSettingsAccounts', () => {
     expect(wrapper.find('.provider-connect').exists()).toBe(true)
   })
 
+  it('closes the initial connection form when no account is connected', async () => {
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
+    const wrapper = mountAccounts()
+    await flushPromises()
+
+    const toggle = wrapper.get('[data-settings-accounts-toggle]')
+    expect(toggle.text()).toBe(copy.closeConnect)
+    await toggle.trigger('click')
+
+    expect(wrapper.find('.provider-connect').exists()).toBe(false)
+    expect(toggle.text()).toBe(copy.addAccount)
+  })
+
   it('toggles the connection form for an account holder who wants to add another', async () => {
     commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
     const wrapper = mountAccounts()

@@ -386,13 +386,7 @@ pub(super) fn line_commits(
         let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
         if commit.parent_count() > SINGLE_PARENT {
             if join_merge_seen || !is_join_merge(line, &commit) {
-                let merged_branch = match commit.parent_id(SECONDARY_PARENT) {
-                    Ok(secondary_oid) => match resolve_local_branch(repository, secondary_oid)? {
-                        Some(name) => name,
-                        None => secondary_oid.to_string(),
-                    },
-                    Err(_) => oid.to_string(),
-                };
+                let merged_branch = merged_branch(repository, commit.parent_id(SECONDARY_PARENT))?;
                 return Err(rejected(StackRejection::RestackMergeCommitUnsupported {
                     branch_name: line.branch_name.clone(),
                     commit_oid: oid.to_string(),
@@ -408,6 +402,17 @@ pub(super) fn line_commits(
     }
     commits.extend(line.adopted.iter().copied());
     Ok(commits)
+}
+
+fn merged_branch(
+    repository: &Repository,
+    secondary_parent: Result<Oid, git2::Error>,
+) -> Result<String, Error> {
+    let secondary_oid = secondary_parent.map_err(|err| git_err(OPERATION, err))?;
+    Ok(match resolve_local_branch(repository, secondary_oid)? {
+        Some(name) => name,
+        None => secondary_oid.to_string(),
+    })
 }
 
 pub(super) fn adopted_commits(
@@ -1144,6 +1149,10 @@ fn replay_line(
 pub(super) fn missing_line() -> Error {
     Error::Validation { reason: LINE_MISSING.to_string() }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/stack_restack_replay.rs"]
+mod tests;
 
 fn blocked_without_cause() -> Error {
     Error::Validation { reason: BLOCKED_WITHOUT_CAUSE.to_string() }

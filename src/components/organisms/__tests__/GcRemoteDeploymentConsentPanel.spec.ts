@@ -21,6 +21,7 @@ const GRANT_A: RemoteDeploymentConsentGrant = {
   artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
   grantedAtUnixSeconds: 1_700_000_000,
 }
+const GRANT_B: RemoteDeploymentConsentGrant = { ...GRANT_A, host: 'other-host' }
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
 
 function mountPanel() {
@@ -96,21 +97,26 @@ describe('GcRemoteDeploymentConsentPanel', () => {
   })
 
   it('blocks repeated revocation and keeps confirmation open when revocation is stale', async () => {
-    listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 0 } })
+    listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
     let finishRevoke!: (result: { status: 'ok'; data: boolean }) => void
     revokeRemoteDeploymentConsent.mockReturnValue(new Promise(resolve => { finishRevoke = resolve }))
     const wrapper = mountPanel()
     await flushPromises()
-    await wrapper.get('[data-ui="remote-consent-grants.row.revoke"]').trigger('click')
+    const revokeButtons = wrapper.findAll('[data-ui="remote-consent-grants.row.revoke"]')
+    expect(revokeButtons).toHaveLength(2)
+    await revokeButtons[0]!.trigger('click')
     const confirm = wrapper.get('[data-ui="remote-consent-grants.confirm.confirm"]')
     const rows = wrapper.findAll('[data-ui="remote-consent-grants.row"]')
     expect(rows.length).toBeGreaterThanOrEqual(1)
     await confirm.trigger('click')
     await confirm.trigger('click')
+    await revokeButtons[1]!.trigger('click')
     expect(revokeRemoteDeploymentConsent).toHaveBeenCalledTimes(1)
     finishRevoke({ status: 'ok', data: false })
     await flushPromises()
     expect(wrapper.find('[data-ui="remote-consent-grants.confirm.confirm"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="remote-consent-grants.confirm.body"]').exists()).toBe(true)
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain(REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.confirmTitle(GRANT_A.host))
   })
 
   it('cancelling the confirmation revokes nothing', async () => {

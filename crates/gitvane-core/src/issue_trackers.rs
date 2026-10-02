@@ -29,8 +29,6 @@ const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
-const ISSUE_LIST_GENERATION_EXHAUSTED: &str = "issue tracker list generation is exhausted";
-const ISSUE_LIST_GENERATION_MISSING: &str = "issue tracker list generation is unavailable";
 const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
@@ -67,12 +65,7 @@ pub struct CachedIssueList {
 #[derive(Default)]
 struct IssueListCacheState {
     entries: HashMap<IssueListKey, CachedIssueList>,
-    generations: HashMap<String, IssueListGeneration>,
-}
-
-struct IssueListGeneration {
-    value: u64,
-    active_requests: usize,
+    generations: HashMap<String, u64>,
 }
 
 pub enum IssueListInsert {
@@ -88,44 +81,18 @@ pub struct IssueListCache {
 }
 
 impl IssueListCache {
-    pub async fn generation(&self, connection_id: &str) -> Result<u64, Error> {
-        self.state
-            .lock()
-            .await
-            .generations
-            .get(connection_id)
-            .map(|generation| generation.value)
-            .ok_or_else(|| invalid(ISSUE_LIST_GENERATION_MISSING))
+    pub async fn generation(&self, connection_id: &str) -> Option<u64> {
+        self.state.lock().await.generations.get(connection_id).copied()
     }
 
     pub async fn begin_request(&self, connection_id: &str) -> Result<u64, Error> {
         let mut state = self.state.lock().await;
-        let generation = state
-            .generations
-            .entry(connection_id.to_owned())
-            .or_insert(IssueListGeneration { value: 0, active_requests: 0 });
-        generation.active_requests = generation
-            .active_requests
-            .checked_add(1)
-            .ok_or_else(|| invalid(ISSUE_LIST_GENERATION_EXHAUSTED))?;
-        Ok(generation.value)
-    }
-
-    pub async fn finish_request(&self, connection_id: &str) -> Result<(), Error> {
-        let mut state = self.state.lock().await;
-        let generation = state
-            .generations
-            .get_mut(connection_id)
-            .ok_or_else(|| invalid(ISSUE_LIST_GENERATION_MISSING))?;
-        generation.active_requests = generation
-            .active_requests
-            .checked_sub(1)
-            .ok_or_else(|| invalid(ISSUE_LIST_GENERATION_MISSING))?;
-        let retire = generation.active_requests == 0;
-        if retire {
-            state.generations.remove(connection_id);
+        if let Some(generation) = state.generations.get(connection_id) {
+            return Ok(*generation);
         }
-        Ok(())
+        let generation = self.next_request_version()?;
+        state.generations.insert(connection_id.to_owned(), generation);
+        Ok(generation)
     }
 
     pub async fn tracked_generation_count(&self) -> usize {
@@ -141,15 +108,7 @@ impl IssueListCache {
 
     pub async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().await;
-        if let Some(generation) = state.generations.get_mut(connection_id) {
-            generation.value = generation
-                .value
-                .checked_add(1)
-                .ok_or_else(|| invalid(ISSUE_LIST_GENERATION_EXHAUSTED))?;
-            if generation.active_requests == 0 {
-                state.generations.remove(connection_id);
-            }
-        }
+        state.generations.remove(connection_id);
         state.entries.retain(|key, _| key.1 != connection_id);
         Ok(())
     }
@@ -162,10 +121,7 @@ impl IssueListCache {
         cached: CachedIssueList,
     ) -> IssueListInsert {
         let mut state = self.state.lock().await;
-        let current_generation = state.generations.get(connection_id).map(|value| value.value);
-        if current_generation.is_some_and(|current| current != generation)
-            || current_generation.is_none() && generation != 0
-        {
+        if state.generations.get(connection_id).copied() != Some(generation) {
             return IssueListInsert::Invalidated;
         }
         if let Some(existing) = state.entries.get(&key)
@@ -195,10 +151,7 @@ impl IssueListCache {
         request_version: u64,
     ) {
         let mut state = self.state.lock().await;
-        let current_generation = state.generations.get(connection_id).map(|value| value.value);
-        if current_generation.is_some_and(|current| current != generation)
-            || current_generation.is_none() && generation != 0
-        {
+        if state.generations.get(connection_id).copied() != Some(generation) {
             return;
         }
         if state.entries.get(key).is_some_and(|entry| entry.request_version > request_version) {
@@ -966,7 +919,7 @@ where
         let generation = service.issue_lists.begin_request(&connection_id).await?;
         (key, client, generation, request_version, connection, verified.lookup_failures)
     };
-    let result = fetch_issue_list(
+    fetch_issue_list(
         service,
         key,
         client,
@@ -978,9 +931,8 @@ where
         scope,
         lookup_failures,
     )
-    .await;
-    service.issue_lists.finish_request(&connection_id).await.map_err(E::from)?;
-    result.map_err(E::from)
+    .await
+    .map_err(E::from)
 }
 
 async fn fetch_issue_list(
@@ -1070,7 +1022,7 @@ async fn fetch_issue_list(
             }
         }
         TrackerIssueFetch::Failed(reason) => {
-            if service.issue_lists.generation(&connection.connection_id).await? != generation {
+            if service.issue_lists.generation(&connection.connection_id).await != Some(generation) {
                 return Ok(TrackerIssueListOutcome::Unavailable {
                     reason: TrackerIssueListFailure::ConnectionUnavailable,
                     lookup_failures,

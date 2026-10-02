@@ -232,13 +232,27 @@ impl HttpTransport for UnusedTransport {
 struct BlockingTransport {
     requests: AtomicUsize,
     entered: tokio::sync::Notify,
+    dropped: AtomicUsize,
+    released: tokio::sync::Notify,
+}
+
+struct BlockingRequest<'a>(&'a BlockingTransport);
+
+impl Drop for BlockingRequest<'_> {
+    fn drop(&mut self) {
+        self.0.dropped.fetch_add(1, Ordering::SeqCst);
+        self.0.released.notify_one();
+    }
 }
 
 impl HttpTransport for BlockingTransport {
     fn send(&self, _: reqwest::Request) -> ResponseFuture<'_> {
         self.requests.fetch_add(1, Ordering::SeqCst);
-        self.entered.notify_one();
-        Box::pin(async { std::future::pending::<TransportResult>().await })
+        Box::pin(async move {
+            let _request = BlockingRequest(self);
+            self.entered.notify_one();
+            std::future::pending::<TransportResult>().await
+        })
     }
 }
 
@@ -1595,6 +1609,8 @@ async fn cancelling_fact_refresh_drops_an_in_flight_provider_sync() {
     let blocking_transport = Arc::new(BlockingTransport {
         requests: AtomicUsize::new(0),
         entered: tokio::sync::Notify::new(),
+        dropped: AtomicUsize::new(0),
+        released: tokio::sync::Notify::new(),
     });
     let refreshing_connection = Arc::new(connection_with_transport(blocking_transport.clone()));
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -1607,8 +1623,9 @@ async fn cancelling_fact_refresh_drops_an_in_flight_provider_sync() {
 
     tokio::time::timeout(EVENT_TIMEOUT, blocking_transport.entered.notified()).await.unwrap();
     queue.cancel(&account_id).await;
-    tokio::task::yield_now().await;
+    tokio::time::timeout(EVENT_TIMEOUT, blocking_transport.released.notified()).await.unwrap();
 
     assert_eq!(blocking_transport.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(blocking_transport.dropped.load(Ordering::SeqCst), 1);
     assert!(receiver.try_recv().is_err());
 }

@@ -18,6 +18,7 @@ const revocationPending = ref(false)
 onMounted(list)
 
 function requestRevoke(grant: RemoteDeploymentConsentGrant): void {
+  if (revocationPending.value) return
   pendingRevoke.value = grant
 }
 
@@ -75,7 +76,7 @@ async function confirmRevoke(): Promise<void> {
         <GcButton
           data-ui="remote-consent-grants.row.revoke"
           variant="secondary"
-          :disabled="revokingKey === remoteDeploymentConsentKey(grant)"
+          :disabled="revocationPending || revokingKey === remoteDeploymentConsentKey(grant)"
           @click="requestRevoke(grant)"
         >{{ revokingKey === remoteDeploymentConsentKey(grant) ? copy.revoking : copy.revoke }}</GcButton>
       </li>

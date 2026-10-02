@@ -173,7 +173,16 @@ fn ranking_rejects_excessive_empty_label_count_before_cloning() {
 #[test]
 fn ranking_rejects_excessive_estimated_label_allocation() {
     let mut rows = inputs(10);
-    rows[0].row.pull_request.labels = Some(vec!["x".repeat(MAX_INBOX_LABEL_ALLOCATION_BYTES + 1)]);
+    let population = rows.len();
+    assert!(population >= 2);
+    let label_bytes =
+        MAX_INBOX_LABEL_ALLOCATION_BYTES / (population * MAX_INBOX_LABELS_PER_ROW) + 1;
+    for row in &mut rows {
+        row.row.pull_request.labels = Some(vec!["x".repeat(label_bytes); MAX_INBOX_LABELS_PER_ROW]);
+    }
+    let total_label_bytes = population * MAX_INBOX_LABELS_PER_ROW * label_bytes;
+    assert!(total_label_bytes > MAX_INBOX_LABEL_ALLOCATION_BYTES);
+    assert!(total_label_bytes < MAX_INBOX_ROW_BYTES);
 
     assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
 }

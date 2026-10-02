@@ -128,8 +128,14 @@ pub(crate) fn node_explanation(graph: &RelationGraph, index: usize) -> Result<St
     let context = context_of(facts).to_string();
     let explanation = match role {
         ReviewRole::Contract => {
-            let dependents = u32::try_from(graph.outgoing(index)?.len())
-                .map_err(|_| invalid("review explanation fan out overflowed"))?;
+            let dependents = u32::try_from(
+                graph
+                    .outgoing(index)?
+                    .iter()
+                    .filter(|edge| edge.kind != ReviewRelationKind::SiblingPath)
+                    .count(),
+            )
+            .map_err(|_| invalid("review explanation fan out overflowed"))?;
             let noun = hunk_noun(dependents);
             format!("Read {context} first: {dependents} changed {noun} depend on it.")
         }

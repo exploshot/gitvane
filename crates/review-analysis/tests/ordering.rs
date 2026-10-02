@@ -1976,6 +1976,36 @@ fn section_identity_survives_head_moves_and_content_anchor_detects_changed_lines
 }
 
 #[test]
+fn contract_explanation_excludes_unrelated_sibling_edges() {
+    const SOURCE: &str = "src/api.rs";
+    let fixture = rust_import_fixture(&[
+        (SOURCE, "pub fn old_item() {}\n", "pub fn new_item() {}\n"),
+        (
+            "src/consumer.rs",
+            "pub fn run() {}\n",
+            "use crate::api::new_item;\npub fn run() { new_item(); }\n",
+        ),
+        ("src/unrelated.rs", "pub fn before() {}\n", "pub fn after() {}\n"),
+    ]);
+    let analysis = analyze(&fixture);
+    let source = file_node(&analysis, SOURCE);
+    let outgoing = analysis.relations.iter().filter(|relation| relation.from_node_id == source);
+    let real_count = outgoing
+        .clone()
+        .filter(|relation| relation.kind != ReviewRelationKind::SiblingPath)
+        .count();
+    let sibling_count =
+        outgoing.filter(|relation| relation.kind == ReviewRelationKind::SiblingPath).count();
+    assert!(real_count >= 1);
+    assert!(sibling_count >= 1);
+    assert_eq!(file_of(&analysis, SOURCE).ranking.role, ReviewRole::Contract);
+    assert_eq!(
+        file_of(&analysis, SOURCE).explanation,
+        format!("Read api.rs first: {real_count} changed hunks depend on it.")
+    );
+}
+
+#[test]
 fn titles_and_explanations_name_the_relation_that_placed_each_node() {
     let fixture = fixture();
     let analysis = analyze(&fixture);

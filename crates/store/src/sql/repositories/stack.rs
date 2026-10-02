@@ -8,8 +8,8 @@ use crate::sql::db_models::{
     DbStack, DbStackEdge, DbStackImport, DbStackNativeChainOverride, DbStackNode,
     DbStackProviderBinding,
 };
-use crate::sql::error::map_backend_error;
-use crate::sql::limits::STACK_LIST_LIMIT;
+use crate::sql::error::{list_limit_exceeded, map_backend_error};
+use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, STACK_LIST_LIMIT};
 use crate::sql::stack_records::{
     StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
     StackRecord,
@@ -324,9 +324,12 @@ impl StackRepository {
             .filter(stack_dsl::repository_identity.eq(repository_identity))
             .select(DbStack::as_select())
             .order(stack_dsl::updated_at.desc())
-            .limit(STACK_LIST_LIMIT)
+            .limit(STACK_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, STACK_TABLE, error))?;
+        if rows.len() > STACK_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(LIST_OPERATION, STACK_TABLE, STACK_LIST_LIMIT));
+        }
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
             let stack_id = row.id.clone();

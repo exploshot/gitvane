@@ -874,6 +874,86 @@ fn duplicate_requests_across_accounts_count_once_before_and_after_filtering() {
 }
 
 #[test]
+fn inbox_counts_distinct_identities_beyond_the_page_and_across_buckets() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let first = first_account_id();
+    let second = second_account_id();
+    let expected_count = store::MAX_PULL_REQUEST_PAGE_SIZE + 1;
+    let observations: Vec<_> = (0..expected_count)
+        .map(|index| {
+            let key = format!("counted-request-{index}");
+            let item = open_item(
+                &key,
+                i32::try_from(index + 1).expect("request number"),
+                BASE_TIMESTAMP + i64::try_from(index).expect("timestamp"),
+            );
+            observe(&item)
+        })
+        .collect();
+    let authored = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &first,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("authored sweep begun");
+    for page in observations.chunks(store::MAX_PULL_REQUEST_PAGE_SIZE) {
+        store::apply_pull_request_inbox_page(
+            &mut connection,
+            &authored,
+            page,
+            BASE_TIMESTAMP + STEP,
+        )
+        .expect("authored page applied");
+    }
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &authored,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP + 1,
+    )
+    .expect("authored sweep finished");
+    for account in [&first, &second] {
+        let reviewed = store::begin_pull_request_inbox_sweep(
+            &mut connection,
+            account,
+            PullRequestInboxBucket::ReviewRequested,
+            BASE_TIMESTAMP,
+        )
+        .expect("review sweep begun");
+        store::apply_pull_request_inbox_page(
+            &mut connection,
+            &reviewed,
+            &observations[..1],
+            BASE_TIMESTAMP + STEP,
+        )
+        .expect("review page applied");
+        store::finish_pull_request_inbox_sweep(
+            &mut connection,
+            &reviewed,
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP + STEP + 1,
+        )
+        .expect("review sweep finished");
+    }
+
+    let listing = list(
+        &mut connection,
+        &[first, second],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        NARROW_LIMIT,
+    );
+    assert!(observations.len() > listing.rows.len());
+    assert_eq!(listing.rows.len(), usize::try_from(NARROW_LIMIT).expect("narrow limit"));
+    assert_eq!(listing.authored_count, u32::try_from(expected_count).expect("count"));
+    assert_eq!(listing.review_requested_count, 1);
+    assert_eq!(listing.all_count, u32::try_from(expected_count).expect("count"));
+    assert!(listing.truncated);
+}
+
+#[test]
 fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct_across_provider_instances()
  {
     let directory = scratch();

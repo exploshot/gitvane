@@ -463,6 +463,72 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it('stops PR recovery after sync when its tab is no longer active', async () => {
+    const first = openReviewWorkspace()
+    const workspace = useWorkspaceStore()
+    const reviews = useReviewTabsStore()
+    reviews.records[first]!.detail = review()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const analysisStore = useReviewAnalysisStore()
+    analysisStore.active.recovery = 'syncAndRetry'
+    let finishSync!: (result: boolean) => void
+    vi.spyOn(reviews, 'sync').mockImplementation(() => new Promise(resolve => { finishSync = resolve }))
+    const load = vi.spyOn(reviews, 'load').mockResolvedValue(true)
+    wrapper.findComponent({ name: 'GcReviewHeader' }).vm.$emit('recover')
+    await flushPromises()
+    const second = workspace.openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    reviews.records[second]!.detail = { ...review(), request: { ...request(), id: '8', number: 8, title: 'Review 8' } }
+    workspace.activateTab(second)
+    await reviews.load(second)
+    await flushPromises()
+    finishSync(true)
+    await flushPromises()
+    const loadCalls = load.mock.calls
+    expect(loadCalls.length).toBeGreaterThanOrEqual(1)
+    expect(loadCalls.filter(([id]) => id === first)).toHaveLength(0)
+    expect(analysisStore.active.analysis?.scope.pullRequestId).not.toBe('7')
+    wrapper.unmount()
+  })
+
+  it('stops PR recovery when its tab is no longer active after loading', async () => {
+    const first = openReviewWorkspace()
+    const workspace = useWorkspaceStore()
+    const reviews = useReviewTabsStore()
+    reviews.records[first]!.detail = review()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const initialFirstManifests = commands.getReviewAnalysisManifest.mock.calls
+      .filter(([context]) => context.number === 7).length
+    expect(initialFirstManifests).toBeGreaterThanOrEqual(1)
+    const analysisStore = useReviewAnalysisStore()
+    analysisStore.active.recovery = 'syncAndRetry'
+    vi.spyOn(reviews, 'sync').mockResolvedValue(true)
+    let finishLoad!: (result: boolean) => void
+    vi.spyOn(reviews, 'load').mockImplementation((id) => id === first
+      ? new Promise(resolve => { finishLoad = resolve })
+      : Promise.resolve(true))
+    wrapper.findComponent({ name: 'GcReviewHeader' }).vm.$emit('recover')
+    await flushPromises()
+    const second = workspace.openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    reviews.records[second]!.detail = { ...review(), request: { ...request(), id: '8', number: 8, title: 'Review 8' } }
+    workspace.activateTab(second)
+    await flushPromises()
+    finishLoad(true)
+    await flushPromises()
+    const firstManifests = commands.getReviewAnalysisManifest.mock.calls
+      .filter(([context]) => context.number === 7).length
+    expect(firstManifests).toBe(initialFirstManifests)
+    expect(analysisStore.active.analysis?.scope.pullRequestId).not.toBe('7')
+    wrapper.unmount()
+  })
+
   it('refetches a mismatched page while the first preference read is pending', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
     let finishRead!: (value: { status: 'ok'; data: '1x' }) => void

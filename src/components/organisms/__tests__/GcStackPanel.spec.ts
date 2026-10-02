@@ -1250,6 +1250,18 @@ describe('GcStackPanel', () => {
     expect(mutatingCalls()).toBe(1)
   })
 
+  it('keeps undo confirmation open when restoring the backup fails', async () => {
+    const { wrapper } = await appliedRestack()
+    mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal('restackRestorePointMissing'))
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+  })
+
   // see NGG-426: a stale worktree refusal is the one undo failure the panel
   // must answer with a way out, and it stays confirmed and explicit.
   it('offers a confirmed worktree refresh when the undo is refused for a stale checkout', async () => {
@@ -1455,7 +1467,9 @@ describe('GcStackPanel', () => {
 
     for (const reason of reasons) {
       mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal(reason))
-      await wrapper.get('[data-stack-undo]').trigger('click')
+      if (!wrapper.find('[data-ui="stacks.undo-confirm"]').exists()) {
+        await wrapper.get('[data-stack-undo]').trigger('click')
+      }
       await wrapper.get('[data-stack-undo-confirm]').trigger('click')
       await flushPromises()
 

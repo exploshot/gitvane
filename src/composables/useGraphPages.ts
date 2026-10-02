@@ -1,6 +1,7 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
+import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
 import { GRAPH_PAGES } from '@/constants/graphPages'
@@ -121,7 +122,7 @@ export function useGraphPages() {
           const row = layout[previous.length + index]!
           node.parents.forEach(parent => {
             if (row.edges.some(edge => edge.parentSha === parent)) return
-            nextPending.set(parent, [...(nextPending.get(parent) ?? []), previous.length + index])
+            appendPendingEdge(nextPending, parent, previous.length + index)
           })
         })
         page.nodes.forEach((node, index) => {

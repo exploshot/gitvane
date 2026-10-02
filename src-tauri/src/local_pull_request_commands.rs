@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::Error;
 use shared_types::{
@@ -26,15 +26,20 @@ const REVISION_EXHAUSTED: &str = "Local pull request revision counter is exhaust
 
 trait LocalPullRequestProjectionWriter: Send + Sync {
     fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error>;
+    fn upsert_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+        expected: Option<store::LocalPullRequestProjectionRecord>,
+    ) -> Result<bool, Error>;
+    fn get(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<Option<store::LocalPullRequestProjectionRecord>, Error>;
     fn list(
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<store::LocalPullRequestProjectionRecord>, Error>;
-    fn delete(
-        &self,
-        repository_identity: LocalRepositoryIdentity,
-        id: LocalPullRequestId,
-    ) -> Result<bool, Error>;
     fn delete_if_unchanged(
         &self,
         projection: store::LocalPullRequestProjectionRecord,
@@ -46,19 +51,27 @@ impl LocalPullRequestProjectionWriter for store::SqlStore {
         block_on(self.upsert_local_pull_request_projection(projection))
     }
 
+    fn upsert_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+        expected: Option<store::LocalPullRequestProjectionRecord>,
+    ) -> Result<bool, Error> {
+        block_on(self.upsert_local_pull_request_projection_if_unchanged(projection, expected))
+    }
+
+    fn get(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<Option<store::LocalPullRequestProjectionRecord>, Error> {
+        block_on(self.get_local_pull_request_projection(repository_identity, id))
+    }
+
     fn list(
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<store::LocalPullRequestProjectionRecord>, Error> {
         block_on(self.list_local_pull_request_projections(repository_identity))
-    }
-
-    fn delete(
-        &self,
-        repository_identity: LocalRepositoryIdentity,
-        id: LocalPullRequestId,
-    ) -> Result<bool, Error> {
-        block_on(self.delete_local_pull_request_projection(repository_identity, id))
     }
 
     fn delete_if_unchanged(
@@ -125,13 +138,15 @@ fn publish(
 fn reconcile(
     store: &dyn LocalPullRequestProjectionWriter,
     value: LocalPullRequestRecord,
+    expected: Option<store::LocalPullRequestProjectionRecord>,
 ) -> Result<(), Error> {
     let projection = store::LocalPullRequestProjectionRecord {
         record: value,
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
         generation: None,
     };
-    store.upsert(projection)
+    store.upsert_if_unchanged(projection, expected)?;
+    Ok(())
 }
 
 fn create_local_pull_request_impl(
@@ -229,14 +244,17 @@ fn open_local_pull_request_impl(
 ) -> Result<LocalPullRequestOpenOutcome, Error> {
     let (path, identity) = repository_identity(&path)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let projected_before_open = writer.get(identity.clone(), request.id.clone())?;
     match git_engine::open_local_pull_request(path, &id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
             let record = local_pull_request_record(identity, value);
-            reconcile(writer, record.clone())?;
+            reconcile(writer, record.clone(), projected_before_open)?;
             Ok(LocalPullRequestOpenOutcome::Found { record })
         }
         git_engine::OpenLocalPullRequestOutcome::Missing => {
-            writer.delete(identity, request.id)?;
+            if let Some(stale) = projected_before_open {
+                writer.delete_if_unchanged(stale)?;
+            }
             Ok(LocalPullRequestOpenOutcome::Missing)
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
@@ -251,6 +269,10 @@ fn list_local_pull_requests_impl(
 ) -> Result<LocalPullRequestListOutcome, Error> {
     let (path, identity) = repository_identity(&path)?;
     let projected_before_listing = writer.list(identity.clone())?;
+    let projected_by_id = projected_before_listing
+        .iter()
+        .map(|projection| (projection.record.id.as_str(), projection))
+        .collect::<BTreeMap<_, _>>();
     match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
             let records = values
@@ -258,7 +280,8 @@ fn list_local_pull_requests_impl(
                 .map(|value| local_pull_request_record(identity.clone(), value))
                 .collect::<Vec<_>>();
             for record in &records {
-                reconcile(writer, record.clone())?;
+                let expected = projected_by_id.get(record.id.as_str()).copied().cloned();
+                reconcile(writer, record.clone(), expected)?;
             }
             let current = records.iter().map(|record| record.id.as_str()).collect::<BTreeSet<_>>();
             for stale in projected_before_listing {

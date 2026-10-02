@@ -139,6 +139,22 @@ fn approval_is_bound_to_the_only_unsettled_remote() {
         matches!(first, GitCredential::UserPassPlaintext { username, .. } if username == "first-user")
     );
     assert!(source.credential(&request_for(SECOND_REMOTE_URL)).is_err());
+    let ssh_request = CredentialRequest::for_remote_url(
+        SSH_URL_WITHOUT_USER,
+        None,
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: false,
+            ssh_agent: true,
+            user_pass_plaintext: false,
+        },
+        RemoteIntent::Fetch,
+    )
+    .unwrap();
+    assert!(matches!(
+        source.credential(&ssh_request),
+        Err(shared_errors::Error::Authentication { .. })
+    ));
     source.authenticated();
 
     let helper_actions = std::fs::read_to_string(actions).unwrap();

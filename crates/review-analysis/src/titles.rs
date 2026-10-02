@@ -143,8 +143,14 @@ pub(crate) fn node_explanation(graph: &RelationGraph, index: usize) -> Result<St
             format!("{context} both consumes and exposes changed behavior.")
         }
         ReviewRole::Caller => {
-            let sources = u32::try_from(graph.incoming(index)?.len())
-                .map_err(|_| invalid("review explanation fan in overflowed"))?;
+            let sources = u32::try_from(
+                graph
+                    .incoming(index)?
+                    .iter()
+                    .filter(|edge| edge.kind != ReviewRelationKind::SiblingPath)
+                    .count(),
+            )
+            .map_err(|_| invalid("review explanation fan in overflowed"))?;
             let noun = hunk_noun(sources);
             format!("{context} follows {sources} changed {noun} it depends on.")
         }

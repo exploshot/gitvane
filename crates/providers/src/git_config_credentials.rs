@@ -259,6 +259,17 @@ impl CredentialSource for GitConfigCredentialSource {
     }
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        let _settlement = self.settlement.lock().map_err(|_| state_error())?;
+        let mut pending = self.pending.lock().map_err(|_| state_error())?;
+        if pending
+            .as_deref()
+            .is_some_and(|url| url != request.url() || !request.allowed().user_pass_plaintext)
+        {
+            return Err(Error::Authentication {
+                host: request.remote().host().to_owned(),
+                username: request.username_from_url().map(str::to_owned),
+            });
+        }
         if request.remote().scheme() == RemoteScheme::Ssh {
             if request.allowed().ssh_agent {
                 return Ok(GitCredential::SshAgent {
@@ -281,17 +292,8 @@ impl CredentialSource for GitConfigCredentialSource {
             }
             return Err(missing(request));
         }
-        let _settlement = self.settlement.lock().map_err(|_| state_error())?;
         let mut cached = self.cached.lock().map_err(|_| state_error())?;
-        let mut pending = self.pending.lock().map_err(|_| state_error())?;
-        if pending.as_deref().is_some_and(|url| url != request.url()) {
-            return Err(Error::Authentication {
-                host: request.remote().host().to_owned(),
-                username: request.username_from_url().map(str::to_owned),
-            });
-        }
         if pending.as_deref() == Some(request.url()) {
-            *pending = None;
             cached.remove(request.url());
             drop(pending);
             drop(cached);

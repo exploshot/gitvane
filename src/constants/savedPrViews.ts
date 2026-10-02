@@ -3,6 +3,7 @@ import type { PrQueryState } from '@/types/generated/bindings'
 // see NGG-237
 export const SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS = 200
 export const SAVED_PR_VIEW_COUNT_BUDGET = 24
+export const SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS = 16_384
 
 export type SavedPrViewClauseField =
   | 'state'

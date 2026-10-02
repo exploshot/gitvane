@@ -46,6 +46,7 @@ function pathMatcher(path: string): PathMatcher {
 
 export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   let session = 0
+  const sessionId = ref(0)
   const repoPath = ref<string | null>(null)
   const step = ref<'paths' | 'preview' | 'confirm' | 'result'>('paths')
   const pathsText = ref('')
@@ -81,6 +82,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   function open(path: string, initialPaths: string[] = []): void {
     if (purgeJob.value !== null) return
     session += 1
+    sessionId.value = session
     repoPath.value = path
     busy.value = false
     pathsText.value = initialPaths.join('\n')
@@ -104,6 +106,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   function close(): void {
     if (purgeJob.value !== null) return
     session += 1
+    sessionId.value = session
     repoPath.value = null
     busy.value = false
     secretsText.value = ''
@@ -291,7 +294,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     }
   }
 
-  return { repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
+  return { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
     confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, purges, existing,
     repositoryName, canConfirm, validInput, open, close, request, preview, continueToConfirmation,
     purge, cancelPurge, undo, finalize, list, openExisting }

@@ -10,7 +10,7 @@ import type { RemoteRef } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 
 const purge = useHistoryPurgeStore()
-const { repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
+const { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
   confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, repositoryName,
   canConfirm, validInput, purges, existing } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
@@ -20,13 +20,20 @@ const pushError = ref<string | null>(null)
 const pushedRefs = ref<string[]>([])
 const activeReport = computed(() => step.value === 'result' ? report.value : previewReport.value)
 
-watch(repoPath, () => { selectedRemote.value = null; remoteConfirmed.value = false; pushedRefs.value = []; pushError.value = null })
+watch(sessionId, () => {
+  selectedRemote.value = null
+  remoteConfirmed.value = false
+  pushedRefs.value = []
+  pushError.value = null
+  pushPending.value = false
+})
 watch(selectedRemote, () => { remoteConfirmed.value = false; pushError.value = null })
 
 async function pushRemote(): Promise<void> {
   const path = repoPath.value
   const remote = selectedRemote.value
   if (path === null || remote === null || !remoteConfirmed.value || pushPending.value) return
+  const activeSession = sessionId.value
   pushPending.value = true
   pushError.value = null
   try {
@@ -34,13 +41,14 @@ async function pushRemote(): Promise<void> {
       remoteName: remote.remote, sourceBranch: remote.branch, destinationBranch: remote.branch,
       expectedRemoteOid: remote.oldRemoteOid,
     })
+    if (sessionId.value !== activeSession) return
     if (result.status === 'error') { pushError.value = result.error.message; return }
     pushedRefs.value = [...pushedRefs.value, remote.refName]
     selectedRemote.value = null
   } catch (reason: unknown) {
-    pushError.value = toIpcError(reason, copy.failed).message
+    if (sessionId.value === activeSession) pushError.value = toIpcError(reason, copy.failed).message
   } finally {
-    pushPending.value = false
+    if (sessionId.value === activeSession) pushPending.value = false
   }
 }
 

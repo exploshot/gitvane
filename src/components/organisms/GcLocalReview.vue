@@ -42,9 +42,11 @@ function showSection(section: LocalReviewState['section']): void {
 }
 
 async function reply(threadId: string): Promise<void> {
-  const body = replies[threadId]?.trim() ?? ''
+  const submittedBody = replies[threadId] ?? ''
+  const body = submittedBody.trim()
   if (body.length === 0) return
-  if (await localPullRequests.replyThread(props.tabId, threadId, body)) replies[threadId] = ''
+  if (await localPullRequests.replyThread(props.tabId, threadId, body)
+    && replies[threadId] === submittedBody) replies[threadId] = ''
 }
 
 function resolve(threadId: string, resolved: boolean): void {
@@ -72,6 +74,12 @@ watch(() => props.review.section, (section) => {
   if (section === 'comments') void localPullRequests.loadThreads(props.tabId)
   if (section === 'checks') void localPullRequests.loadChecks(props.tabId)
 }, { immediate: true })
+watch(() => props.tabId, () => {
+  for (const threadId of Object.keys(replies)) delete replies[threadId]
+  targetBranch.value = ''
+  advanceHeadRef.value = ''
+  mergeConfirmation.value = null
+})
 </script>
 
 <template>

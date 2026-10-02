@@ -21,6 +21,7 @@ export const REBASE_ACTION_LABELS = {
 
 export const REBASE_ACTIONS = Object.keys(REBASE_ACTION_LABELS) as RebaseAction[]
 export const REBASE_MOVE = { up: -1, down: 1 } as const
+export const REBASE_STEP_PAGE_SIZE = 50
 export const REBASE_COPY = {
   heading: 'Interactive rebase',
   idle: 'Open a repository to prepare a rebase.',
@@ -63,4 +64,6 @@ export const REBASE_COPY = {
   invalid: 'Invalid rebase response or editor state.',
   failed: 'The rebase IPC request failed.',
   unavailableRepository: 'Wait for the repository to finish loading.',
+  previousSteps: 'Previous steps',
+  nextSteps: 'Next steps',
 } as const

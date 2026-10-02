@@ -130,6 +130,17 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).toContain(message)
   })
 
+  it('renders an error state when repository link resolution rejects', async () => {
+    const message = 'Repository link resolution failed'
+    bindings.resolveRepositoryProviderLink.mockRejectedValue(new Error(message))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
+
+    expect(wrapper.text()).toContain(COPY.errorHeading)
+    expect(wrapper.text()).toContain(message)
+  })
+
   it('opens the review tab with the resolved scope when a row is clicked', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))

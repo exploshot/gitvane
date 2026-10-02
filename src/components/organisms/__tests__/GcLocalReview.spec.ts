@@ -253,5 +253,6 @@ describe('GcLocalReview', () => {
     }))
     expect(wrapper.get('[data-ui="local-review.merge-refusal"]').text()).toBe(JSON.stringify(refusal))
     expect(wrapper.find('[data-ui="local-review.merge-success"]').exists()).toBe(false)
+    expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
   })
 })

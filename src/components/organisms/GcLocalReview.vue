@@ -62,8 +62,9 @@ function openMerge(strategy: LocalMergeStrategy): void {
 async function confirmMerge(): Promise<void> {
   const operation = mergeConfirmation.value
   if (operation === null) return
-  await localPullRequests.merge(props.tabId, operation.strategy, operation.targetBranch)
-  mergeConfirmation.value = null
+  if (await localPullRequests.merge(props.tabId, operation.strategy, operation.targetBranch)) {
+    mergeConfirmation.value = null
+  }
 }
 
 async function advanceHead(): Promise<void> {

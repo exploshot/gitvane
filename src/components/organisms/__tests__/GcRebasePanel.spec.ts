@@ -6,7 +6,7 @@ import { nextTick } from 'vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS } from '@/constants/rebase'
+import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import type { MergeConflict, RebaseExecution, RebasePlan } from '@/types/generated/bindings'
@@ -196,6 +196,29 @@ describe('GcRebasePanel', () => {
     expect(rows.map((row) => row.attributes('data-rebase-commit'))).toEqual(['two', 'one', 'three', 'four'])
     expect(session.plan?.steps[0].commitOid).toBe('two')
     expect(wrapper.text()).toContain(REBASE_COPY.missingGroup)
+  })
+
+  it('paginates large rebase plans and renders only the current page', async () => {
+    const { wrapper, session } = panel()
+    const stepCount = REBASE_STEP_PAGE_SIZE + 7
+    const largePlan: RebasePlan = {
+      ...plan,
+      steps: Array.from({ length: stepCount }, (_, index) => ({
+        action: 'pick' as const, commitOid: `commit-${index}`, message: null,
+      })),
+    }
+    session.plan = largePlan
+    await nextTick()
+
+    expect(largePlan.steps.length).toBeGreaterThan(REBASE_STEP_PAGE_SIZE)
+    expect(wrapper.findAllComponents(GcRebaseStep)).toHaveLength(REBASE_STEP_PAGE_SIZE)
+    expect(wrapper.findAll('[data-rebase-commit]')[0]?.attributes('data-rebase-commit')).toBe('commit-0')
+
+    await wrapper.get('[data-rebase-steps-next]').trigger('click')
+
+    const visibleSteps = wrapper.findAllComponents(GcRebaseStep)
+    expect(visibleSteps).toHaveLength(7)
+    expect(wrapper.findAll('[data-rebase-commit]')[0]?.attributes('data-rebase-commit')).toBe(`commit-${REBASE_STEP_PAGE_SIZE}`)
   })
 
   it('shows squash and fixup grouping across dropped commits', () => {

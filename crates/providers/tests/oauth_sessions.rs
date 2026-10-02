@@ -314,6 +314,22 @@ async fn failed_metadata_write_stays_pending_and_restart_uses_the_envelope_expir
 }
 
 #[tokio::test]
+async fn reduced_scope_refresh_deletes_the_saved_credential_before_reconnect() {
+    let fixture = Fixture::new(ProviderKind::GitLab);
+    let session = fixture.session();
+    assert_eq!(fixture.credentials.load(&fixture.scope).unwrap().access().expose(), OLD_ACCESS);
+    *fixture.transport.responses.lock().unwrap() = vec![
+        json!({ "access_token": NEW_ACCESS, "refresh_token": NEW_REFRESH, "expires_in": 7200, "scope": "read_user" }),
+    ]
+    .into();
+
+    assert!(session.refresh_now().await.is_err());
+    assert!(fixture.credentials.load(&fixture.scope).is_err());
+    assert!(OAuthSession::restore(fixture.parts()).is_err());
+    assert!(session.access_token().await.is_err());
+}
+
+#[tokio::test]
 async fn disconnect_blocks_late_refresh_publication_and_erases_session_access() {
     let fixture = Fixture::new(ProviderKind::GitLab);
     let session = fixture.session();

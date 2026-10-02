@@ -243,6 +243,7 @@ impl OAuthSession {
         }
         if !granted.scopes.is_empty() && !granted.grants(&self.parts.scopes) {
             *state = SessionState::Disconnected;
+            self.parts.credentials.disconnect(&self.parts.scope)?;
             return Err(reconnect_required(&self.parts.scope));
         }
         let rotated = match granted.refresh {

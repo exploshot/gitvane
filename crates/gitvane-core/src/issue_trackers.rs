@@ -3,7 +3,7 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
@@ -30,6 +30,7 @@ const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
+pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
 const MAX_PREFIX_BYTES: usize = 16;
@@ -98,12 +99,19 @@ struct CachedProjectList {
 }
 
 pub struct ProjectListCache {
-    lists: Mutex<HashMap<String, Arc<Mutex<Option<CachedProjectList>>>>>,
+    lists: Mutex<HashMap<String, ProjectListCacheEntry>>,
+    access_sequence: AtomicU64,
+}
+
+struct ProjectListCacheEntry {
+    value: Arc<Mutex<Option<CachedProjectList>>>,
+    last_accessed: u64,
+    expires_at: Option<Instant>,
 }
 
 impl ProjectListCache {
     pub fn new() -> Self {
-        Self { lists: Mutex::new(HashMap::new()) }
+        Self { lists: Mutex::new(HashMap::new()), access_sequence: AtomicU64::new(0) }
     }
 
     pub async fn get_or_fetch<F, Fut>(
@@ -120,15 +128,38 @@ impl ProjectListCache {
         loop {
             let entry = {
                 let mut lists = self.lists.lock().await;
-                Arc::clone(
-                    lists
-                        .entry(connection_id.to_owned())
-                        .or_insert_with(|| Arc::new(Mutex::new(None))),
-                )
+                let now = Instant::now();
+                let access_sequence = self.access_sequence.fetch_add(1, Ordering::Relaxed);
+                lists.retain(|_, entry| entry.expires_at.is_none_or(|expires_at| expires_at > now));
+                if let Some(entry) = lists.get_mut(connection_id) {
+                    entry.last_accessed = access_sequence;
+                    Arc::clone(&entry.value)
+                } else {
+                    if lists.len() >= PROJECT_LIST_CACHE_CAPACITY {
+                        let least_recently_used = lists
+                            .iter()
+                            .min_by_key(|(_, entry)| entry.last_accessed)
+                            .map(|(id, _)| id.clone());
+                        if let Some(connection_id) = least_recently_used {
+                            lists.remove(&connection_id);
+                        }
+                    }
+                    let value = Arc::new(Mutex::new(None));
+                    lists.insert(
+                        connection_id.to_owned(),
+                        ProjectListCacheEntry {
+                            value: Arc::clone(&value),
+                            last_accessed: access_sequence,
+                            expires_at: None,
+                        },
+                    );
+                    value
+                }
             };
             let mut cached_entry = entry.lock().await;
             let lists = self.lists.lock().await;
-            let current = lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(value, &entry));
+            let current =
+                lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(&value.value, &entry));
             if !current {
                 continue;
             }
@@ -148,10 +179,17 @@ impl ProjectListCache {
             }
             drop(lists);
             let fetched = fetch().await?;
-            let lists = self.lists.lock().await;
-            if lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(value, &entry)) {
-                *cached_entry =
-                    Some(CachedProjectList { result: fetched.clone(), fetched_at: Instant::now() });
+            let fetched_at = Instant::now();
+            let mut lists = self.lists.lock().await;
+            let cache_age = match &fetched {
+                Ok(_) => PROJECT_LIST_CACHE_AGE_SECONDS,
+                Err(_) => PROJECT_FAILURE_RETRY_SECONDS,
+            };
+            if let Some(cache_entry) = lists.get_mut(connection_id)
+                && Arc::ptr_eq(&cache_entry.value, &entry)
+            {
+                *cached_entry = Some(CachedProjectList { result: fetched.clone(), fetched_at });
+                cache_entry.expires_at = Some(fetched_at + Duration::from_secs(cache_age));
             }
             return Ok(fetched);
         }

@@ -2,14 +2,16 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Once};
 use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    ProjectListCache, TrackerService, branch_issue_short_name, connect_impl, detected_prefixes,
-    get_bindings_impl, limit_verified_bindings, matched_projects, resolve_bindings,
+    PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, TrackerService, branch_issue_short_name,
+    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
+    resolve_bindings,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
@@ -361,6 +363,64 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
         .await
         .unwrap();
     assert_eq!(calls, 3);
+}
+
+#[tokio::test]
+async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() {
+    let cache = ProjectListCache::new();
+    let calls = AtomicUsize::new(0);
+    let connection_ids: Vec<_> =
+        (0..=PROJECT_LIST_CACHE_CAPACITY).map(|index| format!("connection-{index}")).collect();
+    assert!(connection_ids.len() > PROJECT_LIST_CACHE_CAPACITY);
+
+    for connection_id in &connection_ids[..PROJECT_LIST_CACHE_CAPACITY] {
+        cache
+            .get_or_fetch(connection_id, &[], false, || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Ok(Ok(HashSet::new())))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    cache
+        .get_or_fetch(&connection_ids[0], &[], false, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(Ok(HashSet::new())))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+    cache
+        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &[], false, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(Ok(HashSet::new())))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+    cache
+        .get_or_fetch(&connection_ids[0], &[], false, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(Ok(HashSet::new())))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), PROJECT_LIST_CACHE_CAPACITY + 1);
+
+    cache
+        .get_or_fetch(&connection_ids[1], &[], false, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(Ok(HashSet::new())))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), PROJECT_LIST_CACHE_CAPACITY + 2);
 }
 
 #[tokio::test]

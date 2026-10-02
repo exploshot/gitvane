@@ -148,8 +148,9 @@ impl OAuthSession {
 
     pub async fn disconnect(&self) -> Result<()> {
         let mut state = self.state.lock().await;
+        self.parts.credentials.disconnect(&self.parts.scope)?;
         *state = SessionState::Disconnected;
-        self.parts.credentials.disconnect(&self.parts.scope)
+        Ok(())
     }
 
     pub async fn access_token(&self) -> Result<ApiToken> {

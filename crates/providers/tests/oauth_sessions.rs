@@ -375,16 +375,19 @@ async fn retirement_refuses_to_discard_a_pending_rotated_pair_until_it_is_durabl
 }
 
 #[tokio::test]
-async fn failed_disconnect_is_terminal_but_credential_deletion_can_be_retried() {
+async fn failed_disconnect_keeps_the_session_active_until_credential_deletion_succeeds() {
     let fixture = Fixture::new(ProviderKind::GitLab);
     let session = fixture.session();
     fixture.credentials.fail_delete.store(true, Ordering::SeqCst);
     assert!(session.disconnect().await.is_err());
-    assert!(session.access_token().await.is_err());
-    assert_eq!(fixture.credentials.saved.lock().unwrap().len(), 1);
+    assert_token(&session.access_token().await.unwrap(), &fixture.scope, OLD_ACCESS);
+    assert_eq!(fixture.credentials.load(&fixture.scope).unwrap().access().expose(), OLD_ACCESS);
+    assert!(session.record().await.is_ok());
     fixture.credentials.fail_delete.store(false, Ordering::SeqCst);
     session.disconnect().await.unwrap();
-    assert!(fixture.credentials.saved.lock().unwrap().is_empty());
+    assert!(fixture.credentials.load(&fixture.scope).is_err());
+    assert!(session.access_token().await.is_err());
+    assert!(session.record().await.is_err());
 }
 
 #[test]

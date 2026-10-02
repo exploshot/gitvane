@@ -44,6 +44,10 @@ impl PublicationPermit for TestPublicationPermit<'_> {
     fn checkpoint(&self) -> Result<(), LeaseError> {
         Ok(())
     }
+
+    fn release(self) -> Result<(), LeaseError> {
+        Ok(())
+    }
 }
 
 impl RepositoryLeasePermit for TestOwnedPermit {

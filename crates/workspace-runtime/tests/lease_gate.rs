@@ -552,6 +552,42 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ReleaseFa
 }
 
 #[cfg(feature = "lease-test-support")]
+struct PublicationUnlockFailure;
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PublicationUnlockFailure {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn publication_unlock_failure(&self) -> Option<LeaseError> {
+        Some(LeaseError::AuthorityRefused)
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn publication_unlock_failure_is_returned_to_the_mutation_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(scope.clone(), leases)
+        .with_test_hook(Arc::new(PublicationUnlockFailure));
+    let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let error = guard.execute_with_publication(&mut |_| Ok(())).unwrap_err();
+    assert!(
+        matches!(error, Error::RepositoryNotInSession { path: Some(refused) } if refused == path)
+    );
+}
+
+#[cfg(feature = "lease-test-support")]
 #[test]
 fn release_failure_preserves_callback_error_and_panic_payload() {
     let root = tempfile::tempdir().unwrap();

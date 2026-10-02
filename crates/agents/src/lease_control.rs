@@ -313,6 +313,7 @@ pub trait RepositoryLeasePermit: Send {
 
 pub trait PublicationPermit: Send {
     fn checkpoint(&self) -> LeaseResult<()>;
+    fn release(self) -> LeaseResult<()>;
 }
 
 fn malformed(reason: &'static str) -> LeaseError {

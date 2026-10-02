@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -225,7 +226,7 @@ pub fn finish_check(
 
 async fn execute_in_worktree(
     search_path: &OsString,
-    executable: PathBuf,
+    executable: File,
     definition: &LocalCheckDefinition,
     worktree: &git_engine::LocalCheckWorktree,
     identity: WorktreeDirectoryIdentity,
@@ -246,7 +247,7 @@ async fn execute_in_worktree(
     let handle = service.register_worktree(authority).map_err(worker_error)?;
     let timeout = Duration::from_secs(definition.timeout_secs);
     let ttl = Duration::from_secs(shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS);
-    let profile = WorkerProcessProfile::new(
+    let profile = WorkerProcessProfile::new_pinned(
         executable,
         definition.args.iter().map(OsString::from).collect(),
         vec![(OsString::from(PATH_VARIABLE), search_path.clone())],
@@ -340,19 +341,24 @@ fn advisory_release_failure(error: &WorkerError) -> bool {
         if *operation == shared_errors::AGENT_LEASE_ADVISORY_OPERATION)
 }
 
-fn resolve_program(
+pub fn resolve_program(
     search_path: &OsString,
     program: &str,
     repository_roots: &[PathBuf],
-) -> Result<PathBuf, String> {
+) -> Result<File, String> {
     for directory in std::env::split_paths(search_path) {
         if !directory.is_absolute() {
             continue;
         }
         let candidate = directory.join(program);
-        let metadata = match candidate.metadata() {
+        let executable =
+            match OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&candidate) {
+                Ok(executable) => executable,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(bounded_reason(&error.to_string())),
+            };
+        let metadata = match executable.metadata() {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(bounded_reason(&error.to_string())),
         };
         if !metadata.is_file() || metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
@@ -360,10 +366,16 @@ fn resolve_program(
         }
         let canonical =
             candidate.canonicalize().map_err(|error| bounded_reason(&error.to_string()))?;
+        let canonical_metadata =
+            std::fs::metadata(&canonical).map_err(|error| bounded_reason(&error.to_string()))?;
+        if metadata.dev() != canonical_metadata.dev() || metadata.ino() != canonical_metadata.ino()
+        {
+            return Err(PROGRAM_UNSAFE.to_owned());
+        }
         if repository_roots.iter().any(|root| canonical.starts_with(root)) {
             return Err(PROGRAM_UNSAFE.to_owned());
         }
-        return Ok(canonical);
+        return Ok(executable);
     }
     Err(PROGRAM_NOT_FOUND.to_owned())
 }

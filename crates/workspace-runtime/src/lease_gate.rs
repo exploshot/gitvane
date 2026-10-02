@@ -159,8 +159,22 @@ impl MutationGuard for Guard {
                                 .map_err(|error| map_lease_error(&admission, error))
                         })
                     }));
-                    drop(publication);
-                    Ok(result)
+                    let released =
+                        publication.release().map_err(|error| map_lease_error(&admission, error));
+                    match (result, released) {
+                        (Ok(Ok(())), Ok(())) => Ok(Ok(Ok(()))),
+                        (Ok(Ok(())), Err(error)) => Ok(Ok(Err(error))),
+                        (Ok(Err(error)), Ok(())) => Ok(Ok(Err(error))),
+                        (Ok(Err(primary)), Err(cleanup)) => Ok(Ok(Err(Error::LeaseSettlement {
+                            operation: "repository_mutation",
+                            primary: Box::new(primary),
+                            cleanup: Box::new(cleanup),
+                        }))),
+                        (Err(payload), Ok(())) => Ok(Err(payload)),
+                        (Err(payload), Err(cleanup)) => {
+                            Ok(Err(Box::new(LeasePanicSettlement { payload, cleanup })))
+                        }
+                    }
                 }
                 Err(entry) => Err(entry),
             }

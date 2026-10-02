@@ -143,7 +143,7 @@ pub async fn scan_dependencies_online(
     provider: State<'_, Arc<ProviderService>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<DependencyInsightReport, IpcError> {
-    let request = begin_request(&scope)?;
+    let request = begin_online_scan(&scope)?;
     if let Some(repo_path) = target.repo_path.clone() {
         dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
     }

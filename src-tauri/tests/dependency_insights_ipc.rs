@@ -293,6 +293,26 @@ fn independent_selections_and_same_generation_operations_do_not_supersede_each_o
 }
 
 #[test]
+fn duplicate_online_scans_for_an_active_generation_are_refused() {
+    let requests = RequestGenerations::default();
+    let active = requests.begin_online_scan(&scope("online-scan", 1)).expect("first scan");
+    let duplicate = requests
+        .begin_online_scan(&scope("online-scan", 1))
+        .expect_err("duplicate active scan must be refused");
+    assert!(matches!(
+        duplicate,
+        Error::DependencyInsights { reason: DependencyInsightsRejection::RequestSuperseded { .. } }
+    ));
+    let other_operation =
+        requests.begin(&scope("online-scan", 1)).expect("non-scan operation remains independent");
+    requests.checkpoint(&active).expect("first scan remains current");
+    requests.checkpoint(&other_operation).expect("other operation remains current");
+    drop(active);
+    let retried = requests.begin_online_scan(&scope("online-scan", 1)).expect("released scan slot");
+    requests.checkpoint(&retried).expect("retried scan remains current");
+}
+
+#[test]
 fn request_selection_registry_is_bounded_and_existing_selections_can_advance() {
     use ngg::dependency_insights_commands::implementation::MAX_REQUEST_SELECTIONS;
     let requests = RequestGenerations::default();

@@ -41,6 +41,11 @@ describe('classifyRemoteProvider', () => {
     expect(classifyRemoteProvider('ssh://git@github.com:22/owner/repo.git'))
       .toEqual({ kind: 'github', host: 'github.com' })
   })
+
+  it('does not classify a file remote on a GitHub hostname as GitHub', () => {
+    expect(classifyRemoteProvider('file://github.com/owner/repo.git'))
+      .toEqual({ kind: 'unknown', host: null })
+  })
 })
 
 describe('hostFromSanitizedRemoteUrl', () => {

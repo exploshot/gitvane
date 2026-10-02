@@ -21,6 +21,9 @@ const FILE_CONTENT: &str = "unchanged\n";
 const WORKING_CONTENT: &str = "active checkout change\n";
 const ADVISORY_OPERATION: &str = "agent_lease_advisory";
 const NONZERO_EXIT: u8 = 7;
+const OUTPUT_BURST_COUNT: usize = 100;
+const OUTPUT_BURST_PAUSE: &str = "0.02";
+const OUTPUT_TAIL: &str = "diagnostic-tail-marker";
 
 #[test]
 fn pinned_worktree_identity_rejects_same_path_directory_replacement() {
@@ -133,6 +136,26 @@ async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
     assert_eq!(red.checks[0].status, LocalCheckStatus::Failed { exit_code: 7 });
     assert_eq!(red.verdict, LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] });
     fixture.assert_untouched_and_cleaned();
+}
+
+#[tokio::test]
+async fn output_is_drained_while_a_check_process_runs() {
+    let fixture = Fixture::new();
+    let path = fixture.path().to_str().expect("fixture path");
+    let script = format!(
+        "i=0; while [ \"$i\" -lt {OUTPUT_BURST_COUNT} ]; do printf x; sleep {OUTPUT_BURST_PAUSE}; i=$((i+1)); done; printf {OUTPUT_TAIL}"
+    );
+    let run = run_local_check_suite(
+        path,
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("output", script.as_str(), 10)],
+    )
+    .await
+    .expect("output run");
+    assert_eq!(run.checks.len(), 1, "output check population");
+    assert!(run.checks[0].output_excerpt.contains(OUTPUT_TAIL));
+    assert!(run.checks[0].output_excerpt.len() <= shared_types::MAX_LOCAL_CHECK_OUTPUT_BYTES);
 }
 
 #[tokio::test]

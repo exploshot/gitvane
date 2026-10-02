@@ -176,6 +176,7 @@ define_error_codes! {
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
+    Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,
     Error::ReviewPrecomputeCapacityBusy { .. } => "review_precompute_capacity_busy", Busy,
     Error::ReviewPrecomputeRuntimeUnavailable => "review_precompute_runtime_unavailable", Internal,
     Error::ReviewPrecomputeFailed { .. } => "review_precompute_failed", Internal,

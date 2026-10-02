@@ -404,6 +404,9 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
+    HistoryPinRetirementOverflow { limit: usize, dropped: usize },
+
     #[error("review precompute queue is at capacity {capacity}")]
     ReviewPrecomputeCapacityBusy { capacity: u32 },
 

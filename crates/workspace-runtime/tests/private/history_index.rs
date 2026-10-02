@@ -15,6 +15,25 @@ fn cancelled_index_work_is_refused_by_shared_checkpoint() {
     ));
 }
 
+#[test]
+fn retired_pin_failure_retention_is_bounded_and_reports_overflow() {
+    let owner = HistoryOwner::in_process();
+    let retained = Mutex::new(Vec::new());
+    let failures = (0..=MAX_RETIREMENT_FAILURES)
+        .map(|index| invalid(format!("retired pin failure {index}")))
+        .collect::<Vec<_>>();
+    let population = failures.len();
+    assert!(population > MAX_RETIREMENT_FAILURES);
+    let error =
+        retain_retirement_failures(&retained, &owner, failures).expect_err("overflow is reported");
+    assert!(matches!(
+        error,
+        Error::HistoryPinRetirementOverflow { limit, dropped: 1 }
+            if limit == MAX_RETIREMENT_FAILURES
+    ));
+    assert_eq!(retained.lock().expect("retained failures").len(), MAX_RETIREMENT_FAILURES);
+}
+
 #[tokio::test]
 async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
     const SNAPSHOT: &str = "admission-checkpoint-snapshot";

@@ -528,6 +528,41 @@ async fn indexed_reads_preserve_global_admission_limits() {
     assert!(!called.load(Ordering::SeqCst));
 }
 
+#[tokio::test]
+async fn saturated_superseding_job_sequence_can_be_retried_after_admission_frees() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 2, records: 8, result_bytes: 1024 }).unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "sequence-retry", "occupant");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let old_id = job(SUPERSEDED_QUERY);
+    let (queued, _queued_started, _queued_release) =
+        hold_read_as(scheduler.clone(), GitOperationKind::Read, "sequence-retry", old_id.clone());
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if matches!(scheduler.poll(&old_id), Ok(progress) if progress.phase == JobPhase::Queued)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let replacement = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(replacement.clone()), |_| Ok(())).await,
+        Err(Error::SchedulerSaturated { .. })
+    ));
+    scheduler
+        .cancel(&JobCancelRequest { job: old_id, reason: JobCancellationReason::RequestedByUser })
+        .unwrap();
+    assert!(matches!(queued.await.unwrap(), Err(Error::JobCancelled { .. })));
+    scheduler.run(GitOperationKind::Read, None, Some(replacement), |_| Ok(())).await.unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+}
+
 type HeldRead = (
     tokio::task::JoinHandle<Result<(), Error>>,
     tokio::sync::oneshot::Receiver<()>,

@@ -247,6 +247,8 @@ fn grant_limit_rejects_new_identity_and_allows_update_at_capacity() {
     assert_eq!(updated.canonical_path, "/repo/updated");
 }
 
+const PAYLOAD_LIMIT_UPDATE_TRIGGER: &str = "durable_authorized_repositories_payload_limit_update";
+
 #[test]
 fn oversized_existing_grant_can_be_replaced_at_capacity() {
     let root = tempfile::tempdir().unwrap();
@@ -267,6 +269,14 @@ fn oversized_existing_grant_can_be_replaced_at_capacity() {
     assert!(existing_count >= 1);
     assert_eq!(existing_count, AUTHORIZED_REPOSITORY_LIST_LIMIT);
     let oversized = vec![0_u8; DURABLE_RECORD_BUDGET_BYTES + 1];
+    let trigger: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+            params![PAYLOAD_LIMIT_UPDATE_TRIGGER],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection.execute_batch(&format!("DROP TRIGGER {PAYLOAD_LIMIT_UPDATE_TRIGGER}")).unwrap();
     assert_eq!(
         connection
             .execute(
@@ -276,6 +286,7 @@ fn oversized_existing_grant_can_be_replaced_at_capacity() {
             .unwrap(),
         1
     );
+    connection.execute_batch(&trigger).unwrap();
     drop(connection);
 
     record_authorized_repository(&store, DurableGrantee::Gui, "directory:0000", "/repo/replaced")

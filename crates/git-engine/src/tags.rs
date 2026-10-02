@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::process::{Command, Output, Stdio};
 
 use git2::{ErrorCode, Object, Oid, Repository, Tag};
@@ -40,17 +41,95 @@ const GIT_CONFIG_FALSE: &[u8] = b"false\n";
 const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
 const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
+const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LIST_TAG_COUNT: usize = 100_000;
+const TAG_READ_CHUNK_BYTES: usize = 8192;
+const LIST_TAGS_STDOUT_MISSING: &str = "git tag stdout was not piped";
 
 pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let output = git_command(repo_path, &repo, environment)?
+    let mut child = git_command(repo_path, &repo, environment)?
         .arg(GIT_TAG)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
-    successful_output(&output, LIST_TAGS)?;
-    let names = String::from_utf8(output.stdout)
-        .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
-    Ok(names.lines().map(str::to_owned).collect())
+    let stdout = child.stdout.take().ok_or_else(|| Error::Git {
+        operation: LIST_TAGS,
+        detail: LIST_TAGS_STDOUT_MISSING.to_owned(),
+    })?;
+    let names = read_tag_names(stdout);
+    if names.is_err() {
+        let kill = child.kill();
+        let waited = child.wait();
+        if let Err(error) = kill
+            && error.kind() != std::io::ErrorKind::InvalidInput
+        {
+            return Err(Error::Git { operation: LIST_TAGS, detail: error.to_string() });
+        }
+        waited.map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
+        return names;
+    }
+    let status = child
+        .wait()
+        .map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
+    if !status.success() {
+        return Err(Error::Git {
+            operation: LIST_TAGS,
+            detail: format!("git tag exited with status {status}"),
+        });
+    }
+    names
+}
+
+fn read_tag_names(mut stdout: impl Read) -> Result<Vec<String>, Error> {
+    let mut names = Vec::new();
+    let mut line = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut chunk = [0u8; TAG_READ_CHUNK_BYTES];
+    loop {
+        let count = stdout
+            .read(&mut chunk)
+            .map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
+        if count == 0 {
+            break;
+        }
+        total_bytes += count;
+        if total_bytes > MAX_LIST_TAG_BYTES {
+            return Err(Error::OutputLimitExceeded {
+                operation: LIST_TAGS,
+                limit: MAX_LIST_TAG_BYTES,
+            });
+        }
+        for &byte in &chunk[..count] {
+            if byte == b'\n' {
+                if names.len() >= MAX_LIST_TAG_COUNT {
+                    return Err(Error::TagCountLimitExceeded {
+                        operation: LIST_TAGS,
+                        limit: MAX_LIST_TAG_COUNT,
+                    });
+                }
+                let name = String::from_utf8(std::mem::take(&mut line)).map_err(|error| {
+                    Error::Git { operation: LIST_TAGS, detail: error.to_string() }
+                })?;
+                names.push(name);
+            } else {
+                line.push(byte);
+            }
+        }
+    }
+    if !line.is_empty() {
+        if names.len() >= MAX_LIST_TAG_COUNT {
+            return Err(Error::TagCountLimitExceeded {
+                operation: LIST_TAGS,
+                limit: MAX_LIST_TAG_COUNT,
+            });
+        }
+        let name = String::from_utf8(line)
+            .map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
+        names.push(name);
+    }
+    Ok(names)
 }
 
 pub fn delete_tag(

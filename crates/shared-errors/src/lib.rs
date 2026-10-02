@@ -189,6 +189,9 @@ pub enum Error {
     #[error("git operation '{operation}' exceeded its {limit}-byte output limit")]
     OutputLimitExceeded { operation: &'static str, limit: usize },
 
+    #[error("git operation '{operation}' exceeded its {limit}-tag limit")]
+    TagCountLimitExceeded { operation: &'static str, limit: usize },
+
     #[error("branch removal backup ref is malformed: {ref_name}: {source}")]
     BranchRemovalBackupRefMalformed {
         ref_name: String,

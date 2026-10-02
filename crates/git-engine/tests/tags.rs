@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git_engine::{GitEnvironmentPolicy, create_tag};
+use git_engine::{GitEnvironmentPolicy, create_tag, list_tags};
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{TagAnnotation, TagCreateRequest};
@@ -33,6 +33,63 @@ const REAL_GIT: &str = "GITVANE_SIGNED_TAG_REAL_GIT";
 const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
 #[cfg(unix)]
 const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
+const LIST_TAGS_LIMIT_CASE: &str = "GITVANE_LIST_TAGS_LIMIT_CASE";
+const TAG_COUNT_OUTPUT: &str = "count";
+const TAG_BYTE_OUTPUT: &str = "bytes";
+const LIST_TAGS_LIMIT_CASES: [&str; 2] = [TAG_COUNT_OUTPUT, TAG_BYTE_OUTPUT];
+const EXCESS_TAG_COUNT: usize = 100_001;
+const EXCESS_TAG_BYTES: usize = 4 * 1024 * 1024 + 1;
+
+#[test]
+fn list_tags_refuses_excessive_output_and_tag_count() {
+    let directory = tempfile::tempdir().expect("shim directory");
+    let shim = directory.path().join("git");
+    common::script_fixture::write_executable(
+        &shim,
+        &format!(
+            "#!/bin/sh\ncase \"$GITVANE_LIST_TAGS_LIMIT_CASE\" in count) awk 'BEGIN {{ for (i = 0; i < {EXCESS_TAG_COUNT}; i++) print \"tag\" }}' ;; bytes) head -c {EXCESS_TAG_BYTES} /dev/zero ;; esac\n"
+        ),
+    );
+    let original_path = std::env::var_os("PATH").expect("PATH");
+    let mut paths = vec![directory.path().to_path_buf()];
+    paths.extend(std::env::split_paths(&original_path));
+    let path = std::env::join_paths(paths).expect("shim PATH");
+
+    let mut completed = 0;
+    for case in LIST_TAGS_LIMIT_CASES {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--ignored", "--exact", "tags::list_tags_limit_child", "--nocapture"])
+            .env(LIST_TAGS_LIMIT_CASE, case)
+            .env("PATH", &path)
+            .output()
+            .expect("tag limit child");
+        assert!(
+            output.status.success(),
+            "{case}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        completed += 1;
+    }
+    assert!(completed >= 2, "expected both tag limits to be exercised");
+}
+
+#[test]
+#[ignore = "isolated child uses a git output shim"]
+fn list_tags_limit_child() {
+    let case = std::env::var(LIST_TAGS_LIMIT_CASE).expect("tag limit case");
+    let fixture = Fixture::new("tag-list-limit");
+    let error = list_tags(fixture.path(), GitEnvironmentPolicy::HonourCaller).unwrap_err();
+    match case.as_str() {
+        TAG_COUNT_OUTPUT => {
+            assert!(matches!(error, Error::TagCountLimitExceeded { .. }), "{error:?}");
+        }
+        TAG_BYTE_OUTPUT => {
+            assert!(matches!(error, Error::OutputLimitExceeded { .. }), "{error:?}");
+        }
+        other => panic!("unexpected tag limit case {other}"),
+    }
+}
 
 #[cfg(unix)]
 #[test]

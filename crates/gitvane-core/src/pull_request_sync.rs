@@ -33,7 +33,7 @@ pub const UNCLASSIFIED_FAILURE_MESSAGE: &str =
 pub const PARTIAL_SYNC_STALL_BOUND_SECONDS: i64 = 300;
 
 pub fn partial_sync_in_progress(last_attempt_at: i64, now: i64) -> bool {
-    now.saturating_sub(last_attempt_at) <= PARTIAL_SYNC_STALL_BOUND_SECONDS
+    (0..=PARTIAL_SYNC_STALL_BOUND_SECONDS).contains(&now.saturating_sub(last_attempt_at))
 }
 
 pub fn map_pull_request_state(state: PullRequestSyncState) -> PullRequestState {

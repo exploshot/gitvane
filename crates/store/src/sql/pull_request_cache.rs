@@ -464,6 +464,15 @@ pub fn read_pull_request_cache(
     scope: &PullRequestSyncScope,
     after: Option<&PullRequestCacheCursor>,
 ) -> Result<PullRequestCacheSnapshot> {
+    read_pull_request_cache_filtered(connection, scope, None, after)
+}
+
+pub fn read_pull_request_cache_filtered(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+    state: Option<PullRequestState>,
+    after: Option<&PullRequestCacheCursor>,
+) -> Result<PullRequestCacheSnapshot> {
     let now = current_unix_seconds()?;
     unwrap_transaction(
         READ_CACHE_OPERATION,
@@ -531,6 +540,10 @@ pub fn read_pull_request_cache(
             let mut query = pr_dsl::pull_request
                 .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
                 .into_boxed();
+
+            if let Some(state) = state {
+                query = query.filter(pr_dsl::state.eq(state));
+            }
 
             if let Some(cursor) = after {
                 query = match cursor.last_provider_updated_at {

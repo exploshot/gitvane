@@ -87,8 +87,8 @@ pub use pull_request_cache::{
     ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
     PullRequestCacheSnapshot, PullRequestCacheTarget, PullRequestCacheTargetCursor,
     PullRequestCacheTargets, RegisteredPullRequestCache, list_pull_request_cache_targets,
-    next_conflict_retry_after, read_pull_request_cache, rebind_pull_request_cache_account,
-    register_provider_account, register_pull_request_cache,
+    next_conflict_retry_after, read_pull_request_cache, read_pull_request_cache_filtered,
+    rebind_pull_request_cache_account, register_provider_account, register_pull_request_cache,
 };
 pub use pull_request_inbox::{
     APPLY_INBOX_PAGE_OPERATION, BEGIN_INBOX_SWEEP_OPERATION, FINISH_INBOX_SWEEP_OPERATION,

@@ -11,7 +11,8 @@ use store::{
     PullRequestState, PullRequestSyncScope, RecordId, ReviewDraftState, StoredDeployment,
     StoredProviderKind, list_provider_accounts, list_provider_repositories,
     list_pull_request_cache_targets, open_app_sql_store, read_pull_request_cache,
-    rebind_pull_request_cache_account, register_pull_request_cache,
+    read_pull_request_cache_filtered, rebind_pull_request_cache_account,
+    register_pull_request_cache,
 };
 
 use crate::sql_support::{
@@ -556,6 +557,81 @@ fn test_unsynced_cache_revision_tracks_sort_key_writes_without_sync_state() {
         read_pull_request_cache(&mut connection, &scope, Some(&fresh_cursor)),
         "cursor revision changed",
     );
+}
+
+#[test]
+fn pull_request_cache_filters_state_before_applying_the_window() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    connection.batch_execute("DELETE FROM pull_request;").expect("clear seeded pull request");
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let open_rows = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit") + 1;
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for index in 0..open_rows {
+                diesel::insert_into(pr_dsl::pull_request)
+                    .values((
+                        pr_dsl::id.eq(RecordId::generate().expect("record id")),
+                        pr_dsl::provider_repository_id.eq(&scope.provider_repository_id),
+                        pr_dsl::remote_pull_request_id.eq(format!("open-{index}")),
+                        pr_dsl::number.eq(i32::try_from(index + 1).expect("fixture number")),
+                        pr_dsl::title.eq("open"),
+                        pr_dsl::state.eq(PullRequestState::Open),
+                        pr_dsl::head_oid.eq(head.clone()),
+                        pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                        pr_dsl::provider_updated_at.eq(Some(
+                            BASE_TIMESTAMP + i64::try_from(index + 1).expect("fixture timestamp"),
+                        )),
+                    ))
+                    .execute(conn)?;
+            }
+            diesel::insert_into(pr_dsl::pull_request)
+                .values((
+                    pr_dsl::id.eq(RecordId::generate().expect("record id")),
+                    pr_dsl::provider_repository_id.eq(&scope.provider_repository_id),
+                    pr_dsl::remote_pull_request_id.eq("closed-match"),
+                    pr_dsl::number.eq(i32::try_from(open_rows + 1).expect("fixture number")),
+                    pr_dsl::title.eq("closed"),
+                    pr_dsl::state.eq(PullRequestState::Closed),
+                    pr_dsl::head_oid.eq(head.clone()),
+                    pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                    pr_dsl::provider_updated_at.eq(Some(BASE_TIMESTAMP)),
+                ))
+                .execute(conn)?;
+            Ok(())
+        })
+        .expect("seed pull requests");
+
+    let population: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .count()
+        .get_result(&mut connection)
+        .expect("pull request population");
+    assert!(population > PULL_REQUEST_LIST_LIMIT);
+    let matching_population: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .filter(pr_dsl::state.eq(PullRequestState::Closed))
+        .count()
+        .get_result(&mut connection)
+        .expect("matching pull request population");
+    assert!(matching_population >= 1);
+
+    let snapshot = read_pull_request_cache_filtered(
+        &mut connection,
+        &scope,
+        Some(PullRequestState::Closed),
+        None,
+    )
+    .expect("filtered pull request cache");
+    assert_eq!(snapshot.items.len(), usize::try_from(matching_population).expect("match count"));
+    assert_eq!(snapshot.items[0].number, i32::try_from(open_rows + 1).expect("fixture number"));
 }
 
 #[test]

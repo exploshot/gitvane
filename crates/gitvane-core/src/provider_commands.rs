@@ -117,6 +117,7 @@ pub const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is n
 const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
 const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
 const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
+const REVIEW_DETAIL_NUMBER_INVALID: &str = "Pull request detail number is invalid";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
@@ -327,6 +328,9 @@ pub async fn get_provider_review_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let repository = repository_identity(connection.scope(), &repository)?;
     let request = connection.request(&repository, number).await?;
+    if request.number != number {
+        return Err(invalid(REVIEW_DETAIL_NUMBER_INVALID));
+    }
     let (files, comments, checks, statuses) = tokio::join!(
         connection.files(&repository, number, PageCursor::First),
         connection.comments(&repository, number, PageCursor::First),

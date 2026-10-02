@@ -73,7 +73,6 @@ pub(super) struct ReadJobs {
     local: HashMap<JobId, usize>,
     pub(super) sequences: HashMap<String, u32>,
     pub(super) sequence_order: VecDeque<String>,
-    pub(super) sequence_floor: Option<u32>,
     registrations: u64,
 }
 impl ReadJobs {
@@ -104,9 +103,7 @@ impl ReadJobs {
             }
         }
         let watermark = self.sequences.get(&job.query_key).copied();
-        if watermark.is_some_and(|sequence| sequence >= job.sequence)
-            || watermark.is_none() && self.sequence_floor.is_some_and(|floor| job.sequence <= floor)
-        {
+        if watermark.is_some_and(|sequence| sequence >= job.sequence) {
             return Err(invalid(STALE_SEQUENCE));
         }
         while self.jobs.len() >= READ_JOB_CAPACITY {
@@ -160,9 +157,7 @@ impl ReadJobs {
                     }
                 }
                 let key = retired.ok_or_else(|| invalid(INCONSISTENT))?;
-                let sequence = self.sequences.remove(&key).ok_or_else(|| invalid(INCONSISTENT))?;
-                self.sequence_floor =
-                    Some(self.sequence_floor.map_or(sequence, |floor| floor.max(sequence)));
+                self.sequences.remove(&key).ok_or_else(|| invalid(INCONSISTENT))?;
             }
             self.sequence_order.push_back(job.query_key.clone());
         }

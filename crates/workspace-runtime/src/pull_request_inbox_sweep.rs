@@ -13,6 +13,8 @@ use tokio::sync::Mutex;
 
 pub const PR_INBOX_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
+const MISSING_POLL_SCHEDULE: &str = "inbox account poll schedule is missing";
+const POLL_DELAY_UNREPRESENTABLE: &str = "inbox account poll delay is unrepresentable";
 
 pub struct InboxPage<C> {
     pub observations: Vec<PullRequestInboxObservation>,
@@ -65,6 +67,7 @@ pub struct InboxSweepResult {
 #[derive(Default)]
 pub struct PullRequestInboxGate {
     accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    next_polls: Mutex<HashMap<String, i64>>,
 }
 
 impl PullRequestInboxGate {
@@ -102,6 +105,44 @@ impl PullRequestInboxGate {
         {
             accounts.remove(connection_id);
         }
+    }
+
+    pub async fn account_poll_due(&self, connection_id: &str, now: i64) -> bool {
+        let next_polls = self.next_polls.lock().await;
+        match next_polls.get(connection_id) {
+            Some(next_poll) => now >= *next_poll,
+            None => true,
+        }
+    }
+
+    pub async fn schedule_account_poll(&self, connection_id: &str, next_poll: i64) {
+        self.next_polls.lock().await.insert(connection_id.to_owned(), next_poll);
+    }
+
+    pub async fn retain_account_polls(&self, connection_ids: &[String]) {
+        self.next_polls
+            .lock()
+            .await
+            .retain(|connection_id, _| connection_ids.iter().any(|active| active == connection_id));
+    }
+
+    pub async fn next_poll_delay_seconds(
+        &self,
+        connection_ids: &[String],
+        now: i64,
+    ) -> Result<Option<u32>, Error> {
+        let next_polls = self.next_polls.lock().await;
+        let mut earliest = None;
+        for connection_id in connection_ids {
+            let next_poll = next_polls
+                .get(connection_id)
+                .ok_or_else(|| Error::Validation { reason: MISSING_POLL_SCHEDULE.to_owned() })?;
+            let remaining = next_poll.saturating_sub(now).max(0);
+            let remaining = u32::try_from(remaining)
+                .map_err(|_| Error::Validation { reason: POLL_DELAY_UNREPRESENTABLE.to_owned() })?;
+            earliest = Some(earliest.map_or(remaining, |current: u32| current.min(remaining)));
+        }
+        Ok(earliest)
     }
 
     pub async fn retained_account_count(&self) -> usize {

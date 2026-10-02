@@ -158,6 +158,22 @@ fn fork_request_binds_only_when_target_repository_matches_remote() {
 }
 
 #[test]
+fn fork_flag_must_match_repository_identity_difference() {
+    let mut inconsistent = request();
+    inconsistent.from_fork = true;
+    let observations = vec![observation(inconsistent)];
+    assert!(observations.len() >= 1);
+
+    let mut imported = plan();
+    let issues = bind_import_hints(&mut imported, &[hint()], &observations);
+
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].hint, hint());
+    assert_eq!(issues[0].reason, StackImportVerificationReason::NoMatchingRequest);
+    assert!(imported.imported_stacks[0].nodes[0].provider_binding.is_none());
+}
+
+#[test]
 fn mismatched_requests_remain_unverified() {
     let mut wrong_number = request();
     wrong_number.number += 1;

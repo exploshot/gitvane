@@ -103,9 +103,10 @@ pub fn resolve_ssh_deployment_target(
             "hostname" => host = Some(value.to_owned()),
             "user" => user = Some(value.to_owned()),
             "port" => {
-                let parsed =
-                    value.parse::<u16>().map_err(|source| Error::InvalidSshPort { source })?;
-                port = Some(parsed);
+                let parsed = value
+                    .parse::<std::num::NonZeroU16>()
+                    .map_err(|source| Error::InvalidSshPort { source })?;
+                port = Some(parsed.get());
             }
             "proxycommand" if value != "none" => proxy_command = Some(value.to_owned()),
             "proxyjump" if value != "none" => proxy_jump = Some(value.to_owned()),
@@ -115,7 +116,7 @@ pub fn resolve_ssh_deployment_target(
     RemoteDeploymentTarget::new(
         host.ok_or(Error::ConsentUnreadable)?,
         Some(user.ok_or(Error::ConsentUnreadable)?),
-        port.filter(|port| *port != SSH_CONFIG_PORT).ok_or(Error::ConsentUnreadable)?,
+        port.ok_or(Error::ConsentUnreadable)?,
     )
     .and_then(|target| target.with_proxy_command(proxy_command))
     .and_then(|target| target.with_proxy_jump(proxy_jump))

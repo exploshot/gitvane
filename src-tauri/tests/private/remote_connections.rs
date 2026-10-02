@@ -1299,6 +1299,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::ConsentMissing => "ConsentMissing",
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
+        ConnectError::InvalidSshPort { .. } => "InvalidSshPort",
         ConnectError::Artifact(_) => "Artifact",
         ConnectError::Preparation(_) => "Preparation",
         ConnectError::Tunnel(_) => "Tunnel",
@@ -1344,6 +1345,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             ConnectError::ConsentUnreadable,
             IpcErrorCode::RemoteConnect,
             FailureCode::ConsentUnreadable,
+        ),
+        (
+            ConnectError::InvalidSshPort { source: "not-a-port".parse::<u16>().unwrap_err() },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::InvalidSshPort,
         ),
         (
             ConnectError::Artifact(DaemonArtifactError::DigestMismatch),
@@ -1452,7 +1458,7 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
     ];
     let covered: std::collections::BTreeSet<&str> =
         cases.iter().map(|(error, _, _)| connect_error_variant(error)).collect();
-    assert_eq!(covered.len(), 26, "{covered:?}");
+    assert_eq!(covered.len(), 27, "{covered:?}");
     assert!(cases.len() > covered.len());
     for (error, expected_code, expected_failure) in cases {
         let variant = connect_error_variant(&error);

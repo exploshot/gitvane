@@ -102,6 +102,26 @@ fn malformed_ssh_config_port_reports_the_parse_failure() {
 }
 
 #[test]
+fn zero_ssh_config_port_reports_the_parse_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let wrapper = root.path().join("ssh-wrapper");
+    fs::write(&wrapper, "#!/bin/sh\nprintf 'hostname server.example.test\nuser alice\nport 0\n'\n")
+        .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let alias = RemoteDeploymentTarget::new("box".to_owned(), None, SSH_CONFIG_PORT).unwrap();
+
+    let error = resolve_ssh_deployment_target(&wrapper, &alias).unwrap_err();
+    assert!(matches!(
+        &error,
+        RemoteConnectError::InvalidSshPort { source } if *source.kind() == IntErrorKind::Zero
+    ));
+    assert_eq!(
+        RemoteConnectFailure::from_error(&error).code(),
+        RemoteConnectFailureCode::InvalidSshPort
+    );
+}
+
+#[test]
 fn changed_proxy_command_changes_the_approved_route() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config");

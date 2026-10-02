@@ -335,11 +335,15 @@ impl GithubAdapter {
     ) -> Result<ChangeRequest> {
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".to_string(), positive_number(number)?]);
-        parse_change_request(
+        let change = parse_change_request(
             &self.client.get(&borrow_path(&path)).await?,
             self.scope().instance(),
             repository.remote_id(),
-        )
+        )?;
+        if change.number != number {
+            return Err(wire::rejected("pull request number"));
+        }
+        Ok(change)
     }
 
     async fn change_request_once(
@@ -349,11 +353,15 @@ impl GithubAdapter {
     ) -> Result<ChangeRequest> {
         let mut path = self.repository_path_once(repository).await?;
         path.extend(["pulls".to_string(), positive_number(number)?]);
-        parse_change_request(
+        let change = parse_change_request(
             &self.client.get_once(&borrow_path(&path)).await?,
             self.scope().instance(),
             repository.remote_id(),
-        )
+        )?;
+        if change.number != number {
+            return Err(wire::rejected("pull request number"));
+        }
+        Ok(change)
     }
 
     async fn stack_path_once(

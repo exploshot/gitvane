@@ -208,7 +208,15 @@ impl GitlabAdapter {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
-        crate::provider_issues::gitlab_issue(&value, self.scope().instance(), repository.locator())
+        let issue = crate::provider_issues::gitlab_issue(
+            &value,
+            self.scope().instance(),
+            repository.locator(),
+        )?;
+        if issue.number != number {
+            return Err(wire::rejected("issue number"));
+        }
+        Ok(issue)
     }
 
     pub async fn change_request(
@@ -218,11 +226,15 @@ impl GitlabAdapter {
     ) -> Result<ChangeRequest> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
-        parse_change_request(
+        let change = parse_change_request(
             &self.client.get(&borrow_path(&path)).await?,
             self.scope().instance(),
             repository.remote_id(),
-        )
+        )?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
+        Ok(change)
     }
 
     pub async fn review_diff_version(
@@ -236,6 +248,9 @@ impl GitlabAdapter {
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
         let change = parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         if change.head_oid != expected_head {
             return Err(wire::rejected("review head changed"));
@@ -260,11 +275,15 @@ impl GitlabAdapter {
     ) -> Result<ChangeRequest> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
-        parse_change_request(
+        let change = parse_change_request(
             &self.client.get_once(&borrow_path(&path)).await?,
             self.scope().instance(),
             repository.remote_id(),
-        )
+        )?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
+        Ok(change)
     }
     pub async fn changed_files(
         &self,

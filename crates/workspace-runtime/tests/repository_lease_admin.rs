@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
+#[cfg(feature = "lease-test-support")]
+use workspace_runtime::repository_lease_admin::break_repository_lease_after;
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseState, break_repository_lease, hold_repository_lease, inspect_repository_lease,
     retire_broken_repository_lease,
@@ -20,6 +22,8 @@ use workspace_runtime::repository_scope::{
 
 const HOLD_OWNER: &str = "gv";
 const HOLD_TASK: &str = "maintenance";
+const SUCCESSOR_OWNER: &str = "successor";
+const SUCCESSOR_TASK: &str = "recovery";
 const UNKNOWN_LEASE_ID: &str = "ffffffffffffffffffffffffffffffff";
 const LEASE_WORKERS: usize = 2;
 
@@ -97,6 +101,28 @@ fn breaking_a_lease_fences_its_holder() {
     assert!(hold.release().is_err());
     let observed = inspect_repository_lease(scope, admission).unwrap().unwrap();
     assert_eq!(observed.state, RepositoryLeaseState::Broken);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn break_result_stays_bound_to_the_broken_lease_after_successor_acquisition() {
+    let (_root, scope, admission) = setup();
+    let first =
+        hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
+    let first_view = first.view().clone();
+    let backend = RepositoryLocalLeaseBackend::new(scope.clone(), admission.clone()).unwrap();
+    let (broken, successor) =
+        break_repository_lease_after(&backend, &admission, &first_view.lease_id, || {
+            hold_repository_lease(scope, admission, SUCCESSOR_OWNER, SUCCESSOR_TASK).unwrap()
+        })
+        .unwrap();
+    assert_eq!(broken.lease_id, first_view.lease_id);
+    assert_eq!(broken.fence, first_view.fence);
+    assert_eq!(broken.state, RepositoryLeaseState::Broken);
+    assert_eq!(successor.view().state, RepositoryLeaseState::Active);
+    assert_ne!(broken.lease_id, successor.view().lease_id);
+    successor.release().unwrap();
+    assert!(first.release().is_err());
 }
 
 #[test]

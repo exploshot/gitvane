@@ -251,8 +251,8 @@ fn monitor_inner(
         .begin_mutation()
         .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
     match started {
-        Ok((permit, (child, input_reader, input_writer))) => {
-            settle(&context, permit, child, input_reader, input_writer, launch, sink, outcome)
+        Ok((permit, (child, input_pipe))) => {
+            settle(&context, permit, child, input_pipe, launch, sink, outcome)
         }
         Err(error) => launch_failed(outcome, error),
     }
@@ -289,15 +289,14 @@ fn settle(
     context: &WorkerContext,
     permit: MutationPermit,
     child: Child,
-    input_reader: File,
-    input_writer: File,
+    input_pipe: InputPipe,
     launch: &WorkerProcessLaunch,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
 ) -> WorkerResult<()> {
     let mut child = ProcessGuard::new(child);
     match catch_unwind(AssertUnwindSafe(|| {
-        settle_inner(context, permit, &mut child, input_reader, input_writer, launch, sink, outcome)
+        settle_inner(context, permit, &mut child, input_pipe, launch, sink, outcome)
     })) {
         Ok(result) => result,
         Err(_) => {
@@ -319,8 +318,7 @@ fn settle_inner(
     context: &WorkerContext,
     permit: MutationPermit,
     child: &mut ProcessGuard,
-    input_reader: File,
-    input_writer: File,
+    input_pipe: InputPipe,
     launch: &WorkerProcessLaunch,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
@@ -332,7 +330,7 @@ fn settle_inner(
         None => &[],
     };
     let mut streams = Streams::new(input, sink);
-    let stop = match streams.attach(child.child_mut()?, input_reader, input_writer) {
+    let stop = match streams.attach(child.child_mut()?, input_pipe) {
         Ok(()) => streams.observe(context, group, limits.max_runtime),
         Err(error) => Stop::Failed(error),
     };
@@ -516,7 +514,12 @@ fn terminate(
     completed(merge(failure, signal_group(group, Signal::KILL)))
 }
 
-fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Child, File, File)> {
+struct InputPipe {
+    reader: File,
+    writer: File,
+}
+
+fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Child, InputPipe)> {
     let (reader, writer) = pipe().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
     fcntl_setfd(&reader, FdFlags::CLOEXEC)
         .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
@@ -559,7 +562,7 @@ fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Chil
         command.current_dir(directory);
     }
     let child = command.spawn().map_err(WorkerError::Spawn)?;
-    Ok((child, input_reader, input_writer))
+    Ok((child, InputPipe { reader: input_reader, writer: input_writer }))
 }
 
 struct Streams<'a> {
@@ -583,7 +586,8 @@ impl<'a> Streams<'a> {
             sink,
         }
     }
-    fn attach(&mut self, child: &mut Child, stdin_reader: File, stdin: File) -> WorkerResult<()> {
+    fn attach(&mut self, child: &mut Child, input_pipe: InputPipe) -> WorkerResult<()> {
+        let InputPipe { reader: stdin_reader, writer: stdin } = input_pipe;
         let stdout = child
             .stdout
             .take()

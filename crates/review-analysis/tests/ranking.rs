@@ -1,6 +1,7 @@
 use review_analysis::{
     InboxCiUrgency, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
-    MAX_INBOX_ACCOUNT_STATUS_BYTES, MAX_INBOX_ACCOUNT_STATUSES, rank_pull_request_inbox,
+    MAX_INBOX_ACCOUNT_STATUS_BYTES, MAX_INBOX_ACCOUNT_STATUSES, MAX_INBOX_ROW_BYTES,
+    rank_pull_request_inbox,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
@@ -149,6 +150,16 @@ fn ranking_rejects_combined_account_status_bytes_with_empty_inbox() {
     context.accounts = vec![account; 2];
 
     assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn ranking_rejects_combined_row_bytes_before_ranking() {
+    let mut rows = inputs(10);
+    assert!(rows.len() >= 2);
+    rows[0].row.pull_request.title = "x".repeat(MAX_INBOX_ROW_BYTES / 2 + 1);
+    rows[1].row.pull_request.title = "x".repeat(MAX_INBOX_ROW_BYTES / 2 + 1);
+
+    assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
 }
 
 fn assert_oversized_status_rejected(account: PrInboxAccountStatus) {

@@ -407,6 +407,27 @@ fn degrades_provider_omitted_coverage_to_local_line_evidence() {
 }
 
 #[test]
+fn rejects_unavailable_inventory_coverage_when_local_lines_are_complete() {
+    let fixture = fixture();
+    let mut reconciled = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![complete_file()]),
+    )
+    .expect("reconcile complete local evidence");
+    reconciled.inventory.files[0].line_coverage = ReviewFileLineCoverage::Unavailable {
+        reason: ReviewLineUnavailableReason::ProviderOmitted,
+    };
+
+    assert!(matches!(
+        analyze_pull_request(
+            fixture.directory.path().to_str().expect("fixture path"),
+            &reconciled.inventory
+        ),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[test]
 fn degrades_a_truncated_provider_page_to_local_line_evidence() {
     let fixture = dual_fixture();
     let reconciled = reconcile_review_capture(

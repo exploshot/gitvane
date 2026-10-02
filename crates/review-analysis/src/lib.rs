@@ -67,6 +67,7 @@ const FIRST_ORDER_RANK: u32 = 0;
 const MAX_BUCKET_STATUSES_PER_ACCOUNT: usize = 2;
 pub const MAX_INBOX_ACCOUNT_STATUSES: usize = MAX_ACCOUNTS * MAX_BUCKET_STATUSES_PER_ACCOUNT;
 pub const MAX_INBOX_ACCOUNT_STATUS_BYTES: usize = 256 * 1024;
+pub const MAX_INBOX_ROW_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnchorVerification {
@@ -162,6 +163,50 @@ fn validate_account_status_allocation(accounts: &[PrInboxAccountStatus]) -> Resu
         }
         if let Some(PrTeamMembershipStatus::RefreshFailed { detail }) = &account.team_membership {
             charge_account_status_bytes(&mut remaining, detail)?;
+        }
+    }
+    Ok(())
+}
+
+fn charge_inbox_row_bytes(remaining: &mut usize, value: &str) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(value.len())
+        .ok_or_else(|| invalid("inbox rows exceed their byte limit"))?;
+    Ok(())
+}
+
+fn validate_inbox_row_allocation(inputs: &[InboxRankingInput]) -> Result<()> {
+    let mut remaining = MAX_INBOX_ROW_BYTES;
+    for input in inputs {
+        let row = &input.row;
+        let pull_request = &row.pull_request;
+        for value in [
+            pull_request.id.as_str(),
+            pull_request.provider_repository_id.as_str(),
+            pull_request.remote_pull_request_id.as_str(),
+            pull_request.title.as_str(),
+            pull_request.head_oid.as_str(),
+            row.connection_id.as_str(),
+            row.provider_account_id.as_str(),
+            row.provider_host.as_str(),
+            row.repository_remote_id.as_str(),
+            row.repository_full_path.as_str(),
+        ] {
+            charge_inbox_row_bytes(&mut remaining, value)?;
+        }
+        if let Some(value) = &row.ci_status {
+            charge_inbox_row_bytes(&mut remaining, value)?;
+        }
+        if let Some(value) = &pull_request.base_oid {
+            charge_inbox_row_bytes(&mut remaining, value)?;
+        }
+        if let Some(value) = &pull_request.author {
+            charge_inbox_row_bytes(&mut remaining, value)?;
+        }
+        if let Some(labels) = &pull_request.labels {
+            for label in labels {
+                charge_inbox_row_bytes(&mut remaining, label)?;
+            }
         }
     }
     Ok(())
@@ -1650,6 +1695,7 @@ pub fn rank_pull_request_inbox(
         return Err(invalid("inbox ranking context or row count is invalid"));
     }
     validate_account_status_allocation(&context.accounts)?;
+    validate_inbox_row_allocation(inputs)?;
     if context.weights != InboxRankingWeights::default() {
         return Err(invalid("inbox ranking weights do not match policy version 1"));
     }

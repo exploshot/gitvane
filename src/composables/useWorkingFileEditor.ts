@@ -87,6 +87,11 @@ export function useWorkingFileEditor(
       discardDraft(activeKey)
       return
     }
+    if (byteLength(content.value) > SOURCE_EDIT.maximumBytes) {
+      discardDraft(activeKey)
+      error.value = SOURCE_EDIT_COPY.tooLarge
+      return
+    }
     const draft = { content: content.value, original: original.value, version: version.value }
     if (!writeDraft(activeKey, draft)) error.value = SOURCE_EDIT_COPY.draftLimit
   }

@@ -24,7 +24,7 @@ export function canOpenDraft(key: string): boolean {
 }
 
 export function writeDraft(key: string, draft: WorkingFileDraft): boolean {
-  if (!canOpenDraft(key)) return false
+  if (!canOpenDraft(key) || new TextEncoder().encode(draft.content).length > SOURCE_EDIT.maximumBytes) return false
   drafts.set(key, draft)
   return true
 }

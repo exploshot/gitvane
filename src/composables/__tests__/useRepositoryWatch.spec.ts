@@ -87,6 +87,36 @@ describe('native repository invalidations', () => {
     expect(changed).toHaveBeenCalledTimes(1)
   })
 
+  it('ignores a stale unwatch failure after a replacement watcher becomes active', async () => {
+    let rejectRemoval!: (reason: Error) => void
+    mocks.unwatch.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRemoval = reject }))
+    const { path } = setup()
+    await flushPromises()
+
+    path.value = '/second'
+    await flushPromises()
+    path.value = '/third'
+    await flushPromises()
+    expect(status()).toEqual({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
+
+    rejectRemoval(new Error('stale removal failure'))
+    await flushPromises()
+    expect(status()).toEqual({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
+  })
+
+  it('keeps the idle status when an unwatch failure arrives after stop', async () => {
+    let rejectRemoval!: (reason: Error) => void
+    mocks.unwatch.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRemoval = reject }))
+    setup()
+    await flushPromises()
+
+    handle?.stop()
+    handle = undefined
+    rejectRemoval(new Error('stale removal failure'))
+    await flushPromises()
+    expect(status()).toEqual({ kind: 'idle', message: '' })
+  })
+
   it('reports watcher failures while retaining the polling fallback and cleans up listeners on stop', async () => {
     const { changed } = setup()
     await flushPromises()

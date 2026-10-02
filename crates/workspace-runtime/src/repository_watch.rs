@@ -850,10 +850,16 @@ pub fn topology_invalidated(
     {
         return Ok(true);
     }
+    let content_root_topology =
+        matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)));
     let relevant: Vec<_> = event
         .paths
         .iter()
-        .filter(|path| !content_roots.iter().any(|root| path.starts_with(root)))
+        .filter(|path| {
+            !content_roots
+                .iter()
+                .any(|root| path.starts_with(root) && !(content_root_topology && *path == root))
+        })
         .collect();
     if !event.paths.is_empty() && relevant.is_empty() {
         return Ok(false);

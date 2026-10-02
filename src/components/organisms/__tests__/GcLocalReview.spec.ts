@@ -180,6 +180,41 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.comments-refusal"]').text()).toBe(JSON.stringify(refusal))
   })
 
+  it('preserves text typed while a reply is pending', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    commands.listLocalReviewThreads.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'listed', result: { revisionOid: 'c'.repeat(40), threads: [thread] } },
+    })
+    commands.replyLocalReviewThread.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mountReview(reactive(review('comments')))
+    await flushPromises()
+    const input = wrapper.get('[data-ui="local-review.reply-input"]')
+    await input.setValue('Submitted reply')
+    await wrapper.get('[data-ui="local-review.reply"]').trigger('click')
+    await input.setValue('New text while submitting')
+    finish?.({ status: 'ok', data: { kind: 'updated', result: {
+      revisionOid: 'd'.repeat(40), thread: { ...thread, comments: [...thread.comments,
+        { id: 'reply-1', author: { kind: 'human' }, body: 'Submitted reply', createdAt: 2 }] },
+    } } })
+    await flushPromises()
+
+    expect((wrapper.get('[data-ui="local-review.reply-input"]').element as HTMLInputElement).value)
+      .toBe('New text while submitting')
+  })
+
+  it('discards merge confirmation state when the local review tab changes', async () => {
+    const wrapper = mountReview(reactive(review()))
+    await wrapper.get('[data-ui="local-review.target-branch"]').setValue('main')
+    await wrapper.get('[data-ui="local-review.merge"]').trigger('click')
+    expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
+
+    await wrapper.setProps({ review: review(), tabId: 'tab-local-review-next' })
+
+    expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(false)
+    expect((wrapper.get('[data-ui="local-review.target-branch"]').element as HTMLInputElement).value).toBe('')
+  })
+
   it('shows not-run checks and never paints a run refusal green', async () => {
     commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
     const refusal = { kind: 'HeadMoved', data: { observedHeadOid: 'e'.repeat(40) } } as const

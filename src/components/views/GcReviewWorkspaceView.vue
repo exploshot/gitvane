@@ -477,7 +477,7 @@ watch(mode, (next) => {
             @refresh="load"
           />
           <div class="review-workspace-main">
-            <GcLocalReview :review="localReview" :tab-id="localTab.id" />
+            <GcLocalReview :key="localTab.id" :review="localReview" :tab-id="localTab.id" />
           </div>
         </template>
       </template>

@@ -15,6 +15,8 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const REPO = '/work/example'
+const PURGE_REMOTE_BUTTON_POPULATION_FLOOR = 1
+const PURGE_CONFIRMATION_LABEL_POPULATION_FLOOR = 1
 const REPORT = {
   purgeId: 'purge-one', commitsScanned: 4, commitsRewritten: 2, commitsDropped: 1,
   planFingerprint: 'wizard-plan-fingerprint',
@@ -106,6 +108,53 @@ describe('GcHistoryPurgeWizard', () => {
     expect(commands.pushRefspec).toHaveBeenCalledWith(REPO, {
       remoteName: 'origin', sourceBranch: 'main', destinationBranch: 'main', expectedRemoteOid: REPORT.remotesContaining[0]!.oldRemoteOid,
     })
+  })
+
+  it('keeps a late force-push result out of the next purge session', async () => {
+    let finishPush: ((value: unknown) => void) | undefined
+    commands.pushRefspec.mockImplementationOnce(() => new Promise(resolve => { finishPush = resolve }))
+    const { wrapper, store } = mountWizard()
+    const finishPurge = async () => {
+      await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
+      await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
+      await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+      await flushPromises()
+    }
+    const selectAndConfirmRemote = async () => {
+      const remoteButtons = wrapper.findAll('button').filter(button => button.text() === 'origin/main')
+      expect(remoteButtons.length).toBeGreaterThanOrEqual(PURGE_REMOTE_BUTTON_POPULATION_FLOOR)
+      const remote = remoteButtons[0]
+      expect(remote).toBeDefined()
+      await remote!.trigger('click')
+      const confirmationLabels = wrapper.findAll('label')
+        .filter(label => label.text().includes(HISTORY_PURGE_COPY.forcePushConfirm))
+      expect(confirmationLabels.length).toBeGreaterThanOrEqual(PURGE_CONFIRMATION_LABEL_POPULATION_FLOOR)
+      const checkbox = confirmationLabels[0]
+      expect(checkbox).toBeDefined()
+      await checkbox!.find('input').setValue(true)
+    }
+
+    await finishPurge()
+    await selectAndConfirmRemote()
+    const forcePushButtons = wrapper.findAll('button')
+      .filter(button => button.text() === HISTORY_PURGE_COPY.forcePush)
+    expect(forcePushButtons.length).toBeGreaterThanOrEqual(PURGE_REMOTE_BUTTON_POPULATION_FLOOR)
+    const pushButton = forcePushButtons[0]
+    expect(pushButton).toBeDefined()
+    await pushButton!.trigger('click')
+    store.close()
+    store.open(REPO, ['.env'])
+    await finishPurge()
+    await selectAndConfirmRemote()
+    finishPush?.({ status: 'ok', data: {} })
+    await flushPromises()
+
+    const nextSessionButtons = wrapper.findAll('button').filter(button => button.text() === 'origin/main')
+    expect(nextSessionButtons.length).toBeGreaterThanOrEqual(PURGE_REMOTE_BUTTON_POPULATION_FLOOR)
+    const nextSessionRemote = nextSessionButtons[0]
+    expect(nextSessionRemote?.attributes('disabled')).toBeUndefined()
   })
 
   it('shows commit progress and a cancel action while purge runs', async () => {

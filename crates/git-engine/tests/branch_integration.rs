@@ -34,6 +34,8 @@ const SESSION_READ_DEADLINE: Duration = Duration::from_secs(5);
 const SESSION_TOO_LARGE: &str = "branch integration session exceeds its bound";
 #[cfg(unix)]
 const FIFO_PERMISSIONS: libc::mode_t = 0o600;
+const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
+const OVERSIZED_MERGE_HEAD_BYTES: usize = MAX_MERGE_HEAD_BYTES + 1;
 
 #[cfg(unix)]
 #[test]
@@ -314,6 +316,38 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
         fixture.repository.find_commit(tip(&fixture.repository, MAIN)).expect("merged commit");
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.summary(), Ok(Some("Merge branch 'feature' into main")));
+}
+
+#[test]
+fn merge_continue_rejects_oversized_merge_head() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("conflict outcome");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+    fs::write(fixture.repository.path().join("MERGE_HEAD"), vec![b'x'; OVERSIZED_MERGE_HEAD_BYTES])
+        .expect("oversized merge head");
+
+    let result =
+        git_engine::continue_branch_integration_merge(fixture.path(), fixture.path(), &request);
+
+    assert!(matches!(
+        result,
+        Err(Error::OutputLimitExceeded { operation: "branch_integration", limit })
+            if limit == MAX_MERGE_HEAD_BYTES
+    ));
 }
 
 #[test]

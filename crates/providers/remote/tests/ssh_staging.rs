@@ -191,6 +191,64 @@ async fn discovery_refuses_unsafe_known_hosts_before_ssh_runs() {
 }
 
 #[tokio::test]
+async fn consent_token_rejects_other_target_and_artifact_before_remote_operations() {
+    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
+    let other_artifact = Fixture::new("other-probe-version", "normal");
+    assert_ne!(fixture.artifact.manifest().sha256(), other_artifact.artifact.manifest().sha256());
+    let other_target = RemoteDeploymentTarget::new(
+        "other.example.test".to_owned(),
+        Some("fixture".to_owned()),
+        fixture.config.intent.port(),
+    )
+    .unwrap();
+    let other_request = providers_remote::daemon_deployment_consent_request(
+        other_target,
+        std::slice::from_ref(&fixture.artifact),
+    )
+    .unwrap();
+    let other_target_token = Grant.authorize(&other_request).unwrap();
+
+    assert!(matches!(
+        discover_ssh_host(&fixture.config, &other_target_token).await,
+        Err(shared_errors::RemoteConnectError::ConsentMissing)
+    ));
+    assert!(!fixture.root.path().join("calls").exists());
+
+    let capabilities = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let calls = fs::read_to_string(fixture.root.path().join("calls")).unwrap();
+    let discovery_calls = calls.lines().count();
+    assert!(discovery_calls >= 1);
+
+    assert!(matches!(
+        stage_daemon(
+            fixture.config.clone(),
+            capabilities,
+            Arc::clone(&fixture.artifact),
+            &other_target_token,
+        )
+        .await,
+        Err(shared_errors::RemoteConnectError::ConsentMissing)
+    ));
+
+    let capabilities = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let calls = fs::read_to_string(fixture.root.path().join("calls")).unwrap();
+    let authorized_discovery_calls = calls.lines().count();
+    assert!(authorized_discovery_calls > discovery_calls);
+    assert!(matches!(
+        stage_daemon(
+            fixture.config.clone(),
+            capabilities,
+            Arc::clone(&fixture.artifact),
+            &other_artifact.token(),
+        )
+        .await,
+        Err(shared_errors::RemoteConnectError::ConsentArtifactUnapproved)
+    ));
+    let calls = fs::read_to_string(fixture.root.path().join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), authorized_discovery_calls);
+}
+
+#[tokio::test]
 async fn read_only_consent_discovery_selects_the_native_runtime_path() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
     let intent = &fixture.config.intent;

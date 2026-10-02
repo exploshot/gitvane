@@ -76,6 +76,7 @@ const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider p
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
     "provider job log redirect location is missing or malformed";
+const NON_TEXT_REDIRECT_LOCATION: &str = "provider job log redirect location is not valid text";
 const UNTRUSTED_REDIRECT_HOST: &str =
     "provider job log redirect targets a host outside the trusted allowlist";
 const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
@@ -1414,10 +1415,8 @@ fn redirect_target(
     instance: &crate::contract::identity::ProviderInstance,
     headers: &HeaderMap,
 ) -> Result<Url> {
-    let location = headers
-        .get(LOCATION)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    let location = headers.get(LOCATION).ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    let location = location.to_str().map_err(|_| invalid(NON_TEXT_REDIRECT_LOCATION))?;
     if location.is_empty() || location.len() > origin::MAX_REQUEST_URL_BYTES {
         return Err(invalid(MALFORMED_REDIRECT_LOCATION));
     }

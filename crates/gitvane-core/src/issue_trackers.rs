@@ -32,6 +32,7 @@ const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
 const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
+const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
@@ -290,16 +291,18 @@ impl ProjectListCache {
             let fetched = fetch().await?;
             let fetched_at = Instant::now();
             let mut lists = self.lists.lock().await;
+            let Some(cache_entry) = lists.get_mut(connection_id) else {
+                return Err(invalid(PROJECT_LIST_INVALIDATED));
+            };
+            if !Arc::ptr_eq(&cache_entry.value, &entry) {
+                return Err(invalid(PROJECT_LIST_INVALIDATED));
+            }
             let cache_age = match &fetched {
                 Ok(_) => PROJECT_LIST_CACHE_AGE_SECONDS,
                 Err(_) => PROJECT_FAILURE_RETRY_SECONDS,
             };
-            if let Some(cache_entry) = lists.get_mut(connection_id)
-                && Arc::ptr_eq(&cache_entry.value, &entry)
-            {
-                *cached_entry = Some(CachedProjectList { result: fetched.clone(), fetched_at });
-                cache_entry.expires_at = Some(fetched_at + Duration::from_secs(cache_age));
-            }
+            *cached_entry = Some(CachedProjectList { result: fetched.clone(), fetched_at });
+            cache_entry.expires_at = Some(fetched_at + Duration::from_secs(cache_age));
             return Ok(fetched);
         }
     }

@@ -189,6 +189,45 @@ fn go_raw_string_identifiers_do_not_create_symbol_references() {
 }
 
 #[test]
+fn go_backticks_inside_interpreted_literals_do_not_start_raw_state() {
+    let tokens = tokenize(
+        "src/file.go",
+        &[
+            "message := \"embedded ` text\"; live_value := source_value",
+            "marker := '`'; rune_value := rune_source",
+        ],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_GO_RAW_STRING_REFERENCE_FLOOR);
+    assert!(tokens.references.contains("source_value"));
+    assert!(tokens.references.contains("rune_source"));
+}
+
+#[test]
+fn go_backticks_inside_block_comments_do_not_start_raw_state() {
+    let tokens = tokenize(
+        "src/file.go",
+        &["/* embedded ` phantom_dependency */", "live_value := source_value"],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_GO_RAW_STRING_REFERENCE_FLOOR);
+    assert!(tokens.references.contains("source_value"));
+    assert!(!tokens.references.contains("phantom_dependency"));
+}
+
+#[test]
+fn unterminated_go_raw_string_masks_contents_through_end_of_file() {
+    let tokens = tokenize(
+        "src/file.go",
+        &["live_value := source_value", "message := `", "phantom_dependency"],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_GO_RAW_STRING_REFERENCE_FLOOR);
+    assert!(tokens.references.contains("source_value"));
+    assert!(!tokens.references.contains("phantom_dependency"));
+}
+
+#[test]
 fn single_quoted_comment_markers_do_not_hide_following_code() {
     let tokens = tokenize(
         "src/file.ts",

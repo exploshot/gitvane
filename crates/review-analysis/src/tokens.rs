@@ -689,11 +689,6 @@ fn comment_free_line(
             continue;
         }
         let character = char::from(bytes[index]);
-        if family == LanguageFamily::Go && character == '`' {
-            comment_state.go_raw_string = true;
-            index += 1;
-            continue;
-        }
         if let Some(quote) = comment_state.quote {
             code[index] = bytes[index];
             if comment_state.escaped {
@@ -703,6 +698,11 @@ fn comment_free_line(
             } else if character == quote {
                 comment_state.quote = None;
             }
+            index += 1;
+            continue;
+        }
+        if family == LanguageFamily::Go && character == '`' {
+            comment_state.go_raw_string = true;
             index += 1;
             continue;
         }
@@ -716,6 +716,7 @@ fn comment_free_line(
             continue;
         }
         if character == '"'
+            || (family == LanguageFamily::Go && character == '\'')
             || (family == LanguageFamily::Script && matches!(character, '\'' | '`'))
             || (family == LanguageFamily::Python && character == '\'')
         {

@@ -804,12 +804,11 @@ fn comment_free_line(
                 index += 1;
                 continue;
             }
-            if character == '{' {
-                if let Some(TemplateState::Expression(current_depth)) =
+            if character == '{'
+                && let Some(TemplateState::Expression(current_depth)) =
                     comment_state.template_states.last_mut()
-                {
-                    *current_depth = depth.saturating_add(1);
-                }
+            {
+                *current_depth = depth.saturating_add(1);
             }
         }
         if family == LanguageFamily::Python && character == PYTHON_COMMENT_MARKER {

@@ -604,6 +604,7 @@ watch(mode, (next) => {
                 @select-node="selectReviewNode"
                 @set-density="analysis.updateDensity"
                 @set-node-expanded="analysis.updateNodeExpanded"
+                @set-nodes-expanded="analysis.updateNodesExpanded"
                 @select-stack="selectStack"
                 @request-ordinal="requestStack"
                 @analyze="analyze"

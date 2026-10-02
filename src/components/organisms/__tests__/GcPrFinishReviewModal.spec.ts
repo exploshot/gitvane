@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
@@ -25,5 +25,30 @@ describe('GcPrFinishReviewModal', () => {
     await submit().trigger('click')
     expect(wrapper.emitted('submit')).toHaveLength(1)
     expect(wrapper.emitted('submit')?.[0]?.[1]).toHaveLength(MAX_REVIEW_SUMMARY_BYTES / 2)
+  })
+
+  it('bounds a large pasted summary before encoding it', async () => {
+    const wrapper = mount(GcPrFinishReviewModal, {
+      props: { open: true, comments: [] },
+      global: { stubs: { teleport: true } },
+    })
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode')
+    const summary = wrapper.get('textarea')
+    expect(summary.attributes('maxlength')).toBe(String(MAX_REVIEW_SUMMARY_BYTES))
+
+    try {
+      await summary.setValue('a'.repeat(MAX_REVIEW_SUMMARY_BYTES * 2))
+
+      expect((summary.element as HTMLTextAreaElement).value).toHaveLength(MAX_REVIEW_SUMMARY_BYTES)
+      expect(encode.mock.calls.length).toBeGreaterThan(0)
+      expect(encode.mock.calls.every(([value]) => value !== undefined && value.length <= MAX_REVIEW_SUMMARY_BYTES)).toBe(true)
+      expect(wrapper.find('[data-ui="pr-finish-review-modal.summary-error"]').exists()).toBe(false)
+      const submit = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.submit)
+      expect(submit).toBeDefined()
+      await submit?.trigger('click')
+      expect(wrapper.emitted('submit')?.[0]?.[1]).toHaveLength(MAX_REVIEW_SUMMARY_BYTES)
+    } finally {
+      encode.mockRestore()
+    }
   })
 })

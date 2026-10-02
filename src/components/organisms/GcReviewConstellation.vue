@@ -34,6 +34,7 @@ import {
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
   REVIEW_CONSTELLATION_COPY as copy,
+  REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_PROGRESS_MAX,
   reviewProgressFraction,
   reviewProgressTaskDetail,
@@ -81,6 +82,7 @@ import type {
   ReviewStack,
   SetReviewDensityRequest,
   SetReviewNodeExpandedRequest,
+  SetReviewNodesExpandedRequest,
 } from '@/types/generated/bindings'
 
 interface PlacedCard {
@@ -155,6 +157,7 @@ const emit = defineEmits<{
   requestFileDiffs: [fileIds: readonly string[]]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
+  setNodesExpanded: [request: SetReviewNodesExpandedRequest]
   selectStack: [stack: ReviewStack | null]
   analyze: []
   recover: []
@@ -664,7 +667,13 @@ function onNodeKeydown(nodeId: string, event: KeyboardEvent): void {
 function unfold(group: ReviewFoldGroup): void {
   const scope = props.analysis?.scope
   if (scope === undefined) return
-  for (const nodeId of group.nodeIds) emit('setNodeExpanded', { scope, nodeId, expanded: true })
+  for (let index = 0; index < group.nodeIds.length; index += REVIEW_NODE_EXPANSION_BATCH_LIMIT) {
+    emit('setNodesExpanded', {
+      scope,
+      nodeIds: group.nodeIds.slice(index, index + REVIEW_NODE_EXPANSION_BATCH_LIMIT),
+      expanded: true,
+    })
+  }
 }
 
 function chooseDensity(density: ReviewDensity): void {

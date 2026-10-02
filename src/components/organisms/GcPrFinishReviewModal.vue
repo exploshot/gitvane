@@ -29,6 +29,13 @@ const pendingSummaryLabel = computed(() => (
 ))
 const summaryTooLong = computed(() => new TextEncoder().encode(summary.value).byteLength > MAX_REVIEW_SUMMARY_BYTES)
 
+function updateSummary(event: Event): void {
+  const textarea = event.target as HTMLTextAreaElement
+  const bounded = textarea.value.slice(0, MAX_REVIEW_SUMMARY_BYTES)
+  textarea.value = bounded
+  summary.value = bounded
+}
+
 function submit(): void {
   if (props.submitting || summaryTooLong.value) return
   emit('submit', verdict.value, summary.value)
@@ -47,7 +54,7 @@ function submit(): void {
       </fieldset>
       <label class="rv-finish-summary">
         <span>{{ copy.summaryLabel }}</span>
-        <textarea v-model="summary" rows="4" :placeholder="copy.summaryPlaceholder" :disabled="submitting" />
+        <textarea :value="summary" :maxlength="MAX_REVIEW_SUMMARY_BYTES" rows="4" :placeholder="copy.summaryPlaceholder" :disabled="submitting" @input="updateSummary" />
       </label>
       <p v-if="summaryTooLong" class="rv-finish-error" role="alert" data-ui="pr-finish-review-modal.summary-error">{{ copy.summaryTooLong }}</p>
       <div class="rv-finish-pending">

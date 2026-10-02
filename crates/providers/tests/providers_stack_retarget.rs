@@ -31,6 +31,8 @@ const CREATED: &str = "2026-09-06T12:00:00Z";
 const LIVE_REPOSITORY_ID: u64 = 1_356_496_887;
 const LIVE_STACK_ORDER: [u64; 3] = [15, 12, 5];
 const LIVE_STACK_MEMBERS: [&[u64]; 3] = [&[13, 14], &[6, 7, 8, 9, 10, 11], &[2, 3, 4]];
+const REQUESTED_NUMBER: u64 = 7;
+const DIFFERENT_NUMBER: u64 = 8;
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -157,6 +159,103 @@ fn gitlab_merge_with_head(instance: &ProviderInstance, target_branch: &str, head
         "web_url":format!("{}/group/project/-/merge_requests/7",instance.web_origin().canonical()),
         "created_at":CREATED,"updated_at":CREATED})
 }
+
+#[tokio::test]
+async fn gitlab_issue_rejects_a_different_issue_number() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let issue = json!({
+        "iid": DIFFERENT_NUMBER,
+        "state": "opened",
+        "title": "Other issue",
+        "author": {"username": "author"},
+        "web_url": "https://gitlab.com/group/project/-/issues/8"
+    });
+    let transport = ScriptedTransport::new(vec![response(issue)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    assert!(matches!(
+        adapter.issue(&identity(&scope), REQUESTED_NUMBER).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn change_request_fetches_and_readbacks_reject_a_different_number() {
+    let github_scope = account_scope(ProviderKind::GitHub);
+    let mut github_other = github_pull(github_scope.instance(), "develop", false);
+    github_other["number"] = json!(DIFFERENT_NUMBER);
+    github_other["html_url"] = json!("https://github.com/group/project/pull/8");
+    let github_direct_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(github_other.clone()),
+    ]);
+    let github_direct =
+        GithubAdapter::new(client(github_scope.clone(), github_direct_transport.clone())).unwrap();
+    assert!(matches!(
+        github_direct.change_request(&identity(&github_scope), REQUESTED_NUMBER).await,
+        Err(Error::Validation { .. })
+    ));
+    github_direct_transport.assert_exhausted(2);
+
+    let github_readback_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(github_pull(github_scope.instance(), "main", false)),
+        response(github_repository(github_scope.instance())),
+        response(github_pull(github_scope.instance(), "develop", false)),
+        response(github_repository(github_scope.instance())),
+        response(github_other),
+    ]);
+    let github_readback =
+        GithubAdapter::new(client(github_scope.clone(), github_readback_transport.clone()))
+            .unwrap();
+    let github_outcome = github_readback
+        .retarget_base(&identity(&github_scope), REQUESTED_NUMBER, HEAD, "develop")
+        .await
+        .unwrap();
+    assert!(matches!(github_outcome, WriteOutcome::Uncertain { .. }));
+    github_readback_transport.assert_exhausted(6);
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab);
+    let mut gitlab_other = gitlab_merge(gitlab_scope.instance(), "develop");
+    gitlab_other["iid"] = json!(DIFFERENT_NUMBER);
+    gitlab_other["web_url"] = json!("https://gitlab.com/group/project/-/merge_requests/8");
+    let gitlab_direct_transport = ScriptedTransport::new(vec![response(gitlab_other.clone())]);
+    let gitlab_direct =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_direct_transport.clone())).unwrap();
+    assert!(matches!(
+        gitlab_direct.change_request(&identity(&gitlab_scope), REQUESTED_NUMBER).await,
+        Err(Error::Validation { .. })
+    ));
+    gitlab_direct_transport.assert_exhausted(1);
+
+    let gitlab_diff_transport = ScriptedTransport::new(vec![response(gitlab_other.clone())]);
+    let gitlab_diff =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_diff_transport.clone())).unwrap();
+    assert!(matches!(
+        gitlab_diff
+            .review_diff_version(&identity(&gitlab_scope), REQUESTED_NUMBER, HEAD, HEAD)
+            .await,
+        Err(Error::Validation { .. })
+    ));
+    gitlab_diff_transport.assert_exhausted(1);
+
+    let gitlab_readback_transport = ScriptedTransport::new(vec![
+        response(gitlab_merge(gitlab_scope.instance(), "main")),
+        response(gitlab_merge(gitlab_scope.instance(), "develop")),
+        response(gitlab_other),
+    ]);
+    let gitlab_readback =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_readback_transport.clone()))
+            .unwrap();
+    let gitlab_outcome = gitlab_readback
+        .retarget_target_branch(&identity(&gitlab_scope), REQUESTED_NUMBER, HEAD, "develop")
+        .await
+        .unwrap();
+    assert!(matches!(gitlab_outcome, WriteOutcome::Uncertain { .. }));
+    gitlab_readback_transport.assert_exhausted(3);
+}
+
 fn github_pull_with_head(instance: &ProviderInstance, base_ref: &str, head_sha: &str) -> Value {
     json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":true,
         "user":{"login":"author"},

@@ -19,7 +19,6 @@ export function usePullRequestInboxAutoRefresh(): void {
   const dashboard = usePullRequestDashboardStore()
   const views = useSavedPrViewsStore()
   let alive = false
-  let listening = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let unlisten: (() => void) | undefined
 
@@ -46,7 +45,7 @@ export function usePullRequestInboxAutoRefresh(): void {
     try {
       const outcome = await pollPullRequestInbox()
       delayMs = pollDelayMs(outcome.nextPollAfterSeconds)
-      if (alive && outcome.changed && !listening) await reloadChangedCache()
+      if (alive && outcome.changed) await reloadChangedCache()
       else if (alive && !outcome.changed) await store.load()
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed
@@ -73,7 +72,6 @@ export function usePullRequestInboxAutoRefresh(): void {
       }).then((stop) => {
         if (!alive) { stop(); return }
         unlisten = stop
-        listening = true
       }).catch(() => {
         if (alive) store.error = PR_INBOX_COPY.eventsUnavailable
       })

@@ -1,6 +1,7 @@
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { commands } from '@/types/generated/bindings'
 
 export function useRepositoryModes() {
   const repository = useRepositoryStore()
@@ -43,13 +44,25 @@ export function useRepositoryModes() {
     compareRevisions(headOid(), repository.selectedSha ?? '')
   }
 
-  function historyPosition(sha: string): number {
-    const loaded = repository.commitGraph.findIndex(node => node.sha === sha)
-    return loaded >= 0 ? loaded : repository.indexedCommits.findIndex(node => node.sha === sha)
-  }
-
-  function compareCommits(first: string, second: string): void {
-    const [older, newer] = historyPosition(first) > historyPosition(second) ? [first, second] : [second, first]
+  async function compareCommits(first: string, second: string): Promise<void> {
+    const path = repository.repoPath
+    if (path === null) return
+    const loadedFirst = repository.commitGraph.findIndex(node => node.sha === first)
+    const loadedSecond = repository.commitGraph.findIndex(node => node.sha === second)
+    if (loadedFirst >= 0 && loadedSecond >= 0) {
+      const [older, newer] = loadedFirst > loadedSecond ? [first, second] : [second, first]
+      compareRevisions(older, newer)
+      return
+    }
+    const status = await commands.getCommitIndexStatus(path, null, false)
+    if (status.status !== 'ok' || status.data === null) return
+    const [firstPosition, secondPosition] = await Promise.all([
+      commands.getCommitPosition(path, status.data.snapshot, first),
+      commands.getCommitPosition(path, status.data.snapshot, second),
+    ])
+    if (firstPosition.status !== 'ok' || secondPosition.status !== 'ok'
+      || firstPosition.data === null || secondPosition.data === null) return
+    const [older, newer] = firstPosition.data > secondPosition.data ? [first, second] : [second, first]
     compareRevisions(older, newer)
   }
 

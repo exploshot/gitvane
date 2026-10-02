@@ -171,21 +171,33 @@ describe('pull request inbox auto refresh', () => {
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
   })
 
-  it('reloads on the changed event and leaves changed reloads to the event while listening', async () => {
+  it('reloads on changed polls and on the changed event while listening', async () => {
     tauri.isTauri.mockReturnValue(true)
     mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
     const { load, store } = await setup()
     expect(tauri.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
-    expect(load).toHaveBeenCalledTimes(0)
-    emitChanged({ connectionIds: ['github|account-1'] })
     expect(load).toHaveBeenCalledTimes(1)
+    emitChanged({ connectionIds: ['github|account-1'] })
+    expect(load).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(3)
     emitChanged({ connectionIds: [7] })
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(3)
     expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
+  })
+
+  it('reloads after a changed poll when the registered event was missed', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { load } = await setup()
+    expect(tauri.listen).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(1)
+
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it('reloads the selected view and its match count when an inbox change arrives', async () => {

@@ -60,23 +60,25 @@ export const useDashboardPullRequestsStore = defineStore('dashboardPullRequests'
       const statuses = Object.values(this.pages).flatMap(page => page?.accounts ?? [])
       const needsInitialRefresh = statuses.length === 0 || statuses.some(account => account.lastCompleteAt === null && account.state.kind !== 'reconnectRequired')
       if (this.error === null && needsInitialRefresh && this.initialRefreshKey !== accountKey) {
-        this.initialRefreshKey = accountKey
-        await this.refresh()
+        if (await this.refresh() && this.accountKey === accountKey) this.initialRefreshKey = accountKey
       }
     },
-    async refresh(): Promise<void> {
-      if (this.syncing) return
+    async refresh(): Promise<boolean> {
+      if (this.syncing) return false
       const accountKey = this.accountKey
       this.syncing = true
       this.syncError = null
+      let swept = false
       try {
         await sweepPullRequestInbox()
+        swept = true
       } catch (reason: unknown) {
         if (this.accountKey === accountKey) this.syncError = errorMessage(reason, DASHBOARD_PR_COPY.refreshFailed)
       } finally {
         this.syncing = false
       }
       await this.load()
+      return swept && this.accountKey === accountKey
     },
   },
 })

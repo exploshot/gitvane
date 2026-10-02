@@ -32,13 +32,21 @@ export function anchoredPhysicalScroll(physical: number, previousCount: number, 
   const anchor = logicalScroll(physical, previousCount, previousViewport)
   return physicalScroll(anchor, count, viewport)
 }
-export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, visibleCount = 60): void {
+export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, visibleCount = 60, onEvict?: (node: CommitNode) => void): void {
   for (const key of cache.keys()) {
-    if (key < Math.max(0, center - INDEX_PREFETCH) || key >= center + visibleCount + INDEX_PREFETCH) cache.delete(key)
+    if (key < Math.max(0, center - INDEX_PREFETCH) || key >= center + visibleCount + INDEX_PREFETCH) {
+      const node = cache.get(key)
+      if (node !== undefined) onEvict?.(node)
+      cache.delete(key)
+    }
   }
   if (cache.size <= INDEX_CACHE_LIMIT) return
   const farthest = [...cache.keys()].sort((a, b) => Math.abs(b - center) - Math.abs(a - center))
-  for (const key of farthest.slice(0, cache.size - INDEX_CACHE_LIMIT)) cache.delete(key)
+  for (const key of farthest.slice(0, cache.size - INDEX_CACHE_LIMIT)) {
+    const node = cache.get(key)
+    if (node !== undefined) onEvict?.(node)
+    cache.delete(key)
+  }
 }
 
 export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null)) {
@@ -47,6 +55,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let progressTask: BackgroundTaskId | null = null
   let progressFailure: BackgroundFailureId | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
+  const nodesBySha = new Map<string, CommitNode>()
   const layout = shallowRef(new Map<number, GraphLayoutRow>())
   const retiredNodes = shallowRef(new Map<number, CommitNode>())
   const retiredLayout = shallowRef(new Map<number, GraphLayoutRow>())
@@ -144,9 +153,16 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       const settled = layoutPending.value && !range.layoutPending
       const next = settled ? new Map<number, CommitNode>() : new Map(nodes.value)
       const nextLayout = settled ? new Map<number, GraphLayoutRow>() : new Map(layout.value)
-      range.nodes.forEach((node, offset) => next.set(first + offset, node))
+      if (settled) nodesBySha.clear()
+      range.nodes.forEach((node, offset) => {
+        const position = first + offset
+        const previous = next.get(position)
+        if (previous !== undefined && previous.sha !== node.sha) nodesBySha.delete(previous.sha)
+        next.set(position, node)
+        nodesBySha.set(node.sha, node)
+      })
       range.layout.forEach((row, offset) => nextLayout.set(first + offset, row))
-      pruneIndexCache(next, desired.first, desired.count)
+      pruneIndexCache(next, desired.first, desired.count, node => nodesBySha.delete(node.sha))
       for (const key of nextLayout.keys()) if (!next.has(key)) nextLayout.delete(key)
       nodes.value = next
       layout.value = nextLayout
@@ -204,7 +220,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       statusError.value = null
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         retire()
-        nodes.value = new Map(); layout.value = new Map()
+        nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map()
         layoutPending.value = false
       } else if (pinnedSha.value !== null && value.indexedCount > indexedCount.value) {
         layoutPending.value = true
@@ -232,7 +248,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
-    nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; layoutPending.value = false; statusFailures = 0
+    nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; layoutPending.value = false; statusFailures = 0
     desired = { first: 0, count: 60 }
     void status(generation, retryFailed)
   }
@@ -247,5 +263,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, error, layoutPending, request, restart, retry }
+  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, error, layoutPending, request, restart, retry }
 }

@@ -176,6 +176,23 @@ async fn sync_records_digest_and_refuses_mismatched_repeat_import() {
 }
 
 #[tokio::test]
+async fn sync_accepts_uppercase_expected_digest_for_matching_bundle() {
+    let bytes = valid_bundle();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let expected = digest.to_ascii_uppercase();
+    assert_ne!(expected, digest);
+    let mut options = request(None);
+    options.expected_sha256 = Some(&expected);
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let result = download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
+        .await
+        .expect("matching digest");
+    let AdvisoryDownload::Staged(staged) = result else { panic!("staged expected") };
+    assert!(staged.inspection.accepted_records >= MIN_FIXTURE_RECORDS);
+    assert_eq!(staged.provenance.bundle_revision_sha256.as_deref(), Some(digest.as_str()));
+}
+
+#[tokio::test]
 async fn conditional_resync_skips_unchanged_bundle_on_not_modified() {
     let bytes = valid_bundle();
     let cache = ValidatorCache::new().expect("cache");

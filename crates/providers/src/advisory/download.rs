@@ -249,7 +249,7 @@ async fn download(
     }
     let digest = format!("{:x}", hash.finalize());
     if let Some(expected) = request.expected_sha256
-        && expected != digest
+        && !expected.eq_ignore_ascii_case(&digest)
     {
         return Err(rejected(DependencyInsightsRejection::BundleDigestMismatch {
             expected: expected.to_owned(),

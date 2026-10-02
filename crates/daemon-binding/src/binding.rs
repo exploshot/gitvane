@@ -1313,9 +1313,7 @@ fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) -> Result<()
             None => true,
         };
         if owned {
-            if grant.is_none() {
-                entry.activation = None;
-            }
+            entry.activation = None;
             entry.process.cancel();
         }
     }

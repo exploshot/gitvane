@@ -1244,6 +1244,41 @@ async fn undelivered_acknowledgement_cancels_and_drains_without_output() -> Test
 }
 
 #[tokio::test]
+async fn revoking_grant_before_launch_response_drains_worker() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let welcome = welcome("session-revoke-before-response")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let launching =
+        request(&welcome, grant.clone(), 1, launch(SLEEPER, "task-revoked", "revoked")?)?;
+    let result = binding.execute(launching, Cancellation::default()).await?;
+    assert!(matches!(
+        result,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    let active_before_revoke = binding.active_workers(&welcome.session_id)?;
+    assert!(active_before_revoke >= 1);
+    let leases_before_revoke = leases.snapshot()?;
+    assert!(leases_before_revoke.len() >= 1);
+
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await?);
+
+    timeout(WAIT, async {
+        while binding.active_workers(&welcome.session_id)? > 0 {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), Error>(())
+    })
+    .await??;
+    assert!(leases.snapshot()?.is_empty());
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn lease_fenced_before_admission_sends_launch_failed_and_drains_cleanly() -> TestResult {
     let repository = repository()?;
     let marker_dir = tempfile::tempdir()?;

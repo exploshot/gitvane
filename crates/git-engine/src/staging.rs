@@ -745,7 +745,7 @@ fn apply_line_selection(
     *slot = mask;
     let content = recompose(&base, &hunks, &masks, reverse)?;
     if matches!(location, ApplyLocation::WorkDir) {
-        return write_partial_workdir(repo, path, &content, &before);
+        return write_partial_workdir(repo, path, &content, &base, &before);
     }
     if before != snapshot(repo)? {
         return Err(selection_error());
@@ -968,6 +968,7 @@ fn write_partial_workdir(
     repo: &Repository,
     path: &str,
     content: &[u8],
+    preimage: &[u8],
     before: &Oid,
 ) -> Result<(), Error> {
     let target = validated_repo_path(repo, path)?;
@@ -975,7 +976,7 @@ fn write_partial_workdir(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    crate::atomic_write::publish(&target, content, false).map_err(snapshot_io)
+    publish_partial_workdir(&target, path, content, preimage)
 }
 
 fn discard_selected_diff(
@@ -1005,7 +1006,19 @@ fn discard_selected_diff(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    crate::atomic_write::publish(&target, blob.content(), false).map_err(snapshot_io)
+    publish_partial_workdir(&target, path, blob.content(), &content)
+}
+
+fn publish_partial_workdir(
+    target: &Path,
+    path: &str,
+    content: &[u8],
+    preimage: &[u8],
+) -> Result<(), Error> {
+    match crate::atomic_write::publish_if_matches(target, content, preimage).map_err(snapshot_io)? {
+        true => Ok(()),
+        false => Err(Error::WorkingFileStale { path: path.to_owned() }),
+    }
 }
 
 fn find_selection(

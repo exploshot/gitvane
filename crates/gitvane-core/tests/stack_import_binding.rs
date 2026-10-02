@@ -20,6 +20,7 @@ use shared_types::{
     StackId, StackImportBindingHint, StackImportPreview, StackImportRecord,
     StackImportVerificationReason, StackNode, StackProvenance,
 };
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 const BRANCH: &str = "feature/import";
@@ -115,6 +116,7 @@ fn observation(request: ChangeRequest) -> StackImportProviderObservation {
         provider: ProviderKind::GitHub,
         account_id: ACCOUNT_ID.to_string(),
         remote_repository_id: REMOTE_ID.to_string(),
+        repository_writable: false,
         request,
     }
 }
@@ -264,6 +266,24 @@ fn accounts_observing_one_request_bind_the_same_pr_deterministically() {
         assert_eq!(binding.account_id, "account-a");
         assert_eq!(binding.change_request_number, REQUEST_NUMBER);
     }
+}
+
+#[test]
+fn writable_account_is_preferred_when_accounts_observe_the_same_request() {
+    let mut read_only = observation(request());
+    read_only.account_id = "account-a-read-only".to_string();
+    let mut writable = observation(request());
+    writable.account_id = "account-z-writable".to_string();
+    writable.repository_writable = true;
+    let observations = vec![read_only, writable];
+    let populated_accounts: HashSet<_> =
+        observations.iter().map(|observation| observation.account_id.as_str()).collect();
+    assert!(populated_accounts.len() >= 2);
+    let mut plan = plan();
+    let issues = bind_import_hints(&mut plan, &[hint()], &observations);
+    assert!(issues.is_empty());
+    let binding = plan.imported_stacks[0].nodes[0].provider_binding.as_ref().unwrap();
+    assert_eq!(binding.account_id, "account-z-writable");
 }
 
 #[test]

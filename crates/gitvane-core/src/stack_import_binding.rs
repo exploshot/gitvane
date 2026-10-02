@@ -17,6 +17,7 @@ pub struct StackImportProviderObservation {
     pub provider: ProviderKind,
     pub account_id: String,
     pub remote_repository_id: String,
+    pub repository_writable: bool,
     pub request: ChangeRequest,
 }
 
@@ -149,6 +150,7 @@ pub async fn import_provider_observations(
             continue;
         }
         let remote_repository_id = repository.summary.remote_id.as_str().to_string();
+        let repository_writable = repository.summary.permissions.write;
         for hint in &preview.binding_hints {
             let request = match source
                 .request(&account.connection_id, &repository.identity, hint.change_request_number)
@@ -167,6 +169,7 @@ pub async fn import_provider_observations(
                 provider: account.provider,
                 account_id: account.account_id.clone(),
                 remote_repository_id: remote_repository_id.clone(),
+                repository_writable,
                 request,
             });
         }
@@ -274,15 +277,34 @@ pub fn bind_import_hints(
                         right.remote_repository_id.as_str(),
                     ))
             });
-            matches.dedup_by(|(_, left), (_, right)| left.request.number == right.request.number);
+            matches.dedup_by(|(_, left), (_, right)| {
+                left.request.number == right.request.number
+                    && left.provider == right.provider
+                    && left.account_id == right.account_id
+                    && left.remote_repository_id == right.remote_repository_id
+            });
             let open: Vec<_> = matches
                 .iter()
                 .filter(|(_, observation)| observation.request.state == ChangeRequestState::Open)
                 .collect();
-            let selected = if open.len() == 1 {
-                Some(*open[0])
-            } else if open.is_empty() && matches.len() == 1 {
-                matches.first().copied()
+            let candidates: Vec<_> = if open.is_empty() { matches.iter().collect() } else { open };
+            let request_numbers: Vec<u64> = candidates
+                .iter()
+                .map(|(_, observation)| observation.request.number)
+                .fold(Vec::new(), |mut numbers, number| {
+                    if !numbers.contains(&number) {
+                        numbers.push(number);
+                    }
+                    numbers
+                });
+            let selected = if request_numbers.len() == 1 {
+                let writable: Vec<_> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|(_, observation)| observation.repository_writable)
+                    .collect();
+                let preferred = if writable.is_empty() { &candidates } else { &writable };
+                (preferred.len() == 1).then(|| *preferred[0])
             } else {
                 None
             };

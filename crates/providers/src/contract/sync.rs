@@ -17,6 +17,7 @@ pub const MAX_LABELS_SERIALIZED_BYTES: usize = 16_384;
 pub const MAX_TITLE_BYTES: usize = 4_096;
 pub const MAX_SYNC_CURSOR_BYTES: usize = 2_048;
 pub const MAX_PULL_REQUESTS_PER_PAGE: usize = 100;
+pub const MAX_SYNC_CURSOR_HISTORY: usize = 500;
 pub const MAX_SYNC_REVIEWERS: usize = 100;
 pub const MAX_REVIEWER_LOGIN_BYTES: usize = 256;
 const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
@@ -30,6 +31,7 @@ const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
 const INVALID_REVIEWERS: &str = "pull request reviewers are invalid";
 const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const REPEATED_CURSOR: &str = "pagination cursor repeated the provider page";
+const CURSOR_HISTORY_LIMIT: &str = "pagination cursor history exceeded its page bound";
 const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the current account";
 const CURSOR_REPOSITORY_MISMATCH: &str =
     "pull request sync cursor does not match the current repository";
@@ -283,6 +285,9 @@ impl PullRequestSyncCursor {
         if let Self::Next(token) = self {
             if token.seen_cursors.contains(end_cursor) {
                 return Err(invalid(REPEATED_CURSOR));
+            }
+            if token.seen_cursors.len() >= MAX_SYNC_CURSOR_HISTORY {
+                return Err(invalid(CURSOR_HISTORY_LIMIT));
             }
             next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
         }

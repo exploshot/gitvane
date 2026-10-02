@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,7 +10,7 @@ use providers::contract::{
     credential_owner::CredentialOwner,
     dto as domain, identity,
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
-    sync::{PullRequestSyncCursor, PullRequestSyncPage},
+    sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage},
     time::Clock,
 };
 use providers::github::GithubAdapter;
@@ -843,12 +843,18 @@ pub struct AdapterPageSource<'a> {
     repository_id: store::RecordId,
     refresh_pending_conflicts: bool,
     page_error: Mutex<Option<Error>>,
+    seen_checkpoints: Mutex<BTreeSet<String>>,
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
 const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
 const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
 const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
+const REPEATED_SYNC_CHECKPOINT: &str = "pull request sync checkpoint repeated a prior page";
+const SYNC_CHECKPOINT_HISTORY_LIMIT: &str =
+    "pull request sync checkpoint history exceeded its page bound";
+const SYNC_CHECKPOINT_HISTORY_LOCK_FAILED: &str =
+    "pull request sync checkpoint history lock failed";
 
 impl<'a> AdapterPageSource<'a> {
     pub fn new(
@@ -867,6 +873,7 @@ impl<'a> AdapterPageSource<'a> {
             repository_id,
             refresh_pending_conflicts,
             page_error: Mutex::new(None),
+            seen_checkpoints: Mutex::new(BTreeSet::new()),
         }
     }
 }
@@ -875,6 +882,18 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
         match checkpoint {
             Some(cursor) => {
+                let mut seen = self.seen_checkpoints.lock().map_err(|_| Error::Validation {
+                    reason: SYNC_CHECKPOINT_HISTORY_LOCK_FAILED.to_owned(),
+                })?;
+                if seen.contains(cursor) {
+                    return Err(Error::Validation { reason: REPEATED_SYNC_CHECKPOINT.to_owned() });
+                }
+                if seen.len() >= MAX_SYNC_CURSOR_HISTORY {
+                    return Err(Error::Validation {
+                        reason: SYNC_CHECKPOINT_HISTORY_LIMIT.to_owned(),
+                    });
+                }
+                seen.insert(cursor.to_owned());
                 PullRequestSyncCursor::next(self.adapter.scope(), self.identity.remote_id(), cursor)
             }
             None => {

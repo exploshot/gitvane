@@ -3,7 +3,7 @@ use std::pin::Pin;
 
 use providers::contract::{
     sync::{
-        PullRequestReviewDecision as ProviderReviewDecision,
+        MAX_SYNC_CURSOR_HISTORY, PullRequestReviewDecision as ProviderReviewDecision,
         PullRequestReviewer as ProviderReviewer, PullRequestReviewerKind as ProviderReviewerKind,
         PullRequestReviewerState as ProviderReviewerState, PullRequestSyncCursor,
         PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState,
@@ -20,7 +20,7 @@ use store::{
     PullRequestSyncState as StoreSyncState, SqlStore,
 };
 
-pub const MAX_SYNC_PAGE_COUNT: usize = 500;
+pub const MAX_SYNC_PAGE_COUNT: usize = MAX_SYNC_CURSOR_HISTORY;
 const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
 const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";

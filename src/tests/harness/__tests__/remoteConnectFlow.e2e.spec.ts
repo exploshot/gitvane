@@ -62,7 +62,7 @@ vi.mock('@/types/generated/bindings', () => ({
     }),
     registerWindow: async () => ({ status: 'ok', data: null }),
     closeWindow: async () => ({ status: 'ok', data: null }),
-    connect: async () => ({
+    connect: vi.fn(async () => ({
       status: 'ok',
       data: {
         schemaVersion: 1,
@@ -71,7 +71,7 @@ vi.mock('@/types/generated/bindings', () => ({
         daemonVersion: 'daemon-1',
         repositories: [{ endpoint: fixtureData.ENDPOINT, grantId: fixtureData.GRANT, label: 'gitvane' }],
       },
-    }),
+    })),
     getRepositoryChangeToken: async () => ({ status: 'ok', data: 'a'.repeat(40) }),
     getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: graphData(fixtureData.COMMITS) })),
     listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),
@@ -158,11 +158,13 @@ describe('remote connect flow, driven through the real App shell', () => {
     const form = document.querySelector<HTMLFormElement>(FORM_SELECTOR)
     if (form === null) throw new Error('NGG-62: connect form did not render')
     expect(form.checkValidity()).toBe(true)
-    submit.click()
+    expect(submit.disabled).toBe(false)
+    await new DOMWrapper(form).trigger('submit')
     await flushPromises()
     await nextTick()
     await flushPromises()
 
+    expect(commands.connect).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(wrapper.findAll(HEALTH_PILL_SELECTOR)).toHaveLength(1))
     const pills = wrapper.findAll(HEALTH_PILL_SELECTOR)
     expect(pills).toHaveLength(1)

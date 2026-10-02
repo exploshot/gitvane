@@ -14,9 +14,13 @@ use crate::sql::types::RecordId;
 const REPLACE_PROVIDER_ACCOUNT_TEAMS_OPERATION: &str = "provider_account_team_replace";
 const REPLACE_PROVIDER_ACCOUNT_TEAMS_IF_NEWER_OPERATION: &str =
     "provider_account_team_replace_if_newer";
+const CLEAR_PROVIDER_ACCOUNT_TEAMS_IF_REFRESH_MATCHES_OPERATION: &str =
+    "provider_account_team_clear_if_refresh_matches";
 const FIND_PROVIDER_ACCOUNT_TEAM_REFRESH_OPERATION: &str = "provider_account_team_refresh_find";
 
 const TEAM_COUNT_UNREPRESENTABLE: &str = "stored viewer team count is unrepresentable as usize";
+const RESERVED_TEAM_REFRESH_TIMESTAMP: &str = "viewer team refresh timestamp is reserved";
+pub const UNAVAILABLE_TEAM_REFRESH_TIMESTAMP: i64 = i64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProviderAccountTeamRefresh {
@@ -30,6 +34,9 @@ pub fn replace_provider_account_teams(
     teams: &ViewerTeams,
     refreshed_at: i64,
 ) -> Result<()> {
+    if refreshed_at == UNAVAILABLE_TEAM_REFRESH_TIMESTAMP {
+        return Err(Error::Validation { reason: RESERVED_TEAM_REFRESH_TIMESTAMP.to_string() });
+    }
     let rows: Vec<DbProviderAccountTeam> = teams
         .iter()
         .map(|team| DbProviderAccountTeam {
@@ -100,11 +107,66 @@ pub fn replace_provider_account_teams_if_newer(
                         error,
                     )
                 })?;
-            if current.is_some_and(|current| current >= refreshed_at) {
+            if current.is_some_and(|current| {
+                current != UNAVAILABLE_TEAM_REFRESH_TIMESTAMP && current >= refreshed_at
+            }) {
                 return Ok(false);
             }
             replace_provider_account_teams(conn, provider_account_id, teams, refreshed_at)?;
             Ok(true)
+        }),
+    )
+}
+
+pub fn clear_provider_account_teams_if_refresh_matches(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+    refreshed_at: i64,
+) -> Result<()> {
+    unwrap_transaction(
+        CLEAR_PROVIDER_ACCOUNT_TEAMS_IF_REFRESH_MATCHES_OPERATION,
+        PROVIDER_ACCOUNT_TEAM_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|conn| {
+            let current: Option<i64> = refresh_dsl::provider_account_team_refresh
+                .filter(refresh_dsl::provider_account_id.eq(provider_account_id))
+                .select(refresh_dsl::refreshed_at)
+                .first(conn)
+                .optional()
+                .map_err(|error| {
+                    map_backend_error(
+                        CLEAR_PROVIDER_ACCOUNT_TEAMS_IF_REFRESH_MATCHES_OPERATION,
+                        PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+                        error,
+                    )
+                })?;
+            if current == Some(refreshed_at) {
+                diesel::delete(
+                    team_dsl::provider_account_team
+                        .filter(team_dsl::provider_account_id.eq(provider_account_id)),
+                )
+                .execute(conn)
+                .map_err(|error| {
+                    map_backend_error(
+                        CLEAR_PROVIDER_ACCOUNT_TEAMS_IF_REFRESH_MATCHES_OPERATION,
+                        PROVIDER_ACCOUNT_TEAM_TABLE,
+                        error,
+                    )
+                })?;
+                diesel::update(
+                    refresh_dsl::provider_account_team_refresh
+                        .filter(refresh_dsl::provider_account_id.eq(provider_account_id)),
+                )
+                .set(refresh_dsl::refreshed_at.eq(UNAVAILABLE_TEAM_REFRESH_TIMESTAMP))
+                .execute(conn)
+                .map_err(|error| {
+                    map_backend_error(
+                        CLEAR_PROVIDER_ACCOUNT_TEAMS_IF_REFRESH_MATCHES_OPERATION,
+                        PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+                        error,
+                    )
+                })?;
+            }
+            Ok(())
         }),
     )
 }

@@ -568,6 +568,8 @@ fn review_node_expansion_batch_persists_atomically_with_a_bound() {
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("b2"));
     let analysis = section_analysis();
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
     save_review_analysis(
         &mut connection,
         &analysis,

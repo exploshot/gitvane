@@ -717,10 +717,10 @@ fn python_stub_and_windows_scripts_produce_symbol_relations() {
             ),
         ],
         &[
-            (STUB.to_string(), "def stub_api(value):\n    return value + 1\n".to_string()),
+            (STUB.to_string(), "def stub_api(item):\n    return item + 1\n".to_string()),
             (
                 WINDOWS_SCRIPT.to_string(),
-                "def window_api(value):\n    return value + 1\n".to_string(),
+                "def window_api(item):\n    return item + 1\n".to_string(),
             ),
             (
                 CALLER.to_string(),

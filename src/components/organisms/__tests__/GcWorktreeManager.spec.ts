@@ -594,9 +594,7 @@ describe('GcWorktreeManager', () => {
     finishRemoval?.({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
     await flushPromises()
 
-    expect(refresh).toHaveBeenCalledTimes(2)
-    expect(refresh).toHaveBeenCalledWith('tab-b')
-    expect(refresh).toHaveBeenCalledWith('tab-a')
+    expect(refresh.mock.calls).toEqual([[], ['tab-a']])
     expect(wrapper.find('[data-ui="worktree-action.notice"]').exists()).toBe(false)
   })
 

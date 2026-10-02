@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use shared_errors::Result;
 use shared_types::{PrTeamMembershipStatus, ViewerTeamsOutcome};
-use store::{ProviderAccountTeamRefresh, RecordId, SqlStore};
+use store::{ProviderAccountTeamRefresh, RecordId, SqlStore, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP};
 
 pub const VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS: i64 = 900;
 const NEWER_TEAM_REFRESH_MISSING: &str = "team refresh disappeared after a newer refresh won";
@@ -15,8 +15,10 @@ pub trait TeamMembershipSource: Send + Sync {
 }
 
 fn is_current(refresh: &ProviderAccountTeamRefresh, now: i64) -> bool {
-    now.checked_sub(refresh.refreshed_at)
-        .is_some_and(|age| (0..VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS).contains(&age))
+    refresh.refreshed_at != UNAVAILABLE_TEAM_REFRESH_TIMESTAMP
+        && now
+            .checked_sub(refresh.refreshed_at)
+            .is_some_and(|age| (0..VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS).contains(&age))
 }
 
 pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
@@ -25,7 +27,8 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
     source: &T,
     now: i64,
 ) -> Result<PrTeamMembershipStatus> {
-    if let Some(refresh) = store.find_provider_account_team_refresh(account.clone()).await?
+    let stored_refresh = store.find_provider_account_team_refresh(account.clone()).await?;
+    if let Some(refresh) = stored_refresh
         && is_current(&refresh, now)
     {
         return Ok(PrTeamMembershipStatus::Current {
@@ -53,6 +56,17 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
             }
         }
         Ok(ViewerTeamsOutcome::Unavailable(reason)) => {
+            if let Some(refresh) = stored_refresh
+                && refresh.refreshed_at != UNAVAILABLE_TEAM_REFRESH_TIMESTAMP
+                && (refresh.teams > 0 || refresh.refreshed_at > now)
+            {
+                store
+                    .clear_provider_account_teams_if_refresh_matches(
+                        account.clone(),
+                        refresh.refreshed_at,
+                    )
+                    .await?;
+            }
             Ok(PrTeamMembershipStatus::Unavailable { reason })
         }
     }

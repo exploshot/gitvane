@@ -1357,7 +1357,7 @@ pub(crate) fn begin_review_analysis_publication(
     let generation = save_review_analysis_contents(
         connection, analysis, inventory, capture, saved_at, false, true,
     )?;
-    advance_publication_generation(connection, &state, next_projection_generation(&state)?)?;
+    advance_publication_generation(connection, &state, state.projection_generation)?;
     let row = fetch_review_analysis_generation_row(connection, &analysis.scope, &generation)?
         .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
     decode_manifest(&row, &analysis.scope)

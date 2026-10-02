@@ -410,6 +410,7 @@ fn worktree() -> Worktree {
         locked: false,
         lock_reason: None,
         prunable: false,
+        unavailable_reason: None,
     }
 }
 fn lease() -> AgentWorktreeLease {

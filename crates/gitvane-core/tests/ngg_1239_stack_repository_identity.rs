@@ -38,7 +38,6 @@ fn commit(repository: &Repository, parent: Option<Oid>) -> Oid {
     let parent_refs = parents.iter().collect::<Vec<_>>();
     repository
         .commit(None, &signature, &signature, COMMIT_MESSAGE, &tree, &parent_refs)
-        .map(Oid::from)
         .expect("commit")
 }
 

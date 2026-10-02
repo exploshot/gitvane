@@ -448,29 +448,17 @@ fn remote_advanced_by_another_clone_stops_with_both_oids_and_no_further_writes()
     let actions = lease_actions(&fixture.layers);
     let preview = empty_preview(fixture.layers.clone(), actions.clone());
     let repositories = BoundRepositories::new();
-    let first = submission_run_action(
-        fixture.local.to_str().unwrap(),
-        "origin",
-        &actions[0],
-        None,
-        &preview,
-        &repositories,
-        &NoNetworkCredentials,
-        &|warning| dispatch::report_credential_warning(Some(warning)),
-    )
-    .unwrap();
+    let context = ActionExecutionContext {
+        repo_path: fixture.local.to_str().unwrap(),
+        remote_name: "origin",
+        preview: &preview,
+        repositories: &repositories,
+        credentials: &NoNetworkCredentials,
+        report_warning: &|warning| dispatch::report_credential_warning(Some(warning)),
+    };
+    let first = submission_run_action(&actions[0], None, &context).unwrap();
     assert!(matches!(first, ActionResult::Applied));
-    let second = submission_run_action(
-        fixture.local.to_str().unwrap(),
-        "origin",
-        &actions[1],
-        None,
-        &preview,
-        &repositories,
-        &NoNetworkCredentials,
-        &|warning| dispatch::report_credential_warning(Some(warning)),
-    )
-    .unwrap();
+    let second = submission_run_action(&actions[1], None, &context).unwrap();
     match second {
         ActionResult::Rejected(rejection) => match *rejection {
             StackSubmissionRejection::LeasePush {
@@ -722,7 +710,9 @@ fn pull_response_for(
     }))
 }
 
-fn scripted_repositories(transport: Arc<ScriptedProviderTransport>) -> BoundRepositories {
+fn scripted_repositories_with_connection(
+    transport: Arc<ScriptedProviderTransport>,
+) -> (BoundRepositories, Arc<Connection>) {
     use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
     use providers::contract::identity::{
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind as DomainProviderKind,
@@ -770,15 +760,20 @@ fn scripted_repositories(transport: Arc<ScriptedProviderTransport>) -> BoundRepo
         RemoteRepositoryId::new(REMOTE_ID).unwrap(),
         RepositoryLocator::parse("fixture/repository").unwrap(),
     );
-    BTreeMap::from([(
+    let repositories = BTreeMap::from([(
         (ACCOUNT_ID.to_string(), key),
         BoundRepository {
-            connection,
+            connection: connection.clone(),
             identity,
             host: "github.com".to_string(),
             full_path: "fixture/repository".to_string(),
         },
-    )])
+    )]);
+    (repositories, connection)
+}
+
+fn scripted_repositories(transport: Arc<ScriptedProviderTransport>) -> BoundRepositories {
+    scripted_repositories_with_connection(transport).0
 }
 
 #[test]
@@ -1059,14 +1054,16 @@ async fn provider_readback_mismatch_is_uncertain_after_the_patch() {
     );
     let result = tokio::task::spawn_blocking(move || {
         submission_run_action(
-            "unused",
-            "origin",
             &action,
             None,
-            &preview,
-            &repositories,
-            &NoNetworkCredentials,
-            &|warning| dispatch::report_credential_warning(Some(warning)),
+            &ActionExecutionContext {
+                repo_path: "unused",
+                remote_name: "origin",
+                preview: &preview,
+                repositories: &repositories,
+                credentials: &NoNetworkCredentials,
+                report_warning: &|warning| dispatch::report_credential_warning(Some(warning)),
+            },
         )
         .unwrap()
     })
@@ -1199,8 +1196,7 @@ async fn prepared_bound_fork_fixture() -> (
             .flat_map(|_| fork_observation_replies(&bottom.tip_oid, &bottom.branch_name))
             .collect(),
     );
-    let repositories = scripted_repositories(Arc::clone(&transport));
-    let connection = Arc::clone(&repositories.values().next().unwrap().connection);
+    let (_, connection) = scripted_repositories_with_connection(Arc::clone(&transport));
     let account_id = store::RecordId::generate().unwrap();
     store
         .upsert_provider_account(store::ProviderAccountRecord {
@@ -1485,8 +1481,7 @@ async fn bound_submission_refuses_a_local_push_remote_before_dispatch() {
     let (fixture, store, provider, credentials, mut stack) = prepared_fixture().await;
     let top = fixture.layers[2].clone();
     let transport = ScriptedProviderTransport::new(Vec::new());
-    let repositories = scripted_repositories(Arc::clone(&transport));
-    let connection = Arc::clone(&repositories.values().next().unwrap().connection);
+    let (_, connection) = scripted_repositories_with_connection(Arc::clone(&transport));
     let account_id = store::RecordId::generate().unwrap();
     store
         .upsert_provider_account(store::ProviderAccountRecord {

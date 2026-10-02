@@ -699,6 +699,10 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
     list_registered_recoveries(&source)
 }
 
+pub fn is_retained_rebase_sequencer_path(common_directory: &Path, path: &Path) -> bool {
+    path.parent() == Some(common_directory.join(SEQUENCER_ROOT_DIRECTORY).as_path())
+}
+
 fn list_registered_recoveries(source: &Repository) -> Result<RebaseRecoveryListing, Error> {
     let mut entries = Vec::new();
     for path in unjournaled_sequencers(source)? {

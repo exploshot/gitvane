@@ -93,13 +93,13 @@ pub async fn confirm_stack_submission_impl(
 #[cfg(test)]
 use crate::ipc::dispatch::CredentialSource;
 #[cfg(test)]
+use git_engine::StackOperationJournal;
+#[cfg(test)]
 use gitvane_core::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
 #[cfg(test)]
-use gitvane_core::stack_journal::{SqlStackOperationJournal, block_on};
+use gitvane_core::stack_journal::SqlStackOperationJournal;
 #[cfg(test)]
 use gitvane_core::stack_submission::*;
-#[cfg(test)]
-use gitvane_core::stack_submission_sources::stale;
 #[cfg(test)]
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
 #[cfg(test)]

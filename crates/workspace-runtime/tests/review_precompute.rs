@@ -788,6 +788,38 @@ async fn failed_job_keeps_the_original_error_for_the_same_head() {
 }
 
 #[tokio::test]
+async fn panicked_job_releases_its_account_for_later_work() {
+    let queue = ReviewPrecomputeQueue::default();
+    queue
+        .enqueue(
+            "account".into(),
+            "panicked".into(),
+            "head".into(),
+            std::future::poll_fn(|_| -> Poll<shared_errors::Result<()>> {
+                std::panic::panic_any("precompute failure")
+            }),
+        )
+        .expect("enqueue panicking job");
+    let (completed, received) = std_mpsc::channel();
+    queue
+        .enqueue("account".into(), "next".into(), "head".into(), async move {
+            completed.send(()).expect("completion receiver");
+            Ok(())
+        })
+        .expect("enqueue later account work");
+
+    tokio::task::spawn_blocking(move || received.recv_timeout(TEST_DEADLINE))
+        .await
+        .expect("completion waiter")
+        .expect("later job runs after panic");
+    assert!(queue.failure("panicked", "head").expect("panic failure is recorded").is_some());
+    tokio::time::timeout(TEST_DEADLINE, queue.shutdown_and_drain())
+        .await
+        .expect("drain after panic")
+        .expect("queue drains after panic");
+}
+
+#[tokio::test]
 async fn disconnect_cancels_queued_and_running_work_only_for_that_account() {
     let queue = ReviewPrecomputeQueue::default();
     let (started, mut received) = mpsc::unbounded_channel();

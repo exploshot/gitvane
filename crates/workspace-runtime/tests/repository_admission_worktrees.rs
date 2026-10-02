@@ -37,6 +37,30 @@ fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
     assert_eq!(scope.list().expect("grants").len(), paths.len() + 1);
 }
 
+#[test]
+fn rejected_linked_worktree_batch_does_not_grant_earlier_paths() {
+    let (root, main, linked) = fixture();
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    let paths = [linked.as_path(), unrelated.as_path()];
+    assert!(paths.len() >= EXPECTED_WORKTREES);
+
+    assert!(matches!(
+        scope.grant_linked_worktrees(&main, &common, &paths),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+
+    let grants = scope.list().expect("source grant remains");
+    assert!(grants.len() >= 1);
+    assert_eq!(grants.len(), 1);
+    let linked_identity = repository_identity_from_directory(&linked).expect("linked identity");
+    assert!(scope.lookup(&linked_identity).expect("linked lookup").is_none());
+}
+
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().expect("temporary root");
     let main = root.path().join("main");

@@ -23,6 +23,7 @@ const SETTLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const OWNER_A: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaaaaaa";
+const OWNER_A_PREFIX: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaaaaaaa";
 const OWNER_B: &str = "session-bbbbbbbbbbbb:incarnation-bbbbbbbb:grant-bbbbbbbbbbbbb";
 const SCOPE_A: &str = "session-aaaaaaaaaaaa:";
 const LARGE_MESSAGE_BYTES: usize = 900 * 1024;
@@ -867,4 +868,40 @@ async fn stopping_an_owner_joins_its_worker_before_a_replacement_is_admitted() {
     assert_eq!(restarted.snapshot, snapshot, "the same refs must capture the same snapshot");
     let complete = owned_completed(&fixture, OWNER_A, &snapshot).await;
     assert_eq!(complete.indexed_count, COMMITS as u64);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
+    let fixture = Fixture::build();
+    let first = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    let second = fixture
+        .owned_read(
+            OWNER_A_PREFIX,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    owned_completed(&fixture, OWNER_A, &first.snapshot).await;
+    owned_completed(&fixture, OWNER_A_PREFIX, &second.snapshot).await;
+
+    let history = fixture.history();
+    tokio::task::spawn_blocking(move || history.stop_owner_scope(OWNER_A)).await.unwrap().unwrap();
+
+    let progress = fixture
+        .owned_read(
+            OWNER_A_PREFIX,
+            ReadOperation::CommitIndexProgress { snapshot: second.snapshot },
+        )
+        .await;
+    assert!(progress.is_ok(), "the prefix-colliding owner keeps its snapshot");
 }

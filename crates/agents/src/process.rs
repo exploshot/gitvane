@@ -3,7 +3,8 @@ use crate::worker::{
 };
 use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix::io::Errno;
+use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionread};
+use rustix::pipe::pipe;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
 };
@@ -20,7 +21,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, OnceLock};
@@ -60,6 +61,7 @@ const OUTPUT_UNRESERVED: &str = "worker output terminal slots are unavailable";
 const OUTPUT_CLOSED: &str = "worker output receiver closed; process group stopped";
 const COUNTER_EXHAUSTED: &str = "worker dropped output counter overflowed";
 const PIPE_MISSING: &str = "worker process pipe is unavailable";
+const INPUT_UNCONSUMED: &str = "worker process exited before consuming task input";
 const RUNTIME_EXCEEDED: &str = "worker process exceeded its runtime limit";
 const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal";
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
@@ -128,7 +130,7 @@ impl WorkerProcessLimits {
 
 pub struct WorkerProcessLaunch {
     pub profile: Arc<WorkerProcessProfile>,
-    pub input: WorkerTaskInput,
+    pub input: Option<WorkerTaskInput>,
     pub limits: WorkerProcessLimits,
 }
 
@@ -228,7 +230,9 @@ fn monitor_inner(
         .begin_mutation()
         .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
     match started {
-        Ok((permit, child)) => settle(&context, permit, child, launch, sink, outcome),
+        Ok((permit, (child, input_reader, input_writer))) => {
+            settle(&context, permit, child, input_reader, input_writer, launch, sink, outcome)
+        }
         Err(error) => launch_failed(outcome, error),
     }
 }
@@ -264,13 +268,15 @@ fn settle(
     context: &WorkerContext,
     permit: MutationPermit,
     child: Child,
+    input_reader: File,
+    input_writer: File,
     launch: &WorkerProcessLaunch,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
 ) -> WorkerResult<()> {
     let mut child = ProcessGuard::new(child);
     match catch_unwind(AssertUnwindSafe(|| {
-        settle_inner(context, permit, &mut child, launch, sink, outcome)
+        settle_inner(context, permit, &mut child, input_reader, input_writer, launch, sink, outcome)
     })) {
         Ok(result) => result,
         Err(_) => {
@@ -292,14 +298,20 @@ fn settle_inner(
     context: &WorkerContext,
     permit: MutationPermit,
     child: &mut ProcessGuard,
+    input_reader: File,
+    input_writer: File,
     launch: &WorkerProcessLaunch,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
 ) -> WorkerResult<()> {
     let group = child.group;
     let limits = launch.limits;
-    let mut streams = Streams::new(launch.input.as_str().as_bytes(), sink);
-    let stop = match streams.attach(child.child_mut()?) {
+    let input = match launch.input.as_ref() {
+        Some(input) => input.as_str().as_bytes(),
+        None => &[],
+    };
+    let mut streams = Streams::new(input, sink);
+    let stop = match streams.attach(child.child_mut()?, input_reader, input_writer) {
         Ok(()) => streams.observe(context, group, limits.max_runtime),
         Err(error) => Stop::Failed(error),
     };
@@ -312,13 +324,17 @@ fn settle_inner(
     } else {
         (false, None)
     };
-    let graceful = !matches!(stop, Stop::Exited);
+    let exited = matches!(stop, Stop::Exited);
+    let graceful = !exited;
     let checkpoint_result = checkpoint_failure.map_or(Ok(()), Err);
     let mut failure = merge(stop.failure(), checkpoint_result);
     failure = merge(failure, terminate(&mut streams, group, graceful, limits.termination_grace));
     let mut leader = Leader { child, status: None };
     let drained = streams.drain(&mut leader, group, limits.drain_deadline);
     let retained = !matches!(drained, Ok(true));
+    if exited && !retained && launch.input.is_some() {
+        failure = merge(failure, streams.verify_input_delivery());
+    }
     if !retained {
         leader.child.confirm_group_gone();
     }
@@ -479,14 +495,23 @@ fn terminate(
     completed(merge(failure, signal_group(group, Signal::KILL)))
 }
 
-fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<Child> {
+fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Child, File, File)> {
+    let (reader, writer) = pipe().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    fcntl_setfd(&reader, FdFlags::CLOEXEC)
+        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    fcntl_setfd(&writer, FdFlags::CLOEXEC)
+        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    let input_reader = File::from(reader);
+    let child_reader =
+        input_reader.try_clone().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+    let input_writer = File::from(writer);
     let mut command = Command::new(&profile.executable);
     command
         .args(&profile.arguments)
         .env_clear()
         .envs(profile.environment.iter().map(|(name, value)| (name, value)))
         .process_group(0)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::from(child_reader))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(pinned) = &profile.working_directory {
@@ -497,13 +522,15 @@ fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<Child
     } else {
         command.current_dir(directory);
     }
-    command.spawn().map_err(WorkerError::Spawn)
+    let child = command.spawn().map_err(WorkerError::Spawn)?;
+    Ok((child, input_reader, input_writer))
 }
 
 struct Streams<'a> {
     input: &'a [u8],
     written: usize,
-    stdin: Option<ChildStdin>,
+    stdin: Option<File>,
+    stdin_reader: Option<File>,
     stdout: Pipe<ChildStdout>,
     stderr: Pipe<ChildStderr>,
     sink: OutputSink,
@@ -514,16 +541,13 @@ impl<'a> Streams<'a> {
             input,
             written: 0,
             stdin: None,
+            stdin_reader: None,
             stdout: Pipe::new(WorkerStream::Stdout),
             stderr: Pipe::new(WorkerStream::Stderr),
             sink,
         }
     }
-    fn attach(&mut self, child: &mut Child) -> WorkerResult<()> {
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| fault(WORKER_PROCESS_INPUT_OPERATION, PIPE_MISSING))?;
+    fn attach(&mut self, child: &mut Child, stdin_reader: File, stdin: File) -> WorkerResult<()> {
         let stdout = child
             .stdout
             .take()
@@ -536,6 +560,7 @@ impl<'a> Streams<'a> {
         nonblocking(&stdout, WORKER_PROCESS_OUTPUT_OPERATION)?;
         nonblocking(&stderr, WORKER_PROCESS_OUTPUT_OPERATION)?;
         self.stdin = Some(stdin);
+        self.stdin_reader = Some(stdin_reader);
         self.stdout.reader = Some(stdout);
         self.stderr.reader = Some(stderr);
         Ok(())
@@ -622,6 +647,18 @@ impl<'a> Streams<'a> {
         }
         self.stdin = None;
         Ok(progressed)
+    }
+    fn verify_input_delivery(&self) -> WorkerResult<()> {
+        let reader = self
+            .stdin_reader
+            .as_ref()
+            .ok_or_else(|| fault(WORKER_PROCESS_INPUT_OPERATION, PIPE_MISSING))?;
+        let unread =
+            ioctl_fionread(reader).map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
+        if self.written != self.input.len() || unread != 0 {
+            return Err(fault(WORKER_PROCESS_INPUT_OPERATION, INPUT_UNCONSUMED));
+        }
+        Ok(())
     }
     fn pump(&mut self) -> WorkerResult<bool> {
         let stdout = self.stdout.pump(&mut self.sink)?;

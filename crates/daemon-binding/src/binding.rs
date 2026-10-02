@@ -972,7 +972,7 @@ impl DaemonReadBinding {
             &owner,
             task_id.as_str(),
             WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat },
-            WorkerProcessLaunch { profile, input, limits: host.limits },
+            WorkerProcessLaunch { profile, input: Some(input), limits: host.limits },
         );
         let (process, output) = match started {
             Ok(started) => started,

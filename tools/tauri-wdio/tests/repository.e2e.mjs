@@ -117,6 +117,17 @@ async function scrollToEndAndWheel(selector) {
 function workingTreeRow(group, path) {
   return `[data-ui="working-tree-scroll"] [data-status-group="${group}"][data-working-tree-row="${path}"] > button`
 }
+async function waitForStagingIdle() {
+  await browser.waitUntil(async () => browser.execute(() =>
+    document.querySelector('[data-ui="repo.workspace"]')?.getAttribute('data-staging-state') === 'idle'))
+}
+async function waitForStagingReady(path, target) {
+  await browser.waitUntil(async () => browser.execute((selectedPath, selectedTarget) => {
+    const panel = document.querySelector('[data-ui="repo.diff"]')
+    return panel?.getAttribute('aria-label') === selectedPath
+      && panel.getAttribute('data-staging-ready') === selectedTarget
+  }, path, target))
+}
 async function openHistoryPurge() {
   const trigger = await browser.$('[data-ui="repo.history.actions"] [data-ui="menu-button.trigger"]')
   await trigger.waitForDisplayed()
@@ -606,19 +617,23 @@ describe('real binary repository workflow', () => {
     const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()
     await file.click()
+    await waitForStagingReady(STORY, 'workdirToIndex')
     const stage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="stage"]')
     await stage.waitForDisplayed()
     await stage.click()
     await browser.waitUntil(async () => (await git('diff', '--cached', '--unified=0')).includes('first hunk'))
+    await waitForStagingIdle()
     assert.ok(!(await git('diff', '--cached', '--unified=0')).includes('second hunk'))
 
     const stagedFile = await browser.$(workingTreeRow('staged', 'story.txt'))
     await stagedFile.waitForDisplayed()
     await stagedFile.click()
+    await waitForStagingReady(STORY, 'indexToHead')
     const unstage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="unstage"]')
     await unstage.waitForDisplayed()
     await unstage.click()
     await browser.waitUntil(async () => await git('diff', '--cached', '--', 'story.txt') === '')
+    await waitForStagingIdle()
     const unstaged = await git('diff', '--', 'story.txt')
     assert.ok(unstaged.includes('first hunk'))
     assert.ok(unstaged.includes('second hunk'))
@@ -630,10 +645,12 @@ describe('real binary repository workflow', () => {
     const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()
     await file.click()
+    await waitForStagingReady(STORY, 'workdirToIndex')
     const stage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="stage"]')
     await stage.waitForDisplayed()
     await stage.click()
     await browser.waitUntil(async () => (await git('diff', '--cached', '--unified=0')).includes('first hunk'))
+    await waitForStagingIdle()
     assert.ok(!(await git('diff', '--cached', '--unified=0')).includes('second hunk'))
 
     const summary = await browser.$('[data-ui="commit.summary"]')

@@ -79,6 +79,16 @@ function mountView(attach = false) {
 }
 
 describe('GcRepositoryView', () => {
+  it('exposes staging mutation completion independently of repository refresh', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', stagingPending: { 'hunk:sample': true } })
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-staging-state')).toBe('pending')
+    delete store.stagingPending['hunk:sample']
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-staging-state')).toBe('idle')
+  })
+
   it.each([{ key: '+', verb: 'stage' }, { key: '-', verb: 'unstage' }] as const)('dispatches $verb only for the focused row when another file is selected', async ({ key, verb }) => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, diffLoadState: 'ready', workingDiffPath: 'selected.ts',

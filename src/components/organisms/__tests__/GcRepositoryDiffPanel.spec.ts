@@ -16,6 +16,27 @@ const file = { ...diffFile, context: { id: 'a'.repeat(40), target: { kind: 'work
 const props = { file, path: 'after.ts', repoPath: '/inspected-worktree', comparison: 'Working tree to index', contextKey: 'repo-a', focused: false }
 
 describe('repository diff context', () => {
+  it('marks staging ready only after the selected diff is hydrated and mutation is idle', async () => {
+    expect(file.hunks.length).toBeGreaterThan(0)
+    const wrapper = mount(GcRepositoryDiffPanel, {
+      props: { ...props, target: { kind: 'workdirToIndex' as const }, selectable: true, loading: true, selectionDisabled: true },
+    })
+    const readiness = () => wrapper.get('[data-ui="repo.diff"]').attributes('data-staging-ready')
+    expect(readiness()).toBeUndefined()
+    await wrapper.setProps({ loading: false })
+    expect(readiness()).toBeUndefined()
+    await wrapper.setProps({ selectionDisabled: false })
+    expect(readiness()).toBe('workdirToIndex')
+    await wrapper.setProps({ file: undefined, path: 'next.ts', loading: true })
+    expect(readiness()).toBeUndefined()
+    await wrapper.setProps({ file, loading: false })
+    expect(readiness()).toBe('workdirToIndex')
+    await wrapper.setProps({ target: { kind: 'indexToHead' as const } })
+    expect(readiness()).toBe('indexToHead')
+    await wrapper.setProps({ error: { code: 'diff', message: 'Comparison unavailable' } })
+    expect(readiness()).toBeUndefined()
+  })
+
   it('keeps the current viewport and text visible while refresh disables selection and editing', async () => {
     const wrapper = mount(GcRepositoryDiffPanel, {
       props: { ...props, selectable: true, editable: true, save: vi.fn() },

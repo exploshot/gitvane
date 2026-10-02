@@ -502,6 +502,111 @@ fn test_subject_prefers_closest_shared_directory() {
 }
 
 #[test]
+fn cycle_breaking_keeps_acyclic_dependents_after_the_cycle() {
+    const DEPENDENT: &str = "src/z_alpha.test.ts";
+    const ALPHA: &str = "src/z_alpha.ts";
+    const BETA: &str = "src/z_beta.ts";
+    let fixture = dynamic_fixture(
+        &[
+            (DEPENDENT.to_string(), "export const before = 0;\n".to_string()),
+            (ALPHA.to_string(), "export const before = 0;\n".to_string()),
+            (BETA.to_string(), "export const before = 0;\n".to_string()),
+        ],
+        &[
+            (DEPENDENT.to_string(), "const after = 1;\n".to_string()),
+            (ALPHA.to_string(), "import './z_beta';\nexport const after = 1;\n".to_string()),
+            (BETA.to_string(), "import './z_alpha';\nexport const after = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+
+    assert!(analysis.files.len() >= 3);
+    assert!(
+        file_of(&analysis, ALPHA).ranking.order_rank
+            < file_of(&analysis, DEPENDENT).ranking.order_rank
+    );
+}
+
+#[test]
+fn script_hunk_lexer_preserves_a_block_comment_opened_before_the_hunk() {
+    const IMPORTER: &str = "src/importer.ts";
+    const TARGET: &str = "src/target.ts";
+    const PREFIX: &str = "/*\nfirst\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth\n";
+    const EXPECTED_FILES: usize = 2;
+    let fixture = dynamic_fixture(
+        &[
+            (IMPORTER.to_string(), format!("{PREFIX}old\n*/\nexport const value = 0;\n")),
+            (TARGET.to_string(), "export const target = 0;\n".to_string()),
+        ],
+        &[
+            (
+                IMPORTER.to_string(),
+                format!(
+                    "{PREFIX}import {{ target }} from './target';\n*/\nexport const value = 1;\n"
+                ),
+            ),
+            (TARGET.to_string(), "export const target = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let false_imports = analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            relation.kind == ReviewRelationKind::ModuleImport
+                && relation.from_node_id == file_node(&analysis, TARGET)
+                && relation.to_node_id == file_node(&analysis, IMPORTER)
+        })
+        .collect::<Vec<_>>();
+
+    assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(false_imports.is_empty());
+}
+
+#[test]
+fn test_subject_prefers_matching_extension_and_rejects_ambiguous_extensions() {
+    const JAVASCRIPT: &str = "src/foo.js";
+    const TYPESCRIPT: &str = "src/foo.ts";
+    const TEST: &str = "src/foo.test.ts";
+    const AMBIGUOUS_JAVASCRIPT: &str = "src/bar.js";
+    const AMBIGUOUS_JSX: &str = "src/bar.jsx";
+    const AMBIGUOUS_TEST: &str = "src/bar.test.ts";
+    const EXPECTED_FILES: usize = 6;
+    const EXPECTED_TEST_RELATIONS: usize = 1;
+    let fixture = dynamic_fixture(
+        &[
+            (JAVASCRIPT.to_string(), "export const beforeJs = 0;\n".to_string()),
+            (TYPESCRIPT.to_string(), "export const beforeTs = 0;\n".to_string()),
+            (TEST.to_string(), "const beforeTest = 0;\n".to_string()),
+            (AMBIGUOUS_JAVASCRIPT.to_string(), "export const beforeBarJs = 0;\n".to_string()),
+            (AMBIGUOUS_JSX.to_string(), "export const beforeBarJsx = 0;\n".to_string()),
+            (AMBIGUOUS_TEST.to_string(), "const beforeBarTest = 0;\n".to_string()),
+        ],
+        &[
+            (JAVASCRIPT.to_string(), "export const afterJs = 1;\n".to_string()),
+            (TYPESCRIPT.to_string(), "export const afterTs = 1;\n".to_string()),
+            (TEST.to_string(), "const afterTest = 1;\n".to_string()),
+            (AMBIGUOUS_JAVASCRIPT.to_string(), "export const afterBarJs = 1;\n".to_string()),
+            (AMBIGUOUS_JSX.to_string(), "export const afterBarJsx = 1;\n".to_string()),
+            (AMBIGUOUS_TEST.to_string(), "const afterBarTest = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let test_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::TestSubject)
+        .collect::<Vec<_>>();
+
+    assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(test_relations.len() >= EXPECTED_TEST_RELATIONS);
+    assert_eq!(test_relations.len(), EXPECTED_TEST_RELATIONS);
+    assert_eq!(test_relations[0].from_node_id, file_node(&analysis, TYPESCRIPT));
+    assert_eq!(test_relations[0].to_node_id, file_node(&analysis, TEST));
+    assert_ne!(test_relations[0].from_node_id, file_node(&analysis, JAVASCRIPT));
+}
+
+#[test]
 fn identical_hunk_contexts_get_distinct_section_ids() {
     let mut fixture = repeated_context_fixture();
     let analysis = analyze(&fixture);

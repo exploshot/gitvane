@@ -1032,7 +1032,7 @@ async fn tunnel_timeout_and_launcher_exit_both_survive_observed_cleanup() {
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 1);
     let result = tokio::time::timeout(WAIT, registry.shutdown()).await.unwrap();
     let public = shared_types::remote_connect::RemoteConnectFailure::from_error(
-        result.as_ref().err().expect("shutdown must retain both errors"),
+        result.as_ref().expect_err("shutdown must retain both errors"),
     );
     assert_eq!(public.code(), shared_types::remote_connect::RemoteConnectFailureCode::TunnelFailed);
     assert_eq!(

@@ -17,6 +17,8 @@ const NESTED_MODULE_FIXTURE_DEPTH: usize = 256;
 const MIN_NESTED_MODULE_FIXTURE_DEPTH: usize = 129;
 const SCRIPT_STRING_CASE_COUNT: usize = 3;
 const MIN_RUST_SCOPE_BUDGET_FIXTURE_LINES: usize = 1_000_000;
+const NESTED_TEMPLATE_TEST_DEPTH: usize = 32;
+const TEMPLATE_PAYLOAD_LINE: &str = "x\n";
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -183,6 +185,24 @@ fn template_literal_slashes_do_not_hide_following_code() {
 
     assert!(tokens.references.len() >= EXPECTED_TEMPLATE_REFERENCE_FLOOR);
     assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
+fn nested_template_line_snapshots_share_the_template_stack() {
+    let template_prefix = "`${".repeat(NESTED_TEMPLATE_TEST_DEPTH);
+    let payload_lines =
+        (git_engine::MAX_BLOB_TEXT_BYTES - template_prefix.len()) / TEMPLATE_PAYLOAD_LINE.len();
+    let mut source = String::with_capacity(git_engine::MAX_BLOB_TEXT_BYTES);
+    source.push_str(&template_prefix);
+    source.push_str(&TEMPLATE_PAYLOAD_LINE.repeat(payload_lines));
+    let line_count = source.lines().count();
+    assert!(source.len() >= git_engine::MAX_BLOB_TEXT_BYTES - 1);
+    assert!(line_count > NESTED_TEMPLATE_TEST_DEPTH);
+
+    let states = tokens::comment_line_states(tokens::LanguageFamily::Script, &source);
+    let snapshot_line = u32::try_from(line_count / 2).expect("line number fits");
+
+    assert!(states.is_multiline_string_line(snapshot_line));
 }
 
 #[test]

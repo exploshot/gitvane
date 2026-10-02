@@ -376,7 +376,9 @@ pub(crate) fn local_line_coverage_supports(
     local: &ReviewDiffFileEvidence,
 ) -> bool {
     match declared {
-        ReviewFileLineCoverage::Unavailable { .. } => true,
+        ReviewFileLineCoverage::Unavailable { .. } => {
+            matches!(local_line_coverage(local), ReviewFileLineCoverage::Unavailable { .. })
+        }
         _ => declared == local_line_coverage(local),
     }
 }

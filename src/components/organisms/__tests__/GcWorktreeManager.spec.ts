@@ -579,6 +579,25 @@ describe('GcWorktreeManager', () => {
     expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
   })
 
+  it('keeps a confirmed removal result with its originating repository tab', async () => {
+    const { wrapper, store } = await mountTabbedManager()
+    const refresh = vi.spyOn(store, 'loadWorktrees').mockResolvedValue()
+    let finishRemoval: ((result: { status: 'ok'; data: { worktree: Worktree; isCurrent: boolean; status: RepositoryStatus } }) => void) | undefined
+    commands.removeWorktreeWithBranch.mockReturnValueOnce(new Promise(resolve => { finishRemoval = resolve }))
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await nextTick()
+    store.activateTab('tab-b')
+    finishRemoval?.({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledWith('tab-a')
+    expect(wrapper.find('[data-ui="worktree-action.notice"]').exists()).toBe(false)
+  })
+
   it('renders engine blockers and refuses to confirm through them', async () => {
     const { wrapper } = await mountManager()
     commands.previewDestructiveOperation.mockImplementation((_repo: string, operation: DestructiveOperation) =>

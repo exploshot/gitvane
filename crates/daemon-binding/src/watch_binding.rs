@@ -282,13 +282,13 @@ impl DaemonWatchHub {
             scope.validate_repository_admission(&admission)?;
             native.reset_owner(&native_owner, &native_owner)?;
             let request = native
-                .begin_subscription(&native_owner)?
+                .begin_subscription(&native_owner, &native_owner)?
                 .ok_or_else(|| invalid("remote watcher owner closed"))?;
             let path = admission
                 .local()
                 .to_str()
                 .ok_or_else(|| invalid("repository path is not UTF-8"))?;
-            native.subscribe(request, path, generation)
+            native.subscribe(&native_owner, request, path, generation)
         })
         .await
         .map_err(|_| invalid("native remote watcher initialization failed"))??;

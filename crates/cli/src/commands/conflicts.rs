@@ -83,7 +83,7 @@ fn check_conflict_content_size(conflicts: &[MergeConflict]) -> Result<(), Error>
         }
         for hunk in &conflict.hunks {
             for content in
-                [&hunk.ancestor, Some(&hunk.ours), Some(&hunk.theirs)].into_iter().flatten()
+                [hunk.ancestor.as_ref(), Some(&hunk.ours), Some(&hunk.theirs)].into_iter().flatten()
             {
                 total = checked_conflict_content_size(total, content.len())?;
             }

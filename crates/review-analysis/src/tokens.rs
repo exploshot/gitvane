@@ -764,7 +764,8 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                         .map(|next| next.start)
                         && let Some(source) = code.get(located.start..end)
                     {
-                        let scope = modules.iter().map(|(_, name)| name.clone()).collect();
+                        let scope =
+                            modules.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
                         for specifier in rust_import_specifiers(source)? {
                             scopes[line_index].imports.push((specifier, scope.clone()));
                         }

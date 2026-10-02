@@ -42,8 +42,9 @@ async function load(): Promise<void> {
 }
 
 function show(): void {
+  receipt.value = ''
   open.value = true
-  if (kinds.value.length === 0 && !receipt.value) void load()
+  if (kinds.value.length === 0) void load()
 }
 
 function close(): void {

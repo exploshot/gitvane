@@ -36,3 +36,21 @@ it('clears a typed token when repository context changes', async () => {
   useIssueTrackerStore().setRepository('/different'); await flushPromises()
   expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('')
 })
+it('preserves an unsaved prefix draft when connection data refreshes', async () => {
+  const wrapper = mount(GcIssueTrackerSettings)
+  const tracker = useIssueTrackerStore()
+  tracker.repoPath = '/repo'
+  tracker.connections = [
+    { connectionId: 'connection-a', label: 'A', baseUrl: 'https://a.example' },
+  ]
+  tracker.bindings = [{ repositoryPath: '/repo', connectionId: 'connection-a', prefixes: ['OLD'] }]
+  await flushPromises()
+  const prefix = wrapper.get<HTMLInputElement>('article input')
+  await prefix.setValue('LOCAL')
+  tracker.connections = [
+    ...tracker.connections,
+    { connectionId: 'connection-b', label: 'B', baseUrl: 'https://b.example' },
+  ]
+  await flushPromises()
+  expect(prefix.element.value).toBe('LOCAL')
+})

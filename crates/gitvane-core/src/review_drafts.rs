@@ -481,7 +481,7 @@ pub struct StaleAnchorRequest {
 
 pub enum PlannedAnchor {
     Fresh(store::RecordId),
-    Stale { comment: store::StoredDraftComment, request: StaleAnchorRequest },
+    Stale { comment: Box<store::StoredDraftComment>, request: StaleAnchorRequest },
 }
 
 pub struct AnchorReconciliationPlan {
@@ -518,7 +518,7 @@ pub async fn plan_review_draft_anchors(
             continue;
         }
         anchors.push(PlannedAnchor::Stale {
-            comment: stored.clone(),
+            comment: Box::new(stored.clone()),
             request: StaleAnchorRequest {
                 path: stored.comment.path.as_str().to_string(),
                 side: anchor_side(stored.comment.side),
@@ -554,7 +554,7 @@ pub async fn apply_review_draft_anchors(
                 let resolution = resolved.next().ok_or_else(|| Error::Validation {
                     reason: MISSING_ANCHOR_RESOLUTION.to_string(),
                 })?;
-                (comment, resolution)
+                (*comment, resolution)
             }
         };
         let comment_id = stored_comment.comment.id.as_str().to_string();

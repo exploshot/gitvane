@@ -72,13 +72,15 @@ function remainingLabel(lease: AgentWorktreeLease): string {
 }
 
 function worktreeActions(row: WorktreeRow, blockedReason: string | null): ContextMenuAction[] {
-  const removable = !row.worktree.locked && row.state?.isCurrent !== true && blockedReason === null
+  const available = row.worktree.unavailableReason == null
+  const removable = available && !row.worktree.locked && row.state?.isCurrent !== true && blockedReason === null
   const branchName = row.worktree.branchName
   const removalReason = blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval)
   return [
-    conditionalItem(!busy.value, 'open', WORKTREE_COPY.open, menuUnavailable.worktreeBusy),
+    conditionalItem(!busy.value && available, 'open', WORKTREE_COPY.open,
+      available ? menuUnavailable.worktreeBusy : WORKTREE_COPY.permissionDenied),
     conditionalItem(!busy.value && removable, 'remove', WORKTREE_COPY.remove, removalReason, true),
-    conditionalItem(!busy.value && blockedReason === null, row.worktree.locked ? 'unlock' : 'lock',
+    conditionalItem(!busy.value && available && blockedReason === null, row.worktree.locked ? 'unlock' : 'lock',
       row.worktree.locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree,
       blockedReason ?? menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
@@ -224,13 +226,15 @@ function requestBreakLease(leaseId: string): void {
               >
               <div class="flex flex-col gap-gc-8 p-gc-12">
                 <p class="break-all font-mono">{{ visibleRepositoryText(entry.row.worktree.path) }}</p>
-                <p class="break-all text-tx2">{{ entry.row.worktree.branchName === null ? WORKTREE_COPY.detached : entry.row.worktree.branchName }}</p>
-                <p class="break-all font-mono text-gc-11 text-tx3">{{ entry.row.worktree.headOid === null ? WORKTREE_COPY.unborn : entry.row.worktree.headOid }}</p>
+                <p v-if="entry.row.worktree.unavailableReason == null" class="break-all text-tx2">{{ entry.row.worktree.branchName === null ? WORKTREE_COPY.detached : entry.row.worktree.branchName }}</p>
+                <p v-if="entry.row.worktree.unavailableReason == null" class="break-all font-mono text-gc-11 text-tx3">{{ entry.row.worktree.headOid === null ? WORKTREE_COPY.unborn : entry.row.worktree.headOid }}</p>
                 <div class="flex flex-wrap gap-gc-6">
                   <GcStatusPill v-if="entry.row.state?.isCurrent" tone="passed" :label="WORKTREE_COPY.current" data-worktree-state="current" />
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
                   <GcStatusPill v-if="entry.row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
+                  <GcStatusPill v-if="entry.row.worktree.unavailableReason === 'permissionDenied'" tone="failed" :label="WORKTREE_COPY.unavailable" data-worktree-state="unavailable" />
                 </div>
+                <p v-if="entry.row.worktree.unavailableReason === 'permissionDenied'" role="status" class="text-red">{{ WORKTREE_COPY.permissionDenied }}</p>
                 <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" :data-lease-status="entry.lease.status" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
                   <GcStatusPill :tone="leaseStatusTone(entry.lease.status)" :label="AGENT_LEASE_COPY.statusTag(entry.lease.status)" data-worktree-state="leased" />
                   <p data-ui="worktree-lease-owner" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.owner(entry.lease.owner) }}</p>
@@ -249,7 +253,7 @@ function requestBreakLease(leaseId: string): void {
                 <GcButton
                   v-else-if="entry.row.state !== null && !entry.row.state.isCurrent"
                   data-worktree-remove
-                  :disabled="busy || entry.row.worktree.locked || entry.row.state.worktree.locked"
+                  :disabled="busy || entry.row.worktree.locked || entry.row.state.worktree.locked || entry.row.worktree.unavailableReason != null"
                   @click="store.requestWorktreeRemoval(entry.row.worktree.path)"
                 >
                   {{ WORKTREE_COPY.remove }}
@@ -259,7 +263,7 @@ function requestBreakLease(leaseId: string): void {
                   <p>{{ entry.row.error.message }}</p>
                 </div>
               </div>
-              <GcWorktreeStatus v-if="entry.row.state !== null" :status="entry.row.state.status" />
+              <GcWorktreeStatus v-if="entry.row.state !== null && entry.row.worktree.unavailableReason == null" :status="entry.row.state.status" />
               </div>
             </GcContextMenu>
           </ul>

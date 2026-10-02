@@ -23,6 +23,7 @@ export const WORKTREE_COPY = {
   confirm: 'Confirm',
   cancel: 'Cancel',
   unavailable: 'Worktree status unavailable.',
+  permissionDenied: 'Worktree unavailable: permission denied when reading its checkout or Git metadata.',
   noRepository: 'Open a repository first.',
   invalid: 'The worktree response is invalid.',
   missing: 'The worktree is no longer available. Refresh the list.',

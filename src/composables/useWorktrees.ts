@@ -86,6 +86,8 @@ export function isWorktree(value: unknown): value is Worktree {
   return isRecord(value) && typeof value.path === 'string' && value.path.trim().length > 0
     && isNullableString(value.branchName) && isNullableString(value.headOid)
     && typeof value.locked === 'boolean' && typeof value.prunable === 'boolean'
+    && (value.unavailableReason === undefined || value.unavailableReason === null
+      || value.unavailableReason === 'permissionDenied')
 }
 
 export function isWorktreeList(value: unknown): value is Worktree[] {

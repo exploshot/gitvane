@@ -6,6 +6,47 @@ use std::{
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
 use shared_types::WorktreeLockRequest;
+#[cfg(unix)]
+use shared_types::WorktreeUnavailableReason;
+
+#[cfg(unix)]
+const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
+
+#[cfg(unix)]
+struct RestorePermissions {
+    path: PathBuf,
+    permissions: std::fs::Permissions,
+}
+
+#[cfg(unix)]
+impl RestorePermissions {
+    fn deny(path: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let permissions =
+            std::fs::metadata(&path).expect("directory metadata must load").permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(UNREADABLE_DIRECTORY_MODE))
+            .expect("directory permissions must change");
+        Self { path, permissions }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RestorePermissions {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.path, self.permissions.clone());
+    }
+}
+
+#[cfg(unix)]
+struct RemoveDirectory(PathBuf);
+
+#[cfg(unix)]
+impl Drop for RemoveDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 
@@ -215,6 +256,79 @@ fn add_list_and_get_state_report_the_created_worktree() {
         .expect("worktree state must be available");
     assert_eq!(selected.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!selected.is_current, "selected linked worktree must not be current");
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_linked_checkout_and_admin_remain_listed_with_typed_state() {
+    let fixture = build_fixture("unreadable-linked-worktree");
+    let checkout_path = scratch_repo_path("unreadable-linked-checkout");
+    let _ = std::fs::remove_dir_all(&checkout_path);
+    let _checkout_cleanup = RemoveDirectory(checkout_path.clone());
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        checkout_path.to_str().expect("checkout path must be UTF-8"),
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("linked worktree must be created");
+    let directories = [
+        PathBuf::from(&added.worktree.path),
+        fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME),
+    ];
+    for directory in directories {
+        let expected_path = if directory == PathBuf::from(&added.worktree.path) {
+            added.worktree.path.clone()
+        } else {
+            directory.to_str().expect("admin path must be UTF-8").to_string()
+        };
+        let _restore = RestorePermissions::deny(directory);
+        let worktrees =
+            git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+        assert_population_and_count(
+            worktrees.len(),
+            EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+            EXPECTED_PRIMARY_WORKTREE_COUNT,
+        );
+        let linked = worktrees
+            .iter()
+            .find(|worktree| worktree.path == expected_path)
+            .expect("linked worktree must remain listed");
+        assert_eq!(linked.unavailable_reason, Some(WorktreeUnavailableReason::PermissionDenied));
+        let paths: Vec<String> = worktrees.iter().map(|worktree| worktree.path.clone()).collect();
+        let states = git_engine::get_worktree_states(repo_path(&fixture), &paths)
+            .expect("worktree states must load");
+        assert_population_and_count(
+            states.len(),
+            EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+            EXPECTED_PRIMARY_WORKTREE_COUNT,
+        );
+        let linked_state = states
+            .iter()
+            .find(|state| state.path == expected_path)
+            .expect("linked state must remain listed");
+        assert!(linked_state.error.is_none());
+        let linked_state = linked_state.state.as_ref().expect("linked state must exist");
+        assert_eq!(
+            linked_state.worktree.unavailable_reason,
+            Some(WorktreeUnavailableReason::PermissionDenied)
+        );
+        assert!(linked_state.status.entries.is_empty());
+        let main_state = states
+            .iter()
+            .find(|state| state.path == repo_path(&fixture))
+            .expect("main state must remain listed");
+        assert!(main_state.error.is_none());
+        assert!(main_state.state.is_some());
+        let single = git_engine::get_worktree_state(repo_path(&fixture), &expected_path)
+            .expect("unreadable linked worktree must have a typed state");
+        assert_eq!(
+            single.worktree.unavailable_reason,
+            Some(WorktreeUnavailableReason::PermissionDenied)
+        );
+    }
 }
 
 #[test]

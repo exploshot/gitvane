@@ -3,6 +3,45 @@ use std::process;
 
 use git2::{Oid, Repository, Signature};
 
+#[cfg(unix)]
+const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
+
+#[cfg(unix)]
+struct RestorePermissions {
+    path: PathBuf,
+    permissions: std::fs::Permissions,
+}
+
+#[cfg(unix)]
+impl RestorePermissions {
+    fn deny(path: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let permissions =
+            std::fs::metadata(&path).expect("directory metadata must load").permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(UNREADABLE_DIRECTORY_MODE))
+            .expect("directory permissions must change");
+        Self { path, permissions }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RestorePermissions {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.path, self.permissions.clone());
+    }
+}
+
+#[cfg(unix)]
+struct RemoveDirectory(PathBuf);
+
+#[cfg(unix)]
+impl Drop for RemoveDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 const COMMIT_FILE: &str = "commit-graph.txt";
 const BASE_CONTENT: &str = "base\n";
 const REMOTE_CONTENT: &str = "remote\n";
@@ -13,6 +52,7 @@ const LINKED_WORKTREE_BRANCH: &str = "linked-worktree";
 const LINKED_WORKTREE_CONTENT: &str = "linked worktree\n";
 const LINKED_WORKTREE_NAME: &str = "linked-worktree";
 const LINKED_WORKTREE_PATH: &str = "linked-worktree";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const REMOTE_FEATURE_REF: &str = "refs/remotes/origin/feature";
 const ANNOTATED_COMMIT_TAG: &str = "annotated-commit";
 const BLOB_TAG: &str = "release-archive";
@@ -270,6 +310,58 @@ fn get_commit_graph_includes_a_detached_linked_worktree_head_tip() {
         nodes.iter().any(|node| node.sha == linked_sha),
         "commit graph must contain the detached linked-worktree commit"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_linked_worktree_does_not_block_main_history_refs_or_status() {
+    let fixture = build_fixture("unreadable-linked-worktree");
+    let base_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
+    fixture.repo.set_head_detached(base_oid).expect("main HEAD must detach");
+    let base = fixture.repo.find_commit(base_oid).expect("base commit must exist");
+    let linked_branch = fixture
+        .repo
+        .branch(LINKED_WORKTREE_BRANCH, &base, false)
+        .expect("linked branch must be created");
+    let linked_path = scratch_repo_path("unreadable-linked-checkout");
+    let _ = std::fs::remove_dir_all(&linked_path);
+    let _checkout_cleanup = RemoveDirectory(linked_path.clone());
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(linked_branch.get()));
+    fixture
+        .repo
+        .worktree(LINKED_WORKTREE_NAME, &linked_path, Some(&options))
+        .expect("linked worktree must be created");
+    let linked_repo = Repository::open(&linked_path).expect("linked repository must open");
+    linked_repo.set_head_detached(base_oid).expect("linked HEAD must detach");
+    let linked_base = linked_repo.find_commit(base_oid).expect("linked base must exist");
+    let linked_oid = commit(
+        &linked_repo,
+        Some("HEAD"),
+        LINKED_WORKTREE_CONTENT,
+        "unreachable linked tip",
+        &[&linked_base],
+    );
+    let directories = [
+        linked_path,
+        fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(LINKED_WORKTREE_NAME),
+    ];
+    let expected_commits = [base_oid];
+    let reference_population =
+        fixture.repo.references().expect("main references must enumerate").count();
+    assert!(reference_population >= MINIMUM_FIXTURE_COMMIT_COUNT);
+    assert_ne!(linked_oid, base_oid);
+
+    for directory in directories {
+        let _restore = RestorePermissions::deny(directory);
+        let nodes = assert_graph_population(&fixture, &expected_commits);
+        assert_eq!(nodes[0].sha, base_oid.to_string());
+        let status =
+            git_engine::get_repository_status(repo_path(&fixture)).expect("main status must load");
+        assert_eq!(status.head_sha.as_deref(), Some(base_oid.to_string().as_str()));
+        let branches = git_engine::list_branches(repo_path(&fixture)).expect("main refs must load");
+        assert!(!branches.is_empty());
+    }
 }
 
 #[test]

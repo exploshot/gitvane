@@ -568,14 +568,18 @@ fn collect_seed_tips(
                 operation: WORKTREE_NAME_OPERATION,
                 detail: "worktree name is missing".to_string(),
             })?;
+        if crate::worktrees::admin_worktree_access_denied(repo, worktree_name)? {
+            continue;
+        }
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
         let gitlink_path = worktree.path().join(WORKTREE_GITLINK_FILENAME);
-        if worktree
-            .is_prunable(None)
-            .map_err(|err| git_err(CHECK_WORKTREE_PRUNABLE_OPERATION, err))?
+        if crate::worktrees::linked_worktree_access_denied(repo, &worktree)?
             || !worktree_gitlink_matches(repo, worktree_name, &gitlink_path)?
+            || worktree
+                .is_prunable(None)
+                .map_err(|err| git_err(CHECK_WORKTREE_PRUNABLE_OPERATION, err))?
         {
             continue;
         }
@@ -618,6 +622,7 @@ fn worktree_gitlink_matches(
     let metadata = match std::fs::metadata(gitlink_path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(false),
         Err(error) => {
             return Err(Error::Repo {
                 operation: CHECK_WORKTREE_PATH_OPERATION,
@@ -629,11 +634,17 @@ fn worktree_gitlink_matches(
     if !metadata.is_file() {
         return Ok(false);
     }
-    let contents = std::fs::read(gitlink_path).map_err(|error| Error::Repo {
-        operation: CHECK_WORKTREE_PATH_OPERATION,
-        path: Some(gitlink_path.to_path_buf()),
-        detail: error.to_string(),
-    })?;
+    let contents = match std::fs::read(gitlink_path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(false),
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: CHECK_WORKTREE_PATH_OPERATION,
+                path: Some(gitlink_path.to_path_buf()),
+                detail: error.to_string(),
+            });
+        }
+    };
     let mut end = contents.len();
     while end > 0 && (contents[end - 1] == b'\n' || contents[end - 1] == b'\r') {
         end -= 1;
@@ -644,16 +655,18 @@ fn worktree_gitlink_matches(
     if target.is_empty() {
         return Ok(false);
     }
-    let expected = repo
-        .commondir()
-        .join(WORKTREE_ADMIN_DIRECTORY)
-        .join(worktree_name)
-        .canonicalize()
-        .map_err(|error| Error::Repo {
-            operation: CHECK_WORKTREE_PATH_OPERATION,
-            path: Some(gitlink_path.to_path_buf()),
-            detail: error.to_string(),
-        })?;
+    let expected =
+        match repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(worktree_name).canonicalize() {
+            Ok(expected) => expected,
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(false),
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: CHECK_WORKTREE_PATH_OPERATION,
+                    path: Some(gitlink_path.to_path_buf()),
+                    detail: error.to_string(),
+                });
+            }
+        };
     let target = Path::new(std::ffi::OsStr::from_bytes(target));
     let target = if target.is_absolute() {
         target.to_path_buf()
@@ -663,6 +676,7 @@ fn worktree_gitlink_matches(
     match target.canonicalize() {
         Ok(actual) => Ok(actual == expected),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => Ok(false),
         Err(error) => Err(Error::Repo {
             operation: CHECK_WORKTREE_PATH_OPERATION,
             path: Some(target),

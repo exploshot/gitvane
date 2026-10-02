@@ -157,6 +157,26 @@ it('escapes bidi controls in manager path text while retaining the worktree iden
 
 type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
 
+it('shows an unreadable linked worktree with its typed reason', async () => {
+  const unavailable = { ...linked, unavailableReason: 'permissionDenied' as const }
+  commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: records.map(record =>
+    record.path === linked.path ? unavailable : record) })
+  commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+    const worktree = path === linked.path ? unavailable : records.find(record => record.path === path)
+    if (worktree === undefined) throw new Error('Missing test record')
+    return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+  })
+
+  const { wrapper } = await mountManager()
+  const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+  expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_COPY.unavailable)
+  expect(row.text()).toContain(WORKTREE_COPY.permissionDenied)
+  expect(row.find('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+  expect(row.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
+  const entries = await openRowMenu(wrapper, linked.path)
+  expect(menuEntry(entries, WORKTREE_COPY.open).attributes('disabled')).toBeDefined()
+})
+
 async function mountTabbedManager() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)

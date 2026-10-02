@@ -203,7 +203,8 @@ impl RateLimitLedger {
             RateLimitHeaderFault::Remaining,
             &mut header_faults,
         );
-        let exhausted = remaining == Some(EXHAUSTED_BUDGET);
+        let exhausted = remaining == Some(EXHAUSTED_BUDGET)
+            || header_faults.contains(&RateLimitHeaderFault::Remaining);
         let limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);

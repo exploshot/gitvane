@@ -64,13 +64,23 @@ pub fn read_numeric_header(headers: &HeaderMap, name: &str) -> HeaderReading {
 }
 
 pub fn read_first_numeric_header(headers: &HeaderMap, names: &[&str]) -> HeaderReading {
+    let mut found = None;
     for name in names {
         match read_numeric_header(headers, name) {
             HeaderReading::Absent => continue,
-            found => return found,
+            HeaderReading::Malformed => return HeaderReading::Malformed,
+            HeaderReading::Value(value) => {
+                if found.is_some_and(|previous| previous != value) {
+                    return HeaderReading::Malformed;
+                }
+                found = Some(value);
+            }
         }
     }
-    HeaderReading::Absent
+    match found {
+        Some(value) => HeaderReading::Value(value),
+        None => HeaderReading::Absent,
+    }
 }
 
 fn resolved(reading: HeaderReading) -> Result<Option<u64>> {

@@ -461,7 +461,19 @@ fn conflicting_duplicate_remaining_headers_are_rejected() {
         .append(HeaderName::from_static("x-ratelimit-remaining"), HeaderValue::from_static("0"));
     let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &duplicated, &now()).unwrap();
     assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
-    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
+}
+
+#[test]
+fn conflicting_remaining_header_aliases_cool_off_a_forbidden_account() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("conflicting-aliases");
+    let conflicted = headers(&[("x-ratelimit-remaining", "10"), ("ratelimit-remaining", "0")]);
+
+    let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &conflicted, &now()).unwrap();
+
+    assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
+    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
 }
 
 fn remaining_for(ledger: &RateLimitLedger, account: &str) -> Option<u64> {

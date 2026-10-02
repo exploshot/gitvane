@@ -76,7 +76,7 @@ fn rejects_rust_module_scope_snapshots_past_the_nesting_limit() {
         source.push_str("mod nested { mod external; ");
     }
     source.push_str(&"}".repeat(NESTED_MODULE_FIXTURE_DEPTH));
-    assert!(NESTED_MODULE_FIXTURE_DEPTH >= MIN_NESTED_MODULE_FIXTURE_DEPTH);
+    assert!(source.matches("mod nested {").count() >= MIN_NESTED_MODULE_FIXTURE_DEPTH);
 
     let result = tokens::rust_module_scopes(&source);
 

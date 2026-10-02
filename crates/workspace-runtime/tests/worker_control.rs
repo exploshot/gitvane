@@ -57,3 +57,27 @@ fn worker_stop_request_rejects_hard_linked_stop_file_without_truncating_target()
     assert!(request_worker_stop(&admission, VALID_LEASE_ID).is_err());
     assert_eq!(std::fs::read(&target_path).unwrap(), target_contents);
 }
+
+#[test]
+fn worker_stop_request_replaces_existing_file_without_changing_open_inode() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let metadata_path =
+        git_engine::worktree_metadata_directory(repository_path.to_str().unwrap()).unwrap();
+    let stop_request_path = metadata_path.join(STOP_REQUEST_FILE);
+    let previous = b"previous stop request";
+    std::fs::write(&stop_request_path, previous).unwrap();
+    let mut prior_file = std::fs::File::open(&stop_request_path).unwrap();
+
+    request_worker_stop(&admission, VALID_LEASE_ID).unwrap();
+
+    let mut retained = Vec::new();
+    std::io::Read::read_to_end(&mut prior_file, &mut retained).unwrap();
+    assert_eq!(retained.as_slice(), previous);
+    assert_eq!(std::fs::read(&stop_request_path).unwrap(), VALID_LEASE_ID.as_bytes());
+}

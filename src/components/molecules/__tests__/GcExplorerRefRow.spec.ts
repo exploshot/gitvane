@@ -724,6 +724,29 @@ describe('GcExplorerRefRow', () => {
     expect(refresh).toHaveBeenCalledWith('tab-a')
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
+  it('does not show a stale refresh error after switching repository tabs', async () => {
+    primeStore()
+    useRepositoryStore().registerTab('tab-a')
+    const wrapper = await chooseFromMenu(localBranch, labels.resetCurrentBranchHard)
+    const repository = useRepositoryStore()
+    repository.registerTab('tab-b')
+    const secondTab = repository.tabStates['tab-b']
+    if (secondTab === undefined) throw new Error('Missing second repository tab')
+    secondTab.repoPath = '/other'
+    secondTab.loadState = 'ready'
+    let finishRefresh: ((refreshed: boolean) => void) | undefined
+    const refresh = vi.spyOn(repository, 'refreshRepository').mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
+    commands.resetBranch.mockResolvedValueOnce({ status: 'ok', data: { commitOid: localBranch.targetSha } })
+
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledWith('tab-a')
+    repository.activateTab('tab-b')
+    finishRefresh?.(false)
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="branch-action.error"]').exists()).toBe(false)
+  })
 })
 
 

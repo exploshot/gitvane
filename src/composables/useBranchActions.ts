@@ -196,7 +196,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     }
     if (!ownerTabIsLive(owner)) return
     const refreshed = await repository.refreshRepository(owner.tabId)
-    if (current && !refreshed) error.value = copy.refreshFailed
+    if (isCurrentOwner(owner) && !refreshed) error.value = copy.refreshFailed
   }
 
   confirmation.onConfirmed(async (operation: DestructiveOperation): Promise<void> => {

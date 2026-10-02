@@ -1,5 +1,5 @@
 use crate::repository_scope::RepositoryAdmission;
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
+use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, open, openat, renameat, unlinkat};
 use rustix::io::Errno;
 use shared_errors::{Error, Result};
 use shared_types::agent_lease::{
@@ -13,6 +13,8 @@ use std::os::unix::fs::MetadataExt;
 const ADVISORY: &str = "gitvane-lease.json";
 const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
+const STOP_REQUEST_TEMP_PREFIX: &str = "gitvane-lease-stop-tmp";
+const STOP_REQUEST_RANDOM_BYTES: usize = 16;
 const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
 const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
@@ -79,33 +81,48 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
 pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {
     validate_stop_request(lease_id.as_bytes())?;
     let directory = directory(admission)?;
-    let descriptor = match openat(
+    let existing = match openat(
         &directory,
         STOP_REQUEST,
-        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
+        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
     ) {
-        Ok(descriptor) => descriptor,
-        Err(Errno::EXIST) => openat(
-            &directory,
-            STOP_REQUEST,
-            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|_| unavailable())?,
+        Ok(descriptor) => Some(File::from(descriptor)),
+        Err(Errno::NOENT) => None,
         Err(_) => return Err(unavailable()),
     };
+    if let Some(file) = &existing {
+        if !file.metadata().map_err(|_| unavailable())?.is_file() {
+            return Err(unavailable());
+        }
+        flock(file, FlockOperation::NonBlockingLockExclusive).map_err(|_| unavailable())?;
+        if file.metadata().map_err(|_| unavailable())?.nlink() != 1 {
+            return Err(unavailable());
+        }
+    }
+    let mut random = [0u8; STOP_REQUEST_RANDOM_BYTES];
+    getrandom::fill(&mut random).map_err(|_| unavailable())?;
+    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let temporary = format!("{STOP_REQUEST_TEMP_PREFIX}-{suffix}");
+    let descriptor = openat(
+        &directory,
+        temporary.as_str(),
+        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| unavailable())?;
     let mut file = File::from(descriptor);
-    if !file.metadata().map_err(|_| unavailable())?.is_file() {
-        return Err(unavailable());
+    let prepared = (|| -> Result<()> {
+        file.write_all(lease_id.as_bytes()).map_err(|_| unavailable())?;
+        file.sync_all().map_err(|_| unavailable())?;
+        renameat(&directory, temporary.as_str(), &directory, STOP_REQUEST)
+            .map_err(|_| unavailable())
+    })();
+    if let Err(error) = prepared {
+        unlinkat(&directory, temporary.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(error);
     }
-    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| unavailable())?;
-    if file.metadata().map_err(|_| unavailable())?.nlink() != 1 {
-        return Err(unavailable());
-    }
-    file.set_len(0).map_err(|_| unavailable())?;
-    file.write_all(lease_id.as_bytes()).map_err(|_| unavailable())?;
-    file.sync_all().map_err(|_| unavailable())
+    directory.sync_all().map_err(|_| unavailable())
 }
 
 pub fn worker_stop_requested(admission: &RepositoryAdmission, lease_id: &str) -> Result<bool> {

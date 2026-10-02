@@ -102,6 +102,21 @@ fn pattern_only_and_wildcard_stanzas_are_excluded() {
 }
 
 #[test]
+fn literal_aliases_matching_stanza_negations_are_excluded() {
+    let root = tempfile::tempdir().unwrap();
+    write_config(
+        root.path(),
+        "Host foo !foo\n  HostName exact.example.test\n\
+         Host bar !ba*\n  HostName wildcard.example.test\n\
+         Host visible !hidden\n  HostName visible.example.test\n",
+    );
+
+    let result = list_ssh_config_hosts_at(root.path()).unwrap();
+    assert_eq!(result.hosts.len(), 1);
+    assert_eq!(result.hosts[0].alias, "visible");
+}
+
+#[test]
 fn match_block_directives_are_not_attributed_to_the_preceding_host() {
     let root = tempfile::tempdir().unwrap();
     write_config(

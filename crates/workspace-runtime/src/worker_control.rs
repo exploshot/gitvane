@@ -8,6 +8,7 @@ use shared_types::agent_lease::{
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::fs::File;
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 
 const ADVISORY: &str = "gitvane-lease.json";
 const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
@@ -78,18 +79,30 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
 pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {
     validate_stop_request(lease_id.as_bytes())?;
     let directory = directory(admission)?;
-    let descriptor = openat(
+    let descriptor = match openat(
         &directory,
         STOP_REQUEST,
-        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::RUSR | Mode::WUSR,
-    )
-    .map_err(|_| unavailable())?;
+    ) {
+        Ok(descriptor) => descriptor,
+        Err(Errno::EXIST) => openat(
+            &directory,
+            STOP_REQUEST,
+            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| unavailable())?,
+        Err(_) => return Err(unavailable()),
+    };
     let mut file = File::from(descriptor);
     if !file.metadata().map_err(|_| unavailable())?.is_file() {
         return Err(unavailable());
     }
     flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| unavailable())?;
+    if file.metadata().map_err(|_| unavailable())?.nlink() != 1 {
+        return Err(unavailable());
+    }
     file.set_len(0).map_err(|_| unavailable())?;
     file.write_all(lease_id.as_bytes()).map_err(|_| unavailable())?;
     file.sync_all().map_err(|_| unavailable())

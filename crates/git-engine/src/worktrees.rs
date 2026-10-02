@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
@@ -111,6 +112,7 @@ const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const BRANCH_CHECKOUT_FLAG: &str = "1";
 const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
 const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
+const HOOK_DIAGNOSTIC_READ_BUFFER_BYTES: usize = 1024;
 const MAX_WORKTREE_LINK_BYTES: usize = 8192;
 const WORKTREE_LINK_TOO_LONG: &str = "worktree link file exceeds maximum length";
 
@@ -727,8 +729,46 @@ pub(crate) fn run_post_checkout_hook(
         .stdin(Stdio::null());
     select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
-    let output = command.output().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
-    git_command_output(output)
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    let Some(stderr) = child.stderr.take() else {
+        child.kill().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+        child.wait().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+        return Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED));
+    };
+    let stderr_reader = match thread::Builder::new().spawn(move || {
+        let mut stderr = stderr;
+        let mut diagnostic = Vec::with_capacity(MAX_GIT_DIAGNOSTIC_CHARS);
+        let mut buffer = [0; HOOK_DIAGNOSTIC_READ_BUFFER_BYTES];
+        loop {
+            let read = stderr.read(&mut buffer)?;
+            if read == 0 {
+                return Ok(diagnostic);
+            }
+            let available = MAX_GIT_DIAGNOSTIC_CHARS.saturating_sub(diagnostic.len());
+            diagnostic.extend_from_slice(&buffer[..read.min(available)]);
+        }
+    }) {
+        Ok(reader) => reader,
+        Err(err) => {
+            child
+                .kill()
+                .map_err(|kill_error| worktree_err(ADD_OPERATION, &kill_error.to_string()))?;
+            child
+                .wait()
+                .map_err(|wait_error| worktree_err(ADD_OPERATION, &wait_error.to_string()))?;
+            return Err(worktree_err(ADD_OPERATION, &err.to_string()));
+        }
+    };
+    let status = child.wait().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))?
+        .map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+    git_command_output(std::process::Output { status, stdout: Vec::new(), stderr })
 }
 
 fn run_worktree_git_command(

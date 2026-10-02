@@ -108,6 +108,23 @@ pub fn upsert_local_pull_request_projection(
     )
 }
 
+pub fn upsert_local_pull_request_projection_if_unchanged(
+    connection: &mut SqliteConnection,
+    projection: &LocalPullRequestProjectionRecord,
+    expected: Option<&LocalPullRequestProjectionRecord>,
+) -> Result<bool> {
+    write_transaction(
+        connection,
+        UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
+        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
+        |connection| {
+            LocalPullRequestProjectionRepository::upsert_if_unchanged(
+                connection, projection, expected,
+            )
+        },
+    )
+}
+
 pub fn get_local_pull_request_projection(
     connection: &mut SqliteConnection,
     repository_identity: &LocalRepositoryIdentity,

@@ -20,9 +20,33 @@ struct CreateDuringListWriter {
     head: String,
 }
 
+struct AdvanceDuringReconcileWriter {
+    store: Arc<store::SqlStore>,
+    repository_path: String,
+    expected_revision_oid: LocalPullRequestRevisionOid,
+    next_head: String,
+    advanced: AtomicBool,
+}
+
 impl LocalPullRequestProjectionWriter for CreateDuringListWriter {
     fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error> {
         block_on(self.store.upsert_local_pull_request_projection(projection))
+    }
+
+    fn upsert_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+        expected: Option<store::LocalPullRequestProjectionRecord>,
+    ) -> Result<bool, Error> {
+        block_on(self.store.upsert_local_pull_request_projection_if_unchanged(projection, expected))
+    }
+
+    fn get(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<Option<store::LocalPullRequestProjectionRecord>, Error> {
+        block_on(self.store.get_local_pull_request_projection(repository_identity, id))
     }
 
     fn list(
@@ -36,14 +60,6 @@ impl LocalPullRequestProjectionWriter for CreateDuringListWriter {
         )?;
         assert!(matches!(created, LocalPullRequestCreateOutcome::Created { .. }));
         block_on(self.store.list_local_pull_request_projections(repository_identity))
-    }
-
-    fn delete(
-        &self,
-        repository_identity: LocalRepositoryIdentity,
-        id: LocalPullRequestId,
-    ) -> Result<bool, Error> {
-        block_on(self.store.delete_local_pull_request_projection(repository_identity, id))
     }
 
     fn delete_if_unchanged(
@@ -66,6 +82,22 @@ impl LocalPullRequestProjectionWriter for FailOnceWriter {
         block_on(self.store.upsert_local_pull_request_projection(projection))
     }
 
+    fn upsert_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+        expected: Option<store::LocalPullRequestProjectionRecord>,
+    ) -> Result<bool, Error> {
+        block_on(self.store.upsert_local_pull_request_projection_if_unchanged(projection, expected))
+    }
+
+    fn get(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<Option<store::LocalPullRequestProjectionRecord>, Error> {
+        block_on(self.store.get_local_pull_request_projection(repository_identity, id))
+    }
+
     fn list(
         &self,
         repository_identity: LocalRepositoryIdentity,
@@ -73,12 +105,55 @@ impl LocalPullRequestProjectionWriter for FailOnceWriter {
         block_on(self.store.list_local_pull_request_projections(repository_identity))
     }
 
-    fn delete(
+    fn delete_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+    ) -> Result<bool, Error> {
+        block_on(self.store.delete_local_pull_request_projection_if_unchanged(projection))
+    }
+}
+
+impl LocalPullRequestProjectionWriter for AdvanceDuringReconcileWriter {
+    fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error> {
+        block_on(self.store.upsert_local_pull_request_projection(projection))
+    }
+
+    fn upsert_if_unchanged(
+        &self,
+        projection: store::LocalPullRequestProjectionRecord,
+        expected: Option<store::LocalPullRequestProjectionRecord>,
+    ) -> Result<bool, Error> {
+        if !self.advanced.swap(true, Ordering::SeqCst) {
+            let advanced = advance_local_pull_request_impl(
+                self.repository_path.clone().into(),
+                AdvanceLocalPullRequestHeadRequest {
+                    repository_path: self.repository_path.clone(),
+                    id: LocalPullRequestId::new(ID),
+                    expected_revision_oid: self.expected_revision_oid.clone(),
+                    head: LocalPullRequestSource::Commit {
+                        oid: LocalCommitOid::new(self.next_head.clone()),
+                    },
+                },
+                self.store.as_ref(),
+            )?;
+            assert!(matches!(advanced, LocalPullRequestAdvanceOutcome::Advanced { .. }));
+        }
+        block_on(self.store.upsert_local_pull_request_projection_if_unchanged(projection, expected))
+    }
+
+    fn get(
         &self,
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
-    ) -> Result<bool, Error> {
-        block_on(self.store.delete_local_pull_request_projection(repository_identity, id))
+    ) -> Result<Option<store::LocalPullRequestProjectionRecord>, Error> {
+        block_on(self.store.get_local_pull_request_projection(repository_identity, id))
+    }
+
+    fn list(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+    ) -> Result<Vec<store::LocalPullRequestProjectionRecord>, Error> {
+        block_on(self.store.list_local_pull_request_projections(repository_identity))
     }
 
     fn delete_if_unchanged(
@@ -330,6 +405,64 @@ fn list_preserves_projection_created_between_git_and_sql_snapshots() {
     ))
     .unwrap();
     assert_eq!(projected.map(|value| value.record), Some(records[0].clone()));
+}
+
+#[test]
+fn list_does_not_replace_an_advance_published_after_the_git_read() {
+    const EXPECTED_LOCAL_PULL_REQUESTS: usize = 1;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    let (repository, store, base, head) = fixture();
+    let path = repository.path().to_str().unwrap().to_owned();
+    let git_repository = git2::Repository::open(repository.path()).unwrap();
+    let next_head =
+        commit(&git_repository, "next head\n", Some(git2::Oid::from_str(&head).unwrap()))
+            .to_string();
+    let created = create_local_pull_request_impl(
+        repository.path().to_path_buf(),
+        create_request(path.clone(), base, head),
+        store.as_ref(),
+    )
+    .unwrap();
+    let LocalPullRequestCreateOutcome::Created { record, .. } = created else {
+        panic!("create must commit")
+    };
+    let writer = AdvanceDuringReconcileWriter {
+        store: Arc::clone(&store),
+        repository_path: path.clone(),
+        expected_revision_oid: record.revision_oid.clone(),
+        next_head,
+        advanced: AtomicBool::new(false),
+    };
+
+    let listed = list_local_pull_requests_impl(repository.path().to_path_buf(), &writer).unwrap();
+    let LocalPullRequestListOutcome::Listed { records } = listed else {
+        panic!("list must succeed")
+    };
+    assert_eq!(records.len(), EXPECTED_LOCAL_PULL_REQUESTS);
+    assert_eq!(records[0], record);
+    assert!(writer.advanced.load(Ordering::SeqCst));
+    let projected =
+        block_on(store.get_local_pull_request_projection(
+            record.repository_identity.clone(),
+            record.id.clone(),
+        ))
+        .unwrap()
+        .unwrap();
+    let authoritative = git_engine::open_local_pull_request(
+        &path,
+        &git_engine::LocalPullRequestId::parse(ID).unwrap(),
+    )
+    .unwrap();
+    let git_engine::OpenLocalPullRequestOutcome::Found(authoritative) = authoritative else {
+        panic!("advance must remain authoritative")
+    };
+    assert_eq!(
+        projected.record,
+        local_pull_request_record(record.repository_identity, authoritative)
+    );
+    assert_ne!(projected.record.revision_oid, record.revision_oid);
 }
 
 #[test]

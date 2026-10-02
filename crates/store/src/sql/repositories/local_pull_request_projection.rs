@@ -75,6 +75,20 @@ impl LocalPullRequestProjectionRepository {
         Ok(())
     }
 
+    pub(crate) fn upsert_if_unchanged(
+        connection: &mut SqliteConnection,
+        projection: &LocalPullRequestProjectionRecord,
+        expected: Option<&LocalPullRequestProjectionRecord>,
+    ) -> Result<bool> {
+        let current =
+            Self::get(connection, &projection.record.repository_identity, &projection.record.id)?;
+        if current.as_ref() != expected {
+            return Ok(false);
+        }
+        Self::upsert(connection, projection)?;
+        Ok(true)
+    }
+
     pub(crate) fn get(
         connection: &mut SqliteConnection,
         repository_identity: &LocalRepositoryIdentity,

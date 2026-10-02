@@ -556,6 +556,21 @@ impl SqlStore {
         .await
     }
 
+    pub async fn upsert_local_pull_request_projection_if_unchanged(
+        &self,
+        projection: LocalPullRequestProjectionRecord,
+        expected: Option<LocalPullRequestProjectionRecord>,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::upsert_local_pull_request_projection_if_unchanged(
+                connection,
+                &projection,
+                expected.as_ref(),
+            )
+        })
+        .await
+    }
+
     pub async fn get_local_pull_request_projection(
         &self,
         repository_identity: LocalRepositoryIdentity,

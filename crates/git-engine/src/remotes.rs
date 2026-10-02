@@ -1,3 +1,4 @@
+use std::os::unix::process::CommandExt;
 use std::{
     cell::{Cell, RefCell},
     io::{self, Read},
@@ -12,6 +13,7 @@ use git2::{
     Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect, RemoteUpdateFlags,
     Repository,
 };
+use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
@@ -115,6 +117,7 @@ const REMOTE_SHOW_STDOUT_PIPE_UNAVAILABLE: &str = "git remote show stdout pipe i
 const REMOTE_SHOW_STDERR_PIPE_UNAVAILABLE: &str = "git remote show stderr pipe is unavailable";
 const REMOTE_SHOW_STDOUT_READER_FAILED: &str = "git remote show stdout reader failed";
 const REMOTE_SHOW_STDERR_READER_FAILED: &str = "git remote show stderr reader failed";
+const REMOTE_SHOW_PROCESS_ID_INVALID: &str = "remote show process ID is invalid";
 const MUTATION_EXIT_UNAVAILABLE: &str = "git remote mutation terminated without an exit code";
 const FETCH_URL_LABEL: &str = "Fetch URL";
 const PUSH_URL_LABEL: &str = "Push  URL";
@@ -229,6 +232,7 @@ pub fn show_remote(
     crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
     let mut child = command
         .args([REMOTE_COMMAND, SHOW_COMMAND, END_OF_OPTIONS, name])
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -322,22 +326,27 @@ pub fn show_remote(
 }
 
 fn terminate_remote_show(child: &mut std::process::Child) -> Result<(), Error> {
-    if let Err(error) = child.kill() {
-        match child.try_wait() {
-            Ok(Some(_)) if error.kind() == io::ErrorKind::InvalidInput => return Ok(()),
-            Ok(_) | Err(_) => {
-                return Err(Error::Git {
-                    operation: REMOTE_SHOW_OPERATION,
-                    detail: error.to_string(),
-                });
-            }
+    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(|| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: REMOTE_SHOW_PROCESS_ID_INVALID.to_owned(),
+    })?;
+    let signal = match kill_process_group(pid, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(error) => {
+            Err(Error::Git { operation: REMOTE_SHOW_OPERATION, detail: error.to_string() })
         }
+    };
+    if signal.is_err() {
+        child.kill().map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })?;
     }
     child.wait().map_err(|error| Error::Git {
         operation: REMOTE_SHOW_OPERATION,
         detail: error.to_string(),
     })?;
-    Ok(())
+    signal
 }
 
 fn read_capped_output(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {

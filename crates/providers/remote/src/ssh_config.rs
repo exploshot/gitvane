@@ -139,7 +139,7 @@ fn ssh_pattern_matches(pattern: &str, alias: &str) -> bool {
     let mut sequence_alias = 0;
     while alias_index < alias.len() {
         let matched = pattern_index < pattern.len()
-            && (pattern[pattern_index] == alias[alias_index]
+            && (pattern[pattern_index].eq_ignore_ascii_case(&alias[alias_index])
                 || pattern[pattern_index] == SSH_PATTERN_SINGLE);
         if matched {
             pattern_index += 1;

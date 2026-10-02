@@ -107,6 +107,7 @@ fn literal_aliases_matching_stanza_negations_are_excluded() {
     write_config(
         root.path(),
         "Host foo !foo\n  HostName exact.example.test\n\
+         Host Foo !fOO\n  HostName case-insensitive.example.test\n\
          Host bar !ba*\n  HostName wildcard.example.test\n\
          Host visible !hidden\n  HostName visible.example.test\n",
     );

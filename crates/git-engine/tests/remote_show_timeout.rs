@@ -1,29 +1,25 @@
-use std::{io::Read, net::TcpListener, thread};
+use std::{fs, os::unix::fs::PermissionsExt};
 
 use git2::Repository;
 
 const REMOTE_NAME: &str = "origin";
-const REMOTE_URL_PREFIX: &str = "http://";
-const REMOTE_URL_SUFFIX: &str = "/repository.git";
-const HTTP_PROXY_CONFIG_KEY: &str = "http.proxy";
-const DISABLED_PROXY: &str = "";
+const REMOTE_URL: &str = "ssh://example.test/repository.git";
+const SSH_COMMAND_KEY: &str = "core.sshCommand";
+const SSH_HELPER_SCRIPT: &str = "#!/bin/sh\nsleep 60 &\nwait\n";
+const SSH_HELPER_FILE: &str = "ssh-helper";
 const EXPECTED_TIMEOUT_MILLISECONDS: u64 = 30_000;
 
 #[test]
 fn remote_show_kills_and_reaps_a_stalled_network_subprocess() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = thread::spawn(move || -> std::io::Result<()> {
-        let (mut stream, _) = listener.accept()?;
-        let mut request = [0; 4096];
-        while stream.read(&mut request)? > 0 {}
-        Ok(())
-    });
     let directory = tempfile::tempdir().unwrap();
+    let helper = directory.path().join(SSH_HELPER_FILE);
+    fs::write(&helper, SSH_HELPER_SCRIPT).unwrap();
+    let mut permissions = fs::metadata(&helper).unwrap().permissions();
+    permissions.set_mode(0o700);
+    fs::set_permissions(&helper, permissions).unwrap();
     let repository = Repository::init(directory.path()).unwrap();
-    let remote_url = format!("{REMOTE_URL_PREFIX}{address}{REMOTE_URL_SUFFIX}");
-    repository.remote(REMOTE_NAME, &remote_url).unwrap();
-    repository.config().unwrap().set_str(HTTP_PROXY_CONFIG_KEY, DISABLED_PROXY).unwrap();
+    repository.remote(REMOTE_NAME, REMOTE_URL).unwrap();
+    repository.config().unwrap().set_str(SSH_COMMAND_KEY, helper.to_str().unwrap()).unwrap();
 
     let result = git_engine::show_remote(
         directory.path().to_str().unwrap(),
@@ -38,5 +34,4 @@ fn remote_show_kills_and_reaps_a_stalled_network_subprocess() {
             timeout_milliseconds: EXPECTED_TIMEOUT_MILLISECONDS
         })
     ));
-    server.join().unwrap().unwrap();
 }

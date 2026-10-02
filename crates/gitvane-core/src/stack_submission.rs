@@ -329,9 +329,9 @@ pub fn preview_stack_submission_impl(
     let identity = path_to_string(canonical)?;
     let stack = block_on(load_stack(store, &identity, request.stack_id.as_str()))?;
     repository_identity(&stack, &identity, PREVIEW_COMMAND)?;
+    let repositories = block_on(bound_repositories(store, provider, &stack))?;
     let requested_identity = path_to_string(&git_engine::repository_identity(&request.repo_path)?)?;
     repository_identity(&stack, &requested_identity, PREVIEW_COMMAND)?;
-    let repositories = block_on(bound_repositories(store, provider, &stack))?;
     let repo_path = request.repo_path;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
     let (stack, observed) =
@@ -645,27 +645,6 @@ pub fn submission_run_action(
     preview: &StackSubmissionPreview,
     repositories: &BoundRepositories,
     credentials: &dyn CredentialSource,
-) -> shared_errors::Result<ActionResult> {
-    submission_run_action_with_reporter(
-        repo_path,
-        remote_name,
-        action,
-        sync_step,
-        preview,
-        repositories,
-        credentials,
-        &|warning| eprintln!("{warning}"),
-    )
-}
-
-fn submission_run_action_with_reporter(
-    repo_path: &str,
-    remote_name: &str,
-    action: &StackSubmissionAction,
-    sync_step: Option<&StackProviderSyncStep>,
-    preview: &StackSubmissionPreview,
-    repositories: &BoundRepositories,
-    credentials: &dyn CredentialSource,
     report_warning: &dyn Fn(String),
 ) -> shared_errors::Result<ActionResult> {
     match action {
@@ -790,7 +769,7 @@ pub fn execute_submission_action(
     context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
     journal.set_step_state(operation_id, ordinal, StackStepState::Dispatching, now_unix_ms()?)?;
-    let result = match submission_run_action_with_reporter(
+    let result = match submission_run_action(
         context.repo_path,
         context.remote_name,
         action,

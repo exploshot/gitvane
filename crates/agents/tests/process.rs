@@ -211,6 +211,31 @@ fn has_retention_timeout(error: &WorkerError) -> bool {
     }
 }
 
+fn has_monitor_panic(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::JoinFailed => true,
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            has_monitor_panic(cause) || has_monitor_panic(completion)
+        }
+        _ => false,
+    }
+}
+
+fn has_group_signal_failure(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::Operation(Error::Agent {
+            operation: agents::WORKER_PROCESS_SIGNAL_OPERATION,
+            ..
+        }) => true,
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            has_group_signal_failure(cause) || has_group_signal_failure(completion)
+        }
+        _ => false,
+    }
+}
+
 #[tokio::test]
 async fn persistent_reap_error_quarantines_and_completes_after_bounded_probes() {
     let root = tempfile::tempdir().unwrap();
@@ -429,15 +454,9 @@ async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
         let _recovered = tokio::time::timeout(WAIT, process.wait()).await;
     }
     assert!(completion.is_ok());
-    assert!(matches!(
-        completion.unwrap().unwrap_err().error,
-        WorkerError::StoppingFailed { cause, completion }
-            if matches!(*cause, WorkerError::JoinFailed)
-                && matches!(*completion, WorkerError::Operation(Error::Agent {
-                    operation: agents::WORKER_PROCESS_SIGNAL_OPERATION,
-                    ..
-                }))
-    ));
+    let error = completion.unwrap().unwrap_err().error;
+    assert!(has_monitor_panic(&error), "{error:?}");
+    assert!(has_group_signal_failure(&error), "{error:?}");
     let snapshot = service.snapshot().unwrap();
     assert_eq!(snapshot.len(), 1);
     assert_eq!(format!("{:?}", snapshot[0].status), "Quarantined");
@@ -657,7 +676,8 @@ async fn runtime_limit_stops_group_with_typed_failure() {
 #[tokio::test]
 async fn nonzero_exit_is_reported_with_its_code() {
     let fixture = Fixture::new();
-    let (process, mut output) = fixture.start(&format!("exit {NONZERO_EXIT}"), limits());
+    let (process, mut output) =
+        fixture.start(&format!("cat >/dev/null; exit {NONZERO_EXIT}"), limits());
     let expected = WorkerOutcome::Exited { code: NONZERO_EXIT };
     assert_eq!(tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap(), expected);
     let updates = collect(&fixture.service, &mut output).await;

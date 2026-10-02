@@ -222,10 +222,10 @@ async fn serve_claimed(
     runtime.work_started();
     let mut connections = JoinSet::new();
     let outcome = serve_listener(runtime, &binding, &mut connections, stop, owned).await;
+    let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
     let index_joined = join_history_index(&history_index).await;
     let cache_drained = graph_cache.shutdown().map_err(owned_runtime::lifecycle);
-    let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     if index_joined.is_ok()
         && drained.is_ok()
         && cache_drained.is_ok()

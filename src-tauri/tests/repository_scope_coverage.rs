@@ -83,6 +83,20 @@ const AUTHORITY_CHOKEPOINT: &str = "authorize";
 const WINDOW_ARGUMENT: &str = "window";
 const AUTHORITY_REFUSAL_MAPPING: &str = "map_err";
 const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
+const PRE_GRANT_INPUT_VALIDATORS: [(&str, &str, &str, &str); 2] = [
+    (
+        "resolve_merge_conflicts",
+        "validate_merge_conflict_request",
+        "validate_conflict_resolutions",
+        "resolutions",
+    ),
+    (
+        "get_worktree_states",
+        "validate_worktree_states_request",
+        "validate_worktree_state_paths",
+        "paths",
+    ),
+];
 const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
 const DEPENDENCY_INSIGHTS_SOURCE: &str = "src/ipc/dependency_insights.rs";
 const DEPENDENCY_INSIGHTS_DISPATCH_SOURCE: &str = "src/ipc/dispatch/dependency_insights.rs";
@@ -2003,6 +2017,55 @@ fn provider_link_path_responses_require_repository_scope_admission() {
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let universe = universe();
     let helpers = engine_helper_names();
+    let ipc = parse(IPC_COMMAND_MODULE);
+    let ipc_helpers = free_functions(&ipc);
+    for (command, helper, validator, argument) in PRE_GRANT_INPUT_VALIDATORS {
+        let function = ipc_helpers.get(helper).expect("pre-grant validator must exist");
+        assert_eq!(function.sig.inputs.len(), 1);
+        assert_eq!(function.block.stmts.len(), 1);
+        let syn::Stmt::Expr(Expr::MethodCall(mapping), None) = &function.block.stmts[0] else {
+            panic!("{helper} must only map a validation error")
+        };
+        assert_eq!(mapping.method, "map_err");
+        assert_eq!(mapping.args.len(), 1);
+        let Expr::Path(error_mapping) = &mapping.args[0] else {
+            panic!("{helper} must map the IPC error directly")
+        };
+        assert!(
+            error_mapping
+                .path
+                .segments
+                .iter()
+                .map(|part| part.ident.to_string())
+                .eq(["IpcError", "from"].map(str::to_owned))
+        );
+        let Expr::Call(call) = mapping.receiver.as_ref() else {
+            panic!("{helper} must call the audited input validator")
+        };
+        let Expr::Path(path) = call.func.as_ref() else {
+            panic!("{helper} must call the audited input validator")
+        };
+        assert!(
+            path.path
+                .segments
+                .iter()
+                .map(|part| part.ident.to_string())
+                .eq([GIT_ENGINE, validator].map(str::to_owned))
+        );
+        assert_eq!(call.args.len(), 1);
+        assert!(forwards_binding(&call.args[0], argument));
+        assert!(
+            universe
+                .commands
+                .get(command)
+                .is_some_and(|(_, block)| matches!(
+                    block.stmts.first(),
+                    Some(syn::Stmt::Expr(Expr::Try(check), Some(_)))
+                        if matches!(check.expr.as_ref(), Expr::Call(call) if called_name(&call.func).as_deref() == Some(helper))
+                )),
+            "{command} must call {helper} before its repository dispatch"
+        );
+    }
 
     let mut scoped = BTreeSet::new();
     let mut dispatched = BTreeSet::new();
@@ -2028,7 +2091,12 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
             escaping.push(format!("{name} names {GIT_ENGINE} outside a chokepoint closure"));
         }
         for helper in scan.calls.intersection(&helpers) {
-            escaping.push(format!("{name} calls the engine-reaching helper `{helper}` directly"));
+            if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
+                name.as_str() == *command && helper.as_str() == *validator_helper
+            }) {
+                escaping
+                    .push(format!("{name} calls the engine-reaching helper `{helper}` directly"));
+            }
         }
     }
 

@@ -142,7 +142,14 @@ fn github_page(mergeable: Value) -> TransportResult {
 #[tokio::test]
 async fn pull_request_sync_clock_failure_records_failed_state_at_last_valid_time() {
     let transport = Arc::new(ScriptedTransport {
-        replies: Mutex::new(vec![github_page(json!("MERGEABLE"))].into()),
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page(json!("MERGEABLE")),
+            ]
+            .into(),
+        ),
         requests: Mutex::new(Vec::new()),
     });
     let connected = github_connection_with_transport(transport);

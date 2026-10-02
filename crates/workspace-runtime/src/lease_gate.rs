@@ -254,12 +254,14 @@ fn handoff_environment() -> Result<Option<(i32, u64, PathBuf)>, Error> {
         (Some(descriptor), Some(fence), Some(common)) => {
             let descriptor = descriptor
                 .to_str()
-                .and_then(|value| value.parse::<i32>().ok())
-                .ok_or(Error::RepositoryLeaseHandoffRefused)?;
+                .ok_or(Error::RepositoryLeaseHandoffRefused)?
+                .parse::<i32>()
+                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?;
             let fence = fence
                 .to_str()
-                .and_then(|value| value.parse::<u64>().ok())
-                .ok_or(Error::RepositoryLeaseHandoffRefused)?;
+                .ok_or(Error::RepositoryLeaseHandoffRefused)?
+                .parse::<u64>()
+                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?;
             Ok(Some((descriptor, fence, PathBuf::from(common))))
         }
         _ => Err(Error::RepositoryLeaseHandoffRefused),

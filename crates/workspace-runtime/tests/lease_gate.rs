@@ -25,6 +25,20 @@ const INCUMBENT_TASK: &str = "incumbent-task";
 const REQUESTER_OWNER: &str = "runtime";
 const INVALID_UTF8_BYTE: u8 = 0xff;
 
+#[test]
+fn handoff_numeric_values_propagate_parse_failures_as_typed_refusals() {
+    let source = include_str!("../src/lease_gate.rs");
+    let descriptor_parse =
+        ".parse::<i32>()\n                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?";
+    let fence_parse =
+        ".parse::<u64>()\n                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?";
+
+    assert!(source.contains(descriptor_parse));
+    assert!(source.contains(fence_parse));
+    assert!(!source.contains(".parse::<i32>().ok()"));
+    assert!(!source.contains(".parse::<u64>().ok()"));
+}
+
 fn common_repository_path(scope: &RepositoryScope, path: &Path) -> PathBuf {
     let common = scope.admit(path).unwrap().common().to_path_buf();
     assert_ne!(common.as_path(), path);

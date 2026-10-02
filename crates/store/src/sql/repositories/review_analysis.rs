@@ -1795,6 +1795,13 @@ fn backfill_sections_for_analysis(connection: &mut SqliteConnection, id: &str) -
         .map_err(|error| {
             map_backend_error(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
         })?;
+    let payload_bytes = match usize::try_from(row.payload_bytes) {
+        Ok(payload_bytes) => payload_bytes,
+        Err(_) => return delete_corrupt_section_analysis(connection, &row.id),
+    };
+    if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
+        return delete_corrupt_section_analysis(connection, &row.id);
+    }
     let manifest: ReviewAnalysisManifest =
         serde_json::from_slice(&row.payload).map_err(|error| {
             sql_failure(
@@ -1803,13 +1810,6 @@ fn backfill_sections_for_analysis(connection: &mut SqliteConnection, id: &str) -
                 format!("{CORRUPT_SECTION_MANIFEST} for {}: {error}", row.id),
             )
         })?;
-    let payload_bytes = match usize::try_from(row.payload_bytes) {
-        Ok(payload_bytes) => payload_bytes,
-        Err(_) => return delete_corrupt_section_analysis(connection, &row.id),
-    };
-    if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
-        return delete_corrupt_section_analysis(connection, &row.id);
-    }
     for position in 0..manifest.stack_ids.len() {
         let ordinal = i32::try_from(position)
             .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;

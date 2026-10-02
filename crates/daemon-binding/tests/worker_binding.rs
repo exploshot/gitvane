@@ -155,7 +155,7 @@ fn profile(id: &str) -> TestResult<WorkerProfile> {
 }
 
 fn host(markers: &Path) -> TestResult<WorkerHost> {
-    let fast = shell("echo fast")?;
+    let fast = shell("cat >/dev/null; echo fast")?;
     let sleeper = shell(&format!(
         "name=$(cat); : > '{}'/\"$name\"; echo ready; exec sleep 30",
         markers.display()

@@ -268,6 +268,7 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
     let scope = Arc::new(WindowScope {
         service: Arc::clone(&service.0.identity),
         label: "main".to_owned(),
+        reconnect_emit: Arc::clone(&owner.emit),
         owner,
         stop: Cancellation::default(),
         attempts: Mutex::new(Vec::new()),

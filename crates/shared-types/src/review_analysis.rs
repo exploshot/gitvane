@@ -8,8 +8,8 @@ use specta::Type;
 use crate::review_order::{
     MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES,
     REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, ReviewNodeRanking,
-    ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole, ReviewSignalValue,
-    ReviewStackCohesion, UNRELATED_STACK_ID,
+    ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
+    ReviewSignalValue, ReviewStackCohesion, UNRELATED_STACK_ID,
 };
 use crate::{
     DiffSide, PR_INBOX_LIST_LIMIT, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,
@@ -665,7 +665,7 @@ pub struct ReviewAnalysisPageValidator<'a> {
     paths: BTreeSet<String>,
     nodes: BTreeMap<ReviewNodeId, ReviewRole>,
     ranking_targets: BTreeSet<ReviewNodeId>,
-    incident: BTreeSet<ReviewNodeId>,
+    incident: BTreeMap<ReviewNodeId, bool>,
     identity_bytes: usize,
 }
 
@@ -747,7 +747,7 @@ impl<'a> ReviewAnalysisPageValidator<'a> {
             paths: BTreeSet::new(),
             nodes: BTreeMap::new(),
             ranking_targets: BTreeSet::new(),
-            incident: BTreeSet::new(),
+            incident: BTreeMap::new(),
             identity_bytes,
         })
     }
@@ -880,8 +880,12 @@ impl<'a> ReviewAnalysisPageValidator<'a> {
             if !relation_keys.insert(key) {
                 return Err(invalid("review analysis relations are not in canonical order"));
             }
+            let role_evidence = relation.kind != ReviewRelationKind::SiblingPath;
             for endpoint in [&relation.from_node_id, &relation.to_node_id] {
-                if self.incident.insert(endpoint.clone()) {
+                if let Some(incident) = self.incident.get_mut(endpoint) {
+                    *incident |= role_evidence;
+                } else {
+                    self.incident.insert(endpoint.clone(), role_evidence);
                     self.charge_identity(node_identity_bytes(endpoint))?;
                 }
             }
@@ -922,13 +926,15 @@ impl<'a> ReviewAnalysisPageValidator<'a> {
         if self
             .ranking_targets
             .iter()
-            .chain(&self.incident)
+            .chain(self.incident.keys())
             .any(|node| !self.nodes.contains_key(node))
         {
             return Err(invalid("review analysis references an unknown node"));
         }
         for (node, role) in &self.nodes {
-            if (*role == ReviewRole::Isolated) == self.incident.contains(node) {
+            if (*role == ReviewRole::Isolated)
+                == self.incident.get(node).is_some_and(|incident| *incident)
+            {
                 return Err(invalid(
                     "review analysis node role does not match its relation evidence",
                 ));
@@ -1429,8 +1435,10 @@ impl ReviewAnalysis {
                 return Err(invalid("review analysis relations are not in canonical order"));
             }
             previous = Some(key);
-            incident.insert(&relation.from_node_id);
-            incident.insert(&relation.to_node_id);
+            if relation.kind != ReviewRelationKind::SiblingPath {
+                incident.insert(&relation.from_node_id);
+                incident.insert(&relation.to_node_id);
+            }
         }
         for (node_id, ranking) in nodes {
             if (ranking.role == ReviewRole::Isolated) == incident.contains(node_id) {

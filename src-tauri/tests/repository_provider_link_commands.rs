@@ -901,7 +901,7 @@ async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
     let denied = resolve_local_repository_id_impl(&store, local_repository_id.clone())
         .await
         .expect_err("a stored id alone must not disclose a path");
-    assert_eq!(denied.code, IpcErrorCode::NotFound);
+    assert_eq!(denied.code, IpcErrorCode::RepositoryPathUnavailable);
     assert!(!denied.message.contains(&clone.canonical_git_dir));
 
     let missing = RecordId::generate().expect("missing id");

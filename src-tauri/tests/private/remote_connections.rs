@@ -1462,7 +1462,7 @@ async fn request_host_dispatches_a_host_clone_start_through_the_sessions_host_gr
 async fn request_host_fences_a_clone_reply_after_session_retirement() {
     let registry = Arc::new(RemoteConnections::default());
     let (owner, _events) = window();
-    let mut fixture = Fixture::new().await;
+    let fixture = Fixture::new().await;
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     *fixture.handler.0.clone_started.lock().unwrap() = Some(Arc::clone(&started));

@@ -922,22 +922,23 @@ where
     };
     fetch_issue_list(
         service,
-        key,
-        client,
-        generation,
-        request_version,
-        connection,
-        project_key,
-        offset,
-        scope,
-        lookup_failures,
+        IssueListFetch {
+            key,
+            client,
+            generation,
+            request_version,
+            connection,
+            project_key,
+            offset,
+            scope,
+            lookup_failures,
+        },
     )
     .await
     .map_err(E::from)
 }
 
-async fn fetch_issue_list(
-    service: &TrackerService,
+struct IssueListFetch {
     key: IssueListKey,
     client: Option<TrackerClient>,
     generation: u64,
@@ -947,7 +948,23 @@ async fn fetch_issue_list(
     offset: u32,
     scope: TrackerIssueQuery,
     lookup_failures: Vec<TrackerProjectLookupFailure>,
+}
+
+async fn fetch_issue_list(
+    service: &TrackerService,
+    fetch: IssueListFetch,
 ) -> Result<TrackerIssueListOutcome, Error> {
+    let IssueListFetch {
+        key,
+        client,
+        generation,
+        request_version,
+        connection,
+        project_key,
+        offset,
+        scope,
+        lookup_failures,
+    } = fetch;
     let Some(client) = client else {
         service
             .issue_lists
@@ -993,12 +1010,10 @@ async fn fetch_issue_list(
                 .insert_if_current(key, &connection.connection_id, generation, cached)
                 .await;
             match inserted {
-                IssueListInsert::Invalidated => {
-                    return Ok(TrackerIssueListOutcome::Unavailable {
-                        reason: TrackerIssueListFailure::ConnectionUnavailable,
-                        lookup_failures,
-                    });
-                }
+                IssueListInsert::Invalidated => Ok(TrackerIssueListOutcome::Unavailable {
+                    reason: TrackerIssueListFailure::ConnectionUnavailable,
+                    lookup_failures,
+                }),
                 IssueListInsert::Inserted => Ok(TrackerIssueListOutcome::Fresh {
                     issues,
                     records,

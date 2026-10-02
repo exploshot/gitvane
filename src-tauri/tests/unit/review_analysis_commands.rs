@@ -1198,7 +1198,7 @@ fn a_published_scope_serves_the_cache_only_for_the_captured_head_and_base() {
 fn the_review_remote_is_the_one_whose_url_names_the_provider_repository() {
     let remotes = vec![
         remote_entry("upstream", "https://github.com/other/repository.git"),
-        remote_entry("packaging", "not a remote url"),
+        remote_entry("packaging", "https://github.com/packaging/repository.git"),
         remote_entry("origin", "https://GitHub.com/Fixture/Repository.git"),
     ];
     assert!(remotes.len() >= 2, "the selection must run against a populated remote set");

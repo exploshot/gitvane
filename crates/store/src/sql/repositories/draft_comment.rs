@@ -137,14 +137,20 @@ impl DraftCommentRepository {
             .filter(review_draft_dsl::id.eq(&expected_draft.id))
             .filter(review_draft_dsl::pull_request_id.eq(&expected_draft.pull_request_id))
             .filter(review_draft_dsl::local_repository_id.eq(&expected_draft.local_repository_id))
-            .filter(review_draft_dsl::worktree_id.eq(&expected_draft.worktree_id))
             .filter(review_draft_dsl::base_oid.eq(&expected_draft.base_oid))
             .filter(review_draft_dsl::head_oid.eq(&expected_draft.head_oid))
             .filter(review_draft_dsl::state.eq(expected_draft.state))
             .filter(review_draft_dsl::verdict.eq(expected_draft.verdict))
             .filter(review_draft_dsl::body.eq(&expected_draft.body))
             .filter(review_draft_dsl::updated_at.eq(expected_draft.updated_at))
-            .select(review_draft_dsl::id);
+            .into_boxed();
+        let matching_draft = match &expected_draft.worktree_id {
+            Some(worktree_id) => {
+                matching_draft.filter(review_draft_dsl::worktree_id.eq(worktree_id))
+            }
+            None => matching_draft.filter(review_draft_dsl::worktree_id.is_null()),
+        }
+        .select(review_draft_dsl::id);
         let expected = &expected_comment.comment;
         let updated = diesel::update(
             draft_comment_dsl::draft_comment

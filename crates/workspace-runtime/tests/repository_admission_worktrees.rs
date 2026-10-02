@@ -86,7 +86,7 @@ fn rejected_linked_worktree_batch_does_not_grant_earlier_paths() {
     ));
 
     let grants = scope.list().expect("source grant remains");
-    assert!(grants.len() >= 1);
+    assert!(!grants.is_empty());
     assert_eq!(grants.len(), 1);
     let linked_identity = repository_identity_from_directory(&linked).expect("linked identity");
     assert!(scope.lookup(&linked_identity).expect("linked lookup").is_none());

@@ -130,8 +130,8 @@ pub async fn reconcile_review_draft_anchors(
 ) -> Result<ReconcileReviewDraftAnchorsResponse, IpcError> {
     let plan = plan_review_draft_anchors(&store, review_draft_id).await.map_err(IpcError::from)?;
     let requests = plan.stale_requests();
-    let base_oid = plan.base_oid.clone();
-    let head_oid = plan.head_oid.clone();
+    let base_oid = plan.base_oid().to_string();
+    let head_oid = plan.head_oid().to_string();
     let resolutions =
         run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
             resolve_review_draft_anchors(

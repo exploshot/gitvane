@@ -134,7 +134,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         let queue = Arc::clone(self);
         tokio::spawn(async move {
             loop {
-                let (connection, cancellation) = {
+                let connection = {
                     let mut pending = queue.pending.lock().await;
                     if pending.get(&provider_account_id).is_some_and(|queued| {
                         matches!(queued.state, FactRefreshRunState::Cancelled)

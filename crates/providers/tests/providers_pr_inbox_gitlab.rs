@@ -379,8 +379,8 @@ async fn the_page_after_the_cap_is_emitted_as_a_truncation_cursor() {
     let next_cursor = page.next().expect("page 10 must expose the truncation cursor");
     assert_eq!(next_cursor.checkpoint(), Some(after_cap.as_str()));
     let urls = transport.urls();
-    assert!(urls.len() >= 1);
-    assert_eq!(urls, vec![next]);
+    assert!(!urls.is_empty());
+    assert_eq!(urls, vec![format!("{AUTHORED_URL}&page={MAX_PR_INBOX_PAGES_PER_BUCKET}")]);
     transport.assert_exhausted(1);
 }
 

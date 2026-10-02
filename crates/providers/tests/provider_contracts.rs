@@ -21,7 +21,9 @@ use providers::transport::diagnostics::{
 };
 use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor, RateLimit, next_page};
+use providers::transport::pagination::{
+    DEFAULT_PAGE_SIZE, MAX_PROVIDER_PAGE_NUMBER, PageCursor, RateLimit, next_page,
+};
 use providers::transport::rate_limit::{
     MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
 };
@@ -2059,11 +2061,13 @@ async fn pagination_rejects_a_cycle_after_reconstructing_the_review_cursor() {
 
 #[tokio::test]
 async fn pagination_accepts_gitlab_sync_pages_through_the_provider_cap() {
-    const GITLAB_SYNC_PAGE_CAP: u32 = 10_000;
+    const HIGH_SYNC_PAGE: u32 = 2_001;
     let query = [("per_page", "100".to_owned())];
-    let accepted_pages = [2_001, GITLAB_SYNC_PAGE_CAP];
+    let accepted_pages = [HIGH_SYNC_PAGE, MAX_PROVIDER_PAGE_NUMBER];
 
     for page_number in accepted_pages {
+        let previous =
+            format!("https://gitlab.com/api/v4/projects?per_page=100&page={}", page_number - 1);
         let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={page_number}");
         let mut reply = response(json!([])).unwrap();
         reply
@@ -2073,15 +2077,22 @@ async fn pagination_accepts_gitlab_sync_pages_through_the_provider_cap() {
         let api =
             client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
 
-        let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+        let first = api
+            .page(&["projects"], &query, PageCursor::Next(Url::parse(&previous).unwrap()))
+            .await
+            .unwrap();
         let second = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
 
         assert!(second.next.is_none());
-        assert_eq!(transport.requests.lock().unwrap()[1].url().as_str(), next.as_str());
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].url().as_str(), previous.as_str());
+        assert_eq!(requests[1].url().as_str(), next.as_str());
+        drop(requests);
         transport.assert_exhausted(2);
     }
 
-    let beyond = GITLAB_SYNC_PAGE_CAP + 1;
+    let beyond = MAX_PROVIDER_PAGE_NUMBER + 1;
     let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={beyond}");
     let mut reply = response(json!([])).unwrap();
     reply

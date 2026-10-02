@@ -68,7 +68,7 @@ async fn retargeted_repository_symlink_cannot_break_a_lease_from_the_new_target(
 
     assert!(matches!(result, Err(shared_errors::Error::AgentLeaseNotFound { .. })));
     let snapshot = leases.snapshot().unwrap();
-    assert!(snapshot.len() >= 1, "the retargeted repository lease must remain observable");
+    assert!(!snapshot.is_empty(), "the retargeted repository lease must remain observable");
     let surviving = snapshot.iter().find(|entry| entry.lease_id == worker.id());
     assert!(matches!(surviving.map(|entry| entry.status), Some(agents::LeaseStatus::Active)));
     drop(worker);

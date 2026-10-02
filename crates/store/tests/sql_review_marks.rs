@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use diesel::sql_query;
 use diesel::sql_types::{BigInt, Text};
+use diesel::{RunQueryDsl, sql_query};
 use shared_types::provider::ProviderKind;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId};
 use store::{

@@ -26,6 +26,7 @@ const OWNER_A: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaa
 const OWNER_A_PREFIX: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaaaaaaa";
 const OWNER_B: &str = "session-bbbbbbbbbbbb:incarnation-bbbbbbbb:grant-bbbbbbbbbbbbb";
 const SCOPE_A: &str = "session-aaaaaaaaaaaa:";
+const INDEXERS_BUSY: &str = "history index workers are busy; retry shortly";
 const LARGE_MESSAGE_BYTES: usize = 900 * 1024;
 const LARGE_HISTORY_NODES: usize = 150;
 const OLD_LAYOUT_CAP_BYTES: usize = 128 * 1024 * 1024;
@@ -882,16 +883,27 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
         .unwrap()
         .into_commit_index_status()
         .unwrap();
-    let second = fixture
-        .owned_read(
-            OWNER_A_PREFIX,
-            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
-        )
-        .await
-        .unwrap()
-        .into_commit_index_status()
-        .unwrap();
     owned_completed(&fixture, OWNER_A, &first.snapshot).await;
+    let deadline = Instant::now() + SETTLE;
+    let second = loop {
+        match fixture
+            .owned_read(
+                OWNER_A_PREFIX,
+                ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+            )
+            .await
+        {
+            Ok(result) => break result.into_commit_index_status().unwrap(),
+            Err(Error::Validation { reason }) if reason == INDEXERS_BUSY => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the first index worker never released capacity"
+                );
+                tokio::time::sleep(POLL).await;
+            }
+            Err(error) => panic!("unexpected index error: {error}"),
+        }
+    };
     owned_completed(&fixture, OWNER_A_PREFIX, &second.snapshot).await;
 
     let history = fixture.history();

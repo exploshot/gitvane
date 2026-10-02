@@ -21,13 +21,9 @@ let restoreSettled = false
 let saveInFlight: Promise<boolean> | null = null
 let savePending = false
 
-function knownSurface(value: string): RepositorySurface | null {
+function knownSurface(value: string): RepositorySurface {
   const match = REPOSITORY_SURFACES.find((surface) => surface.id === value)
-  if (match !== undefined) return match.id
-  if (value === 'review' || localPullRequestIdFromSurface(value) !== null) {
-    return DEFAULT_REPOSITORY_SURFACE
-  }
-  return null
+  return match === undefined ? DEFAULT_REPOSITORY_SURFACE : match.id
 }
 
 function surfaceFor(shell: ReturnType<typeof useShellStore>, tabId: TabId): RepositorySurface {
@@ -137,7 +133,6 @@ export async function restoreSession(): Promise<boolean> {
     return false
   }
   if (session.tabs.some((tab) => {
-    if (knownSurface(tab.surface) === null) return true
     const localReviewId = localPullRequestIdFromSurface(tab.surface)
     const hasRepository = tab.repositoryPath !== null && tab.repositoryPath !== undefined
     if (tab.surface.startsWith(LOCAL_PULL_REQUEST_SESSION_PREFIX)) {
@@ -163,12 +158,7 @@ export async function restoreSession(): Promise<boolean> {
       return false
     }
     restored.set(tab.id, id)
-    const repositorySurface = knownSurface(tab.surface)
-    if (repositorySurface === null) {
-      settings.reportSessionError()
-      return false
-    }
-    shell.setRepositorySurface(id, repositorySurface)
+    shell.setRepositorySurface(id, knownSurface(tab.surface))
   }
   const firstTab = session.tabs[0]
   const stored = session.activeTabId === null ? undefined : restored.get(session.activeTabId)

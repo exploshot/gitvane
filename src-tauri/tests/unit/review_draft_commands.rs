@@ -15,7 +15,7 @@ use gitvane_core::review_drafts::{
     AnchorReconciliationPlan, apply_review_draft_anchors, confirm_review_draft_submission_impl,
     delete_draft_comment_impl, discard_review_draft_impl, plan_review_draft_anchors,
     reopen_unconfirmed_review_draft_impl, save_review_draft_impl, submit_review_draft_impl,
-    submit_review_draft_within,
+    submit_review_draft_within, validate_review_draft_anchor_resolutions,
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
@@ -1152,15 +1152,18 @@ async fn reconciling_anchors_reports_unchanged_relocated_and_orphaned() {
     let plan = plan_review_draft_anchors(&sql, returned.id.clone()).await.unwrap();
     assert_eq!(plan.stale_requests().len(), THREE_COMMENTS);
     let resolutions = resolve_anchor_plan(&repo_path, &plan);
-    let response = apply_review_draft_anchors(
-        &sql,
-        plan,
-        resolutions,
+    let validated = validate_review_draft_anchor_resolutions(
         &repo_path,
-        &TestClock::new(BASE_TIMESTAMP),
+        plan.base_oid(),
+        plan.head_oid(),
+        plan.stale_requests(),
+        resolutions,
     )
-    .await
     .unwrap();
+    let response =
+        apply_review_draft_anchors(&sql, plan, validated, &TestClock::new(BASE_TIMESTAMP))
+            .await
+            .unwrap();
     assert_eq!(response.outcomes.len(), THREE_COMMENTS);
 
     let mut unchanged = 0usize;

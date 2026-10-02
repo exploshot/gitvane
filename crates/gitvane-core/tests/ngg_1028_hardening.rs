@@ -8,17 +8,16 @@ use gitvane_core::repository_provider_links::{
     RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
 };
 use gitvane_core::review_drafts::{
-    apply_review_draft_anchors, plan_review_draft_anchors, resolve_review_draft_anchors,
+    StaleAnchorRequest, ensure_review_draft_anchor_plan_current, plan_review_draft_anchors,
+    resolve_review_draft_anchors, validate_review_draft_anchor_resolutions,
 };
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, delete_stack_impl};
-use providers::contract::time::{Clock, SystemClock};
+use providers::contract::time::Clock;
 use shared_errors::{Error, ReviewAnchorRejection, StackRejection};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use shared_types::{
-    AnchorConfidence, AnchorResolution, DiffSide, ReviewAnchor, STACK_SCHEMA_VERSION,
-};
+use shared_types::{AnchorResolution, DiffSide, STACK_SCHEMA_VERSION};
 use store::{
     CommitOid, CredentialReference, DraftCommentRecord, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
@@ -37,9 +36,8 @@ const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PREVIOUS_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const CREDENTIAL: &str = "keychain:git.example.test/test";
 const INITIAL_TIMESTAMP: i64 = 1;
-const RELOCATED_START: u32 = 3;
-const RELOCATED_END: u32 = 4;
-const LINE_SHIFT: i64 = 2;
+const OLD_SIDE_TARGET_LINE: u32 = 2;
+const RELOCATED_BEYOND_OLD_SIDE: u32 = 4;
 const EXPECTED_STALE_COMMENTS: usize = 1;
 const REPLACEMENT_LINE: i32 = 20;
 const FORGED_HEAD_OID: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -257,28 +255,7 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
     assert_eq!(requests.len(), EXPECTED_STALE_COMMENTS);
     assert!(sql.delete_draft_comment(comment_id.clone()).await.expect("comment deleted"));
 
-    let resolution = AnchorResolution::Relocated {
-        anchor: ReviewAnchor {
-            file_path: "src/lib.rs".to_owned(),
-            side: DiffSide::New,
-            line_start: RELOCATED_START,
-            line_end: RELOCATED_END,
-            base_oid: BASE_OID.to_owned(),
-            head_oid: HEAD_OID.to_owned(),
-            context_hash: "context".to_owned(),
-            target_hash: "target".to_owned(),
-        },
-        confidence: AnchorConfidence::ContextExact,
-        line_shift: LINE_SHIFT,
-    };
-    let result = apply_review_draft_anchors(
-        &sql,
-        plan,
-        vec![resolution],
-        root.path().to_str().expect("fixture root path"),
-        &SystemClock,
-    )
-    .await;
+    let result = ensure_review_draft_anchor_plan_current(&sql, &plan).await;
     assert!(matches!(
         result,
         Err(Error::RecordNotFound { table, detail })
@@ -381,28 +358,8 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         comment: replacement_comment,
         saved: AtomicBool::new(false),
     };
-    let resolution = AnchorResolution::Relocated {
-        anchor: ReviewAnchor {
-            file_path: "src/lib.rs".to_owned(),
-            side: DiffSide::New,
-            line_start: RELOCATED_START,
-            line_end: RELOCATED_END,
-            base_oid: BASE_OID.to_owned(),
-            head_oid: HEAD_OID.to_owned(),
-            context_hash: "old-context".to_owned(),
-            target_hash: "target".to_owned(),
-        },
-        confidence: AnchorConfidence::ContextExact,
-        line_shift: LINE_SHIFT,
-    };
-    let result = apply_review_draft_anchors(
-        &sql,
-        plan,
-        vec![resolution],
-        root.path().to_str().expect("fixture root path"),
-        &clock,
-    )
-    .await;
+    clock.unix_seconds().expect("replacement saved");
+    let result = ensure_review_draft_anchor_plan_current(&sql, &plan).await;
     assert!(matches!(result, Err(Error::Validation { .. })));
     let comments = sql.list_draft_comments(draft_id).await.expect("comments loaded");
     assert!(comments.len() >= EXPECTED_STALE_COMMENTS);
@@ -532,7 +489,13 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     anchor.head_oid = FORGED_HEAD_OID.to_owned();
     anchor.line_start = FORGED_LINE_START;
     anchor.line_end = FORGED_LINE_END;
-    let result = apply_review_draft_anchors(&sql, plan, resolutions, repo_path, &SystemClock).await;
+    let result = validate_review_draft_anchor_resolutions(
+        repo_path,
+        plan.base_oid(),
+        plan.head_oid(),
+        plan.stale_requests(),
+        resolutions,
+    );
     assert!(matches!(
         result,
         Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::ResolutionMismatch })
@@ -544,6 +507,67 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     assert_eq!(comments[0].comment.line_start, 2);
     assert_eq!(comments[0].comment.anchor_head_oid.as_str(), previous_head.to_string());
     assert_eq!(comments[0].anchor_state, store::AnchorState::Stale);
+}
+
+#[test]
+fn old_side_relocation_past_base_line_count_is_rejected() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repository = git2::Repository::init(&repo_path).expect("repository initialized");
+    std::fs::write(repo_path.join("file.txt"), "alpha\nneedle\nomega\n").expect("base source");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new("file.txt")).expect("base file staged");
+    let base_tree_id = index.write_tree().expect("base tree id");
+    let base_tree = repository.find_tree(base_tree_id).expect("base tree");
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+    let base_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, "base", &base_tree, &[])
+        .expect("base commit");
+    std::fs::write(repo_path.join("file.txt"), "first\nsecond\nalpha\nneedle\nomega\n")
+        .expect("head source");
+    index.add_path(Path::new("file.txt")).expect("head file staged");
+    let head_tree_id = index.write_tree().expect("head tree id");
+    let head_tree = repository.find_tree(head_tree_id).expect("head tree");
+    let base_commit = repository.find_commit(base_oid).expect("base commit loaded");
+    let head_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, "head", &head_tree, &[&base_commit])
+        .expect("head commit");
+    let repo_path = repo_path.to_str().expect("repository path");
+    let base_oid = base_oid.to_string();
+    let head_oid = head_oid.to_string();
+    let requests = vec![StaleAnchorRequest {
+        path: "file.txt".to_owned(),
+        side: DiffSide::Old,
+        line_start: OLD_SIDE_TARGET_LINE,
+        line_end: OLD_SIDE_TARGET_LINE,
+        anchor_head_oid: base_oid.clone(),
+    }];
+    let resolutions = resolve_review_draft_anchors(
+        repo_path.to_owned(),
+        base_oid.clone(),
+        head_oid.clone(),
+        requests.clone(),
+    )
+    .expect("server resolution");
+    assert!(!resolutions.is_empty());
+    assert_eq!(resolutions.len(), requests.len());
+    assert!(matches!(
+        &resolutions[0],
+        AnchorResolution::Relocated { anchor, .. }
+            if anchor.side == DiffSide::Old
+                && anchor.line_start == RELOCATED_BEYOND_OLD_SIDE
+    ));
+    let result = validate_review_draft_anchor_resolutions(
+        repo_path,
+        &base_oid,
+        &head_oid,
+        requests,
+        resolutions,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff })
+    ));
 }
 
 struct NoCancellation;

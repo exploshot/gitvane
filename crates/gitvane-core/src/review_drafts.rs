@@ -489,6 +489,10 @@ pub struct AnchorReconciliationPlan {
     anchors: Vec<PlannedAnchor>,
 }
 
+pub struct ValidatedAnchorResolutions {
+    resolutions: Vec<shared_types::AnchorResolution>,
+}
+
 impl AnchorReconciliationPlan {
     pub fn base_oid(&self) -> &str {
         self.draft.base_oid.as_str()
@@ -544,70 +548,12 @@ pub async fn plan_review_draft_anchors(
 pub async fn apply_review_draft_anchors(
     store: &store::SqlStore,
     plan: AnchorReconciliationPlan,
-    resolutions: Vec<shared_types::AnchorResolution>,
-    workdir: &str,
+    validated: ValidatedAnchorResolutions,
     clock: &dyn Clock,
 ) -> Result<ReconcileReviewDraftAnchorsResponse, Error> {
     let relocated_at = clock.unix_seconds()?;
-    let current_draft = store.find_review_draft(plan.draft.id.clone()).await?.ok_or_else(|| {
-        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {} not found", plan.draft.id))
-    })?;
-    if current_draft != plan.draft {
-        return Err(Error::Validation { reason: STALE_ANCHOR_PLAN.to_string() });
-    }
-    let current_comments = store.list_draft_comments(plan.draft.id.clone()).await?;
-    for planned in &plan.anchors {
-        if let PlannedAnchor::Stale { comment, .. } = planned {
-            let current = current_comments
-                .iter()
-                .find(|current| current.comment.id == comment.comment.id)
-                .ok_or_else(|| {
-                    missing_record(
-                        DRAFT_COMMENT_TABLE,
-                        format!("{DELETED_DURING_RELOCATION}: {}", comment.comment.id),
-                    )
-                })?;
-            if current != comment.as_ref() {
-                return Err(Error::Validation {
-                    reason: format!("{STALE_ANCHOR_PLAN}: {}", comment.comment.id),
-                });
-            }
-        }
-    }
-    let expected_resolutions = resolve_review_draft_anchors(
-        workdir.to_string(),
-        plan.base_oid().to_string(),
-        plan.head_oid().to_string(),
-        plan.stale_requests(),
-    )?;
-    if resolutions != expected_resolutions {
-        return Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::ResolutionMismatch });
-    }
-    for resolution in &resolutions {
-        if let shared_types::AnchorResolution::Relocated { anchor, .. } = resolution {
-            let target_diff = git_engine::checked_review_file_diff(
-                workdir,
-                plan.base_oid(),
-                plan.head_oid(),
-                &anchor.file_path,
-                None,
-                &|| Ok(()),
-            )?;
-            let line_count = target_diff
-                .and_then(|diff| diff.context.map(|context| context.new_line_count))
-                .ok_or_else(|| Error::ReviewAnchor {
-                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                })?;
-            if anchor.line_start == 0
-                || anchor.line_start > anchor.line_end
-                || anchor.line_end > line_count
-            {
-                return Err(Error::ReviewAnchor {
-                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                });
-            }
-        }
-    }
+    ensure_review_draft_anchor_plan_current(store, &plan).await?;
+    let resolutions = validated.resolutions;
     let expected_draft = plan.draft;
     let mut resolved = resolutions.into_iter();
     let mut outcomes = Vec::with_capacity(plan.anchors.len());
@@ -681,6 +627,114 @@ pub async fn apply_review_draft_anchors(
         }
     }
     Ok(ReconcileReviewDraftAnchorsResponse { outcomes })
+}
+
+pub async fn ensure_review_draft_anchor_plan_current(
+    store: &store::SqlStore,
+    plan: &AnchorReconciliationPlan,
+) -> Result<(), Error> {
+    let current_draft = store.find_review_draft(plan.draft.id.clone()).await?.ok_or_else(|| {
+        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {} not found", plan.draft.id))
+    })?;
+    if current_draft != plan.draft {
+        return Err(Error::Validation { reason: STALE_ANCHOR_PLAN.to_string() });
+    }
+    let current_comments = store.list_draft_comments(plan.draft.id.clone()).await?;
+    for planned in &plan.anchors {
+        if let PlannedAnchor::Stale { comment, .. } = planned {
+            let current = current_comments
+                .iter()
+                .find(|current| current.comment.id == comment.comment.id)
+                .ok_or_else(|| {
+                    missing_record(
+                        DRAFT_COMMENT_TABLE,
+                        format!("{DELETED_DURING_RELOCATION}: {}", comment.comment.id),
+                    )
+                })?;
+            if current != comment.as_ref() {
+                return Err(Error::Validation {
+                    reason: format!("{STALE_ANCHOR_PLAN}: {}", comment.comment.id),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_review_draft_anchor_resolutions(
+    workdir: &str,
+    base_oid: &str,
+    head_oid: &str,
+    requests: Vec<StaleAnchorRequest>,
+    resolutions: Vec<shared_types::AnchorResolution>,
+) -> Result<ValidatedAnchorResolutions, Error> {
+    let expected_resolutions = resolve_review_draft_anchors(
+        workdir.to_string(),
+        base_oid.to_string(),
+        head_oid.to_string(),
+        requests,
+    )?;
+    if resolutions != expected_resolutions {
+        return Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::ResolutionMismatch });
+    }
+    for resolution in &resolutions {
+        if let shared_types::AnchorResolution::Relocated { anchor, .. } = resolution {
+            let target_diff = git_engine::checked_review_file_diff(
+                workdir,
+                base_oid,
+                head_oid,
+                &anchor.file_path,
+                None,
+                &|| Ok(()),
+            )?;
+            let line_count = target_diff
+                .and_then(|diff| diff.context)
+                .map(|context| match anchor.side {
+                    shared_types::DiffSide::Old => context.old_line_count,
+                    shared_types::DiffSide::New => context.new_line_count,
+                })
+                .ok_or_else(|| Error::ReviewAnchor {
+                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+                })?;
+            if anchor.line_start == 0
+                || anchor.line_start > anchor.line_end
+                || anchor.line_end > line_count
+            {
+                return Err(Error::ReviewAnchor {
+                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+                });
+            }
+            if anchor.side == shared_types::DiffSide::Old {
+                let source = git_engine::RevisionBlobSource::open(workdir)?;
+                let reader = source.revision(base_oid)?;
+                let text = reader.read_blob_text(&anchor.file_path)?.ok_or_else(|| {
+                    Error::ReviewAnchor {
+                        reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+                    }
+                })?;
+                let revision = git_engine::RevisionText::from_text(&text)?;
+                let base_anchor = git_engine::build_anchor(
+                    &git_engine::AnchorRequest {
+                        file_path: &anchor.file_path,
+                        side: anchor.side,
+                        line_start: anchor.line_start,
+                        line_end: anchor.line_end,
+                        base_oid,
+                        head_oid,
+                    },
+                    &revision,
+                )?;
+                if base_anchor.target_hash != anchor.target_hash
+                    || base_anchor.context_hash != anchor.context_hash
+                {
+                    return Err(Error::ReviewAnchor {
+                        reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+                    });
+                }
+            }
+        }
+    }
+    Ok(ValidatedAnchorResolutions { resolutions })
 }
 
 pub fn resolve_review_draft_anchors(

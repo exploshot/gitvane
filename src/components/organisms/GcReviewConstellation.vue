@@ -51,6 +51,7 @@ import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
   REVIEW_CANVAS_MAX_RENDERED_EDGES,
+  REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES,
   REVIEW_CANVAS_MINIMAP,
   REVIEW_CANVAS_RELATION_EDGE_DASH,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
@@ -357,8 +358,25 @@ const visibleRelationEdges = computed(() => {
   const onscreen = new Set(layout.value.nodes
     .filter((node) => reviewCanvasRectIntersects(viewport.visibleRect.value, nodeRect(node)))
     .map((node) => node.id))
-  return layout.value.relationEdges.filter((edge) => activeRelationEdgeIds.value.has(edge.id)
-    && (onscreen.has(edge.fromId) || onscreen.has(edge.toId)))
+  const nodes = new Map(layout.value.nodes.map((node) => [node.id, node]))
+  const focus = nodes.get(focusedNodeId.value ?? '')
+  if (focus === undefined) return []
+  const focusX = focus.x + focus.width / 2
+  const focusY = focus.y + focus.height / 2
+  return layout.value.relationEdges.flatMap((edge, index) => {
+    if (!activeRelationEdgeIds.value.has(edge.id)
+      || (!onscreen.has(edge.fromId) && !onscreen.has(edge.toId))) return []
+    const from = nodes.get(edge.fromId)
+    const to = nodes.get(edge.toId)
+    if (from === undefined || to === undefined) return []
+    const midpointX = (from.x + from.width / 2 + to.x + to.width / 2) / 2
+    const midpointY = (from.y + from.height / 2 + to.y + to.height / 2) / 2
+    const distanceX = midpointX - focusX
+    const distanceY = midpointY - focusY
+    return [{ edge, index, distance: distanceX * distanceX + distanceY * distanceY }]
+  }).sort((left, right) => left.distance - right.distance || left.index - right.index)
+    .slice(0, REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
+    .map(({ edge }) => edge)
 })
 
 const activeEdgeIds = computed(() => {
@@ -971,6 +989,7 @@ defineExpose({
             <path
               v-for="edge in visibleRelationEdges"
               :key="edge.id"
+              :data-review-canvas-relation-edge="edge.id"
               class="review-constellation-relation-edge"
               :class="[`review-constellation-relation-edge-${edge.kind}`, { active: activeRelationEdgeIds.has(edge.id) }]"
               :style="relationEdgeStyle(edge)"

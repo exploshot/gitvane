@@ -8,7 +8,9 @@ use shared_types::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
+use crate::ipc::dispatch::{
+    GitOperationKind, run_repository_operation, run_repository_workdir_operation,
+};
 
 pub type TrackerService = gitvane_core::issue_trackers::TrackerService;
 

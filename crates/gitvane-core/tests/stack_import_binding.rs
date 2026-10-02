@@ -466,13 +466,8 @@ async fn observations_select_account_by_remote_port() {
         import_provider_observations(&source, &remotes, ForeignStackTool::GhStack, &preview())
             .await
             .unwrap();
-    assert!(source.accounts.len() >= 2);
-    assert!(remotes.len() >= 1);
-    assert!(preview().binding_hints.len() >= 1);
-    assert!(result.observations.len() >= 1);
     assert_eq!(result.observations.len(), 1);
     assert_eq!(result.observations[0].account_id, "custom-port");
-    assert!(source.repository_calls.lock().unwrap().len() >= 1);
     assert_eq!(*source.repository_calls.lock().unwrap(), vec!["custom-port"]);
 }
 

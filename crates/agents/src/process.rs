@@ -5,7 +5,7 @@ use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
+    Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
 };
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_types::remote_workers::{
@@ -13,6 +13,7 @@ use shared_types::remote_workers::{
     WorkerStream, WorkerTaskInput,
 };
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
@@ -72,6 +73,7 @@ pub struct WorkerProcessProfile {
     executable: PathBuf,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
+    working_directory: Option<Arc<File>>,
 }
 impl WorkerProcessProfile {
     pub fn new(
@@ -92,7 +94,12 @@ impl WorkerProcessProfile {
         {
             return Err(invalid(INVALID_PROFILE));
         }
-        Ok(Self { executable, arguments, environment })
+        Ok(Self { executable, arguments, environment, working_directory: None })
+    }
+
+    pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
+        self.working_directory = Some(directory);
+        self
     }
 }
 
@@ -473,17 +480,24 @@ fn terminate(
 }
 
 fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<Child> {
-    Command::new(&profile.executable)
+    let mut command = Command::new(&profile.executable);
+    command
         .args(&profile.arguments)
         .env_clear()
         .envs(profile.environment.iter().map(|(name, value)| (name, value)))
-        .current_dir(directory)
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(WorkerError::Spawn)
+        .stderr(Stdio::piped());
+    if let Some(pinned) = &profile.working_directory {
+        let pinned = Arc::clone(pinned);
+        unsafe {
+            command.pre_exec(move || fchdir(pinned.as_ref()).map_err(std::io::Error::from));
+        }
+    } else {
+        command.current_dir(directory);
+    }
+    command.spawn().map_err(WorkerError::Spawn)
 }
 
 struct Streams<'a> {

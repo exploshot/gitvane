@@ -96,7 +96,10 @@ function onFileShortcut(event: KeyboardEvent, path: string, group: RepositorySta
   const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
   const stage = matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)
   if (!unstage && !stage) return
-  if (stage && group === 'staged') return
+  if ((stage && group === 'staged') || (unstage && group !== 'staged')) {
+    event.preventDefault()
+    return
+  }
   event.preventDefault()
   if (bulkPending.value) return
   void chooseFileAction(unstage ? 'unstage' : 'stage', path, group)
@@ -106,10 +109,12 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
   if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
   const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
-  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
+  const stage = matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !stage) return
   if (bulkPending.value || props.selectedKey === null) return
   const row = rows.value.find(item => item.key === props.selectedKey)
   if (row === undefined) return
+  if ((stage && row.group === 'staged') || (unstage && row.group !== 'staged')) return
   event.preventDefault()
   void chooseFileAction(unstage ? 'unstage' : 'stage', row.entry.path, row.group)
 }

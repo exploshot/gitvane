@@ -15,6 +15,7 @@ use shared_types::remote_workers::{
     MAX_WORKER_TASK_INPUT_BYTES, WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput,
 };
 use std::ffi::OsString;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -462,6 +463,26 @@ fn terminal(updates: &[WorkerOutputUpdate]) -> WorkerOutcome {
         WorkerOutputUpdate::Finished { outcome } => *outcome,
         other => panic!("terminal update must be last: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn pinned_working_directory_survives_same_path_replacement() {
+    let fixture = Fixture::new();
+    let worktree = fixture.root.path().join("check");
+    let moved = fixture.root.path().join("moved");
+    fs::create_dir(&worktree).unwrap();
+    let pinned = Arc::new(File::open(&worktree).unwrap());
+    fs::rename(&worktree, &moved).unwrap();
+    fs::create_dir(&worktree).unwrap();
+    let profile = shell("pwd -P").with_working_directory(pinned);
+    let (process, mut output) = fixture.launch(profile, INPUT, limits()).unwrap();
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    assert_eq!(
+        text(&updates, WorkerStream::Stdout).trim(),
+        moved.canonicalize().unwrap().to_str().unwrap()
+    );
 }
 
 fn group_gone(group: i32) -> bool {

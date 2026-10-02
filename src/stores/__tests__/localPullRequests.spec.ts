@@ -221,7 +221,6 @@ describe('local pull requests', () => {
 
     expect(await creating).toBeNull()
     expect(store.repoPath).toBe(OTHER_REPO_PATH)
-    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
     expect(store.records).toEqual([secondRecord])
   })
 

@@ -375,8 +375,12 @@ describe('GcRepositoryStatusPanel', () => {
     await store.loadRepository(REPO_PATH)
     const rows = wrapper.findAll('[data-working-tree-row]')
     expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('staged', SHARED_PATH) })
     const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
 
+    await rows[0].trigger('keydown', { key: '+' })
+    await wrapper.get('section').trigger('keydown', { key: '+' })
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('untracked', 'new.ts') })
     await rows[0].trigger('keydown', { key: '+' })
 
     expect(mutate).not.toHaveBeenCalled()

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::fs::File;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,10 +41,11 @@ struct CheckAuthority {
     identity: WorktreeDirectoryIdentity,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct WorktreeDirectoryIdentity {
     device: u64,
     inode: u64,
+    directory: Arc<File>,
 }
 
 impl WorktreeDirectoryIdentity {
@@ -52,7 +54,16 @@ impl WorktreeDirectoryIdentity {
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
             return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
         }
-        Ok(Self { device: metadata.dev(), inode: metadata.ino() })
+        let directory = File::open(path)?;
+        let pinned = directory.metadata()?;
+        if !pinned.is_dir() || pinned.dev() != metadata.dev() || pinned.ino() != metadata.ino() {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
+        }
+        Ok(Self { device: pinned.dev(), inode: pinned.ino(), directory: Arc::new(directory) })
+    }
+
+    pub fn directory(&self) -> Arc<File> {
+        Arc::clone(&self.directory)
     }
 
     pub fn matches(&self, path: &Path) -> bool {
@@ -231,7 +242,7 @@ async fn execute_in_worktree(
             detail: error.to_string(),
         })?,
         common: worktree.common_repository_path().to_path_buf(),
-        identity,
+        identity: identity.clone(),
     });
     let handle = service.register_worktree(authority).map_err(worker_error)?;
     let timeout = Duration::from_secs(definition.timeout_secs);
@@ -241,7 +252,8 @@ async fn execute_in_worktree(
         definition.args.iter().map(OsString::from).collect(),
         vec![(OsString::from(PATH_VARIABLE), search_path.clone())],
     )
-    .map_err(worker_error)?;
+    .map_err(worker_error)?
+    .with_working_directory(identity.directory());
     let input = WorkerTaskInput::try_from(TASK_INPUT.to_owned())?;
     let launched = start_owned_process(
         Arc::clone(&service),

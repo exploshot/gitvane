@@ -852,14 +852,13 @@ pub fn topology_invalidated(
     }
     let content_root_topology =
         matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)));
+    if content_root_topology && event.paths.iter().any(|path| content_roots.contains(path)) {
+        return Ok(true);
+    }
     let relevant: Vec<_> = event
         .paths
         .iter()
-        .filter(|path| {
-            !content_roots
-                .iter()
-                .any(|root| path.starts_with(root) && !(content_root_topology && *path == root))
-        })
+        .filter(|path| !content_roots.iter().any(|root| path.starts_with(root)))
         .collect();
     if !event.paths.is_empty() && relevant.is_empty() {
         return Ok(false);

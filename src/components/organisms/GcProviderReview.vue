@@ -54,7 +54,7 @@ function openFinishReview(): void {
   const draft = drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
   if (draft === null) {
     const record = drafts.records[props.id]
-    finishReviewUnavailable.value = record?.localRepositoryId === null
+    finishReviewUnavailable.value = record === undefined || record.localRepositoryId === null
       ? draftCopy.unavailable
       : draftCopy.pullRequestUnavailable
     return

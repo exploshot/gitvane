@@ -54,6 +54,7 @@ const UPDATED_FILES: &[(&str, &str)] = &[
     ("types/model.d.ts", "export type Model = number;\n"),
     ("config/app.yaml", "enabled: true\n"),
 ];
+const OVERSIZED_ANCHOR_REASON: &str = "anchor source blob exceeds the reconciliation read budget";
 
 struct Fixture {
     directory: TempDir,
@@ -410,7 +411,6 @@ fn oversized_anchor_revision_fails_before_publication_begins() {
         previous_path: None,
         line_coverage: ReviewFileLineCoverage::Complete,
     }];
-    assert!(inventory.files.len() >= 1);
     let mut began = false;
     let mut published = 0;
     let result = analyze_pull_request_with_rules_and_publication(
@@ -428,7 +428,9 @@ fn oversized_anchor_revision_fails_before_publication_begins() {
             Ok(())
         },
     );
-    assert!(result.is_err());
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == OVERSIZED_ANCHOR_REASON)
+    );
     assert!(!began);
     assert_eq!(published, 0);
 }

@@ -13,6 +13,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const { useStashStore } = await import('@/stores/stash')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useWorkspaceStore } = await import('@/stores/workspace')
 
 const REPO_PATH = '/tmp/next-git-gui'
 
@@ -33,6 +34,27 @@ beforeEach(() => {
 })
 
 describe('useStashStore load', () => {
+  it('evicts a closed repository listing and ignores its late load', async () => {
+    commands.listStashes.mockResolvedValueOnce({ status: 'ok', data: listing([entry()]) })
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(REPO_PATH)
+    const store = useStashStore()
+    await store.load(REPO_PATH)
+    expect(store.stateFor(REPO_PATH).entries).toHaveLength(1)
+
+    let resolveLate!: (value: { status: 'ok'; data: StashListing }) => void
+    commands.listStashes.mockImplementationOnce(() => new Promise(resolve => { resolveLate = resolve }))
+    const pending = store.load(REPO_PATH)
+    await flushPromises()
+    expect(Object.keys(store.repos).length).toBeGreaterThanOrEqual(1)
+    expect(Object.keys(store.generations).length).toBeGreaterThanOrEqual(1)
+    workspace.closeTab(tabId)
+    resolveLate({ status: 'ok', data: listing([entry({ index: 1 })]) })
+    await pending
+
+    expect(Object.keys(store.repos)).toHaveLength(0)
+    expect(Object.keys(store.generations)).toHaveLength(0)
+  })
   it('lists stashes for the repository and reports the entries', async () => {
     commands.listStashes.mockResolvedValue({ status: 'ok', data: listing([entry()]) })
     const store = useStashStore()

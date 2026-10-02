@@ -35,6 +35,7 @@ import type {
   ReviewStackTree,
   SetReviewDensityRequest,
   SetReviewNodeExpandedRequest,
+  SetReviewNodesExpandedRequest,
 } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -78,6 +79,7 @@ const emit = defineEmits<{
   selectStack: [stack: ReviewStack | null]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
+  setNodesExpanded: [request: SetReviewNodesExpandedRequest]
   analyze: []
   linkRepository: []
   requestOrdinal: [ordinal: number]
@@ -263,9 +265,7 @@ function chooseDensity(density: ReviewDensity): void {
 function unfold(group: ReviewFoldGroup): void {
   const analysis = props.analysis
   if (analysis === null) return
-  for (const nodeId of group.nodeIds) {
-    emit('setNodeExpanded', { scope: analysis.scope, nodeId, expanded: true })
-  }
+  emit('setNodesExpanded', { scope: analysis.scope, nodeIds: group.nodeIds, expanded: true })
 }
 
 function updateRouteNode(request: SetReviewNodeExpandedRequest): void {

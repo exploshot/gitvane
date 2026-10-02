@@ -14,6 +14,7 @@ import {
   getReviewPrecomputeProgress,
   setReviewDensity,
   setReviewNodeExpanded,
+  setReviewNodesExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -51,6 +52,7 @@ import type {
   ReviewNodeId,
   SetReviewDensityRequest,
   SetReviewNodeExpandedRequest,
+  SetReviewNodesExpandedRequest,
   WorkspaceReview,
 } from '@/types/generated/bindings'
 
@@ -1238,6 +1240,36 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
               } else if (!delta.expanded && currentlyExpanded) {
                 nodes.delete(key)
               }
+            }
+            useToastStore().remove(REVIEW_EXPANSION_TOAST_KEY)
+          }
+        } catch (reason: unknown) {
+          if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
+            failureToast(reason, REVIEW_EXPANSION_TOAST_KEY)
+          }
+        }
+      }
+      const previous = expansionWrites.get(toRaw(this))
+      const saving = previous === undefined ? write() : previous.then(write)
+      expansionWrites.set(toRaw(this), saving)
+      await saving
+    },
+    async updateNodesExpanded(request: SetReviewNodesExpandedRequest): Promise<void> {
+      const scopeKey = this.activeScopeKey
+      const record = this.active
+      if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
+      const write = async (): Promise<void> => {
+        try {
+          const deltas = await setReviewNodesExpanded(request)
+          if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
+            for (const delta of deltas) {
+              const location = record.nodePages.get(reviewNodeKey(delta.nodeId))
+              if (location === undefined) continue
+              const nodes = record.pageExpansions[location.ordinal]
+              if (nodes === undefined) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+              const key = reviewNodeKey(delta.nodeId)
+              if (delta.expanded) nodes.add(key)
+              else nodes.delete(key)
             }
             useToastStore().remove(REVIEW_EXPANSION_TOAST_KEY)
           }

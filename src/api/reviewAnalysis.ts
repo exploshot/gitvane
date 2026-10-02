@@ -2,7 +2,7 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { toIpcError } from '@/utils/ipcError'
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_NODE_EXPANSION_BATCH_LIMIT } from '@/constants/reviewAnalysis'
 import type {
   InboxRanking,
   JobId,
@@ -16,6 +16,7 @@ import type {
   ReviewNodeId,
   SetReviewDensityRequest,
   SetReviewNodeExpandedRequest,
+  SetReviewNodesExpandedRequest,
   WorkspaceReview,
 } from '@/types/generated/bindings'
 
@@ -36,6 +37,11 @@ function density(value: unknown): value is ReviewDensity {
 function node(value: unknown): value is ReviewNodeId {
   return fields(value) && (value.kind === 'file' && text(value.fileId)
     || value.kind === 'section' && text(value.fileId) && text(value.sectionId))
+}
+
+function sameNode(left: ReviewNodeId, right: ReviewNodeId): boolean {
+  if (left.kind !== right.kind || left.fileId !== right.fileId) return false
+  return left.kind === 'file' || right.kind === 'section' && left.sectionId === right.sectionId
 }
 
 function scope(value: unknown): value is ReviewAnalysisScope {
@@ -202,6 +208,18 @@ export async function getReviewNodeExpansions(scope: ReviewAnalysisScope, ordina
 export async function setReviewNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<ReviewNodeExpansion> {
   return validated(unwrapIpc(await withRequestDeadline(() => commands.setReviewNodeExpanded(request)), ReviewAnalysisApiError),
     (candidate): candidate is ReviewNodeExpansion => fields(candidate) && node(candidate.nodeId) && typeof candidate.expanded === 'boolean')
+}
+
+export async function setReviewNodesExpanded(request: SetReviewNodesExpandedRequest): Promise<ReviewNodeExpansion[]> {
+  if (request.nodeIds.length === 0 || request.nodeIds.length > REVIEW_NODE_EXPANSION_BATCH_LIMIT) {
+    throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+  }
+  const value = unwrapIpc(await withRequestDeadline(() => commands.setReviewNodesExpanded(request)), ReviewAnalysisApiError)
+  return validated(value, (candidate): candidate is ReviewNodeExpansion[] => Array.isArray(candidate)
+    && candidate.length === request.nodeIds.length
+    && candidate.every((entry, index) => fields(entry) && node(entry.nodeId)
+      && sameNode(entry.nodeId, request.nodeIds[index]!)
+      && entry.expanded === request.expanded))
 }
 
 export async function rankPullRequestInbox(): Promise<InboxRanking> {

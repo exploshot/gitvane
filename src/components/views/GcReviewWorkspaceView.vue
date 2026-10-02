@@ -676,6 +676,7 @@ watch(mode, (next) => {
             @select-anchor="selectFileAnchor"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"
+            @set-nodes-expanded="analysis.updateNodesExpanded"
             @request-ordinal="requestStack"
             @select-stack="selectStack"
           />

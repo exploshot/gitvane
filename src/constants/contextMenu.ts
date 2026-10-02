@@ -16,6 +16,7 @@ export const CONTEXT_MENU_KEYS = {
 
 export const CONTEXT_MENU_COPY = {
   label: 'Context actions',
+  copyPathFailed: 'Could not copy the file path.',
   unavailable: {
     remoteDelete: 'Deleting a remote branch requires an open repository and a remote branch commit.',
     reviewLoading: 'Looking up the pull request.',

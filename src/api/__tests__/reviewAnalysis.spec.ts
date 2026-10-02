@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { analyzePullRequest, ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewDensity, getReviewNodeExpansions, getReviewFileDiff } from '@/api/reviewAnalysis'
+import { analyzePullRequest, ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewDensity, getReviewNodeExpansions, getReviewFileDiff, setReviewNodesExpanded } from '@/api/reviewAnalysis'
 import { IpcApiError } from '@/api/ipcResult'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
 import type { DiffFile, ReviewAnalysisScope, WorkspaceReview } from '@/types/generated/bindings'
@@ -12,6 +12,7 @@ const mockCommands = vi.hoisted(() => ({
   getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
+  setReviewNodesExpanded: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
@@ -55,6 +56,21 @@ beforeEach(() => {
   mockCommands.getReviewAnalysisPage.mockReset()
   mockCommands.getReviewDensity.mockReset()
   mockCommands.getReviewNodeExpansions.mockReset()
+  mockCommands.setReviewNodesExpanded.mockReset()
+})
+
+describe('review expansion batch', () => {
+  it('sends a bounded node group in one validated IPC request', async () => {
+    const nodeIds = [{ kind: 'file' as const, fileId: 'file-1' }, { kind: 'section' as const, fileId: 'file-1', sectionId: 'section-1' }]
+    expect(nodeIds.length).toBeGreaterThan(0)
+    mockCommands.setReviewNodesExpanded.mockResolvedValue(ok(nodeIds.map(nodeId => ({ nodeId, expanded: true }))))
+
+    await expect(setReviewNodesExpanded({ scope, nodeIds, expanded: true })).resolves.toEqual(
+      nodeIds.map(nodeId => ({ nodeId, expanded: true })),
+    )
+
+    expect(mockCommands.setReviewNodesExpanded).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('review progress channel', () => {

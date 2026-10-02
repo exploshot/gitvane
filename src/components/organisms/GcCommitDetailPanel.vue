@@ -25,6 +25,8 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useToastStore } from '@/stores/toasts'
+import { errorMessage } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{ now: number; inlineDiff?: boolean; scrollContainer?: HTMLElement | null }>(), { inlineDiff: true })
 
@@ -32,6 +34,7 @@ const emit = defineEmits<{ navigate: [sha: string]; selectFile: [path: string] }
 
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
+const toasts = useToastStore()
 const {
   selectedCommit, selectedSha, selectedPath, selectedDiffFile,
   commitDiffFileSummaries, commitDiffLoadState, commitDiffError,
@@ -109,7 +112,13 @@ async function selectFile(path: string): Promise<void> {
 
 async function chooseFileAction(action: string, path: string): Promise<void> {
   if (action === 'inspect') await selectFile(path)
-  else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'copy-path') {
+    try {
+      await navigator.clipboard.writeText(path)
+    } catch (reason: unknown) {
+      toasts.show({ key: 'commit-file-copy-path', kind: 'error', message: errorMessage(reason, CONTEXT_MENU_COPY.copyPathFailed) })
+    }
+  }
   else if (action === 'purge-history' && store.repoPath !== null) historyPurge.open(store.repoPath, [path])
   else if (action === 'default-program' && store.repoPath !== null) await openWorkdirFile(store.repoPath, path)
   else if (action === 'finder' && store.repoPath !== null) await revealWorkdirFile(store.repoPath, path)

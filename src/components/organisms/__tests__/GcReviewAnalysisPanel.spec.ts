@@ -332,9 +332,13 @@ describe('GcReviewAnalysisPanel', () => {
     const card = wrapper.get('[data-review-fold="request-path:request-path"]')
     expect(card.get('.review-fold-summary').text()).toBe(REVIEW_ANALYSIS_COPY.foldCardSummary(0, 0))
     await card.trigger('click')
-    expect(wrapper.emitted('setNodeExpanded')).toEqual(foldable.map((file) => [
-      { scope: analysis().scope, nodeId: { kind: 'file', fileId: file.id }, expanded: true },
-    ]))
+    const batches = wrapper.emitted('setNodesExpanded') ?? []
+    expect(batches.length).toBeGreaterThan(0)
+    expect(batches).toHaveLength(1)
+    const batch = batches[0]?.[0]
+    expect(batch?.nodeIds.length).toBeGreaterThan(0)
+    expect(batch).toEqual({ scope: analysis().scope,
+      nodeIds: foldable.map((file) => ({ kind: 'file', fileId: file.id })), expanded: true })
     await wrapper.setProps({ expandedNodeKeysByStackId: expandedNodeKeysByStackId(
       foldable.map((file) => ({ kind: 'file' as const, fileId: file.id })),
       plan,

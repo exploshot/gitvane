@@ -1098,7 +1098,15 @@ impl ProviderService {
         {
             return Err(error);
         }
-        self.sql.delete_conditional_validators_for_scope(id.to_string()).await?;
+        if let Err(error) = self.sql.delete_conditional_validators_for_scope(id.to_string()).await {
+            if state.connections.get(id).is_some_and(|connection| connection.session.is_some()) {
+                mark_unavailable(&mut state, id, &error);
+                if let Some(account_id) = &provider_account_id {
+                    self.fact_refresh.cancel(account_id).await;
+                }
+            }
+            return Err(error);
+        }
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
         let oauth = Arc::clone(&self.sessions.oauth_credentials);

@@ -67,7 +67,13 @@ function createTabController(
   let unblockedWhileRunning = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let accepted: RepositoryChangeToken | null = null
-  let remoteOrder: { endpoint: string; epoch: bigint; sequence: bigint } | null = null
+  let remoteOrder: {
+    endpoint: string
+    sessionId: string
+    incarnation: string
+    epoch: bigint
+    sequence: bigint
+  } | null = null
   let boundPath: string | null = null
   let closedEndpoint: string | null = null
   let closedSession: { sessionId: string; incarnation: string } | null = null
@@ -227,9 +233,10 @@ function createTabController(
     if (closedEndpoint === path) return
     const epoch = BigInt(value.event.epoch)
     const sequence = BigInt(value.event.sequence)
-    if (remoteOrder?.endpoint === path && (epoch < remoteOrder.epoch
+    if (remoteOrder?.endpoint === path && remoteOrder.sessionId === value.sessionId
+      && remoteOrder.incarnation === value.incarnation && (epoch < remoteOrder.epoch
       || (epoch === remoteOrder.epoch && sequence <= remoteOrder.sequence))) return
-    remoteOrder = { endpoint: path, epoch, sequence }
+    remoteOrder = { endpoint: path, sessionId: value.sessionId, incarnation: value.incarnation, epoch, sequence }
     pendingInvalidation = true
     const current = generation
     queueMicrotask(() => { if (alive && current === generation && path === repoPath.value) void poll('native') })

@@ -73,6 +73,7 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
 const GRANT_REFUSED: &str = "remote repository grant is not active";
+const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not representable";
 const CAPACITY: &str = "remote session authority capacity reached";
 const RANDOM_FAILED: &str = "remote authority identifier generation failed";
 const DUPLICATE_JOB: &str = "remote request is already executing";
@@ -109,6 +110,7 @@ fn session_owner_scope(session: &RemoteSessionId, incarnation: &RemoteIncarnatio
 
 struct Grant {
     admission: Arc<RepositoryAdmission>,
+    repository_path: String,
     active: AtomicBool,
     operations: AtomicUsize,
     operations_drained: Notify,
@@ -709,6 +711,12 @@ impl DaemonReadBinding {
             admission,
         )
         .await?;
+        let repository_path = admitted
+            .admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+            .to_owned();
         let id = RemoteGrantId::try_from(random_id()?)?;
         let mut grants = lock(&session.grants)?;
         ensure_active(&session)?;
@@ -720,6 +728,7 @@ impl DaemonReadBinding {
         }
         let grant = Arc::new(Grant {
             admission: admitted.admission,
+            repository_path,
             active: AtomicBool::new(true),
             operations: AtomicUsize::new(0),
             operations_drained: Notify::new(),
@@ -1461,6 +1470,11 @@ impl ReadHandler for DaemonReadBinding {
                     id,
                     Arc::new(Grant {
                         admission: Arc::clone(admission),
+                        repository_path: admission
+                            .canonical()
+                            .to_str()
+                            .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+                            .to_owned(),
                         active: AtomicBool::new(true),
                         operations: AtomicUsize::new(0),
                         operations_drained: Notify::new(),
@@ -1529,6 +1543,7 @@ impl ReadHandler for DaemonReadBinding {
                 grant.label.as_ref().map(|label| GrantedRepository {
                     grant_id: grant_id.clone(),
                     label: label.clone(),
+                    repository_path: grant.repository_path.clone(),
                 })
             })
             .collect();

@@ -892,6 +892,7 @@ impl ReadHandler for EventHandler {
             repositories: vec![GrantedRepository {
                 grant_id: grant()?,
                 label: ProtocolText::try_from("Fixture repository".to_owned())?,
+                repository_path: "/fixture/repository".to_owned(),
             }],
         }))
     }
@@ -1296,6 +1297,7 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
             repositories: vec![GrantedRepository {
                 grant_id: grant().expect("grant"),
                 label: ProtocolText::try_from("Populated fixture".to_owned()).expect("label"),
+                repository_path: "/fixture/repository".to_owned(),
             }],
         };
         catalog.validate().expect("valid populated catalog");

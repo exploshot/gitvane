@@ -86,6 +86,15 @@ impl ReadHandler for Handler {
                 label: ProtocolText::try_from(
                     if self.mode == "labelbad" { "wrong" } else { "Fixture" }.to_owned(),
                 )?,
+                repository_path: if self.mode == "pathbad" {
+                    "/different/repository".to_owned()
+                } else {
+                    self.root
+                        .join("repository")
+                        .to_str()
+                        .ok_or(Error::SupervisorStopped)?
+                        .to_owned()
+                },
             }],
         }))
     }
@@ -290,6 +299,18 @@ async fn authentication_version_and_catalog_failures_never_handoff_and_cleanup_o
         results.push(mode);
     }
     assert_eq!(results.len(), 3);
+}
+#[tokio::test]
+async fn same_label_grant_for_a_different_repository_path_is_rejected() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "pathbad").unwrap();
+    let result =
+        connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+            .await;
+    assert!(matches!(result, Err(shared_errors::RemoteConnectError::InvalidCatalog)));
+    fixture.marker("stopped").await;
+    assert!(!fixture.runtime().exists());
+    assert!(fixture.stages().is_empty());
 }
 #[tokio::test]
 async fn cancellation_while_actual_catalog_is_held_keeps_cleanup_owned() {

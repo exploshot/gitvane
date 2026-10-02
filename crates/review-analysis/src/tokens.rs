@@ -133,6 +133,10 @@ const SCRIPT_REQUIRE_MARKER: &str = "require(";
 const PYTHON_COMMENT_MARKER: char = '#';
 const MAX_TEMPLATE_STATE_DEPTH: usize = 64;
 pub(crate) const MAX_COMMENT_LINE_STATE_BYTES: usize = 16 * 1024 * 1024;
+const COMMENT_LINE_STATES_ALLOCATION_FAILURE_REASON: &str =
+    "review comment line states cannot be allocated";
+const COMMENT_LINE_STATES_ALLOCATION_LIMIT_REASON: &str =
+    "review comment line states exceed the allocation limit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LanguageFamily {
@@ -463,7 +467,7 @@ enum RustLexState {
     RawString(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum TemplateState {
     Text,
     Expression(usize),
@@ -472,6 +476,7 @@ enum TemplateState {
 #[derive(Clone, Default)]
 struct TemplateStack(Option<Arc<TemplateNode>>);
 
+#[derive(PartialEq, Eq)]
 struct TemplateNode {
     state: TemplateState,
     parent: Option<Arc<TemplateNode>>,
@@ -480,11 +485,7 @@ struct TemplateNode {
 
 impl TemplateStack {
     fn same_as(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-            (None, None) => true,
-            _ => false,
-        }
+        self.0 == other.0
     }
 
     fn len(&self) -> usize {
@@ -553,17 +554,16 @@ fn push_comment_checkpoint(
     }
     let previous_capacity = checkpoints.capacity();
     checkpoints.try_reserve(1).map_err(|_| Error::Validation {
-        reason: "review comment line states cannot be allocated".to_string(),
+        reason: COMMENT_LINE_STATES_ALLOCATION_FAILURE_REASON.to_string(),
     })?;
     let allocated_bytes = (checkpoints.capacity() - previous_capacity)
         .checked_mul(std::mem::size_of::<(usize, CommentLexState)>())
         .ok_or_else(|| Error::Validation {
-            reason: "review comment line states exceed the allocation limit".to_string(),
+            reason: COMMENT_LINE_STATES_ALLOCATION_LIMIT_REASON.to_string(),
         })?;
-    *remaining_bytes =
-        remaining_bytes.checked_sub(allocated_bytes).ok_or_else(|| Error::Validation {
-            reason: "review comment line states exceed the allocation limit".to_string(),
-        })?;
+    *remaining_bytes = remaining_bytes.checked_sub(allocated_bytes).ok_or_else(|| {
+        Error::Validation { reason: COMMENT_LINE_STATES_ALLOCATION_LIMIT_REASON.to_string() }
+    })?;
     checkpoints.push((line, state.clone()));
     Ok(())
 }
@@ -577,10 +577,10 @@ pub(crate) fn comment_line_states(
     let mut rust_state = RustLexState::Code;
     let mut comment_state = CommentLexState::default();
     let mut line_count = 0;
-    for line in source.lines() {
-        push_comment_checkpoint(&mut checkpoints, line_count, &comment_state, remaining_bytes)?;
+    for (line_index, line) in source.lines().enumerate() {
+        line_count = line_index + 1;
+        push_comment_checkpoint(&mut checkpoints, line_index, &comment_state, remaining_bytes)?;
         let _ = comment_free_line(family, line, &mut rust_state, &mut comment_state);
-        line_count += 1;
     }
     push_comment_checkpoint(&mut checkpoints, line_count, &comment_state, remaining_bytes)?;
     Ok(CommentLineStates { checkpoints, line_count })

@@ -21,6 +21,8 @@ const NESTED_TEMPLATE_TEST_DEPTH: usize = 32;
 const TEMPLATE_PAYLOAD_LINE: &str = "x\n";
 const SMALL_COMMENT_STATE_BUDGET_BYTES: usize = 1024;
 const MIN_NEWLINE_HEAVY_LINES: usize = 1_000_000;
+const BALANCED_TEMPLATE_BRACE_PAIRS: usize = 1_000;
+const MIN_BALANCED_TEMPLATE_LINES: usize = 2_000;
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -137,6 +139,24 @@ fn newline_heavy_revisions_share_a_bounded_comment_state_budget() {
     assert_eq!(remaining_bytes, SMALL_COMMENT_STATE_BUDGET_BYTES - one_table_bytes * 2);
     assert!(!script_states.is_multiline_string_line(u32::try_from(line_count).expect("line fits")));
     assert!(!python_states.is_multiline_string_line(u32::try_from(line_count).expect("line fits")));
+
+    let balanced_template_source =
+        format!("const value = `${{\n{}", "{\n}\n".repeat(BALANCED_TEMPLATE_BRACE_PAIRS));
+    let balanced_template_line_count = balanced_template_source.lines().count();
+    assert!(balanced_template_line_count >= MIN_BALANCED_TEMPLATE_LINES);
+    let mut balanced_template_budget = SMALL_COMMENT_STATE_BUDGET_BYTES;
+    let balanced_template_states = tokens::comment_line_states(
+        tokens::LanguageFamily::Script,
+        &balanced_template_source,
+        &mut balanced_template_budget,
+    )
+    .expect("balanced template braces reuse structurally equal states");
+    assert!(balanced_template_budget > 0);
+    assert!(
+        balanced_template_states.is_multiline_string_line(
+            u32::try_from(balanced_template_line_count).expect("line fits")
+        )
+    );
 
     let mut shared_budget = one_table_bytes * 2 - 1;
     tokens::comment_line_states(tokens::LanguageFamily::Script, "\n", &mut shared_budget)

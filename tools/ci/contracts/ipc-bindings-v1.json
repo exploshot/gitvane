@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "e57dd487724a8c69e1b083ed2b86773a6f9abab0",
-  "commandCount": 253,
+  "baselineCommit": "545d3203a30f9205fef3b96e1d43b66c6e7be90e",
+  "commandCount": 255,
   "commands": [
     "load_recent_repositories",
     "replace_recent_repositories",
@@ -59,6 +59,7 @@
     "set_review_density",
     "get_review_density",
     "set_review_node_expanded",
+    "set_review_nodes_expanded",
     "get_review_node_expansions",
     "rank_pull_request_inbox",
     "get_review_file_diff",
@@ -92,6 +93,7 @@
     "get_commit_range",
     "get_commit_position",
     "get_commit_graph_page",
+    "issue_job_sequence",
     "get_job_progress",
     "cancel_job",
     "list_branches",
@@ -257,6 +259,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 181873,
-  "sha256": "1459c5db7c4da2e9efc736c460a0241c585384666af528bfe1c4ceb5c3437c85"
+  "byteLength": 182591,
+  "sha256": "781d4bb7651d2b715ba9e08f91e12750ba7eae9664c60928cca9231b9fc4a4ca"
 }

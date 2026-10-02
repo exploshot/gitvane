@@ -330,7 +330,7 @@ fn scope_parsing_rejects_large_unique_scope_payloads() {
         (0..UNIQUE_SCOPE_COUNT).map(|index| format!("s{index}")).collect::<Vec<_>>().join(" ");
     assert_eq!(raw.split(' ').count(), UNIQUE_SCOPE_COUNT);
     assert!(raw.len() <= MAX_PROVIDER_RESPONSE_BYTES);
-    assert!(UNIQUE_SCOPE_COUNT > MAX_SCOPE_COUNT);
+    const { assert!(UNIQUE_SCOPE_COUNT > MAX_SCOPE_COUNT) };
     assert!(parse_scopes(&raw).is_err());
 }
 

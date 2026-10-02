@@ -983,6 +983,34 @@ fn read_job_table_saturates_at_capacity_and_evicts_only_terminal_jobs() {
 }
 
 #[test]
+fn saturated_read_job_registry_preserves_superseded_candidate() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let candidate = job_id(SATURATION_KEY, 1);
+    let (candidate_stop, _) =
+        jobs.register(&candidate, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    let mut fillers = Vec::new();
+    for index in 1..READ_JOB_CAPACITY {
+        let job = job_id(&format!("{SATURATION_KEY}:{index}"), 1);
+        jobs.register(&job, &owner, Weak::new(), false, JobKind::Read).unwrap();
+        fillers.push(job);
+    }
+    assert!(fillers.len() >= 1);
+    assert_eq!(fillers.len() + 1, READ_JOB_CAPACITY);
+    assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
+
+    let replacement = job_id(SATURATION_KEY, 2);
+    assert!(matches!(
+        jobs.register(&replacement, &owner, Weak::new(), false, JobKind::Read),
+        Err(Error::SchedulerSaturated { .. })
+    ));
+
+    assert!(!candidate_stop.requested());
+    let progress = jobs.poll(&candidate, Some(&owner)).unwrap().unwrap();
+    assert_eq!(progress.phase, JobPhase::Running);
+}
+
+#[test]
 fn stale_abandonment_guard_leaves_a_reused_job_id_running() {
     let state = Arc::new(Mutex::new(Connections::default()));
     let owner = Arc::new(());

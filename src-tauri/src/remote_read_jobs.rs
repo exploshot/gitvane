@@ -99,9 +99,6 @@ impl ReadJobs {
                 return Err(invalid(TRANSPORT_RUNNING));
             }
         }
-        for (_, entry) in self.jobs.iter_mut().filter(|(id, _)| id.query_key == job.query_key) {
-            entry.request(JobCancellationReason::SupersededByNewerRequest);
-        }
         while self.jobs.len() >= READ_JOB_CAPACITY {
             let mut removable = None;
             for (index, id) in self.order.iter().enumerate() {
@@ -117,6 +114,9 @@ impl ReadJobs {
             })?;
             let id = self.order.remove(index).ok_or_else(|| invalid(INCONSISTENT))?;
             self.jobs.remove(&id);
+        }
+        for (_, entry) in self.jobs.iter_mut().filter(|(id, _)| id.query_key == job.query_key) {
+            entry.request(JobCancellationReason::SupersededByNewerRequest);
         }
         let registration = ReadRegistration(self.registrations);
         self.registrations = next;

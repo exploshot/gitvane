@@ -11,6 +11,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+#[cfg(feature = "lease-test-support")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_leases::select_journal_slots_for_test;
@@ -567,6 +569,45 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for RejectRel
             == workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
             .then_some(LeaseError::StateUnavailable)
     }
+}
+
+#[cfg(feature = "lease-test-support")]
+struct ObserveDropReleaseFailure(Arc<AtomicUsize>);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ObserveDropReleaseFailure {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn release_failure(
+        &self,
+        phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    ) -> Option<LeaseError> {
+        (phase
+            == workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
+            .then_some(LeaseError::StateUnavailable)
+    }
+
+    fn drop_release_failure(&self, _error: &LeaseError) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn dropped_permit_reports_release_record_failure() {
+    let (_root, scope, path) = setup();
+    let diagnostics = Arc::new(AtomicUsize::new(0));
+    let backend = lease_backend(scope, &path)
+        .with_test_hook(Arc::new(ObserveDropReleaseFailure(diagnostics.clone())));
+    let permit = backend.try_acquire(request(&path)).unwrap();
+
+    drop(permit);
+
+    assert_eq!(diagnostics.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        backend.current_record().unwrap().unwrap().status(),
+        agents::RepositoryLeaseStatus::Active
+    );
 }
 
 #[cfg(feature = "lease-test-support")]

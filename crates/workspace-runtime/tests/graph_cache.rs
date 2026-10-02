@@ -237,7 +237,7 @@ fn stores_with_identical_repository_and_snapshot_keys_never_share_process_memos(
 }
 
 #[test]
-fn graph_cache_read_failure_is_propagated_when_diagnostics_succeed() {
+fn graph_cache_read_failure_is_propagated_when_diagnostics_fail() {
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_or_create(&directory.path().join("state.redb")).unwrap());
     let key = snapshot_key("repository", 1);
@@ -248,7 +248,13 @@ fn graph_cache_read_failure_is_propagated_when_diagnostics_succeed() {
         .insert(key.as_slice(), b"invalid".as_slice())
         .unwrap();
     transaction.commit().unwrap();
-    let service = GraphCacheService::with_diagnostics(database, |_| Ok(())).unwrap();
+    let diagnostics = Arc::new(AtomicUsize::new(0));
+    let recorded = Arc::clone(&diagnostics);
+    let service = GraphCacheService::with_diagnostics(database, move |error| {
+        recorded.fetch_add(1, Ordering::Relaxed);
+        Err(error.clone())
+    })
+    .unwrap();
     let mut computed = false;
     let result = service.load_with("repository", &key, |_| {
         computed = true;
@@ -256,6 +262,7 @@ fn graph_cache_read_failure_is_propagated_when_diagnostics_succeed() {
     });
     assert!(matches!(result, Err(Error::Store { operation: "decode", .. })));
     assert!(!computed);
+    assert_eq!(diagnostics.load(Ordering::Relaxed), 1);
     service.shutdown().unwrap();
 }
 

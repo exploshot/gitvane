@@ -7,6 +7,7 @@ use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
@@ -14,7 +15,9 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
     MutationAdmission, MutationOperation, execute_guarded_mutation, guarded_mutation_path,
 };
-use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
+use workspace_runtime::repository_leases::{
+    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLocalLeaseBackend,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -24,19 +27,51 @@ const INCUMBENT_OWNER: &str = "incumbent";
 const INCUMBENT_TASK: &str = "incumbent-task";
 const REQUESTER_OWNER: &str = "runtime";
 const INVALID_UTF8_BYTE: u8 = 0xff;
+const HANDOFF_PARSE_TEST_CHILD: &str = "GITVANE_HANDOFF_PARSE_TEST_CHILD";
+const HANDOFF_PARSE_TEST_NAME: &str =
+    "handoff_numeric_values_propagate_parse_failures_as_typed_refusals";
+const HANDOFF_PARSE_TEST_MARKER: &str = "handoff parse refusal checked";
+
+fn assert_handoff_parse_child_refuses(executable: &Path, descriptor: &str, fence: &str) {
+    let output = Command::new(executable)
+        .args(["--exact", HANDOFF_PARSE_TEST_NAME, "--nocapture"])
+        .env(HANDOFF_PARSE_TEST_CHILD, "1")
+        .env(HANDOFF_FD_ENV, descriptor)
+        .env(HANDOFF_FENCE_ENV, fence)
+        .env(HANDOFF_COMMON_ENV, "/invalid-handoff")
+        .output()
+        .expect("handoff test child");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains(HANDOFF_PARSE_TEST_MARKER));
+}
 
 #[test]
 fn handoff_numeric_values_propagate_parse_failures_as_typed_refusals() {
-    let source = include_str!("../src/lease_gate.rs");
-    let descriptor_parse =
-        ".parse::<i32>()\n                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?";
-    let fence_parse =
-        ".parse::<u64>()\n                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?";
+    if std::env::var_os(HANDOFF_PARSE_TEST_CHILD).is_some() {
+        let root = tempfile::tempdir().expect("repository fixture");
+        let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+        let path = root.path().canonicalize().expect("repository path");
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&path).expect("repository identity"),
+                &path,
+                GrantSource::UserDialog,
+            )
+            .expect("repository grant");
+        let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+        let leases = Arc::new(
+            LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
+        );
+        let gate = LeaseMutationAdmission::new(scope, leases);
+        assert!(matches!(gate.acquire(admission), Err(Error::RepositoryLeaseHandoffRefused)));
+        println!("{HANDOFF_PARSE_TEST_MARKER}");
+        return;
+    }
 
-    assert!(source.contains(descriptor_parse));
-    assert!(source.contains(fence_parse));
-    assert!(!source.contains(".parse::<i32>().ok()"));
-    assert!(!source.contains(".parse::<u64>().ok()"));
+    let executable = std::env::current_exe().expect("test executable");
+    assert_handoff_parse_child_refuses(&executable, "invalid", "1");
+    assert_handoff_parse_child_refuses(&executable, "3", "invalid");
 }
 
 fn common_repository_path(scope: &RepositoryScope, path: &Path) -> PathBuf {

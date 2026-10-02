@@ -80,8 +80,6 @@ fn rejects_duplicate_feedback_kind_ids() {
         FeedbackKind { id: "157-44".into(), name: "Question".into() },
         FeedbackKind { id: "157-44".into(), name: "Suggestion".into() },
     ];
-    let population = kinds.len();
-    assert!(population >= 2, "duplicate feedback fixture must be populated");
     assert!(matches!(submission_payload(&draft(), "180-27", &kinds), Err(Error::Provider { .. })));
 }
 

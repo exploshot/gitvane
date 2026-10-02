@@ -8,7 +8,7 @@ import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
-import { clearGraphPins } from '@/composables/graphPin'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_MINIMUMS } from '@/constants/graphWorkspace'
 import type { EmittedCommitAction } from '@/constants/commitActions'
@@ -32,7 +32,7 @@ vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigatio
 const { useRepositoryStore } = await import('@/stores/repository')
 
 enableAutoUnmount(afterEach)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); clearGraphPins() })
 
 const INDEXED_NAME = 'GcIndexedCommitGraph'
 const LIST_NAME = 'GcCommitGraphList'
@@ -80,6 +80,26 @@ describe('GcCommitGraphPanel', () => {
 
     const retry = wrapper.get('[data-ui="history-pages.retry"]')
     await retry.trigger('click')
+    await flushPromises()
+
+    expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
+  })
+
+  it('keeps page retry visible when the graph has no rows', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [], branches: [branch], loadState: 'ready' })
+    await wrapper.setProps({ query: 'feature' })
+    commands.getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'internal', message: 'History page failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: {
+        snapshotId: 'history-snapshot', nodes: [], layout: [], openingRails: [],
+        nextCursor: null, hasMore: false, truncation: null,
+      } })
+    seedGraphPin(REPO_PATH, branch.fullName)
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    await wrapper.get('[data-ui="history-pages.retry"]').trigger('click')
     await flushPromises()
 
     expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)

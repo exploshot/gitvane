@@ -12,6 +12,7 @@ const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
 const MAX_RUST_IMPORT_NESTING_DEPTH: usize = 64;
 const MAX_RUST_MODULE_NESTING: usize = 128;
 const MAX_RUST_SCOPE_SNAPSHOT_BYTES: usize = 1024 * 1024;
+const MAX_RUST_LINE_SCOPE_BYTES: usize = 16 * 1024 * 1024;
 const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
 const STRING_DELIMITER: char = '"';
@@ -229,27 +230,37 @@ fn usable_symbol(token: &str) -> bool {
         && !RESERVED_TOKENS.contains(&token)
 }
 
-fn identifiers(line: &str) -> Vec<String> {
+fn identifiers(line: &str, family: LanguageFamily, initial_state: CommentLexState) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
-    let mut inside_string = false;
-    let mut escaped = false;
+    let mut inside_string = initial_state.quote;
+    let mut escaped = initial_state.escaped;
     for character in line.chars() {
-        if inside_string && escaped {
+        if inside_string.is_some() && escaped {
             escaped = false;
             continue;
         }
-        if inside_string && character == '\\' {
+        if inside_string.is_some() && character == '\\' {
             escaped = true;
             continue;
         }
-        if character == STRING_DELIMITER {
-            inside_string = !inside_string;
+        if inside_string == Some(character) {
+            inside_string = None;
             current.clear();
             continue;
         }
-        let part =
-            !inside_string && (character.is_ascii_alphanumeric() || character == IDENTIFIER_JOINER);
+        if inside_string.is_none()
+            && (character == STRING_DELIMITER
+                || (family == LanguageFamily::Script && matches!(character, '\'' | '`'))
+                || (matches!(family, LanguageFamily::Python | LanguageFamily::Go)
+                    && character == '\''))
+        {
+            inside_string = Some(character);
+            current.clear();
+            continue;
+        }
+        let part = inside_string.is_none()
+            && (character.is_ascii_alphanumeric() || character == IDENTIFIER_JOINER);
         if part {
             if current.len() < MAX_SYMBOL_BYTES {
                 current.push(character);
@@ -289,12 +300,16 @@ fn assignment_target(line: &str) -> Option<&str> {
     None
 }
 
-fn arrow_definition(family: LanguageFamily, line: &str) -> Option<String> {
+fn arrow_definition(
+    family: LanguageFamily,
+    line: &str,
+    initial_state: CommentLexState,
+) -> Option<String> {
     if family != LanguageFamily::Script || !line.contains("=>") {
         return None;
     }
     let target = assignment_target(line)?;
-    let tokens = identifiers(target);
+    let tokens = identifiers(target, family, initial_state);
     let mut named = tokens.iter().filter(|token| !DEFINITION_MODIFIERS.contains(&token.as_str()));
     let symbol = named.next_back()?;
     if tokens.len() > DEFINITION_MODIFIERS.len() + 1 || !usable_symbol(symbol) {
@@ -321,7 +336,10 @@ fn rust_keyword_definition(code: &str, tokens: &[String]) -> Option<String> {
     let trimmed = code.trim_start();
     if let Some(visibility) = trimmed.strip_prefix("pub(") {
         let end = visibility.find(')')?;
-        return keyword_definition(LanguageFamily::Rust, &identifiers(&visibility[end + 1..]));
+        return keyword_definition(
+            LanguageFamily::Rust,
+            &identifiers(&visibility[end + 1..], LanguageFamily::Rust, CommentLexState::default()),
+        );
     }
     keyword_definition(LanguageFamily::Rust, tokens)
 }
@@ -809,7 +827,16 @@ fn clone_rust_scope_snapshot(scope: &[String], allocated_bytes: &mut usize) -> R
 }
 
 pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
-    let mut scopes = Vec::new();
+    let line_count = source.lines().count();
+    let scope_bytes = line_count
+        .checked_mul(std::mem::size_of::<RustLineScope>())
+        .ok_or_else(|| Error::Validation { reason: "Rust line scope size overflowed".into() })?;
+    if scope_bytes > MAX_RUST_LINE_SCOPE_BYTES {
+        return Err(Error::Validation {
+            reason: "Rust line scopes exceed the allocation limit".into(),
+        });
+    }
+    let mut scopes = Vec::with_capacity(line_count);
     let mut modules = Vec::<(usize, String)>::new();
     let mut depth = 0usize;
     let mut state = RustLexState::Code;
@@ -1027,6 +1054,7 @@ pub(crate) fn tokenize_hunk(
         } else {
             RustLexState::Code
         };
+        let initial_state = comment_lex_state;
         let code = comment_free_line(family, content, &mut rust_lex_state, &mut comment_lex_state);
         if line.origin == DiffLineOrigin::Context {
             continue;
@@ -1045,13 +1073,13 @@ pub(crate) fn tokenize_hunk(
             }
         }
         tokens.public_surface = tokens.public_surface || public_surface_line(&code);
-        let line_tokens = identifiers(&code);
+        let line_tokens = identifiers(&code, family, initial_state);
         let defined = if family == LanguageFamily::Rust {
             rust_keyword_definition(&code, &line_tokens)
         } else {
             keyword_definition(family, &line_tokens)
         }
-        .or_else(|| arrow_definition(family, &code));
+        .or_else(|| arrow_definition(family, &code, initial_state));
         for token in &line_tokens {
             if !usable_symbol(token) || Some(token) == defined.as_ref() {
                 continue;

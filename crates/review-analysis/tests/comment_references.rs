@@ -15,6 +15,8 @@ const SPACED_HUNK_COUNT: usize = 2;
 const EXPECTED_SPACED_HUNK_REFERENCE_FLOOR: usize = 1;
 const NESTED_MODULE_FIXTURE_DEPTH: usize = 256;
 const MIN_NESTED_MODULE_FIXTURE_DEPTH: usize = 129;
+const SCRIPT_STRING_CASE_COUNT: usize = 3;
+const MIN_RUST_SCOPE_BUDGET_FIXTURE_LINES: usize = 1_000_000;
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -86,6 +88,22 @@ fn rejects_rust_module_scope_snapshots_past_the_nesting_limit() {
         result,
         Err(shared_errors::Error::Validation { reason })
             if reason == "Rust module nesting exceeds the scope limit"
+    ));
+}
+
+#[test]
+fn rejects_rust_line_scopes_past_the_allocation_limit() {
+    let source = ";\n".repeat(git_engine::MAX_BLOB_TEXT_BYTES / ";\n".len());
+    let line_count = source.lines().count();
+    assert_eq!(source.len(), git_engine::MAX_BLOB_TEXT_BYTES);
+    assert!(line_count >= MIN_RUST_SCOPE_BUDGET_FIXTURE_LINES);
+
+    let result = tokens::rust_module_scopes(&source);
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "Rust line scopes exceed the allocation limit"
     ));
 }
 
@@ -165,6 +183,23 @@ fn template_literal_slashes_do_not_hide_following_code() {
 
     assert!(tokens.references.len() >= EXPECTED_TEMPLATE_REFERENCE_FLOOR);
     assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
+fn script_string_content_does_not_create_symbol_references() {
+    let cases = [
+        vec!["const label = 'widgetName'; const value = liveSource;"],
+        vec!["const label = `widgetName`; const value = liveSource;"],
+        vec!["const label = `", "widgetName", "`; const value = liveSource;"],
+    ];
+    assert_eq!(cases.len(), SCRIPT_STRING_CASE_COUNT);
+
+    for source_lines in cases {
+        let tokens = tokenize("src/consumer.js", &source_lines);
+        assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);
+        assert!(tokens.references.contains("liveSource"));
+        assert!(!tokens.references.contains("widgetName"));
+    }
 }
 
 #[test]

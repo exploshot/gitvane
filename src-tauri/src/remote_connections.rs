@@ -44,6 +44,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 use crate::error::{IpcError, IpcErrorCode};
 
 const MAX_CONNECTIONS: usize = 16;
+const MAX_RETAINED_CLEANUP_ERRORS: usize = MAX_CONNECTIONS;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
 const STATE_UNAVAILABLE: &str = "remote state unavailable";
 const OUTCOME_UNKNOWN: &str = "remote mutation outcome unknown; it was not retried";
@@ -633,7 +634,7 @@ impl RemoteConnections {
             Ok(()) => Ok(false),
             Err(error) => {
                 let replace = replaceable(&error);
-                lock(&self.unreported)?.insert(key, error);
+                retain_unreported(&mut lock(&self.unreported)?, key, error)?;
                 Ok(replace)
             }
         }
@@ -860,6 +861,17 @@ fn merge(primary: ConnectResult<()>, next: ConnectResult<()>) -> ConnectResult<(
             cleanup: Box::new(cleanup),
         }),
     }
+}
+fn retain_unreported(
+    unreported: &mut HashMap<(String, String), ConnectError>,
+    key: (String, String),
+    error: ConnectError,
+) -> ConnectResult<()> {
+    if !unreported.contains_key(&key) && unreported.len() >= MAX_RETAINED_CLEANUP_ERRORS {
+        return Err(ConnectError::CleanupRetentionLimitReached);
+    }
+    unreported.insert(key, error);
+    Ok(())
 }
 fn transport(reason: &'static str) -> Error {
     Error::RemoteTransport { reason }

@@ -407,6 +407,29 @@ fn snapshot(registry: &RemoteConnections) -> RegistrySnapshot {
             .collect(),
     }
 }
+
+#[test]
+fn retired_cleanup_error_retention_is_bounded_and_reports_overflow() {
+    let mut unreported = HashMap::new();
+    for index in 0..MAX_RETAINED_CLEANUP_ERRORS {
+        retain_unreported(
+            &mut unreported,
+            (format!("session-{index}"), "incarnation".to_owned()),
+            ConnectError::SupervisorStopped,
+        )
+        .unwrap();
+    }
+    assert_eq!(unreported.len(), MAX_RETAINED_CLEANUP_ERRORS);
+
+    let overflow = retain_unreported(
+        &mut unreported,
+        ("overflow-session".to_owned(), "incarnation".to_owned()),
+        ConnectError::SupervisorStopped,
+    );
+
+    assert!(matches!(overflow, Err(ConnectError::CleanupRetentionLimitReached)));
+    assert_eq!(unreported.len(), MAX_RETAINED_CLEANUP_ERRORS);
+}
 async fn assert_branch(
     registry: &RemoteConnections,
     owner: &RemoteWindow,
@@ -1256,6 +1279,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::Exited { .. } => "Exited",
         ConnectError::Cancelled => "Cancelled",
         ConnectError::SupervisorStopped => "SupervisorStopped",
+        ConnectError::CleanupRetentionLimitReached => "CleanupRetentionLimitReached",
         ConnectError::CleanupFailed { .. } => "CleanupFailed",
     }
 }
@@ -1347,6 +1371,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::SupervisorStopped,
         ),
         (
+            ConnectError::CleanupRetentionLimitReached,
+            IpcErrorCode::RemoteConnect,
+            FailureCode::CleanupRetentionLimitReached,
+        ),
+        (
             ConnectError::CleanupFailed {
                 primary: Box::new(ConnectError::Cancelled),
                 cleanup: Box::new(ConnectError::SupervisorStopped),
@@ -1357,7 +1386,7 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
     ];
     let covered: std::collections::BTreeSet<&str> =
         cases.iter().map(|(error, _, _)| connect_error_variant(error)).collect();
-    assert_eq!(covered.len(), 20, "{covered:?}");
+    assert_eq!(covered.len(), 21, "{covered:?}");
     assert!(cases.len() > covered.len());
     for (error, expected_code, expected_failure) in cases {
         let variant = connect_error_variant(&error);

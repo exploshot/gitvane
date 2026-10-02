@@ -493,6 +493,7 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         ),
         (RemoteConnectError::Cancelled, Code::Cancelled),
         (RemoteConnectError::SupervisorStopped, Code::SupervisorStopped),
+        (RemoteConnectError::CleanupRetentionLimitReached, Code::CleanupRetentionLimitReached),
         (
             RemoteConnectError::CleanupFailed {
                 primary: Box::new(RemoteConnectError::Protocol(shared_errors::Error::Validation {

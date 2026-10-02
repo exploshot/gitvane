@@ -354,6 +354,7 @@ pub enum RemoteConnectFailureCode {
     ProcessExited,
     Cancelled,
     SupervisorStopped,
+    CleanupRetentionLimitReached,
     CleanupFailed,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -418,6 +419,7 @@ impl RemoteConnectFailure {
             Error::Exited { phase, .. } => (Code::ProcessExited, Some((*phase).into())),
             Error::Cancelled => (Code::Cancelled, None),
             Error::SupervisorStopped => (Code::SupervisorStopped, None),
+            Error::CleanupRetentionLimitReached => (Code::CleanupRetentionLimitReached, None),
             Error::CleanupFailed { .. } => (Code::CleanupFailed, Some(Phase::Shutdown)),
         };
         let exit_code = match error {

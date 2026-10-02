@@ -312,6 +312,25 @@ describe('working file editor', () => {
     expect(state.phase.value).toBe('editing')
   })
 
+  it('preserves the last valid draft when rejecting an oversized update before navigation', async () => {
+    const { state, path } = setup()
+    await state.openEditor()
+    state.update(EDITED)
+    state.update('é'.repeat(SOURCE_EDIT.maximumBytes / 2 + 1))
+
+    expect(state.content.value).toBe(EDITED)
+    expect(state.error.value).toBe(SOURCE_EDIT_COPY.tooLarge)
+    expect(readDraft(draftKey(REPO, PATH))?.content).toBe(EDITED)
+
+    path.value = 'b.txt'
+    path.value = PATH
+    await state.openEditor()
+
+    expect(state.content.value).toBe(EDITED)
+    expect(state.dirty.value).toBe(true)
+    expect(state.draftCount.value).toBe(1)
+  })
+
   it('refuses to open another editor at the retention bound instead of evicting unsaved work', async () => {
     readWorkingFile.mockImplementation((_repo: string, selected: string) => Promise.resolve(editable(ORIGINAL, VERSION, selected)))
     const { state, path } = setup()

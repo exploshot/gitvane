@@ -180,6 +180,10 @@ export function useWorkingFileEditor(
 
   function update(next: string): void {
     if (phase.value !== 'editing') return
+    if (byteLength(next) > SOURCE_EDIT.maximumBytes) {
+      error.value = SOURCE_EDIT_COPY.tooLarge
+      return
+    }
     content.value = next
     if (!stale.value) error.value = null
     retain()

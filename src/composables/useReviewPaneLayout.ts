@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 
 import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import {
+  REVIEW_DETAIL_PANE_COPY,
   REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX,
   REVIEW_DETAIL_PANE_MAX_FRACTION,
   REVIEW_DETAIL_PANE_MAX_WIDTH_PX,
@@ -14,6 +15,7 @@ export interface ReviewPaneLayout {
   width: Ref<number>
   collapsed: Ref<boolean>
   maximized: Ref<boolean>
+  persistenceError: Ref<string | null>
   setWidth: (px: number, containerWidth: number) => void
   toggleCollapsed: () => void
   toggleMaximized: () => void
@@ -41,8 +43,8 @@ function readStoredLayout(viewerKey: string): StoredReviewPaneLayout | null {
   return readStoredJson(storageKey(viewerKey), isStoredReviewPaneLayout)
 }
 
-function writeStoredLayout(viewerKey: string, layout: StoredReviewPaneLayout): void {
-  writeStoredJson(storageKey(viewerKey), layout)
+function writeStoredLayout(viewerKey: string, layout: StoredReviewPaneLayout): boolean {
+  return writeStoredJson(storageKey(viewerKey), layout)
 }
 
 function clampToContainer(px: number, containerWidth: number): number {
@@ -54,6 +56,7 @@ export function useReviewPaneLayout(viewerKey: () => string): ReviewPaneLayout {
   const width = ref(REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX)
   const collapsed = ref(false)
   const maximized = ref(false)
+  const persistenceError = ref<string | null>(null)
 
   watch(viewerKey, (key) => {
     const stored = readStoredLayout(key)
@@ -63,7 +66,10 @@ export function useReviewPaneLayout(viewerKey: () => string): ReviewPaneLayout {
   }, { immediate: true })
 
   function persist(): void {
-    writeStoredLayout(viewerKey(), { width: width.value, collapsed: collapsed.value, maximized: maximized.value })
+    const saved = writeStoredLayout(viewerKey(), {
+      width: width.value, collapsed: collapsed.value, maximized: maximized.value,
+    })
+    persistenceError.value = saved ? null : REVIEW_DETAIL_PANE_COPY.persistenceFailed
   }
 
   function setWidth(px: number, containerWidth: number): void {
@@ -83,5 +89,5 @@ export function useReviewPaneLayout(viewerKey: () => string): ReviewPaneLayout {
     persist()
   }
 
-  return { width, collapsed, maximized, setWidth, toggleCollapsed, toggleMaximized }
+  return { width, collapsed, maximized, persistenceError, setWidth, toggleCollapsed, toggleMaximized }
 }

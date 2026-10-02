@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX,
+  REVIEW_DETAIL_PANE_COPY,
   REVIEW_DETAIL_PANE_MAX_WIDTH_PX,
   REVIEW_DETAIL_PANE_MIN_WIDTH_PX,
   REVIEW_DETAIL_PANE_STORAGE_PREFIX,
@@ -79,5 +80,22 @@ describe('useReviewPaneLayout', () => {
     key.value = 'tab-b'
     await nextTick()
     expect(layout.width.value).toBe(420)
+  })
+
+  it('reports failed persistence and clears the error after a successful write', () => {
+    const setItem = vi.fn((_key: string, _value: string) => { throw new Error('blocked') })
+    vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem })
+    const layout = setup(() => 'tab-1')
+
+    layout.setWidth(700, 2000)
+
+    expect(layout.width.value).toBe(700)
+    expect(layout.persistenceError.value).toBe(REVIEW_DETAIL_PANE_COPY.persistenceFailed)
+    expect(setItem).toHaveBeenCalledTimes(1)
+
+    setItem.mockImplementation((key: string, value: string) => { storage.set(key, value) })
+    layout.toggleCollapsed()
+
+    expect(layout.persistenceError.value).toBeNull()
   })
 })

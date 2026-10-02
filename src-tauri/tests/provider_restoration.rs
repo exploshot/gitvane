@@ -3,6 +3,9 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
+
+use tokio::sync::oneshot;
 
 use ngg::provider_commands::ProviderService;
 use providers::contract::{
@@ -20,6 +23,10 @@ const MIXED_CASE_LOGIN: &str = "Reviewer-Mixed";
 const FOREIGN_CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-0000000000000000000000000000000000000000000000000000000000000000";
 const VALIDATION_DETAIL_PREFIX: &str = "validation rejected input:";
+const RECONCILIATION_WAIT: Duration = Duration::from_secs(5);
+const FIRST_RECONCILIATION: u8 = 1;
+const SUPERSEDED_RECONCILIATION: u8 = 2;
+const LATEST_RECONCILIATION: u8 = 3;
 
 fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
     Arc::new(store::open_app_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
@@ -349,4 +356,59 @@ async fn an_unregistrable_account_is_listed_unavailable_while_the_others_stay_co
     }
     let rows = sql.list_provider_accounts().await.unwrap();
     assert_eq!(rows.len(), 2);
+}
+
+#[tokio::test]
+async fn review_reconciliation_coalesces_requests_while_a_scan_is_running() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        database,
+        Arc::new(Credentials::default()),
+    )
+    .unwrap();
+    let runs = Arc::new(Mutex::new(Vec::new()));
+    let active = Arc::new(AtomicBool::new(false));
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let (finished_tx, finished_rx) = oneshot::channel();
+
+    let first_runs = Arc::clone(&runs);
+    let first_active = Arc::clone(&active);
+    service
+        .enqueue_review_reconciliation(async move {
+            first_runs.lock().unwrap().push(FIRST_RECONCILIATION);
+            first_active.store(true, Ordering::SeqCst);
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            first_active.store(false, Ordering::SeqCst);
+        })
+        .await;
+    tokio::time::timeout(RECONCILIATION_WAIT, started_rx).await.unwrap().unwrap();
+
+    let superseded_runs = Arc::clone(&runs);
+    service
+        .enqueue_review_reconciliation(async move {
+            superseded_runs.lock().unwrap().push(SUPERSEDED_RECONCILIATION);
+        })
+        .await;
+    let latest_runs = Arc::clone(&runs);
+    let latest_active = Arc::clone(&active);
+    service
+        .enqueue_review_reconciliation(async move {
+            assert!(!latest_active.load(Ordering::SeqCst));
+            latest_runs.lock().unwrap().push(LATEST_RECONCILIATION);
+            finished_tx.send(()).unwrap();
+        })
+        .await;
+
+    let running = runs.lock().unwrap().clone();
+    assert_eq!(running.len(), 1);
+    assert_eq!(running, vec![FIRST_RECONCILIATION]);
+    release_tx.send(()).unwrap();
+    tokio::time::timeout(RECONCILIATION_WAIT, finished_rx).await.unwrap().unwrap();
+    let completed = runs.lock().unwrap().clone();
+    assert_eq!(completed.len(), 2);
+    assert_eq!(completed, vec![FIRST_RECONCILIATION, LATEST_RECONCILIATION]);
 }

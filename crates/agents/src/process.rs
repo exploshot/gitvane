@@ -17,10 +17,11 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -192,32 +193,35 @@ fn run(
 ) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&outcome);
-    let spawned = thread::Builder::new()
-        .name(MONITOR_NAME.to_owned())
-        .spawn(move || monitor(context, &launch, &directory, sink, &recorded, &report));
+    let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
+        let result = match catch_unwind(AssertUnwindSafe(|| {
+            monitor_inner(context, &launch, &directory, sink, &recorded)
+        })) {
+            Ok(result) => result,
+            Err(_) => launch_failed(&recorded, WorkerError::JoinFailed),
+        };
+        let _observed = report.send(result);
+    });
     if let Err(error) = spawned {
         return launch_failed(&outcome, WorkerError::Spawn(error));
     }
     reported.recv().map_err(|_| WorkerError::JoinFailed)?
 }
 
-fn monitor(
+fn monitor_inner(
     context: WorkerContext,
     launch: &WorkerProcessLaunch,
     directory: &Path,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
-    report: &SyncSender<WorkerResult<()>>,
-) {
+) -> WorkerResult<()> {
     let started = context
         .begin_mutation()
         .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
-    let result = match started {
+    match started {
         Ok((permit, child)) => settle(&context, permit, child, launch, sink, outcome),
         Err(error) => launch_failed(outcome, error),
-    };
-    drop(context);
-    let _observed = report.send(result);
+    }
 }
 
 fn final_outcome(outcome: &OnceLock<WorkerOutcome>, entered: &AtomicBool) -> Option<WorkerOutcome> {
@@ -250,15 +254,16 @@ impl Stop {
 fn settle(
     context: &WorkerContext,
     permit: MutationPermit,
-    mut child: Child,
+    child: Child,
     launch: &WorkerProcessLaunch,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
 ) -> WorkerResult<()> {
-    let group = Pid::from_child(&child);
+    let mut child = ProcessGuard::new(child);
+    let group = child.group;
     let limits = launch.limits;
     let mut streams = Streams::new(launch.input.as_str().as_bytes(), sink);
-    let stop = match streams.attach(&mut child) {
+    let stop = match streams.attach(child.child_mut()?) {
         Ok(()) => streams.observe(context, group, limits.max_runtime),
         Err(error) => Stop::Failed(error),
     };
@@ -275,7 +280,7 @@ fn settle(
     let checkpoint_result = checkpoint_failure.map_or(Ok(()), Err);
     let mut failure = merge(stop.failure(), checkpoint_result);
     failure = merge(failure, terminate(&mut streams, group, graceful, limits.termination_grace));
-    let mut leader = Leader { child, status: None };
+    let mut leader = Leader { child: &mut child, status: None };
     let drained = streams.drain(&mut leader, group, limits.drain_deadline);
     let retained = !matches!(drained, Ok(true));
     let overdue = drained.and_then(|gone| {
@@ -295,21 +300,48 @@ fn settle(
             }
         }
     }
-    drop(permit);
     let observed = if fenced { Ok(WorkerOutcome::Fenced {}) } else { leader.outcome() };
+    child.disarm();
+    drop(permit);
     failure = merge(failure, observed.and_then(|observed| record(outcome, observed)));
     completed(failure)
 }
 
-struct Leader {
-    child: Child,
+struct ProcessGuard {
+    child: Option<Child>,
+    group: Pid,
+}
+impl ProcessGuard {
+    fn new(child: Child) -> Self {
+        let group = Pid::from_child(&child);
+        Self { child: Some(child), group }
+    }
+    fn child_mut(&mut self) -> WorkerResult<&mut Child> {
+        self.child.as_mut().ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))
+    }
+    fn disarm(&mut self) {
+        self.child = None;
+    }
+}
+impl Drop for ProcessGuard {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.as_mut() {
+            let _ = kill_process_group(self.group, Signal::KILL);
+            let _ = child.wait();
+        }
+    }
+}
+
+struct Leader<'a> {
+    child: &'a mut ProcessGuard,
     status: Option<ExitStatus>,
 }
-impl Leader {
+impl Leader<'_> {
     fn reap(&mut self) -> WorkerResult<bool> {
         if self.status.is_none() {
             self.status = self
                 .child
+                .child_mut()?
                 .try_wait()
                 .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
         }
@@ -326,7 +358,7 @@ enum Retention {
     Quarantined(WorkerError),
 }
 
-fn retain(leader: &mut Leader, group: Pid) -> Retention {
+fn retain(leader: &mut Leader<'_>, group: Pid) -> Retention {
     let started = Instant::now();
     let mut failure = None;
     let mut failing_since = None;

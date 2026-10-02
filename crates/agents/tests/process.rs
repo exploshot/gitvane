@@ -45,6 +45,7 @@ const REGISTER_AND_ACQUIRE_VALIDATIONS: usize = 2;
 const PROBE_WAIT: Duration = Duration::from_secs(8);
 const SHORT_DRAIN: Duration = Duration::from_millis(100);
 const MONITOR_THREAD: &str = "gitvane-worker-process";
+const PANIC_TRIGGER: &str = "monitor-panic-trigger";
 
 struct Authority(PathBuf, Option<PathBuf>);
 impl WorktreeAuthority for Authority {
@@ -312,6 +313,54 @@ async fn first_line(output: &mut WorkerOutputReceiver) -> (Vec<i32>, Vec<WorkerO
     let stdout = text(&updates, WorkerStream::Stdout);
     let line = stdout.lines().next().unwrap();
     (line.split_whitespace().map(|id| id.parse().unwrap()).collect(), updates)
+}
+
+#[tokio::test]
+async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
+    struct PanickingAuthority(PathBuf);
+    impl WorktreeAuthority for PanickingAuthority {
+        fn canonical_path(&self) -> &Path {
+            &self.0
+        }
+        fn common_repository_path(&self) -> &Path {
+            &self.0
+        }
+        fn validate(&self) -> LeaseResult<()> {
+            if std::thread::current().name() == Some(MONITOR_THREAD)
+                && self.0.join(PANIC_TRIGGER).exists()
+            {
+                panic!("controlled monitor panic");
+            }
+            Ok(())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let authority = Arc::new(PanickingAuthority(root.path().canonicalize().unwrap()));
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let worktree = service.register_worktree(authority).unwrap();
+    let script = format!("echo $$; touch {PANIC_TRIGGER}; exec sleep 60");
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        worktree,
+        "fixture-owner",
+        "process-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&script)),
+            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    let snapshot = service.snapshot().unwrap();
+    assert!(snapshot.len() >= 1);
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(error.error, WorkerError::JoinFailed));
+    assert!(group_gone(ids[0]));
+    assert!(service.snapshot().unwrap().is_empty());
 }
 
 fn text(updates: &[WorkerOutputUpdate], wanted: WorkerStream) -> String {

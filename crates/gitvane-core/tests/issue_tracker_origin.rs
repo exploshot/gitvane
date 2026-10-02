@@ -175,6 +175,42 @@ fn detects_project_keys_in_branch_refs_without_tag_refs() {
 }
 
 #[test]
+fn issue_prefix_discovery_stops_at_the_bounded_branch_ref_window() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let commit_id = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "Routine change", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    for index in 0..gitvane_core::issue_trackers::MAX_ISSUE_PREFIX_REFS {
+        repo.reference(&format!("refs/heads/feature/HOT-1-{index}"), commit_id, false, "fixture")
+            .unwrap();
+    }
+    repo.reference("refs/heads/zzzz-NGG-1", commit_id, false, "fixture").unwrap();
+    let reference_population = repo.references().unwrap().count();
+    assert!(reference_population >= gitvane_core::issue_trackers::MAX_ISSUE_PREFIX_REFS + 2);
+    drop(repo);
+
+    let store = store::open_app_sql_store(root.path()).unwrap();
+    store::put_tracker_connection(
+        &store,
+        &TrackerConnection {
+            connection_id: "work".to_owned(),
+            base_url: "https://tracker.example/".to_owned(),
+            label: "Work".to_owned(),
+        },
+    )
+    .unwrap();
+    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["HOT".to_owned()]);
+    assert!(!bindings.iter().any(|binding| binding.prefixes.iter().any(|prefix| prefix == "NGG")));
+}
+
+#[test]
 fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
     let connections = vec![TrackerConnection {
         connection_id: "work".to_owned(),

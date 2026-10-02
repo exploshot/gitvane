@@ -16,6 +16,83 @@ pub fn list_branches(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
     Ok(refs)
 }
 
+pub fn list_branch_refs_bounded(repo_path: &str, limit: usize) -> Result<Vec<BranchRef>, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut refs = Vec::with_capacity(limit);
+    collect_local_branch_refs(&repo, &mut refs, limit)?;
+    if refs.len() < limit {
+        collect_remote_branch_refs(&repo, &mut refs, limit)?;
+    }
+    Ok(refs)
+}
+
+fn collect_local_branch_refs(
+    repo: &Repository,
+    out: &mut Vec<BranchRef>,
+    limit: usize,
+) -> Result<(), Error> {
+    let branches =
+        repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
+    for entry in branches.take(limit) {
+        let (branch, _) = entry.map_err(|err| git_err("branches_local_next", err))?;
+        let Some((name, full_name, target)) = branch_identity(&branch)? else {
+            continue;
+        };
+        out.push(BranchRef {
+            name,
+            full_name,
+            kind: RefKind::LocalBranch,
+            remote_name: None,
+            target_sha: target.to_string(),
+            is_head: branch.is_head(),
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        });
+        if out.len() == limit {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn collect_remote_branch_refs(
+    repo: &Repository,
+    out: &mut Vec<BranchRef>,
+    limit: usize,
+) -> Result<(), Error> {
+    let branches =
+        repo.branches(Some(BranchType::Remote)).map_err(|err| git_err("branches_remote", err))?;
+    for entry in branches.take(limit.saturating_sub(out.len())) {
+        let (branch, _) = entry.map_err(|err| git_err("branches_remote_next", err))?;
+        let Some((name, full_name, target)) = branch_identity(&branch)? else {
+            continue;
+        };
+        let remote_name = match repo.branch_remote_name(&full_name) {
+            Ok(name) => Some(
+                name.as_str().map_err(|err| git_err("branch_remote_name_utf8", err))?.to_string(),
+            ),
+            Err(err) if err.code() == ErrorCode::NotFound => None,
+            Err(err) => return Err(git_err("branch_remote_name", err)),
+        };
+        out.push(BranchRef {
+            name,
+            full_name,
+            kind: RefKind::RemoteBranch,
+            remote_name,
+            target_sha: target.to_string(),
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        });
+        if out.len() == limit {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn collect_local_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;

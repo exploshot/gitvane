@@ -1041,7 +1041,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     let cached_retry = cached
                         .as_ref()
                         .filter(|record| {
-                            record.head_oid.as_str() == item.head_oid
+                            record.base_oid.as_ref().map(store::CommitOid::as_str)
+                                == item.base_oid.as_deref()
+                                && record.head_oid.as_str() == item.head_oid
                                 && record
                                     .facts
                                     .conflict_attempt_head_oid

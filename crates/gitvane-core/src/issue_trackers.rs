@@ -35,6 +35,7 @@ const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
+pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
 const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;
@@ -582,8 +583,8 @@ pub fn get_bindings_impl(
 ) -> Result<Vec<RepositoryTrackerBinding>, Error> {
     let configured = store::get_repository_tracker_bindings(store, Path::new(repo_path))?;
     let connections = store::list_tracker_connections(store)?;
-    let branches = git_engine::list_branches(repo_path)?;
-    let snapshot = git_engine::capture_commit_graph_refs(repo_path)?;
+    let branches = git_engine::list_branch_refs_bounded(repo_path, MAX_ISSUE_PREFIX_REFS)?;
+    let snapshot = git_engine::capture_commit_graph_refs_bounded(repo_path, MAX_ISSUE_PREFIX_REFS)?;
     let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
     let texts = branches
         .iter()

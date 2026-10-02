@@ -553,10 +553,7 @@ fn terminate(child: &mut std::process::Child, isolated_group: bool) -> Result<()
         } else {
             let group =
                 i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(helper_io)?;
-            match kill_process_group(group, Signal::KILL) {
-                Ok(()) | Err(Errno::SRCH) => {}
-                Err(_) => child.kill().map_err(|_| helper_io())?,
-            }
+            process_group_kill_result(kill_process_group(group, Signal::KILL))?;
         }
     }
     #[cfg(not(unix))]
@@ -566,6 +563,14 @@ fn terminate(child: &mut std::process::Child, isolated_group: bool) -> Result<()
     }
     child.wait().map_err(|_| helper_io())?;
     Ok(())
+}
+
+#[cfg(unix)]
+pub(super) fn process_group_kill_result(result: std::result::Result<(), Errno>) -> Result<()> {
+    match result {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(_) => Err(helper_io()),
+    }
 }
 
 fn missing(request: &CredentialRequest) -> Error {

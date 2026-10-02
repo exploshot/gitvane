@@ -236,10 +236,10 @@ impl Target {
         }
     }
 
-    pub async fn close(self) -> Result<(), Failure> {
+    pub async fn close(self) -> Result<(), shared_errors::Error> {
         match self {
             Self::Local(_) => Ok(()),
-            Self::Remote(remote) => Ok(remote.client.shutdown().await?),
+            Self::Remote(remote) => remote.client.shutdown().await,
         }
     }
 }

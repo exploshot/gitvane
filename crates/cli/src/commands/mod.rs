@@ -318,9 +318,7 @@ pub async fn stream_log(
     )
     .await;
     let closed = target.close().await;
-    result?;
-    closed?;
-    Ok(())
+    Failure::settle(result, closed)
 }
 
 pub async fn stream_log_json(
@@ -347,9 +345,7 @@ pub async fn stream_log_json(
     )
     .await;
     let closed = target.close().await;
-    result?;
-    closed?;
-    Ok(())
+    Failure::settle(result, closed)
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -373,9 +369,7 @@ pub(crate) async fn run_with_placement(
     let target = Target::open_leased(global, lease).await?;
     let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
-    let output = output?;
-    closed?;
-    Ok(output)
+    Failure::settle(output, closed)
 }
 
 async fn dispatch(

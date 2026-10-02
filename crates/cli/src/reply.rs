@@ -128,7 +128,7 @@ impl Failure {
             Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
             Self::Settlement { primary, cleanup } => {
-                format!("{}; lease release failed: {cleanup}", primary.message())
+                format!("{}; cleanup failed: {cleanup}", primary.message())
             }
             Self::PushUpstream { source } => {
                 format!("push completed; upstream setup failed: {}", source.message())

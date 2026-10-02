@@ -100,12 +100,16 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     let mut output = stdout.lock();
     let tools = tools();
     while let Some(frame) = read_frame(&mut input)? {
+        let oversized = frame.is_err();
         let response = match frame {
             Ok(bytes) => process(&bytes, global, &tools).await?,
             Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
         if let Some(response) = response {
             write_frame(&mut output, &response)?;
+        }
+        if oversized {
+            break;
         }
     }
     Ok(())
@@ -627,9 +631,7 @@ async fn run_tool(
             })
             .await;
             let closed = target.close().await;
-            let output = output?;
-            closed?;
-            Ok(output)
+            Failure::settle(output, closed)
         }
         Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
             run_contained(
@@ -743,17 +745,10 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Value {
 
 fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, Error> {
     let mut frame = Vec::new();
-    let mut oversized = false;
     loop {
         let available = reader.fill_buf().map_err(io_error)?;
         if available.is_empty() {
-            return if frame.is_empty() && !oversized {
-                Ok(None)
-            } else if oversized {
-                Ok(Some(Err(())))
-            } else {
-                Ok(Some(Ok(frame)))
-            };
+            return if frame.is_empty() { Ok(None) } else { Ok(Some(Ok(frame))) };
         }
         let end = available.iter().position(|byte| *byte == b'\n').map(|index| index + 1);
         let length = match end {
@@ -761,14 +756,12 @@ fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, 
             None => available.len(),
         };
         if frame.len().saturating_add(length) > MAX_LINE_BYTES {
-            oversized = true;
+            return Ok(Some(Err(())));
         }
-        if !oversized {
-            frame.extend_from_slice(&available[..length]);
-        }
+        frame.extend_from_slice(&available[..length]);
         reader.consume(length);
         if end.is_some() {
-            return Ok(Some(if oversized { Err(()) } else { Ok(frame) }));
+            return Ok(Some(Ok(frame)));
         }
     }
 }

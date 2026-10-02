@@ -251,6 +251,41 @@ it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provi
   expect(commands.getCommitRange.mock.calls.every(([, , , count]) => count <= 1024)).toBe(true)
 })
 
+it('hydrates an indexed reveal without scanning loaded nodes on successive range loads', async () => {
+  const target = commitAt(OLD_POSITION)
+  const mapValues = Map.prototype.values
+  let scannedNodeMaps = 0
+  vi.spyOn(Map.prototype, 'values').mockImplementation(function (this: Map<unknown, unknown>) {
+    const entry = this.entries().next().value
+    if (entry !== undefined && typeof entry[0] === 'number' && typeof entry[1] === 'object'
+      && entry[1] !== null && 'summary' in entry[1] && 'sha' in entry[1]) scannedNodeMaps += 1
+    return mapValues.call(this)
+  })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'indexed-reveal-map', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
+  } }))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'indexed-reveal-map', seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: target.sha,
+      revealTarget: { kind: 'commit', sha: target.sha }, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true, GcCommitGraphRow: true } },
+  })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(1)
+  const hydrated = wrapper.emitted('hydrate') ?? []
+  expect(hydrated.length).toBeGreaterThan(0)
+  expect(hydrated.some(([node]) => (node as CommitNode).sha === target.sha)).toBe(true)
+  expect(scannedNodeMaps).toBe(0)
+})
+
 it('shows the known full track before ingestion and hydrates a scrubbed skeleton without another scroll', async () => {
   let indexedCount = 0
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } })

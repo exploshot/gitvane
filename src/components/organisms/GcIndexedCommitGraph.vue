@@ -333,9 +333,9 @@ watch([() => props.revealTarget, revealedWorktreeHead, mapping, container, () =>
   revealRow(row)
   revealedWorktree = { target, path: target.path, context: contextKey, repository: repositoryKey, headOid }
 }, { immediate: true })
-watch([history.nodes, revealSha], ([nodes, target]) => {
+watch([history.nodes, revealSha], ([, target]) => {
   if (target === null) return
-  const node = [...nodes.values()].find(node => node.sha === target.sha)
+  const node = history.nodesBySha.get(target.sha)
   if (node !== undefined) emit('hydrate', node)
 })
 function select(node: CommitNode): void { emit('hydrate', node); emit('select', node.sha) }

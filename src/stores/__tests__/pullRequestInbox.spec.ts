@@ -111,6 +111,23 @@ describe('pull request inbox store', () => {
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
   })
 
+  it('retries the initial inbox sweep after it fails for the same account', async () => {
+    const incomplete = [inboxAccountStatus()]
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], incomplete)))
+    mockCommands.sweepPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
+    const store = useDashboardPullRequestsStore()
+
+    await store.initialize('account-1')
+
+    expect(store.initialRefreshKey).toBeNull()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
+    await store.initialize('account-1')
+
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(store.initialRefreshKey).toBe('account-1')
+  })
+
   it('reloads account status after an unchanged sweep so a new failure becomes visible', async () => {
     const complete: PrInboxPage['accounts'] = [{ connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'complete' }, lastCompleteAt: 1, teamMembership: null }]
     const failed: PrInboxPage['accounts'] = [{ ...complete[0], state: { kind: 'failed', reason: 'authentication' } }]

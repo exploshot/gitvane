@@ -291,7 +291,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const record = this.records[id]
       if (timer !== undefined) { clearTimeout(timer); delete this.timers[id] }
       if (record !== undefined && record.draft !== null && (timer !== undefined || record.syncState !== 'saved')
-        && record.localRepositoryId !== null && record.pullRequestId !== null) await this.saveDraftNow(id)
+        && record.localRepositoryId !== null && record.pullRequestId !== null
+        && !await this.saveDraftNow(id)) return
       if (this.records[id] !== record) return
       delete this.records[id]
       delete this.refreshGenerations[id]
@@ -557,13 +558,26 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const record = this.records[id]
       const draft = record?.draft
       if (record === undefined || draft === undefined || draft === null) return false
+      const preceding = draftSaveTails.get(record)
+      const discard = async (): Promise<boolean> => {
+        if (preceding !== undefined) await preceding
+        if (this.records[id] !== record || record.draft?.id !== draft.id) return false
+        record.saveGeneration += 1
+        try {
+          const result = await commands.discardReviewDraft(draft.id)
+          if (result.status === 'error') { record.error = result.error.message; return false }
+          record.draft = null
+          record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+          return true
+        } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
+      }
+      const current = discard()
+      draftSaveTails.set(record, current)
       try {
-        const result = await commands.discardReviewDraft(draft.id)
-        if (result.status === 'error') { record.error = result.error.message; return false }
-        record.draft = null
-        record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
-        return true
-      } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
+        return await current
+      } finally {
+        if (draftSaveTails.get(record) === current) draftSaveTails.delete(record)
+      }
     },
     async submitDraft(id: string, verdict: ReviewDraftVerdictDto, body: string): Promise<boolean> {
       const record = this.records[id]

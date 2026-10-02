@@ -823,6 +823,24 @@ describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
     expect(commands.discardReviewDraft).toHaveBeenCalledWith('draft-1')
     expect(store.records[TAB_ID]?.draft).toBeNull()
   })
+
+  it('waits for an in-flight save before discarding its draft', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+
+    const saving = store.saveDraftNow(TAB_ID)
+    const discarding = store.discardDraft(TAB_ID)
+
+    expect(commands.discardReviewDraft).not.toHaveBeenCalled()
+    resolveSave({ status: 'ok', data: draft({ comments: [comment()] }) })
+    await Promise.all([saving, discarding])
+
+    expect(commands.discardReviewDraft).toHaveBeenCalledWith('draft-1')
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+  })
 })
 
 describe('useReviewDraftsStore saveDraftNow payload shape (NGG-232 C2)', () => {
@@ -899,6 +917,18 @@ describe('useReviewDraftsStore close (NGG-232 M4)', () => {
     expect(commands.saveReviewDraft).toHaveBeenCalledTimes(1)
     expect(commands.saveReviewDraft.mock.calls[0]?.[0].comments).toHaveLength(2)
     expect(store.records[TAB_ID]).toBeUndefined()
+  })
+
+  it('keeps the draft record when closing cannot save it', async () => {
+    const store = useReviewDraftsStore()
+    const localDraft = draft({ comments: [comment()] })
+    seedAvailableRecord(store, { draft: localDraft, syncState: 'unsynced' })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'save failed' } })
+
+    await store.close(TAB_ID)
+
+    expect(store.records[TAB_ID]?.draft).toEqual(localDraft)
+    expect(store.records[TAB_ID]?.syncState).toBe('error')
   })
 
   it('does not discard a replacement tab while an older close waits for its save', async () => {

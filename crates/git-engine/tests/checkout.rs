@@ -425,6 +425,7 @@ fn concurrent_worktree_checkouts_cannot_reserve_the_same_branch() {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(fixture.local.path().join(RESERVATION_LOCK_FILE))
         .unwrap();
     flock(&lock, FlockOperation::LockExclusive).unwrap();
@@ -436,7 +437,7 @@ fn concurrent_worktree_checkouts_cannot_reserve_the_same_branch() {
     let first_start = Arc::clone(&start);
     let second_start = Arc::clone(&start);
     let first_sender = sender.clone();
-    let first = std::thread::spawn(move || -> () {
+    let first = std::thread::spawn(move || {
         first_start.wait();
         let result = checkout_branch(
             &first_path,
@@ -445,7 +446,7 @@ fn concurrent_worktree_checkouts_cannot_reserve_the_same_branch() {
         );
         first_sender.send(result).unwrap();
     });
-    let second = std::thread::spawn(move || -> () {
+    let second = std::thread::spawn(move || {
         second_start.wait();
         let result = checkout_branch(
             &second_path,

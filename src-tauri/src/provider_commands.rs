@@ -329,7 +329,7 @@ struct ReviewReconciliationQueue {
 
 #[derive(Default)]
 struct ReviewReconciliationState {
-    in_flight: Option<tokio::task::JoinHandle<()>>,
+    in_flight: Option<tauri::async_runtime::JoinHandle<()>>,
     pending: Option<ReviewReconciliationWork>,
 }
 
@@ -337,7 +337,7 @@ impl ReviewReconciliationQueue {
     async fn enqueue(self: &Arc<Self>, work: ReviewReconciliationWork) {
         let mut state = self.state.lock().await;
         state.pending = Some(work);
-        if state.in_flight.as_ref().is_some_and(|task| !task.is_finished()) {
+        if state.in_flight.as_ref().is_some_and(|task| !task.inner().is_finished()) {
             return;
         }
         let queue = Arc::clone(self);

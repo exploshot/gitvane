@@ -83,6 +83,13 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         );
         let mut next = self.http.request_schedule(ecosystem).lock().await;
         if let Some(deadline) = *next {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining >= Duration::from_secs(REQUEST_TIMEOUT_SECONDS) {
+                return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
+                    ecosystem: ecosystem.name().to_owned(),
+                    retry_after_seconds: Some(remaining.as_secs()),
+                }));
+            }
             tokio::time::sleep_until(deadline).await;
         }
         *next = Some(Instant::now() + Duration::from_secs(RELEASE_REQUEST_INTERVAL_SECONDS));

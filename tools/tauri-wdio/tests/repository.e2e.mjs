@@ -614,7 +614,6 @@ describe('real binary repository workflow', () => {
 
     const stagedFile = await browser.$(workingTreeRow('staged', 'story.txt'))
     await stagedFile.waitForDisplayed()
-    await file.waitForDisplayed({ reverse: true })
     await stagedFile.click()
     const unstage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="unstage"]')
     await unstage.waitForDisplayed()

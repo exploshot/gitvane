@@ -156,6 +156,8 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const CLI_TYPED_READ_COMMANDS: usize = 13;
+const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
+const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ConfiguredFetchRefspecs",
@@ -190,7 +192,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "StatusSnapshot",
         "get_status_snapshot",
         "../crates/cli/src/commands/stash.rs",
-        "status_snapshot",
+        STATUS_SNAPSHOT_CHUNK_HELPER,
     ),
     ("RemoteShow", "show_remote", "../crates/cli/src/commands/remote.rs", "show"),
     ("Tags", "list_tags", "../crates/cli/src/commands/tag.rs", "run"),
@@ -3306,6 +3308,29 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         assert!(cli_calls.variants.contains(variant), "{helper} must read {variant}");
         assert!(cli_calls.calls.iter().any(|call| call == "read"));
     }
+    let stash = parse("../crates/cli/src/commands/stash.rs");
+    let snapshot = stash
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == STATUS_SNAPSHOT_HELPER => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("status snapshot helper exists");
+    let mut snapshot_calls = OrderedReadCalls::default();
+    snapshot_calls.visit_block(&snapshot.block);
+    assert_eq!(
+        snapshot_calls
+            .calls
+            .iter()
+            .filter(|call| call.as_str() == STATUS_SNAPSHOT_CHUNK_HELPER)
+            .count(),
+        2,
+        "status snapshot must route both its first and remaining chunks through the admitted read"
+    );
+    assert!(!snapshot_calls.calls.iter().any(|call| call == "read"));
     let indexed: BTreeSet<String> = variants
         .difference(&operations)
         .filter(|variant| !cli_only.contains(*variant))

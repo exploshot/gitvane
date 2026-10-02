@@ -877,6 +877,7 @@ fn comparison_commit_object_read_failure_is_a_git_error() {
     fixture.create(ID);
     let oid = fixture.head.to_string();
     let object_path = fixture.repository.path().join("objects").join(&oid[..2]).join(&oid[2..]);
+    std::fs::remove_file(&object_path).unwrap();
     std::fs::write(&object_path, b"broken compressed object").unwrap();
     let id = LocalPullRequestId::parse(ID).unwrap();
 

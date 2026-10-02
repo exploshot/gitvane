@@ -125,6 +125,8 @@ async fn github_repository_locator_segments_are_encoded() {
     let scope = account_scope(ProviderKind::GitHub);
     let mut repository = github_repository(scope.instance());
     repository["full_name"] = json!("gr?oup/proj#ect");
+    repository["html_url"] =
+        json!(format!("{}/gr%3Foup/proj%23ect", scope.instance().web_origin().canonical()));
     let transport = ScriptedTransport::new(vec![response(repository)]);
     let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
     let locator = RepositoryLocator::parse("gr?oup/proj#ect").unwrap();

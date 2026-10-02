@@ -109,7 +109,7 @@ fn headless_token_preserves_credential_store_read_failures() {
 }
 
 #[tokio::test]
-async fn future_team_refresh_age_is_stale() {
+async fn future_team_refresh_is_stale_but_does_not_replace_newer_timestamp() {
     let (_root, sql, account) = store_with_account().await;
     sql.replace_provider_account_teams(
         account.clone(),
@@ -119,11 +119,19 @@ async fn future_team_refresh_age_is_stale() {
     .await
     .expect("future refresh stored");
 
+    let failure = refresh_viewer_teams(&sql, &account, &FailingTeams, NOW)
+        .await
+        .expect("future refresh checked");
+    assert!(matches!(failure, PrTeamMembershipStatus::RefreshFailed { .. }));
+
     let result = refresh_viewer_teams(&sql, &account, &AvailableTeams, NOW)
         .await
-        .expect("stale refresh fetched");
+        .expect("newer refresh retained");
 
-    assert_eq!(result, PrTeamMembershipStatus::Refreshed { teams: 0 });
+    assert_eq!(
+        result,
+        PrTeamMembershipStatus::Current { teams: 0, refreshed_at: FUTURE_REFRESH_TIMESTAMP }
+    );
 }
 
 #[tokio::test]

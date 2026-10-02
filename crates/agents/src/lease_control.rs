@@ -141,6 +141,7 @@ impl RepositoryLeaseControlRecord {
         fence: RepositoryLeaseFence,
         status: RepositoryLeaseStatus,
     ) -> LeaseResult<Self> {
+        validate_path(&worktree_path)?;
         let unsigned = Self {
             format_version: CONTROL_RECORD_VERSION,
             holder,
@@ -319,9 +320,9 @@ fn malformed(reason: &'static str) -> LeaseError {
 }
 
 fn validate_path(path: &Path) -> LeaseResult<()> {
-    validate_absolute_path(path)?;
     if path.as_os_str().len() > MAX_WORKTREE_PATH_BYTES {
         return Err(LeaseError::InvalidInput);
     }
+    validate_absolute_path(path)?;
     Ok(())
 }

@@ -284,6 +284,9 @@ fn settle(
     let mut leader = Leader { child: &mut child, status: None };
     let drained = streams.drain(&mut leader, group, limits.drain_deadline);
     let retained = !matches!(drained, Ok(true));
+    if !retained {
+        leader.child.confirm_group_gone();
+    }
     let overdue = drained.and_then(|gone| {
         if gone {
             return Ok(());
@@ -294,7 +297,10 @@ fn settle(
     failure = merge(failure, streams.close());
     if retained {
         match retain(&mut leader, group) {
-            Retention::Gone(result) => failure = merge(failure, result),
+            Retention::Gone(result) => {
+                leader.child.confirm_group_gone();
+                failure = merge(failure, result);
+            }
             Retention::Quarantined(error) => {
                 failure = merge(failure, context.quarantine());
                 failure = merge(failure, Err(error));
@@ -311,17 +317,21 @@ fn settle(
 struct ProcessGuard {
     child: Option<Child>,
     group: Pid,
+    group_gone: bool,
 }
 impl ProcessGuard {
     fn new(child: Child) -> Self {
         let group = Pid::from_child(&child);
-        Self { child: Some(child), group }
+        Self { child: Some(child), group, group_gone: false }
+    }
+    fn confirm_group_gone(&mut self) {
+        self.group_gone = true;
     }
     fn child_mut(&mut self) -> WorkerResult<&mut Child> {
         self.child.as_mut().ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))
     }
     fn cleanup(&mut self, deadline: Duration) -> WorkerResult<()> {
-        let signal = signal_group(self.group, Signal::KILL);
+        let signal = if self.group_gone { Ok(()) } else { signal_group(self.group, Signal::KILL) };
         let started = Instant::now();
         let mut reaped = false;
         let mut wait_failure = None;
@@ -348,11 +358,15 @@ impl ProcessGuard {
 }
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
-        if self.child.is_some() {
+        if self.child.is_some() && !self.group_gone {
             let _ = kill_process_group(self.group, Signal::KILL);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/process.rs"]
+mod tests;
 
 struct Leader<'a> {
     child: &'a mut ProcessGuard,

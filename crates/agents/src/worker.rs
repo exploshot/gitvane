@@ -200,7 +200,6 @@ where
         let mut stopping = None;
         let mut stopping_since = None;
         let mut renewed = Instant::now();
-        let mut refresh_failure_reported = false;
         loop {
             if stopping.is_none() {
                 let state = if cancel.load(Ordering::Acquire) {
@@ -208,16 +207,10 @@ where
                 } else if renewed.elapsed() >= timing.heartbeat_interval {
                     renewed = Instant::now();
                     match lease.heartbeat(timing.ttl) {
-                        Ok(()) => {
-                            if let Some(publication) = advisory.as_mut()
-                                && let Err(error) = publication.refresh(service)
-                                && !refresh_failure_reported
-                            {
-                                eprintln!("gitvane-worker-advisory refresh: {error}");
-                                refresh_failure_reported = true;
-                            }
-                            Ok(())
-                        }
+                        Ok(()) => match advisory.as_mut() {
+                            Some(publication) => publication.refresh(service),
+                            None => Ok(()),
+                        },
                         Err(error) => Err(WorkerError::Lease(error)),
                     }
                 } else {

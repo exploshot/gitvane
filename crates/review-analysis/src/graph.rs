@@ -27,6 +27,7 @@ const SPEC_FILE_SUFFIX: &str = ".spec";
 const STORY_FILE_SUFFIX: &str = ".stories";
 const JAVASCRIPT_EXTENSION: &str = "js";
 const JAVASCRIPT_SUFFIX: &str = ".js";
+const TYPESCRIPT_DECLARATION_SUFFIX: &str = ".d.ts";
 const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 const RELATIVE_SELF: &str = ".";
 const RELATIVE_PARENT: &str = "..";
@@ -442,6 +443,10 @@ fn script_import_candidate(importer: &str, specifier: &str) -> Option<String> {
 }
 
 fn script_resolution_key(path: &str) -> String {
+    let lowercase = path.to_ascii_lowercase();
+    if lowercase.ends_with(TYPESCRIPT_DECLARATION_SUFFIX) {
+        return path[..path.len() - TYPESCRIPT_DECLARATION_SUFFIX.len()].to_string();
+    }
     let stripped = match path.rsplit_once('.') {
         Some((head, extension))
             if SCRIPT_STRIPPED_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()) =>

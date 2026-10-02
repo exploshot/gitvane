@@ -708,7 +708,7 @@ fn ensure_with_driver(
     drop(state);
     let outcome = match catch_unwind(AssertUnwindSafe(|| prepare(root, request, control, driver))) {
         Ok(outcome) => outcome,
-        Err(_) => Err(refused(Rejection::CorruptRepository)),
+        Err(_) => Err(refused(Rejection::PreparationPanicked)),
     };
     let mut state = flight.state.lock().map_err(storage)?;
     state.running = false;

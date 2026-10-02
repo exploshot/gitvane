@@ -1203,6 +1203,19 @@ fn incomplete_pack_install_never_opens_as_ready() {
 }
 
 #[test]
+fn preparation_panic_has_a_distinct_failure() {
+    let fixture = Fixture::new();
+    let driver = |_: &Repository, _: &[Oid], _: &ManagedReviewControl| -> Result<()> {
+        panic!("fixture preparation panic")
+    };
+    let result = ensure(&fixture.root, &fixture.request, &ManagedReviewControl::new(), &driver);
+    assert!(matches!(
+        result,
+        Err(Error::ReviewRepository { reason: Rejection::PreparationPanicked })
+    ));
+}
+
+#[test]
 fn analysis_lease_blocks_eviction_between_git_operations() {
     use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
     let fixture = Fixture::new();

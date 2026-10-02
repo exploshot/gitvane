@@ -28,6 +28,10 @@ const TRUNCATED_NO_NEWLINE_MARKER_PATCH: &[u8] =
     b"@@ -1 +1 @@\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file";
 const PROVIDER_PATCH_LINE_LIMIT: usize = 16_384;
 const PROVIDER_PATCH_HUNK_LIMIT: usize = 1_024;
+const PROVIDER_FILE_COUNT_LIMIT: usize = 50_000;
+const PROVIDER_FILE_COUNT_OVER_LIMIT: usize = 50_001;
+const PROVIDER_FILE_COUNT_FOR_ALLOCATION_LIMIT: usize = 49_000;
+const MIN_PROVIDER_FILE_POPULATION: usize = 10_000;
 
 struct Fixture {
     directory: TempDir,
@@ -113,6 +117,21 @@ fn complete_file() -> ProviderReviewFile {
         patch: Some(COMPLETE_PATCH.to_vec()),
         coverage: ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 2 },
     }
+}
+
+fn short_provider_files(count: usize) -> Vec<ProviderReviewFile> {
+    (0..count)
+        .map(|index| ProviderReviewFile {
+            collector_id: format!("c{index}"),
+            path: format!("f{index}"),
+            previous_path: None,
+            status: ProviderReviewFileStatus::Modified,
+            patch: None,
+            coverage: ProviderPatchCoverage::Unavailable {
+                reason: ReviewLineUnavailableReason::AggregateBudget,
+            },
+        })
+        .collect()
 }
 
 fn fence(target_tip_oid: String, head_oid: String) -> ProviderReviewFence {
@@ -709,6 +728,44 @@ fn rejects_an_aggregate_capture_over_the_byte_limit_before_git_access() {
             + file.previous_path.as_ref().expect("fixture previous path").len()
     });
     assert!(dynamic_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES);
+    let result = reconcile_review_capture("/not/a/repository", capture);
+
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "provider review capture bytes exceed the capture limit"
+    ));
+}
+
+#[test]
+fn rejects_provider_file_count_over_the_inventory_limit_before_git_access() {
+    let fixture = fixture();
+    let files = short_provider_files(PROVIDER_FILE_COUNT_OVER_LIMIT);
+    assert!(files.len() >= MIN_PROVIDER_FILE_POPULATION);
+    let capture = capture(&fixture, files);
+    assert!(capture.files.len() > PROVIDER_FILE_COUNT_LIMIT);
+
+    let result = reconcile_review_capture("/not/a/repository", capture);
+
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "provider review capture file count exceeds the limit"
+    ));
+}
+
+#[test]
+fn charges_provider_file_index_allocations_against_the_capture_budget() {
+    let fixture = fixture();
+    let files = short_provider_files(PROVIDER_FILE_COUNT_FOR_ALLOCATION_LIMIT);
+    assert!(files.len() >= MIN_PROVIDER_FILE_POPULATION);
+    let capture = capture(&fixture, files);
+    let string_bytes = capture
+        .files
+        .iter()
+        .fold(0usize, |total, file| total + file.collector_id.len() + file.path.len());
+    assert!(string_bytes < MAX_REVIEW_ANALYSIS_JSON_BYTES);
+
     let result = reconcile_review_capture("/not/a/repository", capture);
 
     assert!(matches!(

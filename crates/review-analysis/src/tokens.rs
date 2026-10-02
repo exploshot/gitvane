@@ -10,6 +10,8 @@ const RUST_MACRO_INVOCATION_GROUP_OFFSET: usize = 2;
 const RUST_MACRO_DEFINITION_GROUP_OFFSET: usize = 3;
 const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
 const MAX_RUST_IMPORT_NESTING_DEPTH: usize = 64;
+const MAX_RUST_MODULE_NESTING: usize = 128;
+const MAX_RUST_SCOPE_SNAPSHOT_BYTES: usize = 1024 * 1024;
 const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
 const STRING_DELIMITER: char = '"';
@@ -733,6 +735,55 @@ pub(crate) fn function_context(header: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
+fn reserve_rust_scope_snapshot(bytes: usize, allocated_bytes: &mut usize) -> Result<()> {
+    let total_bytes = allocated_bytes.checked_add(bytes).ok_or_else(|| Error::Validation {
+        reason: "Rust scope snapshot size overflowed".into(),
+    })?;
+    if total_bytes > MAX_RUST_SCOPE_SNAPSHOT_BYTES {
+        return Err(Error::Validation {
+            reason: "Rust scope snapshots exceed the allocation limit".into(),
+        });
+    }
+    *allocated_bytes = total_bytes;
+    Ok(())
+}
+
+fn rust_scope_snapshot(
+    modules: &[(usize, String)],
+    allocated_bytes: &mut usize,
+) -> Result<Vec<String>> {
+    let vector_bytes =
+        modules.len().checked_mul(std::mem::size_of::<String>()).ok_or_else(|| {
+            Error::Validation { reason: "Rust scope snapshot size overflowed".into() }
+        })?;
+    let name_bytes = modules.iter().try_fold(0usize, |total, (_, name)| {
+        total.checked_add(name.len()).ok_or_else(|| Error::Validation {
+            reason: "Rust scope snapshot size overflowed".into(),
+        })
+    })?;
+    let snapshot_bytes = vector_bytes.checked_add(name_bytes).ok_or_else(|| Error::Validation {
+        reason: "Rust scope snapshot size overflowed".into(),
+    })?;
+    reserve_rust_scope_snapshot(snapshot_bytes, allocated_bytes)?;
+    Ok(modules.iter().map(|(_, name)| name.clone()).collect())
+}
+
+fn clone_rust_scope_snapshot(scope: &[String], allocated_bytes: &mut usize) -> Result<Vec<String>> {
+    let vector_bytes = scope.len().checked_mul(std::mem::size_of::<String>()).ok_or_else(|| {
+        Error::Validation { reason: "Rust scope snapshot size overflowed".into() }
+    })?;
+    let name_bytes = scope.iter().try_fold(0usize, |total, name| {
+        total.checked_add(name.len()).ok_or_else(|| Error::Validation {
+            reason: "Rust scope snapshot size overflowed".into(),
+        })
+    })?;
+    let snapshot_bytes = vector_bytes.checked_add(name_bytes).ok_or_else(|| Error::Validation {
+        reason: "Rust scope snapshot size overflowed".into(),
+    })?;
+    reserve_rust_scope_snapshot(snapshot_bytes, allocated_bytes)?;
+    Ok(scope.to_vec())
+}
+
 pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
     let mut scopes = Vec::new();
     let mut modules = Vec::<(usize, String)>::new();
@@ -743,6 +794,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
     let mut pending_import: Option<(usize, String, Vec<String>)> = None;
     let mut macro_delimiters = Vec::new();
     let mut awaiting_macro_group = false;
+    let mut scope_snapshot_bytes = 0usize;
     for line in source.lines() {
         scopes.push(RustLineScope {
             external_modules: Vec::new(),
@@ -762,7 +814,8 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                 import.push('\n');
                 import.push_str(&code[..semicolon.start]);
                 for specifier in rust_import_specifiers(&import)? {
-                    scopes[start_line].imports.push((specifier, scope.clone()));
+                    let scope = clone_rust_scope_snapshot(&scope, &mut scope_snapshot_bytes)?;
+                    scopes[start_line].imports.push((specifier, scope));
                 }
                 index = semicolon_index + 1;
             } else {
@@ -833,7 +886,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                     pending_module = Some((
                         line_index,
                         name.to_string(),
-                        modules.iter().map(|(_, module)| module.clone()).collect::<Vec<_>>(),
+                        rust_scope_snapshot(&modules, &mut scope_snapshot_bytes)?,
                     ));
                     awaiting_name = false;
                 }
@@ -849,14 +902,14 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                         .map(|next| next.start)
                         && let Some(source) = code.get(located.start..end)
                     {
-                        let scope =
-                            modules.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+                        let scope = rust_scope_snapshot(&modules, &mut scope_snapshot_bytes)?;
                         for specifier in rust_import_specifiers(source)? {
-                            scopes[line_index].imports.push((specifier, scope.clone()));
+                            let scope =
+                                clone_rust_scope_snapshot(&scope, &mut scope_snapshot_bytes)?;
+                            scopes[line_index].imports.push((specifier, scope));
                         }
                     } else {
-                        let scope =
-                            modules.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+                        let scope = rust_scope_snapshot(&modules, &mut scope_snapshot_bytes)?;
                         pending_import =
                             Some((line_index, code[located.start..].to_string(), scope));
                         break;
@@ -867,6 +920,11 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                 RustCodeToken::OpenBrace => {
                     depth += 1;
                     if let Some((_, name, _)) = pending_module.take() {
+                        if modules.len() >= MAX_RUST_MODULE_NESTING {
+                            return Err(Error::Validation {
+                                reason: "Rust module nesting exceeds the scope limit".into(),
+                            });
+                        }
                         modules.push((depth, name));
                     }
                     awaiting_name = false;

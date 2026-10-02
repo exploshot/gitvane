@@ -11,6 +11,8 @@ const EXPECTED_TEMPLATE_REFERENCE_FLOOR: usize = 1;
 const PYTHON_TRIPLE_QUOTE_CASE_COUNT: usize = 4;
 const SPACED_HUNK_COUNT: usize = 2;
 const EXPECTED_SPACED_HUNK_REFERENCE_FLOOR: usize = 1;
+const NESTED_MODULE_FIXTURE_DEPTH: usize = 256;
+const MIN_NESTED_MODULE_FIXTURE_DEPTH: usize = 129;
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -65,6 +67,24 @@ fn tokenize_late_hunk(source: &str, first_line: usize) -> tokens::HunkTokens {
     };
     let scopes = tokens::rust_module_scopes(source).expect("scope scan succeeds");
     tokens::tokenize_hunk("src/file.rs", &hunk, &scopes, None).expect("hunk tokenization succeeds")
+}
+
+#[test]
+fn rejects_rust_module_scope_snapshots_past_the_nesting_limit() {
+    let mut source = String::new();
+    for _ in 0..NESTED_MODULE_FIXTURE_DEPTH {
+        source.push_str("mod nested { mod external; ");
+    }
+    source.push_str(&"}".repeat(NESTED_MODULE_FIXTURE_DEPTH));
+    assert!(NESTED_MODULE_FIXTURE_DEPTH >= MIN_NESTED_MODULE_FIXTURE_DEPTH);
+
+    let result = tokens::rust_module_scopes(&source);
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "Rust module nesting exceeds the scope limit"
+    ));
 }
 
 #[test]

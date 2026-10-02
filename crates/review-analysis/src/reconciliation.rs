@@ -26,6 +26,8 @@ const DIGEST_DOMAIN: &[u8] = b"ngg-review-reconciliation-v2";
 const MAX_REVIEW_COLLECTOR_ID_BYTES: usize = MAX_REVIEW_ID_BYTES + MAX_REVIEW_PATH_BYTES + 1;
 const MAX_PROVIDER_PATCH_HUNKS: usize = 1_024;
 const MAX_PROVIDER_PATCH_LINES: usize = 16_384;
+const MAX_PROVIDER_REVIEW_FILES: usize = 50_000;
+const PROVIDER_FILE_INDEX_ENTRY_OVERHEAD_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderReviewFileStatus {
@@ -272,6 +274,9 @@ fn validate_capture(capture: &ProviderReviewCapture) -> Result<()> {
 }
 
 fn checked_capture_bytes(capture: &ProviderReviewCapture) -> Result<usize> {
+    if capture.files.len() > MAX_PROVIDER_REVIEW_FILES {
+        return Err(invalid("provider review capture file count exceeds the limit"));
+    }
     let mut total = 0usize;
     let mut add = |bytes: usize| {
         total = total
@@ -300,7 +305,11 @@ fn checked_capture_bytes(capture: &ProviderReviewCapture) -> Result<usize> {
     ] {
         add(value.len())?;
     }
+    let file_allocation_bytes = std::mem::size_of::<ProviderReviewFile>()
+        .checked_add(PROVIDER_FILE_INDEX_ENTRY_OVERHEAD_BYTES)
+        .ok_or_else(|| invalid("provider review capture byte count overflowed"))?;
     for file in &capture.files {
+        add(file_allocation_bytes)?;
         add(file.collector_id.len())?;
         add(file.path.len())?;
         if let Some(previous_path) = &file.previous_path {

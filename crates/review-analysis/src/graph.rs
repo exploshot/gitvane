@@ -23,6 +23,7 @@ const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const SCRIPT_INDEX_SUFFIX: &str = "/index";
 const JAVASCRIPT_EXTENSION: &str = "js";
+const JAVASCRIPT_SUFFIX: &str = ".js";
 const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 const RELATIVE_SELF: &str = ".";
 const RELATIVE_PARENT: &str = "..";
@@ -626,8 +627,9 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                             .copied();
                     }
                     if target.is_none() && path_extension(&resolved) == Some(JAVASCRIPT_EXTENSION) {
-                        let typescript_key = resolved.trim_end_matches(".js");
-                        target = by_typescript_key.get(typescript_key).copied();
+                        if let Some(typescript_key) = resolved.strip_suffix(JAVASCRIPT_SUFFIX) {
+                            target = by_typescript_key.get(typescript_key).copied();
+                        }
                     }
                 }
                 let Some(target) = target.filter(|index| *index != importer_index) else {

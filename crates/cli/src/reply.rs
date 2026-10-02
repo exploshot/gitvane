@@ -175,6 +175,7 @@ impl Failure {
     pub fn git_output(&self) -> Option<(&str, &str)> {
         match self {
             Self::GitProcess { stdout, stderr, .. } => Some((stdout, stderr)),
+            Self::Settlement { primary, .. } => primary.git_output(),
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
             _ => None,

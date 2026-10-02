@@ -19,6 +19,7 @@ export const DIFF_COPY = {
   noHunks: 'No text hunks for this file.',
   noRepository: 'Open a repository before loading a diff.',
   invalidTarget: 'Enter both commit SHAs to compare commits.',
+  compareUnavailable: 'Commit history positions are unavailable for this comparison.',
   oldPath: 'Old path',
   newPath: 'New path',
   oldLine: 'Old line',

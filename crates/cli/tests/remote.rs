@@ -23,6 +23,25 @@ fn cleanup_failure_is_retained_with_primary_failure() {
 }
 
 #[test]
+fn cleanup_failure_preserves_git_process_output() {
+    let primary = Failure::from(Error::GitExit {
+        operation: "remote_git",
+        exit_code: 1,
+        stdout: "partial output".to_owned(),
+        stderr: "command failed".to_owned(),
+    });
+    let cleanup = Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let failure = Failure::settle::<()>(Err(primary), Err(cleanup)).expect_err("both failures");
+
+    assert_eq!(failure.git_output(), Some(("partial output", "command failed")));
+}
+
+#[test]
 fn no_remotes_reports_an_empty_list() {
     let fixture = common::repository();
     let expected_population = fixture.repo.remotes().unwrap().len();

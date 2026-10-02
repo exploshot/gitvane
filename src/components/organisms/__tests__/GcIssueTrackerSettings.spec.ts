@@ -54,3 +54,19 @@ it('preserves an unsaved prefix draft when connection data refreshes', async () 
   await flushPromises()
   expect(prefix.element.value).toBe('LOCAL')
 })
+it('loads repository-specific prefixes after a repository switch', async () => {
+  const wrapper = mount(GcIssueTrackerSettings)
+  const tracker = useIssueTrackerStore()
+  tracker.repoPath = '/first'
+  tracker.connections = [{ connectionId: 'connection-a', label: 'A', baseUrl: 'https://a.example' }]
+  tracker.bindings = [{ repositoryPath: '/first', connectionId: 'connection-a', prefixes: ['FIRST'] }]
+  await flushPromises()
+  const prefix = wrapper.get<HTMLInputElement>('article input')
+  await prefix.setValue('UNSAVED')
+
+  tracker.repoPath = '/second'
+  tracker.bindings = [{ repositoryPath: '/second', connectionId: 'connection-a', prefixes: ['SECOND'] }]
+  await flushPromises()
+
+  expect(prefix.element.value).toBe('SECOND')
+})

@@ -1,12 +1,18 @@
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
+import { DIFF_COPY } from '@/constants/diff'
+import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
+
+const COMPARE_COMMITS_TOAST_KEY = 'compare-commits'
 
 export function useRepositoryModes() {
   const repository = useRepositoryStore()
   const rebase = useRebaseStore()
   const shell = useShellStore()
+  const toasts = useToastStore()
 
   function headOid(): string {
     return repository.currentBranch?.targetSha ?? repository.status?.headSha ?? ''
@@ -47,6 +53,13 @@ export function useRepositoryModes() {
   async function compareCommits(first: string, second: string): Promise<void> {
     const path = repository.repoPath
     if (path === null) return
+    const tabId = repository.activeTabId
+    const generation = repository.loadGeneration
+    const isCurrent = () => repository.repoPath === path
+      && repository.activeTabId === tabId && repository.loadGeneration === generation
+    const fail = (message: string) => {
+      if (isCurrent()) toasts.show({ key: COMPARE_COMMITS_TOAST_KEY, kind: 'error', message })
+    }
     const loadedFirst = repository.commitGraph.findIndex(node => node.sha === first)
     const loadedSecond = repository.commitGraph.findIndex(node => node.sha === second)
     if (loadedFirst >= 0 && loadedSecond >= 0) {
@@ -54,16 +67,27 @@ export function useRepositoryModes() {
       compareRevisions(older, newer)
       return
     }
-    const status = await commands.getCommitIndexStatus(path, null, false)
-    if (status.status !== 'ok' || status.data === null) return
-    const [firstPosition, secondPosition] = await Promise.all([
-      commands.getCommitPosition(path, status.data.snapshot, first),
-      commands.getCommitPosition(path, status.data.snapshot, second),
-    ])
-    if (firstPosition.status !== 'ok' || secondPosition.status !== 'ok'
-      || firstPosition.data === null || secondPosition.data === null) return
-    const [older, newer] = firstPosition.data > secondPosition.data ? [first, second] : [second, first]
-    compareRevisions(older, newer)
+    try {
+      const status = await commands.getCommitIndexStatus(path, null, false)
+      if (!isCurrent()) return
+      if (status.status === 'error') { fail(status.error.message); return }
+      if (status.data === null) { fail(DIFF_COPY.compareUnavailable); return }
+      const [firstPosition, secondPosition] = await Promise.all([
+        commands.getCommitPosition(path, status.data.snapshot, first),
+        commands.getCommitPosition(path, status.data.snapshot, second),
+      ])
+      if (!isCurrent()) return
+      if (firstPosition.status === 'error') { fail(firstPosition.error.message); return }
+      if (secondPosition.status === 'error') { fail(secondPosition.error.message); return }
+      if (firstPosition.data === null || secondPosition.data === null) {
+        fail(DIFF_COPY.compareUnavailable)
+        return
+      }
+      const [older, newer] = firstPosition.data > secondPosition.data ? [first, second] : [second, first]
+      compareRevisions(older, newer)
+    } catch (reason) {
+      fail(errorMessage(reason, DIFF_COPY.compareUnavailable))
+    }
   }
 
   return { openInteractiveRebase, leaveInteractiveRebase, compareRevisions, compareWithCurrent, compareCommits }

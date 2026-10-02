@@ -873,12 +873,10 @@ async fn cancellation_waits_for_oauth_callback_installation_and_browser_launch()
     let cancel_registry = registry.clone();
     let cancel_id = started.attempt_id.clone();
     let mut cancellation = tokio::spawn(async move { cancel_registry.cancel(&cancel_id).await });
-    assert!(
-        tokio::time::timeout(SETTLE_TICK, &mut cancellation).await.is_err(),
-        "cancellation completed during the protected browser launch"
-    );
-
+    let cancelled_before_launch_completed =
+        tokio::time::timeout(SETTLE_TICK, &mut cancellation).await.is_ok();
     release.wait();
+    assert!(!cancelled_before_launch_completed, "cancellation completed during browser launch");
     let cancelled = cancellation.await.unwrap().unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
     wait_until_settled(&registry, &started.attempt_id).await;

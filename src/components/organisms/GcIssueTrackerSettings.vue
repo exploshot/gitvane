@@ -16,7 +16,12 @@ function edit(connection: TrackerConnection | undefined): void {
   selectedId.value = connection?.connectionId ?? ''; label.value = connection?.label ?? ''
   baseUrl.value = connection?.baseUrl ?? ''; token.value = ''; validation.value = null
 }
-watch(() => tracker.repoPath, () => { token.value = ''; validation.value = null })
+watch(() => tracker.repoPath, () => {
+  token.value = ''
+  validation.value = null
+  prefixDrafts.value = {}
+  savedPrefixDrafts.value = {}
+})
 function synchronizePrefixDrafts(): void {
   const saved = Object.fromEntries(tracker.connections.map(connection => [connection.connectionId,
     tracker.bindings.find(binding => binding.connectionId === connection.connectionId)?.prefixes.join(', ') ?? '']))

@@ -15,7 +15,11 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
+const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 struct Server {
     child: Child,
@@ -130,7 +134,7 @@ fn mcp_closes_after_oversized_unterminated_frame() {
         sender.send((read, line)).unwrap();
     });
 
-    let response = receiver.recv_timeout(Duration::from_secs(2));
+    let response = receiver.recv_timeout(OVERSIZED_FRAME_RESPONSE_TIMEOUT);
     if response.is_err() {
         child.kill().unwrap();
         child.wait().unwrap();
@@ -139,7 +143,19 @@ fn mcp_closes_after_oversized_unterminated_frame() {
     assert!(read.unwrap() > 0);
     let response: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(response["error"]["code"], -32700);
-    assert!(child.wait().unwrap().success());
+    let deadline = Instant::now() + OVERSIZED_FRAME_EXIT_TIMEOUT;
+    let exit = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("oversized frame response did not close the server");
+        }
+        std::thread::sleep(PROCESS_POLL_INTERVAL);
+    };
+    assert!(exit.success());
 }
 
 fn schema_accepts(schema: &Value, input: &Value) -> bool {

@@ -866,6 +866,24 @@ fn multiline_rust_imports_link_changed_modules() {
 }
 
 #[test]
+fn multiline_rust_import_preserves_whitespace_between_identifiers() {
+    const IMPORTER: &str = "src/lib.rs";
+    const TARGET: &str = "src/foo.rs";
+    let fixture = rust_import_fixture(&[
+        (
+            IMPORTER,
+            "pub fn run() {}\n",
+            "use crate::foo\nas renamed;\npub fn run() { renamed::new_item(); }\n",
+        ),
+        (TARGET, "pub fn old_item() {}\n", "pub fn new_item() {}\n"),
+    ]);
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, IMPORTER);
+
+    assert!(sources.contains(TARGET));
+}
+
+#[test]
 fn javascript_import_specifier_resolves_to_changed_typescript_source() {
     const IMPORTER: &str = "src/importer.ts";
     const TARGET: &str = "src/foo.ts";
@@ -886,6 +904,29 @@ fn javascript_import_specifier_resolves_to_changed_typescript_source() {
     let sources = import_sources(&analysis, IMPORTER);
 
     assert!(sources.len() >= JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT);
+    assert!(sources.contains(TARGET));
+}
+
+#[test]
+fn javascript_specifier_replaces_only_the_final_extension() {
+    const IMPORTER: &str = "src/importer.ts";
+    const TARGET: &str = "src/foo.js.ts";
+    let fixture = dynamic_fixture(
+        &[
+            (IMPORTER.to_string(), "export const old = 0;\n".to_string()),
+            (TARGET.to_string(), "export const oldValue = 0;\n".to_string()),
+        ],
+        &[
+            (
+                IMPORTER.to_string(),
+                "import { value } from './foo.js.js';\nexport const current = value;\n".to_string(),
+            ),
+            (TARGET.to_string(), "export const value = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, IMPORTER);
+
     assert!(sources.contains(TARGET));
 }
 

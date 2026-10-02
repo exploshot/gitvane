@@ -744,12 +744,14 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                 .enumerate()
                 .find(|(_, token)| token.kind == RustCodeToken::Semicolon)
             {
+                import.push('\n');
                 import.push_str(&code[..semicolon.start]);
                 for specifier in rust_import_specifiers(&import)? {
                     scopes[start_line].imports.push((specifier, scope.clone()));
                 }
                 index = semicolon_index + 1;
             } else {
+                import.push('\n');
                 import.push_str(&code);
                 pending_import = Some((start_line, import, scope));
             }

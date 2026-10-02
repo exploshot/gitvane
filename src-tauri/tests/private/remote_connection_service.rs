@@ -42,16 +42,16 @@ fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
 fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     let (queue, mut receiver) = ReconnectQueue::new();
     let first_key = ("session-0".to_owned(), "incarnation-0".to_owned());
-    assert!(queue.reserve(&first_key));
+    assert!(matches!(queue.reserve(&first_key), Reservation::Reserved));
     assert!(matches!(
         queue.push_reserved(first_key.clone(), FIRST_QUEUE_VALUE),
         QueuePush::Enqueued
     ));
-    assert!(!queue.reserve(&first_key));
+    assert!(matches!(queue.reserve(&first_key), Reservation::Duplicate));
     let mut enqueued = 1;
     for index in 1..MAX_PENDING_RECONNECT_EVENTS {
         let key = (format!("session-{index}"), format!("incarnation-{index}"));
-        assert!(queue.reserve(&key));
+        assert!(matches!(queue.reserve(&key), Reservation::Reserved));
         assert!(matches!(queue.push_reserved(key, index), QueuePush::Enqueued));
         enqueued += 1;
     }
@@ -61,7 +61,7 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
     drop(pending);
     let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    assert!(!queue.reserve(&overflow_key));
+    assert!(matches!(queue.reserve(&overflow_key), Reservation::Full));
     let pending = super::recover(&queue.pending);
     assert!(pending.len() >= enqueued);
     assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
@@ -71,7 +71,7 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     assert_eq!(first_value, FIRST_QUEUE_VALUE);
     queue.release(&first_key);
     ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
-    assert!(queue.reserve(&overflow_key));
+    assert!(matches!(queue.reserve(&overflow_key), Reservation::Reserved));
     assert!(matches!(
         queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE),
         QueuePush::Enqueued
@@ -98,7 +98,7 @@ fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
     let mut reserved = 0;
     for index in 0..MAX_PENDING_RECONNECT_EVENTS {
         let key = (format!("session-{index}"), format!("incarnation-{index}"));
-        if queue.reserve(&key) {
+        if matches!(queue.reserve(&key), Reservation::Reserved) {
             reserved += 1;
         }
     }
@@ -115,6 +115,36 @@ fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
     assert!(matches!(reservation, Ok(None)));
     assert!(!emitted.is_empty());
     assert_eq!(emitted, ["disconnect"]);
+
+    let duplicate_key = ("session-0".to_owned(), "incarnation-0".to_owned());
+    let duplicate = queue.reserve_or_emit(&duplicate_key, "duplicate", |event| {
+        emitted.push(event);
+        Ok(())
+    });
+
+    assert!(matches!(duplicate, Ok(None)));
+    assert_eq!(emitted, ["disconnect"]);
+}
+
+#[test]
+fn reconnect_queue_accepts_shared_emit_callback_for_overflow() {
+    let (queue, _receiver) = ReconnectQueue::<()>::new();
+    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
+        let key = (format!("session-{index}"), format!("incarnation-{index}"));
+        assert!(matches!(queue.reserve(&key), Reservation::Reserved));
+    }
+    let emitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&emitted);
+    let emit: Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync> = Arc::new(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
+
+    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| emit(event));
+
+    assert!(matches!(reservation, Ok(None)));
+    assert_eq!(emitted.load(Ordering::SeqCst), 1);
 }
 
 async fn launcher_pid(root: &std::path::Path) -> String {

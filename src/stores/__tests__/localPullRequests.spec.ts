@@ -260,6 +260,45 @@ describe('local pull requests', () => {
     expect(store.creating).toBe(false)
   })
 
+  it('releases a pending create lock on same-repository reload', async () => {
+    const pendingFirstCreate = deferred<unknown>()
+    const pendingSecondCreate = deferred<unknown>()
+    commands.createLocalPullRequest
+      .mockReturnValueOnce(pendingFirstCreate.promise)
+      .mockReturnValueOnce(pendingSecondCreate.promise)
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Listed', data: { records: [record] } },
+    })
+    const store = useLocalPullRequestsStore()
+    store.repoPath = REPO_PATH
+    const firstCreate = store.create(REPO_PATH, { title: record.title, baseRef: 'main', headRef: 'feature' })
+    expect(store.creating).toBe(true)
+
+    expect(await store.load(REPO_PATH)).toBe(true)
+    expect(store.creating).toBe(false)
+    expect(store.creatingGeneration).toBeNull()
+    const secondCreate = store.create(REPO_PATH, { title: secondRecord.title, baseRef: 'main', headRef: 'feature' })
+    expect(commands.createLocalPullRequest).toHaveBeenCalledTimes(2)
+    expect(store.creating).toBe(true)
+
+    pendingFirstCreate.resolve({
+      status: 'ok',
+      data: { kind: 'Created', data: { record, projection: { kind: 'Current' } } },
+    })
+    expect(await firstCreate).toBeNull()
+    expect(store.creating).toBe(true)
+    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(store.records).toEqual([record])
+
+    pendingSecondCreate.resolve({
+      status: 'ok',
+      data: { kind: 'Created', data: { record: secondRecord, projection: { kind: 'Current' } } },
+    })
+    expect(await secondCreate).toEqual(secondRecord)
+    expect(store.creating).toBe(false)
+  })
+
   it('opens the authoritative record before rendering its revision-bound diff', async () => {
     commands.openLocalPullRequest.mockResolvedValue({
       status: 'ok',

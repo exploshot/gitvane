@@ -150,6 +150,10 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     async load(repoPath: string): Promise<boolean> {
       if (this.repoPath !== null && this.repoPath !== repoPath) this.clearRepository()
       const generation = ++this.generation
+      if (this.creatingGeneration !== null && this.creatingGeneration !== generation) {
+        this.creating = false
+        this.creatingGeneration = null
+      }
       const tasks = useBackgroundTasksStore()
       const toasts = useToastStore()
       if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)

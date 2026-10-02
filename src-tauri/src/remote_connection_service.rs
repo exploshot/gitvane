@@ -49,6 +49,11 @@ enum QueuePush<T> {
     Enqueued,
     Closed(T),
 }
+enum Reservation {
+    Reserved,
+    Duplicate,
+    Full,
+}
 impl<T> ReconnectQueue<T> {
     fn new() -> (Self, mpsc::Receiver<(SessionKey, T)>) {
         let (sender, receiver) = mpsc::channel(RECONNECT_EVENT_CAPACITY);
@@ -62,12 +67,16 @@ impl<T> ReconnectQueue<T> {
         )
     }
 
-    fn reserve(&self, key: &SessionKey) -> bool {
+    fn reserve(&self, key: &SessionKey) -> Reservation {
         let mut pending = recover(&self.pending);
-        if pending.len() >= MAX_PENDING_RECONNECT_EVENTS {
-            return false;
+        if pending.contains(key) {
+            return Reservation::Duplicate;
         }
-        pending.insert(key.clone())
+        if pending.len() >= MAX_PENDING_RECONNECT_EVENTS {
+            return Reservation::Full;
+        }
+        pending.insert(key.clone());
+        Reservation::Reserved
     }
 
     fn reserve_or_emit<E>(
@@ -76,11 +85,14 @@ impl<T> ReconnectQueue<T> {
         event: E,
         emit: impl FnOnce(E) -> ConnectResult<()>,
     ) -> ConnectResult<Option<E>> {
-        if self.reserve(key) {
-            return Ok(Some(event));
+        match self.reserve(key) {
+            Reservation::Reserved => Ok(Some(event)),
+            Reservation::Duplicate => Ok(None),
+            Reservation::Full => {
+                emit(event)?;
+                Ok(None)
+            }
         }
-        emit(event)?;
-        Ok(None)
     }
 
     fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {
@@ -359,7 +371,11 @@ impl RemoteConnectionService {
             }
             let key =
                 (event.session_id().as_str().to_owned(), event.incarnation().as_str().to_owned());
-            let Some(event) = event_reconnect_queue.reserve_or_emit(&key, event, &emit)? else {
+            let Some(event) = event_reconnect_queue.reserve_or_emit(&key, event, |event| {
+                let _ = lock(&event_intents)?.remove(&key);
+                emit(event)
+            })?
+            else {
                 return Ok(());
             };
             let intent = match lock(&event_intents) {

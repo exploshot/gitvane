@@ -10,6 +10,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { MODAL_ROOT_SELECTOR } from '@/constants/modal'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ switched: [sha: string | null] }>()
@@ -17,6 +18,7 @@ const repository = useRepositoryStore()
 const recent = useRecentRepositories()
 const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
+const workspace = useWorkspaceStore()
 const active = ref<'repositories' | 'branches' | null>(null)
 const query = ref('')
 const worktreeOpenError = ref<string | null>(null)
@@ -118,7 +120,9 @@ async function chooseBranch(branch: BranchRef): Promise<void> {
   const occupied = occupiedPath(branch)
   if (occupied !== null) { await openOccupiedWorktree(occupied); return }
   if (branch.isHead) { close(true); return }
+  const originatingTabId = workspace.activeTabId
   if (await repository.checkoutBranch(branch.fullName)) {
+    if (workspace.activeTabId !== originatingTabId) return
     emit('switched', repository.currentBranch?.targetSha ?? null)
     close(true)
   }

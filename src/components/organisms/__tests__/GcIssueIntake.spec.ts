@@ -236,6 +236,28 @@ it('loads GitHub and automatically resolved YouTrack issues together', async () 
   expect(wrapper.text()).toContain('NGG-978')
 })
 
+it('refreshes bound tracker issues when the repository has no provider link', async () => {
+  const trackerIssue = { connectionId: 'work', issueId: 'NGG-978', summary: 'Tracker issue',
+    project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: { name: 'Open', color: null },
+    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unconnectedHost' }, unrecognizedRemotes: [], unconnectedHosts: ['tracker.example'],
+  } })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [trackerIssue], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1 } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.findAll('[data-source="youtrack"]').length).toBeGreaterThanOrEqual(1)
+  expect(wrapper.get('[data-ui="issues.refresh"]').text()).toBe(copy.refresh)
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
+  await flushPromises()
+
+  expect(ipc.getIssueTrackerBindings).toHaveBeenNthCalledWith(2, '/repos/next-git-gui', true)
+  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(2)
+})
+
 it('keeps GitHub issues visible when the YouTrack source fails', async () => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })

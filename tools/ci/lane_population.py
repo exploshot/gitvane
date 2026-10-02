@@ -25,8 +25,8 @@ CONSOLIDATED_TESTS = {
     'ngg': ('ngg_integration', 397),
     'providers': ('providers_integration', 654),
     'shared-types': ('shared_types_integration', 287),
-    'workspace-runtime': ('workspace_runtime_integration', 315),
-    'gitvane-cli': ('gitvane_cli_integration', 557),
+    'workspace-runtime': ('workspace_runtime_integration', 316),
+    'gitvane-cli': ('gitvane_cli_integration', 558),
 }
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
@@ -44,7 +44,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 328)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 329)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '3a5b10f3b57a038ca78beb48cb25922cdbdba3db769aa26bf09fc0bf1ba7819d',
     'gitvane-core': 'c08858d499c2050b567eac349a51706a8523969974066fd603cf6864ff41bdf1',
@@ -52,9 +52,9 @@ EXPECTED_NAME_DIGESTS = {
     'ngg': '783fbda1358a13f89e5cec17c434b2b51240f0b70a6931995b8956757d69e36b',
     'providers': 'b574e3e1d3938bbc7360f360f3e51d924f77410a3c387f2037ffc18c93fdb1d9',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
-    'workspace-runtime': 'e895d6d2d6d58af7073139618df008cc73adc75e1b5289c244442742f6487fc7',
-    'workspace-runtime+lease-test-support': '08ee0b23a3cbfbb7dd070d41eaf3df4150e37e4330f688cd7c71058284ef1592',
-    'gitvane-cli': 'aaa2dd6166f11d5e698742b87ad9b6b6ef0374321b6a74a1cacf1aa6b6cbc1cc',
+    'workspace-runtime': '0bd3c9c85670421200f02e13a5542f8667f78be3adaed4876fa99db7b58e6514',
+    'workspace-runtime+lease-test-support': 'b39b859dd058132f580a0b9bb100ed4614c932ca65b1c2c222873257b9ca9e91',
+    'gitvane-cli': '67ee873f60303ac1c7a5fa1debaa3b2bd6f5e8e18bb81d0861ff9cced3a7acb7',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1874),

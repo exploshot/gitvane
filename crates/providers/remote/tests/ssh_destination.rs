@@ -2,12 +2,15 @@
 
 use std::fs;
 use std::io::Cursor;
+use std::num::IntErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use providers_remote::resolve_ssh_deployment_target;
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
-use shared_types::remote_connect::SSH_CONFIG_PORT;
+use shared_types::remote_connect::{
+    RemoteConnectFailure, RemoteConnectFailureCode, SSH_CONFIG_PORT,
+};
 use shared_types::remote_consent::RemoteDeploymentTarget;
 
 #[path = "../src/ssh_destination_capture.rs"]
@@ -72,6 +75,30 @@ fn changed_ssh_config_changes_the_approved_destination() {
     assert_eq!(second.host(), "server-b.example.test");
     assert_eq!(second.user(), Some("bob"));
     assert_ne!(first.consent_key(), second.consent_key());
+}
+
+#[test]
+fn malformed_ssh_config_port_reports_the_parse_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let wrapper = root.path().join("ssh-wrapper");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\nprintf 'hostname server.example.test\nuser alice\nport invalid\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    let alias = RemoteDeploymentTarget::new("box".to_owned(), None, SSH_CONFIG_PORT).unwrap();
+
+    let error = resolve_ssh_deployment_target(&wrapper, &alias).unwrap_err();
+    assert!(matches!(
+        &error,
+        RemoteConnectError::InvalidSshPort { source }
+            if *source.kind() == IntErrorKind::InvalidDigit
+    ));
+    assert_eq!(
+        RemoteConnectFailure::from_error(&error).code(),
+        RemoteConnectFailureCode::InvalidSshPort
+    );
 }
 
 #[test]

@@ -23,6 +23,11 @@ pub enum RemoteConnectError {
     ConsentArtifactUnapproved,
     #[error("recorded deployment consent could not be read")]
     ConsentUnreadable,
+    #[error("SSH configuration reported an invalid destination port: {source}")]
+    InvalidSshPort {
+        #[source]
+        source: std::num::ParseIntError,
+    },
     #[error("remote connection artifact failed validation: {0}")]
     Artifact(#[from] crate::DaemonArtifactError),
     #[error("remote daemon preparation failed: {0}")]

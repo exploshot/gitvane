@@ -8,6 +8,7 @@ use crate::contract::time::Timestamp;
 
 pub const MAX_HEADER_DIGITS: usize = 18;
 const MAX_RETRY_AFTER_DATE_BYTES: usize = 128;
+const MALFORMED_RETRY_AFTER_DATE: &str = "provider retry-after date is malformed";
 pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
 pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
     ["x-ratelimit-remaining", "ratelimit-remaining"];
@@ -87,17 +88,19 @@ pub fn first_numeric_header(headers: &HeaderMap, names: &[&str]) -> Result<Optio
     resolved(read_first_numeric_header(headers, names))
 }
 
-pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Option<u64> {
+pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Result<u64> {
     if raw.len() > MAX_RETRY_AFTER_DATE_BYTES {
-        return None;
+        return Err(Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() });
     }
-    let date =
-        std::str::from_utf8(raw).ok().and_then(|value| httpdate::parse_http_date(value).ok())?;
+    let value = std::str::from_utf8(raw)
+        .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?;
+    let date = httpdate::parse_http_date(value)
+        .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?;
     let seconds = match date.duration_since(UNIX_EPOCH) {
         Ok(duration) => duration.as_secs(),
-        Err(_) => return Some(0),
+        Err(_) => return Ok(0),
     };
-    Some(seconds.saturating_sub(now.seconds_since_epoch()))
+    Ok(seconds.saturating_sub(now.seconds_since_epoch()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

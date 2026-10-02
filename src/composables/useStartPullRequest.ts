@@ -105,13 +105,16 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
       error.value = unavailable.staleRemoteBranch
       return
     }
+    const owned = token
     try {
       const result = await commands.startPullRequestInBrowser(candidate)
+      if (owned !== token || !sameRequest(request(), candidate)) return
       if (result.status === 'error') {
         error.value = result.error.message
         reason.value = refusalReason(result.error.refusal, candidate) ?? (result.error.message || unavailable.startPrCheckFailed)
       }
     } catch (cause: unknown) {
+      if (owned !== token || !sameRequest(request(), candidate)) return
       error.value = message(cause)
     }
   }

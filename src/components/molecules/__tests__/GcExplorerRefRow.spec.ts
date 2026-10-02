@@ -700,6 +700,30 @@ describe('GcExplorerRefRow', () => {
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
     expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(12)
   })
+  it('keeps a confirmed reset result with its originating repository tab', async () => {
+    primeStore()
+    useRepositoryStore().registerTab('tab-a')
+    const wrapper = await chooseFromMenu(localBranch, labels.resetCurrentBranchHard)
+    const repository = useRepositoryStore()
+    repository.registerTab('tab-b')
+    const secondTab = repository.tabStates['tab-b']
+    if (secondTab === undefined) throw new Error('Missing second repository tab')
+    secondTab.repoPath = '/other'
+    secondTab.loadState = 'ready'
+    const refresh = vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+    let finishReset: ((result: { status: 'ok'; data: { commitOid: string } }) => void) | undefined
+    commands.resetBranch.mockReturnValueOnce(new Promise(resolve => { finishReset = resolve }))
+
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await nextTick()
+    repository.activateTab('tab-b')
+    finishReset?.({ status: 'ok', data: { commitOid: localBranch.targetSha } })
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledWith('tab-a')
+    expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
+  })
 })
 
 

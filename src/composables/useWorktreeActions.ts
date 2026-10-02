@@ -29,6 +29,13 @@ export function useWorktreeActions() {
   const notice = ref<string | null>(null)
   const partialRemoval = ref<PartialWorktreeRemoval | null>(null)
   let epoch = 0
+  let removalOwner: {
+    tabId: string | null
+    tabEpoch: number
+    loadGeneration: number
+    path: string
+    epoch: number
+  } | null = null
 
   const confirmationPath = computed(() => repository.repoPath ?? '')
   const confirmation = useDestructiveConfirmation(confirmationPath)
@@ -42,6 +49,18 @@ export function useWorktreeActions() {
     confirmation.cancel()
   })
   onScopeDispose(() => { epoch += 1 })
+
+  function isCurrentRemovalOwner(owner: NonNullable<typeof removalOwner>): boolean {
+    return owner.epoch === epoch && owner.tabEpoch === repository.activeTabEpoch
+      && owner.tabId === repository.activeTabId && owner.path === repository.repoPath
+      && owner.loadGeneration === repository.loadGeneration
+  }
+
+  function removalOwnerTabIsLive(owner: NonNullable<typeof removalOwner>): boolean {
+    const tab = repository.resolveTab(owner.tabId)
+    return tab !== null && tab.state.repoPath === owner.path
+      && tab.handles.loadGeneration === owner.loadGeneration
+  }
 
   function dismissOutcome(): void {
     actionError.value = null
@@ -71,23 +90,39 @@ export function useWorktreeActions() {
 
   function requestRemovalWithBranch(worktreePath: string, branchName: string): void {
     dismissOutcome()
+    const path = repository.repoPath
+    removalOwner = path === null ? null : {
+      tabId: repository.activeTabId,
+      tabEpoch: repository.activeTabEpoch,
+      loadGeneration: repository.loadGeneration,
+      path,
+      epoch,
+    }
     confirmation.request({ kind: 'removeWorktreeWithBranch', worktreePath: worktreePath, branchName: branchName })
   }
 
   async function removeWithBranch(worktreePath: string, branchName: string): Promise<void> {
-    const path = repository.repoPath
-    if (path === null) throw new WorktreeActionFailure({ code: 'validation', message: WORKTREE_COPY.noRepository })
-    const result = await commands.removeWorktreeWithBranch(path, { worktreePath, branchName })
+    const owner = removalOwner
+    if (owner === null) throw new WorktreeActionFailure({ code: 'validation', message: WORKTREE_COPY.noRepository })
+    let result: Awaited<ReturnType<typeof commands.removeWorktreeWithBranch>>
+    try {
+      result = await commands.removeWorktreeWithBranch(owner.path, { worktreePath, branchName })
+    } catch (reason: unknown) {
+      if (!isCurrentRemovalOwner(owner)) return
+      throw reason
+    }
+    const current = isCurrentRemovalOwner(owner)
     if (result.status === 'ok') {
-      notice.value = WORKTREE_COPY.removedWithBranch(worktreePath, branchName)
-      await repository.loadWorktrees()
+      if (current) notice.value = WORKTREE_COPY.removedWithBranch(worktreePath, branchName)
+      if (removalOwnerTabIsLive(owner)) await repository.loadWorktrees(owner.tabId)
       return
     }
     if (result.error.code === 'worktree_removal_partially_succeeded') {
-      partialRemoval.value = { worktreePath, branchName, message: result.error.message }
-      await repository.loadWorktrees()
+      if (current) partialRemoval.value = { worktreePath, branchName, message: result.error.message }
+      if (removalOwnerTabIsLive(owner)) await repository.loadWorktrees(owner.tabId)
       return
     }
+    if (!current) return
     throw new WorktreeActionFailure(result.error)
   }
 

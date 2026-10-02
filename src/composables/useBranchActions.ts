@@ -61,6 +61,13 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   const remoteDelete = ref<RemoteDeleteOperation | null>(null)
   const branchRemoval = ref<{ baseRef: string; request: BranchRemovalRequest; worktreePath: string } | null>(null)
   let epoch = 0
+  let confirmedOwner: {
+    tabId: string | null
+    tabEpoch: number
+    loadGeneration: number
+    path: string
+    epoch: number
+  } | null = null
 
   const confirmationPath = computed(() => repoPath.value ?? '')
   const confirmation = useDestructiveConfirmation(confirmationPath)
@@ -109,6 +116,30 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   })
   onScopeDispose(() => { epoch += 1 })
 
+  function captureConfirmedOwner(): void {
+    const path = repoPath.value
+    if (path === null) { confirmedOwner = null; return }
+    confirmedOwner = {
+      tabId: repository.activeTabId,
+      tabEpoch: repository.activeTabEpoch,
+      loadGeneration: loadGeneration.value,
+      path,
+      epoch,
+    }
+  }
+
+  function isCurrentOwner(owner: NonNullable<typeof confirmedOwner>): boolean {
+    return owner.epoch === epoch && owner.tabEpoch === repository.activeTabEpoch
+      && owner.tabId === repository.activeTabId && owner.path === repoPath.value
+      && owner.loadGeneration === loadGeneration.value
+  }
+
+  function ownerTabIsLive(owner: NonNullable<typeof confirmedOwner>): boolean {
+    const tab = repository.resolveTab(owner.tabId)
+    return tab !== null && tab.state.repoPath === owner.path
+      && tab.handles.loadGeneration === owner.loadGeneration
+  }
+
   async function run<T>(
     action: (path: string) => Promise<Result<T, IpcError>>,
     describe: (data: T) => string,
@@ -145,14 +176,27 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     action: (path: string) => Promise<Result<T, IpcError>>,
     describe: (data: T) => string,
   ): Promise<void> {
-    const path = repoPath.value
-    if (path === null) throw new BranchActionFailure({ code: 'validation', message: history.refusals.noRepository })
-    const result = await action(path)
-    if (result.status === 'error') throw new BranchActionFailure(result.error)
-    notice.value = describe(result.data)
-    error.value = null
-    const refreshed = await repository.refreshRepository()
-    if (!refreshed) error.value = copy.refreshFailed
+    const owner = confirmedOwner
+    if (owner === null) throw new BranchActionFailure({ code: 'validation', message: history.refusals.noRepository })
+    let result: Result<T, IpcError>
+    try {
+      result = await action(owner.path)
+    } catch (reason: unknown) {
+      if (!isCurrentOwner(owner)) return
+      throw reason
+    }
+    if (result.status === 'error') {
+      if (!isCurrentOwner(owner)) return
+      throw new BranchActionFailure(result.error)
+    }
+    const current = isCurrentOwner(owner)
+    if (current) {
+      notice.value = describe(result.data)
+      error.value = null
+    }
+    if (!ownerTabIsLive(owner)) return
+    const refreshed = await repository.refreshRepository(owner.tabId)
+    if (current && !refreshed) error.value = copy.refreshFailed
   }
 
   confirmation.onConfirmed(async (operation: DestructiveOperation): Promise<void> => {
@@ -275,10 +319,12 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   function requestResetHard(): void {
     const branchName = currentBranchName.value
     if (branchName === null) { error.value = history.refusals.detachedHead; return }
+    captureConfirmedOwner()
     confirmation.request({ kind: 'resetHard', branchName, targetOid: branch.value.targetSha })
   }
 
   function requestDropCommit(): void {
+    captureConfirmedOwner()
     confirmation.request({ kind: 'dropCommit', commitOid: branch.value.targetSha })
   }
 
@@ -286,6 +332,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     const candidates = mainlineCandidates.value
     const first = candidates[0]
     if (first === undefined) { error.value = CONTEXT_MENU_COPY.unavailable.revertRootCommit; return }
+    captureConfirmedOwner()
     confirmation.request({ kind: 'revertCommit', commitOid: branch.value.targetSha, mainlineParentIndex: first.index }, candidates)
   }
 

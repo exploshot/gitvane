@@ -20,6 +20,7 @@ const CONTENT_SAVE_STATE_CONFLICT: &str =
     "review draft content can only be saved while the draft is drafting";
 const REPOSITORY_CONFLICT: &str =
     "review draft repository changed; refresh the linked repository before saving";
+const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 
 pub(crate) struct ReviewDraftRepository;
 
@@ -60,8 +61,8 @@ impl ReviewDraftRepository {
         use crate::sql::schema::review_draft::dsl as review_draft_dsl;
 
         record.validated()?;
-        let stored = Self::find_head_and_state(conn, &record.id)?;
-        if let Some((head, state, local_repository_id)) = stored {
+        let stored = Self::find_save_identity(conn, &record.id)?;
+        if let Some((head, state, local_repository_id, pull_request_id)) = stored {
             if head != record.head_oid {
                 return Err(Error::Validation {
                     reason: format!("{HEAD_CONFLICT}: {}", record.id),
@@ -77,11 +78,15 @@ impl ReviewDraftRepository {
                     reason: format!("{REPOSITORY_CONFLICT}: {}", record.id),
                 });
             }
+            if pull_request_id != record.pull_request_id {
+                return Err(Error::Validation {
+                    reason: format!("{PULL_REQUEST_CONFLICT}: {}", record.id),
+                });
+            }
             // NGG-343: state is lifecycle-owned; a content save never writes
             // it, so a stale client-cached state cannot reopen a transition.
             diesel::update(review_draft_dsl::review_draft.find(&record.id))
                 .set((
-                    review_draft_dsl::pull_request_id.eq(&record.pull_request_id),
                     review_draft_dsl::local_repository_id.eq(&record.local_repository_id),
                     review_draft_dsl::worktree_id.eq(&record.worktree_id),
                     review_draft_dsl::base_oid.eq(&record.base_oid),
@@ -142,10 +147,10 @@ impl ReviewDraftRepository {
             .map_err(|error| map_backend_error(FIND_OPERATION, REVIEW_DRAFT_TABLE, error))
     }
 
-    fn find_head_and_state(
+    fn find_save_identity(
         conn: &mut SqliteConnection,
         id: &RecordId,
-    ) -> Result<Option<(CommitOid, ReviewDraftState, RecordId)>> {
+    ) -> Result<Option<(CommitOid, ReviewDraftState, RecordId, RecordId)>> {
         use crate::sql::schema::review_draft::dsl as review_draft_dsl;
 
         review_draft_dsl::review_draft
@@ -154,6 +159,7 @@ impl ReviewDraftRepository {
                 review_draft_dsl::head_oid,
                 review_draft_dsl::state,
                 review_draft_dsl::local_repository_id,
+                review_draft_dsl::pull_request_id,
             ))
             .first(conn)
             .optional()

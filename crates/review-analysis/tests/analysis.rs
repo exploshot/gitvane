@@ -152,12 +152,12 @@ fn single_file_fixture() -> Fixture {
     }
 }
 
-fn python_fixture(base_content: &str, head_content: &str) -> Fixture {
+fn source_fixture(path: &str, base_content: &str, head_content: &str) -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
-    write_files(directory.path(), &[("src/docstring.py", base_content)]);
+    write_files(directory.path(), &[(path, base_content)]);
     let base_oid = commit(&repository, "base");
-    write_files(directory.path(), &[("src/docstring.py", head_content)]);
+    write_files(directory.path(), &[(path, head_content)]);
     let head_oid = commit(&repository, "head");
     Fixture {
         directory,
@@ -172,8 +172,8 @@ fn python_fixture(base_content: &str, head_content: &str) -> Fixture {
             },
             completeness: ReviewInventoryCompleteness::Complete,
             files: vec![ReviewInventoryFile {
-                id: "file-python".to_string(),
-                path: "src/docstring.py".to_string(),
+                id: "file-source".to_string(),
+                path: path.to_string(),
                 previous_path: None,
                 line_coverage: ReviewFileLineCoverage::Complete,
             }],
@@ -355,7 +355,8 @@ fn small_text_pr_builds_real_old_and_new_anchors() {
 
 #[test]
 fn blank_line_changes_inside_python_triple_strings_are_runtime_changes() {
-    let fixture = python_fixture(
+    let fixture = source_fixture(
+        "src/docstring.py",
         "def value():\n    text = \"\"\"first\nlast\"\"\"\n",
         "def value():\n    text = \"\"\"first\n\nlast\"\"\"\n",
     );
@@ -367,6 +368,24 @@ fn blank_line_changes_inside_python_triple_strings_are_runtime_changes() {
 
     assert_eq!(analysis.files.len(), fixture.inventory.files.len());
     assert_eq!(analysis.files[0].change_kind, ReviewChangeKind::Runtime);
+}
+
+#[test]
+fn blank_line_changes_inside_javascript_template_literals_are_runtime_changes() {
+    let with_blank = "const value = `first\n\nlast`;\n";
+    let without_blank = "const value = `first\nlast`;\n";
+    for (base, head) in [(with_blank, without_blank), (without_blank, with_blank)] {
+        let fixture = source_fixture("src/template.js", base, head);
+        let analysis = analyze_pull_request(
+            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+            &fixture.inventory,
+        )
+        .expect("analyze JavaScript template literal change");
+
+        assert!(!analysis.files.is_empty());
+        assert_eq!(analysis.files.len(), fixture.inventory.files.len());
+        assert_eq!(analysis.files[0].change_kind, ReviewChangeKind::Runtime);
+    }
 }
 
 #[test]

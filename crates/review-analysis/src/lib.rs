@@ -479,7 +479,7 @@ fn formatting_line(old: &str, new: &str) -> bool {
         .all(|boundary| safe_whitespace_boundary(&old_characters, *boundary))
 }
 
-fn blank_change_inside_python_string(
+fn blank_change_inside_multiline_string(
     hunk: &DiffHunk,
     old_states: Option<&tokens::CommentLineStates>,
     new_states: Option<&tokens::CommentLineStates>,
@@ -489,12 +489,12 @@ fn blank_change_inside_python_string(
             && match line.origin {
                 DiffLineOrigin::Deletion => {
                     old_states.zip(line.old_lineno).is_some_and(|(states, line_number)| {
-                        states.is_python_triple_string_line(line_number)
+                        states.is_multiline_string_line(line_number)
                     })
                 }
                 DiffLineOrigin::Addition => {
                     new_states.zip(line.new_lineno).is_some_and(|(states, line_number)| {
-                        states.is_python_triple_string_line(line_number)
+                        states.is_multiline_string_line(line_number)
                     })
                 }
                 DiffLineOrigin::Context => false,
@@ -536,8 +536,8 @@ fn classify_hunk(
     if let Some(kind) = path_classification {
         return kind;
     }
-    let blank_inside_python_string =
-        blank_change_inside_python_string(hunk, old_comment_states, new_comment_states);
+    let blank_inside_multiline_string =
+        blank_change_inside_multiline_string(hunk, old_comment_states, new_comment_states);
     let mut has_changed = false;
     let mut any_import = false;
     let mut all_import_or_blank = true;
@@ -548,12 +548,12 @@ fn classify_hunk(
         any_import = any_import || is_import;
         all_import_or_blank = all_import_or_blank && (content.trim().is_empty() || is_import);
     }
-    if any_import && all_import_or_blank && !blank_inside_python_string {
+    if any_import && all_import_or_blank && !blank_inside_multiline_string {
         return ReviewChangeKind::Imports;
     }
     if has_changed
         && !stylesheet
-        && !blank_inside_python_string
+        && !blank_inside_multiline_string
         && formatting_hunk(hunk, indentation_sensitive_path(path))
     {
         return ReviewChangeKind::Formatting;
@@ -765,7 +765,10 @@ fn build_file(
         } else {
             head_reader.read_blob_text(&inventory_file.path)?
         };
-        let old_source = if family == LanguageFamily::Python {
+        let old_source = if matches!(
+            family,
+            LanguageFamily::Python | LanguageFamily::Script | LanguageFamily::Go
+        ) {
             let old_path = match inventory_file.previous_path.as_deref() {
                 Some(path) => path,
                 None => &inventory_file.path,
@@ -789,10 +792,6 @@ fn build_file(
         };
         let old_comment_states =
             old_source.as_deref().map(|source| tokens::comment_line_states(family, source));
-        let new_comment_states = (family == LanguageFamily::Python)
-            .then_some(source.as_deref())
-            .flatten()
-            .map(|source| tokens::comment_line_states(family, source));
         let mut section_id_occurrences = BTreeMap::new();
         for hunk in &diff_file.hunks {
             let (fingerprint, content_anchor) = section_fingerprints(&inventory_file.path, hunk);
@@ -812,7 +811,7 @@ fn build_file(
                     stylesheet,
                     hunk,
                     old_comment_states.as_ref(),
-                    new_comment_states.as_ref(),
+                    comment_states.as_ref(),
                 ),
                 tokens: tokenize_hunk(
                     &inventory_file.path,

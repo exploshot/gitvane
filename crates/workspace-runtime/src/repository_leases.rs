@@ -129,6 +129,7 @@ pub enum RepositoryLeaseTestPhase {
 #[cfg(feature = "lease-test-support")]
 pub trait RepositoryLeaseTestHook: Send + Sync {
     fn reached(&self, phase: RepositoryLeaseTestPhase);
+    fn drop_release_failure(&self, _error: &LeaseError) {}
     fn rotation_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
         None
     }
@@ -306,11 +307,12 @@ impl RepositoryLocalLeasePermit {
         #[cfg(feature = "lease-test-support")]
         if notify {
             self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
-            if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
-                hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
-            }) {
-                return Err(error);
-            }
+        }
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
+            hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
+        }) {
+            return Err(error);
         }
         #[cfg(not(feature = "lease-test-support"))]
         let _ = notify;
@@ -344,7 +346,13 @@ impl RepositoryLocalLeasePermit {
 impl Drop for RepositoryLocalLeasePermit {
     fn drop(&mut self) {
         if !self.inherited {
-            let _ = self.close_record(false);
+            if let Err(error) = self.close_record(false) {
+                eprintln!("repository lease drop release failed: {error}");
+                #[cfg(feature = "lease-test-support")]
+                if let Some(hook) = &self.backend.hook {
+                    hook.drop_release_failure(&error);
+                }
+            }
         }
         let _ = flock(&self.control, FlockOperation::Unlock);
         if !self.inherited {

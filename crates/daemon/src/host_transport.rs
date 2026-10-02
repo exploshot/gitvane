@@ -10,6 +10,7 @@ const CONFIG_LIMIT: u64 = 4096;
 const CONFIG_VERSION: u16 = 1;
 const INVALID_CONFIG: &str = "host transport credential configuration is invalid";
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
+const HOME_VARIABLE: &str = "HOME";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -19,7 +20,13 @@ struct HostConfig {
 }
 
 pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
-    let home = std::env::var_os("HOME").ok_or(DaemonBootstrapError::InvalidPath)?;
+    prepare_with_home(std::env::var_os(HOME_VARIABLE))
+}
+
+fn prepare_with_home(home: Option<std::ffi::OsString>) -> owned_runtime::Result<HostSshAgent> {
+    let Some(home) = home else {
+        return Ok(HostSshAgent::disabled());
+    };
     let home = PathBuf::from(home);
     if !home.is_absolute() {
         return Err(DaemonBootstrapError::InvalidPath);

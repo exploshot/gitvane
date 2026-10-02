@@ -19,6 +19,7 @@ const DECORATED_REMOTE_PATH: &str = "remote URL path must not carry a query or a
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRepositoryIdentity {
     host: String,
+    port: u16,
     owner: String,
     name: String,
 }
@@ -26,6 +27,10 @@ pub struct RemoteRepositoryIdentity {
 impl RemoteRepositoryIdentity {
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     pub fn full_path(&self) -> String {
@@ -61,6 +66,7 @@ pub fn parse_remote_repository_identity(url: &str) -> Result<RemoteRepositoryIde
         .ok_or_else(|| Error::Validation { reason: MALFORMED_REMOTE_PATH.to_string() })?;
     Ok(RemoteRepositoryIdentity {
         host: identity.host().to_string(),
+        port: identity.port(),
         // see NGG-347: multi-segment owners fold into one joined string, so a
         // self-managed base path can still collide two distinct repositories.
         owner: segments.join("/"),

@@ -113,6 +113,7 @@ pub async fn resolve_local_repository_for_provider_remote(
     gitvane_core::repository_provider_links::resolve_reverse_link(
         store.inner(),
         host,
+        identity.port(),
         identity.full_path(),
     )
     .await

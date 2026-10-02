@@ -191,7 +191,11 @@ fn bounded_top(top: u32) -> Result<u32> {
 
 pub fn parse_search_results(value: &Value, top: u32) -> Result<Vec<IssuePreviewDto>> {
     let top = bounded_top(top)?;
-    wire::root_list(value, "issues")?.iter().take(top as usize).map(parse_issue_preview).collect()
+    let issues = wire::root_list(value, "issues")?;
+    if issues.len() > top as usize {
+        return Err(wire::rejected("issues"));
+    }
+    issues.iter().map(parse_issue_preview).collect()
 }
 
 fn valid_search_query(raw: &str) -> Result<&str> {

@@ -121,17 +121,17 @@ fn parses_an_unassigned_issue_without_error() {
 }
 
 #[tokio::test]
-async fn search_results_stop_at_the_requested_limit() {
-    const REQUESTED_LIMIT: u32 = 2;
-    const RESPONSE_COUNT: usize = 3;
+async fn search_results_reject_responses_over_the_requested_limit() {
+    const REQUESTED_LIMIT: u32 = 1;
+    const RESPONSE_COUNT: usize = 2;
     let mut first = issue(None);
     first["idReadable"] = json!("NGG-1");
     let mut second = issue(None);
     second["idReadable"] = json!("NGG-2");
-    let mut extra = issue(None);
-    extra["idReadable"] = json!("NGG-3");
-    let response = json!([first, second, extra]);
-    assert_eq!(response.as_array().expect("issue list").len(), RESPONSE_COUNT);
+    let response = json!([first, second]);
+    let population = response.as_array().expect("issue list").len();
+    assert!(population >= 2, "over-limit issue response must be populated");
+    assert_eq!(population, RESPONSE_COUNT);
 
     let key = PKey::from_ec_key(
         EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
@@ -194,11 +194,9 @@ async fn search_results_stop_at_the_requested_limit() {
         .expect("local client");
     let token = ApiToken::new(TOKEN).expect("token");
     let client = IssueClient::with_client(token, client).expect("YouTrack client");
-    let results = client.search_issues("project: NGG", REQUESTED_LIMIT).await.expect("search");
+    let result = client.search_issues("project: NGG", REQUESTED_LIMIT).await;
     server.join().expect("server thread");
-    assert_eq!(results.len(), REQUESTED_LIMIT as usize);
-    assert_eq!(results[0].id, "NGG-1");
-    assert_eq!(results[1].id, "NGG-2");
+    assert!(result.is_err(), "an over-limit response must be rejected");
 }
 
 #[test]

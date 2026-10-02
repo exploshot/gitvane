@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use providers::parse_remote_repository_identity;
 use shared_errors::Error;
 
+const CUSTOM_HTTPS_PORT: u16 = 8443;
+
 struct Case {
     url: &'static str,
     host: &'static str,
@@ -68,6 +70,24 @@ fn parses_supported_remote_url_shapes() {
             case.url
         );
     }
+}
+
+#[test]
+fn remote_repository_identity_keeps_the_port_for_link_matching() {
+    const REMOTE_URLS: [&str; 2] =
+        ["https://host:8443/owner/repo.git", "https://host/owner/repo.git"];
+    assert!(REMOTE_URLS.len() >= 2, "port identity cases must be populated");
+    let identities: Vec<_> = REMOTE_URLS
+        .iter()
+        .map(|url| parse_remote_repository_identity(url).expect("remote identity parses"))
+        .collect();
+    let population = identities.len();
+    assert!(population >= 2, "parsed remote identities must be populated");
+    assert_eq!(population, REMOTE_URLS.len());
+    assert_eq!(identities[0].host(), identities[1].host());
+    assert_eq!(identities[0].full_path(), identities[1].full_path());
+    assert_ne!(identities[0].port(), identities[1].port());
+    assert_eq!(identities[0].port(), CUSTOM_HTTPS_PORT);
 }
 
 #[test]

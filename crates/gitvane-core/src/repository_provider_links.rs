@@ -35,13 +35,31 @@ pub const REVIEW_TAB_DANGLING_LINK: &str =
 pub const REVIEW_TAB_SELECTED_REMOTE_MISMATCH: &str =
     "selected local repository does not match the pull request repository";
 const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link changed during removal";
+const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
+const DEFAULT_SSH_PORT: u16 = 22;
+const DEFAULT_HTTPS_PORT: u16 = 443;
 
 fn remote_matches_repository(
     remote: &RemoteRepositoryIdentitySnapshot,
     host: &str,
+    port: u16,
     full_path: &str,
 ) -> bool {
-    remote.host.eq_ignore_ascii_case(host) && remote.full_path.eq_ignore_ascii_case(full_path)
+    remote.host.eq_ignore_ascii_case(host)
+        && ports_match(remote.port, port)
+        && remote.full_path.eq_ignore_ascii_case(full_path)
+}
+
+fn ports_match(remote_port: u16, provider_port: u16) -> bool {
+    remote_port == provider_port
+        || (remote_port == DEFAULT_SSH_PORT && provider_port == DEFAULT_HTTPS_PORT)
+}
+
+fn provider_origin_port(origin: &str) -> Result<u16, Error> {
+    url::Url::parse(origin)
+        .map_err(|_| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })?
+        .port_or_known_default()
+        .ok_or_else(|| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })
 }
 
 fn repository_path_exists(path: &Path) -> Result<bool, Error> {
@@ -55,6 +73,7 @@ fn repository_path_exists(path: &Path) -> Result<bool, Error> {
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteRepositoryIdentitySnapshot {
     pub host: String,
+    pub port: u16,
     pub full_path: String,
 }
 
@@ -260,6 +279,7 @@ pub fn partition_remote_identities(
         match providers::parse_remote_repository_identity(&remote.sanitized_url) {
             Ok(identity) => identities.push(RemoteRepositoryIdentitySnapshot {
                 host: identity.host().to_string(),
+                port: identity.port(),
                 full_path: identity.full_path(),
             }),
             Err(error) => failures.push(UnrecognizedRemote {
@@ -378,21 +398,27 @@ pub async fn resolve_forward_link(
     for identity in &identities {
         let lookup_host = store::ProviderHost::parse(&identity.host)?;
         let accounts = store.find_provider_accounts_by_host(lookup_host).await?;
-        if accounts.is_empty() {
+        let mut endpoint_accounts = Vec::new();
+        for account in accounts {
+            if ports_match(identity.port, provider_origin_port(&account.origin)?) {
+                endpoint_accounts.push(account);
+            }
+        }
+        if endpoint_accounts.is_empty() {
             if !unconnected_hosts.contains(&identity.host) {
                 unconnected_hosts.push(identity.host.clone());
             }
             continue;
         }
         let account_ids: Vec<store::RecordId> =
-            accounts.iter().map(|account| account.id.clone()).collect();
+            endpoint_accounts.iter().map(|account| account.id.clone()).collect();
         let cached = store
             .find_provider_repositories_by_accounts_and_full_path(
                 account_ids,
                 identity.full_path.clone(),
             )
             .await?;
-        for account in accounts {
+        for account in endpoint_accounts {
             let linked = LinkedProviderRepository {
                 provider_account_id: account.id.as_str().to_string(),
                 host: identity.host.clone(),
@@ -456,16 +482,23 @@ pub async fn resolve_forward_link(
 pub async fn resolve_reverse_link(
     store: &store::SqlStore,
     host: store::ProviderHost,
+    port: u16,
     full_path: String,
 ) -> Result<ReverseRepositoryLinkResolution, Error> {
     let reported_host = host.as_str().to_string();
     let accounts = store.find_provider_accounts_by_host(host).await?;
-    if accounts.is_empty() {
+    let mut endpoint_accounts = Vec::new();
+    for account in accounts {
+        if ports_match(port, provider_origin_port(&account.origin)?) {
+            endpoint_accounts.push(account);
+        }
+    }
+    if endpoint_accounts.is_empty() {
         return Ok(ReverseRepositoryLinkResolution::UnconnectedHost { host: reported_host });
     }
 
     let account_ids: Vec<store::RecordId> =
-        accounts.iter().map(|account| account.id.clone()).collect();
+        endpoint_accounts.iter().map(|account| account.id.clone()).collect();
     let linked = store
         .find_linked_repositories_by_accounts_and_full_path(account_ids, full_path.clone())
         .await?;
@@ -535,6 +568,7 @@ pub async fn resolve_review_tab_repository_impl(
                  remote_id {remote_id}"
             ),
         })?;
+    let origin_port = provider_origin_port(&account.origin)?;
     let existing_link = store
         .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
         .await?;
@@ -557,6 +591,7 @@ pub async fn resolve_review_tab_repository_impl(
                                     remote_matches_repository(
                                         remote,
                                         account.host.as_str(),
+                                        origin_port,
                                         &provider_repository.full_path,
                                     )
                                 }),
@@ -637,6 +672,7 @@ pub async fn resolve_review_tab_repository_impl(
                     remote_matches_repository(
                         remote,
                         account.host.as_str(),
+                        origin_port,
                         &provider_repository.full_path,
                     )
                 }) {
@@ -777,8 +813,9 @@ pub async fn link_review_tab_repository_impl(
             table: store::PROVIDER_REPOSITORY_TABLE,
             detail: format!("{REVIEW_TAB_REPO_NOT_CACHED}: remote_id {remote_id}"),
         })?;
+    let origin_port = provider_origin_port(&account.origin)?;
     if !discovery.identities.iter().any(|remote| {
-        remote_matches_repository(remote, account.host.as_str(), &repository.full_path)
+        remote_matches_repository(remote, account.host.as_str(), origin_port, &repository.full_path)
     }) {
         return Err(Error::RecordNotFound {
             table: store::REPOSITORY_PROVIDER_LINK_TABLE,

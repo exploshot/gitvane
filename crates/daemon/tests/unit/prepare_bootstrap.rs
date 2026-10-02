@@ -163,6 +163,23 @@ fn journal_partial_attempt_cleanup_preserves_unrecorded_sibling() {
 }
 
 #[test]
+fn journal_removes_created_directory_when_open_fails() {
+    let fixture = Fixture::new();
+    let parent = base_directory(&fixture.root.join("runtime"), true).unwrap();
+    let path = fixture.root.join("runtime/attempt");
+    let mut journal = Journal::default();
+    let error = journal
+        .directory_with(&parent, "attempt", |_, _| {
+            Err(io_kind("injected_open", std::io::ErrorKind::Other))
+        })
+        .unwrap_err();
+    assert!(matches!(&error, Error::Io { operation: "injected_open", .. }));
+    assert!(path.is_dir());
+    assert!(matches!(journal.failure(error), Error::Io { operation: "injected_open", .. }));
+    assert!(!path.exists());
+}
+
+#[test]
 fn cancellation_before_install_creates_no_attempt_or_managed_state() {
     let fixture = Fixture::new();
     let error = prepare(

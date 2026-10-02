@@ -13,6 +13,14 @@ mod owned_runtime {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/owned_runtime.rs"));
 }
 
+mod owner_channel {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/owner_channel.rs"));
+
+    mod tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/owner_channel.rs"));
+    }
+}
+
 mod host_transport {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host_transport.rs"));
 

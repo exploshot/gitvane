@@ -1581,6 +1581,45 @@ async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
     queue.cancel("account").await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_fact_refresh_reruns_after_an_event_emitter_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
+    database.execute("DROP TABLE provider_repository", []).unwrap();
+    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
+    let queue_slot = Arc::new(Mutex::new(Some(Arc::clone(&queue))));
+    let rerun_barrier = Arc::new(std::sync::Barrier::new(2));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let emitter_queue = Arc::clone(&queue_slot);
+    let emitter_barrier = Arc::clone(&rerun_barrier);
+    let emitter_calls = Arc::clone(&calls);
+    let emit: FactRefreshEmitter = Arc::new(move |event| {
+        if emitter_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            let queue = emitter_queue.lock().unwrap().as_ref().unwrap().clone();
+            let barrier = Arc::clone(&emitter_barrier);
+            tokio::spawn(async move {
+                let rerun_emit: FactRefreshEmitter = Arc::new(|_| Ok(()));
+                queue.enqueue("account".to_string(), Arc::new(connection()), rerun_emit).await;
+                barrier.wait();
+            });
+            emitter_barrier.wait();
+            return Err(Error::Validation { reason: "emitter failed".to_string() });
+        }
+        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
+    });
+
+    queue.enqueue("account".to_string(), Arc::new(connection()), emit).await;
+
+    let rerun = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    assert_eq!(rerun.provider_account_id, "account");
+    assert_eq!(rerun.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    let attempts = calls.load(Ordering::SeqCst);
+    assert!(attempts >= 2);
+    queue.cancel("account").await;
+}
+
 #[tokio::test]
 async fn cancelling_fact_refresh_drops_an_in_flight_provider_sync() {
     let seed_transport = Arc::new(ScriptedTransport {

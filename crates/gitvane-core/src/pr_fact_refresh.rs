@@ -155,8 +155,20 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     Ok(result) => result,
                     Err(error) => {
                         eprintln!("PR fact refresh event failed: {error}");
-                        queue.pending.lock().await.remove(&provider_account_id);
-                        break;
+                        let mut pending = queue.pending.lock().await;
+                        match pending.get_mut(&provider_account_id) {
+                            Some(queued)
+                                if matches!(queued.state, FactRefreshRunState::RerunRequested) =>
+                            {
+                                queued.state = FactRefreshRunState::Running;
+                                queued.wake = Arc::new(tokio::sync::Notify::new());
+                                continue;
+                            }
+                            _ => {
+                                pending.remove(&provider_account_id);
+                                break;
+                            }
+                        }
                     }
                 };
                 if cancellation.is_cancelled()

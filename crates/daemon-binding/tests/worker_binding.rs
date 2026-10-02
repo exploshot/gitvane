@@ -900,7 +900,7 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
     assert_eq!(daemon.ready().await?, lease);
     assert_eq!(daemon.leases.snapshot()?.len(), 1);
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
-    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent)?);
+    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent).await?);
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(frames.len(), 1);
     let outcome = outcome(&frames)?;
@@ -968,7 +968,7 @@ async fn remote_worker_holds_repository_lease_until_it_drains() -> TestResult {
         "mutation",
     );
     assert!(matches!(occupied, Err(Error::WorktreeOccupiedByAgent { .. })));
-    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent)?);
+    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent).await?);
     daemon.until_terminal(&lease).await?;
     let hold = hold_repository_lease(
         Arc::clone(&daemon.repository.scope),

@@ -206,7 +206,7 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
     assert!(std::fs::read_dir(&objects)?.any(|entry| {
         entry.is_ok_and(|entry| !object_directories_before.contains(&entry.file_name()))
     }));
-    assert!(binding.revoke_grant(&owner.session, &grant)?);
+    assert!(binding.revoke_grant(&owner.session, &grant).await?);
     tokio::time::timeout(WAIT, lease.stop()).await??;
     client.close().await?;
     tokio::time::timeout(WAIT, serving).await???;

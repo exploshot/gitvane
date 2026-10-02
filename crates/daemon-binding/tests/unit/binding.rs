@@ -208,6 +208,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
 const DEADLINE: Duration = Duration::from_secs(10);
+const REVOCATION_WAIT: Duration = Duration::from_millis(50);
 const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
 
 #[tokio::test]
@@ -304,7 +305,7 @@ async fn old_remote_grant_never_inherits_a_reenrolled_scope_generation() {
         binding.execute(request(&session, old.clone(), 1), Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
     ));
-    assert!(binding.revoke_grant(&session.session_id, &old).unwrap());
+    assert!(binding.revoke_grant(&session.session_id, &old).await.unwrap());
     let fresh = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
     assert_ne!(old, fresh);
     assert!(binding.resolve_grant(&request(&session, old, 2)).is_err());
@@ -470,7 +471,7 @@ async fn captured_watcher_authority_signals_revocation_without_rebinding_old_gra
     let captured =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
     captured.checkpoint().unwrap();
-    assert!(binding.revoke_grant(&welcome.session_id, &grant).unwrap());
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await.unwrap());
     tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
     assert!(captured.checkpoint().is_err());
     let fresh = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
@@ -639,6 +640,44 @@ async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn clean_watcher_restarts_discard_an_earlier_failure_reason() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-watch-clean-restart-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let repository =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let worker = tokio::spawn(async move {
+        run_watch_with_retry(&repository, move || {
+            let attempt = observed.fetch_add(1, Ordering::AcqRel) + 1;
+            async move {
+                if attempt == 1 {
+                    Err(Error::Validation { reason: "earlier watcher failure".to_owned() })
+                } else {
+                    Ok(WatchOutcome::Restart)
+                }
+            }
+        })
+        .await
+    });
+    tokio::task::yield_now().await;
+    for _ in 1..WATCH_RETRY_MAX_ATTEMPTS {
+        tokio::time::advance(WATCH_RETRY_MAX_BACKOFF).await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(attempts.load(Ordering::Acquire), WATCH_RETRY_MAX_ATTEMPTS as usize);
+    assert!(matches!(
+        worker.await.unwrap(),
+        Err(Error::RemoteWatchRetriesExhausted {
+            attempts: WATCH_RETRY_MAX_ATTEMPTS,
+            reason,
+        }) if reason == WATCH_RESTARTED
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn watcher_revocation_cancels_pending_backoff() {
     let (root, _, _, binding) = fixture();
     let welcome = welcome("session-watch-revoke-12345678");
@@ -657,7 +696,7 @@ async fn watcher_revocation_cancels_pending_backoff() {
     });
     tokio::task::yield_now().await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
-    assert!(binding.revoke_grant(&welcome.session_id, &grant).unwrap());
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await.unwrap());
     assert!(worker.await.unwrap().is_ok());
     tokio::time::advance(WATCH_RETRY_MAX_BACKOFF).await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
@@ -673,6 +712,75 @@ fn mutation_request(
     request.method = RpcMethod::RepositoryMutation;
     request.params = operation.into();
     request
+}
+
+#[tokio::test]
+async fn revocation_drains_an_admitted_save_before_returning() {
+    use shared_types::{WorkingFileRead, WorkingFileSaveRequest};
+    use workspace_runtime::mutations::MutationOperation;
+
+    let (root, scope, scheduler, binding) = fixture();
+    let file = root.path().join("change.txt");
+    std::fs::write(&file, "before\n").unwrap();
+    let path = root.path().to_str().unwrap();
+    let version = match git_engine::read_working_file(path, "change.txt").unwrap() {
+        WorkingFileRead::Editable { version, .. } => version,
+        other => panic!("expected editable working file: {other:?}"),
+    };
+    let session = welcome("session-save-revoke-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let common = scope.admit(root.path()).unwrap().common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
+    let pending = mutation_request(
+        &session,
+        grant.clone(),
+        1,
+        MutationOperation::SaveWorkingFile {
+            request: WorkingFileSaveRequest {
+                path: "change.txt".to_owned(),
+                content: "after\n".to_owned(),
+                version,
+            },
+        },
+    );
+    let executor = binding.clone();
+    let mutation =
+        tokio::spawn(async move { executor.execute(pending, Cancellation::default()).await });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let revoker = binding.clone();
+    let session_id = session.session_id.clone();
+    let mut revocation =
+        tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant).await });
+    assert!(tokio::time::timeout(REVOCATION_WAIT, &mut revocation).await.is_err());
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(mutation.await.unwrap().is_err());
+    assert!(revocation.await.unwrap().unwrap());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "before\n");
 }
 
 #[tokio::test]
@@ -1075,6 +1183,6 @@ async fn repository_transport_uses_exact_session_grant_and_real_fetch() {
         RepositoryResult::Transport(workspace_runtime::transport::TransportResult::Fetch(_))
     ));
     assert_eq!(local.refname_to_id("refs/remotes/origin/main").unwrap(), tip);
-    assert!(binding.revoke_grant(&first.session_id, &grant).unwrap());
+    assert!(binding.revoke_grant(&first.session_id, &grant).await.unwrap());
     assert!(binding.execute(transport_request(&first, 4), Cancellation::default()).await.is_err());
 }

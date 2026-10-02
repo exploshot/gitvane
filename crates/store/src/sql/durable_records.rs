@@ -1,6 +1,6 @@
 use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Binary, Text};
+use diesel::sql_types::{BigInt, Binary, Bool, Text};
 use shared_errors::Result;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
@@ -30,15 +30,29 @@ fn checked_payload(table: &'static str, payload: Vec<u8>) -> Result<Vec<u8>> {
 
 fn checked_rows(table: &'static str, rows: Vec<DurableRecordRow>) -> Result<Vec<DurableRecordRow>> {
     for row in &rows {
+        validate_key(table, row.record_key_oversized, row.record_key.len())?;
         validate_payload(table, &row.payload, DURABLE_RECORD_BUDGET_BYTES)?;
     }
     Ok(rows)
+}
+
+fn validate_key(table: &'static str, oversized: bool, key_bytes: usize) -> Result<()> {
+    if oversized || key_bytes > DURABLE_RECORD_BUDGET_BYTES {
+        return Err(sql_failure(
+            OVERSIZED_OPERATION,
+            table,
+            format!("durable record key exceeds budget {DURABLE_RECORD_BUDGET_BYTES} bytes"),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(QueryableByName)]
 pub(crate) struct DurableRecordRow {
     #[diesel(sql_type = Text)]
     pub record_key: String,
+    #[diesel(sql_type = Bool)]
+    record_key_oversized: bool,
     #[diesel(sql_type = Binary)]
     pub payload: Vec<u8>,
 }
@@ -75,7 +89,7 @@ pub(crate) fn list(
     table: &'static str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
+        "SELECT CASE WHEN length(CAST(record_key AS BLOB)) > {DURABLE_RECORD_BUDGET_BYTES} THEN '' ELSE record_key END AS record_key, length(CAST(record_key AS BLOB)) > {DURABLE_RECORD_BUDGET_BYTES} AS record_key_oversized, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY {table}.record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
     ))
         .load(connection)
         .map_err(sql_err("durable_list", table))
@@ -88,8 +102,8 @@ pub(crate) fn list_prefix(
     prefix: &str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key >= ?1 \
-         AND record_key < ?2 ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
+        "SELECT CASE WHEN length(CAST(record_key AS BLOB)) > {DURABLE_RECORD_BUDGET_BYTES} THEN '' ELSE record_key END AS record_key, length(CAST(record_key AS BLOB)) > {DURABLE_RECORD_BUDGET_BYTES} AS record_key_oversized, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key >= ?1 \
+         AND record_key < ?2 ORDER BY {table}.record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
     ))
     .bind::<Text, _>(prefix)
     .bind::<Text, _>(&prefix_upper_bound(prefix)?)
@@ -222,12 +236,8 @@ pub(crate) fn security_list(
         payload_budget_bytes.checked_add(PAYLOAD_OVERFLOW_PROBE_BYTES).ok_or_else(|| {
             sql_failure("durable_security_list", table, "security payload cap overflow".to_owned())
         })?;
-    let read_key_chars =
-        key_budget_bytes.checked_add(PAYLOAD_OVERFLOW_PROBE_BYTES).ok_or_else(|| {
-            sql_failure("durable_security_list", table, "security key cap overflow".to_owned())
-        })?;
     let rows: Vec<DurableRecordRow> = diesel::sql_query(format!(
-        "SELECT substr(record_key, 1, {read_key_chars}) AS record_key, substr(CAST(payload AS BLOB), 1, {read_bytes}) AS payload FROM {table} WHERE grantee = ?1 \
+        "SELECT CASE WHEN length(CAST(record_key AS BLOB)) > {key_budget_bytes} THEN '' ELSE record_key END AS record_key, length(CAST(record_key AS BLOB)) > {key_budget_bytes} AS record_key_oversized, substr(CAST(payload AS BLOB), 1, {read_bytes}) AS payload FROM {table} WHERE grantee = ?1 \
          ORDER BY {table}.record_key LIMIT {query_limit}"
     ))
     .bind::<Text, _>(grantee)
@@ -237,7 +247,7 @@ pub(crate) fn security_list(
         return Err(list_limit_exceeded("durable_security_list", table, row_limit));
     }
     for row in &rows {
-        if row.record_key.len() > key_budget_bytes {
+        if row.record_key_oversized || row.record_key.len() > key_budget_bytes {
             return Err(sql_failure(
                 "durable_security_list",
                 table,

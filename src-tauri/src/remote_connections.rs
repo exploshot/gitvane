@@ -439,14 +439,16 @@ impl RemoteConnections {
         let Some(response) = response else {
             return Err(state.jobs.interrupted(&job, registration)?);
         };
-        let current = state.fence(owner, endpoint, &binding.session).is_ok();
+        let fence = state.fence(owner, endpoint, &binding.session);
         let response = response.and_then(|response| matched(response, &operation));
         let failure = match &response {
             Ok(RpcResponse::Success(_)) => None,
             Ok(RpcResponse::Failure(failure)) => Some(failure.error.message.as_str().to_owned()),
             Err(error) => Some(error.to_string()),
         };
-        state.jobs.complete(&job, registration, current, failure)?;
+        let completion = state.jobs.complete(&job, registration, fence.is_ok(), failure);
+        fence?;
+        completion?;
         response
     }
 

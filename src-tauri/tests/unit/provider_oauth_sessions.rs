@@ -177,6 +177,26 @@ async fn failed_keychain_deletion_keeps_the_session_usable_until_retry() {
 }
 
 #[tokio::test]
+async fn failed_validator_cleanup_after_oauth_disconnect_marks_account_unavailable() {
+    let fixture = Fixture::new(ProviderKind::GitHub, false);
+    let retained = fixture.session().await;
+    let initial = fixture.service.accounts().await.unwrap();
+    assert_eq!(initial.accounts.len(), 1);
+    assert_eq!(fixture.credentials.entries.lock().unwrap().len(), 1);
+    fixture.service.sql.close().await.unwrap();
+
+    assert!(matches!(fixture.service.disconnect(&fixture.id).await, Err(Error::Store { .. })));
+    assert!(retained.access_token().await.is_err());
+    assert!(fixture.credentials.entries.lock().unwrap().is_empty());
+    let listing = fixture.service.accounts().await.unwrap();
+    assert!(listing.accounts.is_empty());
+    assert_eq!(listing.unavailable.len(), 1);
+    assert_eq!(listing.unavailable[0].connection_id, fixture.id);
+    assert!(listing.unavailable[0].can_disconnect);
+    assert!(store::get_provider_profile(&fixture.database, &fixture.id).unwrap().is_some());
+}
+
+#[tokio::test]
 async fn restored_gitlab_read_only_sessions_never_offer_review_writes() {
     for (kind, read_only, allowed) in [
         (ProviderKind::GitHub, false, true),

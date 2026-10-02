@@ -2245,9 +2245,9 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
         replies.push(gitlab_ok_response(files.clone(), Some(&next), &[]));
     }
     replies.push(gitlab_ok_response(files.clone(), None, &[]));
-    replies.push(gitlab_changes_coverage(1, false));
+    replies.push(gitlab_changes_coverage_for(1, false, OID_A, OID_C));
     replies.push(gitlab_ok_response(files, None, &[]));
-    replies.push(gitlab_changes_coverage(1, false));
+    replies.push(gitlab_changes_coverage_for(1, false, OID_C, OID_B));
     let transport = ScriptedTransport::new(replies);
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());

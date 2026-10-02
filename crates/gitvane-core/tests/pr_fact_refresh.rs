@@ -199,7 +199,13 @@ fn github_repository_response() -> TransportResult {
 }
 
 fn gitlab_complete_changes() -> Value {
-    json!({"changes_count": "1", "changes": [{}], "overflow": false})
+    json!({
+        "changes_count": "1",
+        "changes": [{}],
+        "overflow": false,
+        "sha": TEST_HEAD,
+        "diff_refs": { "base_sha": TEST_BASE },
+    })
 }
 
 fn gitlab_merge_request(merge_status: &str, detailed_status: &str, has_conflicts: bool) -> Value {

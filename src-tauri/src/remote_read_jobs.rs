@@ -40,7 +40,7 @@ pub(super) enum TransportSettlement {
     OutcomeUnknown,
 }
 
-struct ReadJob {
+pub(super) struct ReadJob {
     registration: ReadRegistration,
     kind: JobKind,
     owner: Arc<()>,
@@ -67,7 +67,7 @@ impl ReadJob {
 
 #[derive(Default)]
 pub(super) struct ReadJobs {
-    jobs: HashMap<JobId, ReadJob>,
+    pub(super) jobs: HashMap<JobId, ReadJob>,
     order: VecDeque<JobId>,
     local: HashMap<JobId, usize>,
     registrations: u64,

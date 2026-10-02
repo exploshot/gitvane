@@ -995,7 +995,7 @@ fn saturated_read_job_registry_preserves_superseded_candidate() {
         jobs.register(&job, &owner, Weak::new(), false, JobKind::Read).unwrap();
         fillers.push(job);
     }
-    assert!(fillers.len() >= 1);
+    assert!(!fillers.is_empty());
     assert_eq!(fillers.len() + 1, READ_JOB_CAPACITY);
     assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
 

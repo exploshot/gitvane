@@ -74,11 +74,16 @@ impl RateLimit {
         let limit = first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?;
         let remaining = first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?;
         let reset_epoch_seconds = first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)?;
+        let mut retry_after_values = headers.get_all(RETRY_AFTER_HEADER).iter();
+        let retry_after = retry_after_values.next();
+        if retry_after_values.next().is_some() {
+            return Err(malformed());
+        }
         let retry_after_seconds = match read_numeric_header(headers, RETRY_AFTER_HEADER) {
             HeaderReading::Absent => None,
             HeaderReading::Value(seconds) => Some(seconds),
             HeaderReading::Malformed => {
-                let raw = headers.get(RETRY_AFTER_HEADER).ok_or_else(malformed)?;
+                let raw = retry_after.ok_or_else(malformed)?;
                 Some(retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?)?)
             }
         };

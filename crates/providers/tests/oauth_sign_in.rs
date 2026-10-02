@@ -129,6 +129,22 @@ impl BrowserOpener for BlockingOpener {
     }
 }
 
+struct BlockingReopenOpener {
+    calls: AtomicI64,
+    entered: Arc<Barrier>,
+    release: Arc<Barrier>,
+}
+
+impl BrowserOpener for BlockingReopenOpener {
+    fn open(&self, _url: &str) -> Result<()> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
+            self.entered.wait();
+            self.release.wait();
+        }
+        Ok(())
+    }
+}
+
 struct ScriptedTransport {
     replies: Mutex<VecDeque<Value>>,
     statuses: Mutex<VecDeque<StatusCode>>,
@@ -673,6 +689,49 @@ async fn cancelling_a_device_attempt_is_final() {
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
     assert_eq!(harness.transport.requests().len(), requests_at_cancel);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_serializes_with_manual_device_verification_reopen() {
+    let clock = FakeClock::new();
+    let sleeper = FakeSleeper::new(&clock, false);
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    configure();
+    let transport = ScriptedTransport::repeating(
+        vec![device_authorization(900, 5)],
+        json!({ "error": "authorization_pending" }),
+    );
+    let registry = Arc::new(SignInRegistry::new(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        Arc::new(BlockingReopenOpener {
+            calls: AtomicI64::new(0),
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+        }) as Arc<dyn BrowserOpener>,
+        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        RecordingSink::new() as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    settle(&registry, &started.attempt_id, |status| status.user_code.is_some()).await;
+
+    let reopen_registry = Arc::clone(&registry);
+    let reopen_id = started.attempt_id.clone();
+    let reopening =
+        tokio::spawn(async move { reopen_registry.reopen_verification(&reopen_id).await });
+    let entered_barrier = Arc::clone(&entered);
+    tokio::task::spawn_blocking(move || entered_barrier.wait()).await.unwrap();
+
+    let cancel_registry = Arc::clone(&registry);
+    let cancel_id = started.attempt_id.clone();
+    let mut cancellation = tokio::spawn(async move { cancel_registry.cancel(&cancel_id).await });
+    let cancelled_before_reopen_completed =
+        tokio::time::timeout(SETTLE_TICK, &mut cancellation).await.is_ok();
+    release.wait();
+    assert!(!cancelled_before_reopen_completed);
+    reopening.await.unwrap().unwrap();
+    assert_eq!(cancellation.await.unwrap().unwrap().state, ProviderSignInState::Cancelled);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

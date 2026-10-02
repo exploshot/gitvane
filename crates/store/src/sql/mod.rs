@@ -82,6 +82,7 @@ pub use presets::{
 };
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, find_provider_account_team_refresh, replace_provider_account_teams,
+    replace_provider_account_teams_if_newer,
 };
 pub use pull_request_cache::{
     ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
@@ -136,11 +137,11 @@ pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
 pub use stack::{
-    APPLY_STACK_IMPORT_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
-    REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,
-    WRITE_STACK_OPERATION, apply_stack_import, delete_stack, import_stack,
-    list_stacks_for_repository, load_stack, load_stack_with_import, replace_stack_if_unchanged,
-    write_stack,
+    APPLY_STACK_IMPORT_OPERATION, CREATE_STACK_OPERATION, DELETE_STACK_OPERATION,
+    IMPORT_STACK_OPERATION, REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication,
+    StackImportWrite, WRITE_STACK_OPERATION, apply_stack_import, create_stack, delete_stack,
+    import_stack, list_stacks_for_repository, load_stack, load_stack_with_import,
+    replace_stack_if_unchanged, write_stack,
 };
 pub use stack_operation::{
     APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION, COMPLETE_STACK_RESTACK,

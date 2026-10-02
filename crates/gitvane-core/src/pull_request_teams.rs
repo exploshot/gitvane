@@ -7,6 +7,7 @@ use shared_types::{PrTeamMembershipStatus, ViewerTeams, ViewerTeamsOutcome};
 use store::{ProviderAccountTeamRefresh, RecordId, SqlStore};
 
 pub const VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS: i64 = 900;
+const NEWER_TEAM_REFRESH_MISSING: &str = "team refresh disappeared after a newer refresh won";
 
 pub trait TeamMembershipSource: Send + Sync {
     fn viewer_teams(&self)
@@ -36,15 +37,44 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
         Err(error) => Ok(PrTeamMembershipStatus::RefreshFailed { detail: error.to_string() }),
         Ok(ViewerTeamsOutcome::Available(teams)) => {
             let count = teams.len();
-            store.replace_provider_account_teams(account.clone(), teams, now).await?;
-            Ok(PrTeamMembershipStatus::Refreshed { teams: count })
+            if store.replace_provider_account_teams_if_newer(account.clone(), teams, now).await? {
+                Ok(PrTeamMembershipStatus::Refreshed { teams: count })
+            } else {
+                let refresh = store
+                    .find_provider_account_team_refresh(account.clone())
+                    .await?
+                    .ok_or_else(|| shared_errors::Error::Validation {
+                        reason: NEWER_TEAM_REFRESH_MISSING.to_string(),
+                    })?;
+                Ok(PrTeamMembershipStatus::Current {
+                    teams: refresh.teams,
+                    refreshed_at: refresh.refreshed_at,
+                })
+            }
         }
         Ok(ViewerTeamsOutcome::Unavailable(reason)) => {
             let stale_at = now.saturating_sub(VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS);
-            store
-                .replace_provider_account_teams(account.clone(), ViewerTeams::none(), stale_at)
-                .await?;
-            Ok(PrTeamMembershipStatus::Unavailable { reason })
+            if store
+                .replace_provider_account_teams_if_newer(
+                    account.clone(),
+                    ViewerTeams::none(),
+                    stale_at,
+                )
+                .await?
+            {
+                Ok(PrTeamMembershipStatus::Unavailable { reason })
+            } else {
+                let refresh = store
+                    .find_provider_account_team_refresh(account.clone())
+                    .await?
+                    .ok_or_else(|| shared_errors::Error::Validation {
+                        reason: NEWER_TEAM_REFRESH_MISSING.to_string(),
+                    })?;
+                Ok(PrTeamMembershipStatus::Current {
+                    teams: refresh.teams,
+                    refreshed_at: refresh.refreshed_at,
+                })
+            }
         }
     }
 }

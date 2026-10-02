@@ -36,6 +36,27 @@ const CROSS_REPOSITORY_WRITE: &str = "stack id belongs to another repository ide
 pub(crate) struct StackRepository;
 
 impl StackRepository {
+    pub(crate) fn insert_only(conn: &mut SqliteConnection, record: &StackRecord) -> Result<bool> {
+        use crate::sql::schema::stack::dsl as stack_dsl;
+
+        record.validated()?;
+        let inserted = diesel::insert_into(stack_dsl::stack)
+            .values(DbStack::from_record(record))
+            .on_conflict(stack_dsl::id)
+            .do_nothing()
+            .execute(conn)
+            .map_err(|error| map_backend_error(UPSERT_OPERATION, STACK_TABLE, error))?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        Self::replace_nodes(conn, &record.id, &record.nodes)?;
+        Self::replace_frozen_branches(conn, &record.id, &record.frozen_branches)?;
+        Self::replace_edges(conn, &record.id, &record.edges)?;
+        Self::replace_bindings(conn, &record.id, &record.nodes)?;
+        Self::replace_native_chain_overrides(conn, &record.id, &record.native_chain_overrides)?;
+        Ok(true)
+    }
+
     pub(crate) fn upsert(conn: &mut SqliteConnection, record: &StackRecord) -> Result<()> {
         use crate::sql::schema::stack::dsl as stack_dsl;
 

@@ -1100,9 +1100,13 @@ pub fn create_stack_impl(
     git_engine::validate_stack_membership(&siblings)?;
     let timestamp = now_unix_ms()?;
     let record = stack_to_stored(services, &stack, timestamp, timestamp)?;
-    match stack_import_record_for(services, &stack) {
-        Some(import) => block_on(store.import_stack(record, import))?,
-        None => block_on(store.write_stack(record))?,
+    if !block_on(store.create_stack(record, stack_import_record_for(services, &stack)))? {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::StackAlreadyExists {
+                command: CREATE_STACK_COMMAND.to_string(),
+                stack_id,
+            },
+        });
     }
     Ok(stack)
 }

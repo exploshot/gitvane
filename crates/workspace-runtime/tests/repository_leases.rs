@@ -143,6 +143,7 @@ fn phase_name(
         InactiveFrameWrittenBeforeFileSync => "inactive-frame",
         InactiveFrameWritten => "inactive-written",
         BeforeReleaseFrameWrite => "before-release-frame-write",
+        BeforeDropReleaseFrameWrite => "before-drop-release-frame-write",
         BeforeReleaseUnlock => "before-release-unlock",
         BeforeBreakUnlock => "before-break-unlock",
         RepositoryLockAcquired => "repository-lock-acquired",
@@ -177,6 +178,7 @@ fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::Reposit
         "inactive-frame" => InactiveFrameWrittenBeforeFileSync,
         "inactive-written" => InactiveFrameWritten,
         "before-release-frame-write" => BeforeReleaseFrameWrite,
+        "before-drop-release-frame-write" => BeforeDropReleaseFrameWrite,
         "before-release-unlock" => BeforeReleaseUnlock,
         "before-break-unlock" => BeforeBreakUnlock,
         "repository-lock-acquired" => RepositoryLockAcquired,
@@ -583,7 +585,7 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ObserveDr
         phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
     ) -> Option<LeaseError> {
         (phase
-            == workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
+            == workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeDropReleaseFrameWrite)
             .then_some(LeaseError::StateUnavailable)
     }
 

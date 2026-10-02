@@ -152,28 +152,30 @@ describe('repository diff read admission', () => {
     expect(store.diffFiles).toEqual([])
   })
 
-  it('loads the staged side of a partially staged path before an obsolete unstaged read settles', async () => {
+  it('loads the staged body while an obsolete unstaged body is still pending', async () => {
     const store = ready()
     const first = deferred<Result<DiffFile, IpcError>>()
     commands.getDiffFile.mockReturnValueOnce(first.promise)
-    const unstaged = store.selectDiffPath(paths[0]!)
+    const unstaged = store.loadDiff(false, null, paths[0]!)
+    await flushPromises()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
     expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' }, paths[0])
 
+    const listingOwner = store.diffReadOwner.working
     store.setDiffTarget({ kind: 'indexToHead' })
+    expect(store.diffReadOwner.working).toBe(listingOwner)
     const staged = store.loadDiff(false, null, paths[0]!)
     await flushPromises()
-    const stagedListStarted = commands.listDiffFiles.mock.calls.some(call => call[0] === '/repo'
-      && call[1]?.kind === 'indexToHead')
-    const stagedFileStarted = commands.getDiffFile.mock.calls.some(call => call[0] === '/repo'
-      && call[1]?.kind === 'indexToHead' && call[2] === paths[0])
-    const stagedReadyBeforeOldRead = store.diffTarget.kind === 'indexToHead'
-      && store.diffLoadState === 'ready' && store.diffFiles.length > 0
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(commands.listDiffFiles).toHaveBeenLastCalledWith('/repo', { kind: 'indexToHead' })
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(2)
+    expect(commands.getDiffFile).toHaveBeenLastCalledWith('/repo', { kind: 'indexToHead' }, paths[0])
+    expect(store.diffTarget).toEqual({ kind: 'indexToHead' })
+    expect(store.diffFiles).toEqual([files[0]!])
+    expect(store.diffLoadState).toBe('ready')
 
     first.resolve({ status: 'ok', data: files[0]! })
     await Promise.all([unstaged, staged])
-    expect(stagedListStarted).toBe(true)
-    expect(stagedFileStarted).toBe(true)
-    expect(stagedReadyBeforeOldRead).toBe(true)
     expect(store.diffTarget).toEqual({ kind: 'indexToHead' })
     expect(store.workingDiffPath).toBe(paths[0])
     expect(store.diffFiles).toEqual([files[0]!])

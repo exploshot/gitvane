@@ -310,6 +310,27 @@ describe('GcRepositoryView', () => {
     expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(false)
   })
 
+  it('renders the staged hunk action while obsolete unstaged hydration is pending', async () => {
+    let settle!: (result: { status: 'ok'; data: DiffFile }) => void
+    const pending = new Promise<{ status: 'ok'; data: DiffFile }>(resolve => { settle = resolve })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    commands.getDiffFile.mockReturnValueOnce(pending)
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null })
+    const unstaged = store.loadDiff(false, null, diffFile.newPath)
+    await flushPromises()
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    wrapper.getComponent(GcRepositoryStatusPanel).vm.$emit('select', diffFile.newPath, 'staged')
+    await flushPromises()
+    expect(store.diffLoadState).toBe('ready')
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('file')).toEqual(diffFile)
+    expect(wrapper.find('[data-ui="repo.diff"] [data-staging-verb="unstage"]').exists()).toBe(true)
+    settle({ status: 'ok', data: diffFile })
+    await unstaged
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.diff"] [data-staging-verb="unstage"]').exists()).toBe(true)
+  })
+
   it('selecting a stash requests a treeToTree diff against its parent commit', async () => {
     const STASH_SHA = 'a'.repeat(40)
     const PARENT_SHA = 'f'.repeat(40)

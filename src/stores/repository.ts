@@ -186,7 +186,7 @@ export interface RepositoryTabState {
 }
 
 export interface RepositoryTabHandles {
-  diffReadOwner: { working: symbol; commit: symbol }
+  diffReadOwner: { working: symbol; workingFile: symbol; commit: symbol }
   refreshGeneration: number
   statusGeneration: number
   worktreeGeneration: number
@@ -279,7 +279,7 @@ function initialTabState(): RepositoryTabState {
 
 function initialTabHandles(): RepositoryTabHandles {
   return {
-    diffReadOwner: markRaw({ working: Symbol(), commit: Symbol() }),
+    diffReadOwner: markRaw({ working: Symbol(), workingFile: Symbol(), commit: Symbol() }),
     refreshGeneration: 0,
     statusGeneration: 0,
     worktreeGeneration: 0,
@@ -1451,7 +1451,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       const history = kind === 'commit'
-      const owner = tab.handles.diffReadOwner[kind]
+      const owner = history ? tab.handles.diffReadOwner.commit : tab.handles.diffReadOwner.workingFile
       const fileGenerationKey = history ? 'commitDiffFileGeneration' : 'diffFileGeneration'
       const collectionGenerationKey = history ? 'commitDiffGeneration' : 'diffGeneration'
       const filesKey = history ? 'commitDiffFiles' : 'diffFiles'
@@ -1472,7 +1472,8 @@ export const useRepositoryStore = defineStore('repository', {
       if (repoPath === null || path === null || target === null) return
       const current = (): RepositoryTabSlice | null => {
         const live = this.resolveTab(scope)
-        return live !== null && live.handles.diffReadOwner[kind] === owner && live.handles[fileGenerationKey] === generation
+        return live !== null && (history ? live.handles.diffReadOwner.commit : live.handles.diffReadOwner.workingFile) === owner
+          && live.handles[fileGenerationKey] === generation
           && live.handles[collectionGenerationKey] === collectionGeneration
           && live.handles.loadGeneration === loadGeneration && live.state.repoPath === repoPath
           && live.state[pathKey] === path ? live : null
@@ -1580,7 +1581,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       this.resetDiff(scope)
-      tab.handles.diffReadOwner = markRaw({ ...tab.handles.diffReadOwner, working: Symbol() })
+      tab.handles.diffReadOwner = markRaw({ ...tab.handles.diffReadOwner, workingFile: Symbol() })
       tab.state.diffTarget = { ...target }
     },
     async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null, admitted = false): Promise<void> {
@@ -1592,7 +1593,7 @@ export const useRepositoryStore = defineStore('repository', {
         const generation = tab.handles.diffGeneration
         const loadGeneration = tab.handles.loadGeneration
         const repoPath = tab.state.repoPath
-        await diffReads(toRaw(this)).run(owner, () => {
+        await diffReads(toRaw(this)).run(tab.handles.diffReadOwner.workingFile, () => {
           const live = this.resolveTab(scope)
           return live !== null && live.handles.diffReadOwner.working === owner
             && live.handles.diffGeneration === generation && live.handles.loadGeneration === loadGeneration
@@ -1624,6 +1625,7 @@ export const useRepositoryStore = defineStore('repository', {
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
       }
       const loadedFor = workingListScope(repoPath, target)
+      const pendingHydration: { promise: Promise<void> | null } = { promise: null }
       const read = async (): Promise<void> => {
         try {
           const result = await fetchDiffFiles(repoPath, target)
@@ -1644,7 +1646,9 @@ export const useRepositoryStore = defineStore('repository', {
             ? wantedPath : first === undefined ? null : diffFilePath(first)
           live.state.diffLoadState = 'ready'
           if (live.state.workingDiffPath === null) live.state.diffFiles = []
-          else await this.hydrateDiffFile('working', scope, preserve, true)
+          else if (live.handles.diffFileGeneration === initialFileGeneration || live.state.workingDiffPath !== wantedPath) {
+            pendingHydration.promise = this.hydrateDiffFile('working', scope, preserve, admitted)
+          }
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
@@ -1655,8 +1659,8 @@ export const useRepositoryStore = defineStore('repository', {
       const tasks = useBackgroundTasksStore()
       const task = preserve ? tasks.begin({ kind: 'diff', repoPath, detail: previousPath }) : null
       try {
-        if (admitted) await read()
-        else await diffReads(toRaw(this)).run(owner, () => current() !== null, read)
+        await diffReads(toRaw(this)).run(owner, () => current() !== null, read)
+        if (pendingHydration.promise !== null) await pendingHydration.promise
       } finally {
         const settled = current()
         if (task !== null && settled === null) tasks.abandon(task)

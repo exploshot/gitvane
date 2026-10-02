@@ -425,7 +425,8 @@ async fn actual_replaced_inode_and_symlink_are_preserved_on_cleanup_refusal() {
         )
         .await
         .unwrap();
-        assert_eq!(fixture.stages().len(), 1);
+        let stages = fixture.stages();
+        assert_eq!(stages.len(), 1);
         let executable = PathBuf::from(staged.executable_path().unwrap());
         fs::rename(&executable, fixture.root.path().join("retained-original")).unwrap();
         let replacement = fixture.root.path().join("replacement");

@@ -24,6 +24,7 @@ import {
   REVIEW_CANVAS_CARD_PREVIEW_LINES,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
+  REVIEW_CANVAS_MAX_RENDERED_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
   REVIEW_CANVAS_MINIMAP,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
@@ -728,6 +729,36 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
   })
 
+  it('culls and bounds tree edges when one visible card has hundreds of offscreen children', async () => {
+    const requestedSections = REVIEW_CANVAS_MAX_RENDERED_EDGES + 40
+    const sourceFile = largeFile(0)
+    const section = sourceFile.sectionTree?.sections[0]
+    if (section === undefined || sourceFile.sectionTree === null) throw new Error('Missing source section')
+    const sections = Array.from({ length: requestedSections }, (_, index) => ({
+      ...section,
+      id: `section-${index}`,
+      title: `Section ${index}`,
+    }))
+    const files = [{
+      ...sourceFile,
+      sectionTree: { ...sourceFile.sectionTree, sections, branches: [] },
+    }]
+    const plan = {
+      ...largeAnalysis(),
+      files,
+      stacks: [reviewStack({ id: 'everything', title: 'Everything', explanation: 'Overview.', fileIds: [sourceFile.id] })],
+    }
+    expect(sections.length).toBeGreaterThan(REVIEW_CANVAS_MAX_RENDERED_EDGES)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
+
+    const renderedEdges = wrapper.findAll('.review-constellation-edge')
+    expect(renderedEdges.length).toBeGreaterThan(1)
+    expect(renderedEdges.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_EDGES)
+  })
+
   it('keeps narrow viewport rail declarations separate from the base layout', () => {
     expect(constellationDeclarations('.review-rail', NARROW_VIEWPORT_MEDIA)).toMatchObject({
       display: 'none',
@@ -1198,6 +1229,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     api(wrapper).zoomToFit()
     await nextTick()
+    expect(wrapper.find(`[data-review-canvas-node="section:file-${files.length - 1}:section-${files.length - 1}"]`).exists()).toBe(true)
     expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_NODES)
     const overview = wrapper.findAll('.review-canvas-overview')
     expect(overview.length).toBeGreaterThan(0)

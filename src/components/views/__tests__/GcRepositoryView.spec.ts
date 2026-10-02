@@ -120,6 +120,18 @@ describe('GcRepositoryView', () => {
     expect(mutate).toHaveBeenCalledWith('selected.ts', 'stage')
   })
 
+  it('does not stage the selected file from repository settings controls', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, workingDiffPath: 'selected.ts' })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await nextTick()
+    await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
+    const back = wrapper.get('[data-ui="repo.settings.back"]')
+    await back.trigger('keydown', { key: '+', bubbles: true, cancelable: true })
+
+    expect(mutate).not.toHaveBeenCalled()
+  })
+
   it('opens history purge for the selected file', async () => {
     const { store, wrapper, pinia } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedPath: '.env' })

@@ -48,6 +48,7 @@ import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
+  REVIEW_CANVAS_MAX_RENDERED_EDGES,
   REVIEW_CANVAS_MINIMAP,
   REVIEW_CANVAS_RELATION_EDGE_DASH,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
@@ -294,11 +295,17 @@ const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
   const kept = layout.value.nodes.filter((node) => reviewCanvasRectIntersects(culled, nodeRect(node)))
   if (kept.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return kept
   const selected = kept.find((node) => node.id === currentStepId.value)
-  const mounted = kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
-  if (selected !== undefined && !mounted.includes(selected)) {
-    mounted[mounted.length - 1] = selected
-  }
-  return mounted
+  const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  const nearest = [...kept].sort((left, right) => {
+    const leftX = left.x + left.width / 2 - center.x
+    const leftY = left.y + left.height / 2 - center.y
+    const rightX = right.x + right.width / 2 - center.x
+    const rightY = right.y + right.height / 2 - center.y
+    return leftX * leftX + leftY * leftY - rightX * rightX - rightY * rightY
+  }).slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
+  const prioritized = [selected, kept[0], kept[kept.length - 1], ...nearest]
+    .filter((node): node is ReviewCanvasNode => node !== undefined)
+  return [...new Set(prioritized)].slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
 })
 
 const placedCards = computed<readonly PlacedCard[]>(() => {
@@ -319,9 +326,30 @@ watch(() => ({ scope: props.analysis?.scope, fileIds: previewFileIds.value }), (
   emit('requestFileDiffs', current.fileIds)
 }, { immediate: true })
 
-const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
-const visibleEdges = computed(() => layout.value.edges.filter((edge) =>
-  visibleNodeIds.value.has(edge.parentId) || visibleNodeIds.value.has(edge.childId)))
+const visibleEdges = computed(() => {
+  const rect = viewport.visibleRect.value
+  const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  const nodes = new Map(layout.value.nodes.map((node) => [node.id, node]))
+  const candidates = layout.value.edges.flatMap((edge, index) => {
+    const parent = nodes.get(edge.parentId)
+    const child = nodes.get(edge.childId)
+    if (parent === undefined || child === undefined) return []
+    const left = Math.min(parent.x + parent.width / 2, child.x + child.width / 2)
+    const top = Math.min(parent.y, child.y + child.height)
+    const bounds = {
+      left,
+      top,
+      width: Math.max(1, Math.abs(child.x + child.width / 2 - (parent.x + parent.width / 2))),
+      height: Math.max(1, Math.abs(parent.y - (child.y + child.height))),
+    }
+    if (!reviewCanvasRectIntersects(rect, bounds)) return []
+    const distanceX = edge.labelX - center.x
+    const distanceY = edge.labelY - center.y
+    return [{ edge, index, distance: distanceX * distanceX + distanceY * distanceY }]
+  })
+  return candidates.sort((left, right) => left.distance - right.distance || left.index - right.index)
+    .slice(0, REVIEW_CANVAS_MAX_RENDERED_EDGES).map(({ edge }) => edge)
+})
 const visibleRelationEdges = computed(() => {
   const onscreen = new Set(layout.value.nodes
     .filter((node) => reviewCanvasRectIntersects(viewport.visibleRect.value, nodeRect(node)))

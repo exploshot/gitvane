@@ -642,6 +642,45 @@ async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn healthy_watcher_failure_resets_retry_budget_before_exhaustion() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-watch-healthy-error-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let repository =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let worker = tokio::spawn(async move {
+        run_watch_with_retry(&repository, move || {
+            let attempt = observed.fetch_add(1, Ordering::AcqRel) + 1;
+            async move {
+                if attempt > WATCH_RETRY_MAX_ATTEMPTS as usize {
+                    return Ok(WatchOutcome::Revoked);
+                }
+                if attempt == WATCH_RETRY_MAX_ATTEMPTS as usize {
+                    tokio::time::sleep(WATCH_RETRY_HEALTHY_INTERVAL).await;
+                }
+                Err(Error::Validation { reason: WATCH_FAILED.to_owned() })
+            }
+        })
+        .await
+    });
+    tokio::task::yield_now().await;
+    for _ in 1..WATCH_RETRY_MAX_ATTEMPTS {
+        tokio::time::advance(WATCH_RETRY_MAX_BACKOFF).await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(attempts.load(Ordering::Acquire), WATCH_RETRY_MAX_ATTEMPTS as usize);
+    tokio::time::advance(WATCH_RETRY_HEALTHY_INTERVAL).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(WATCH_RETRY_INITIAL_BACKOFF).await;
+    tokio::task::yield_now().await;
+    assert!(worker.await.unwrap().is_ok());
+    assert_eq!(attempts.load(Ordering::Acquire), WATCH_RETRY_MAX_ATTEMPTS as usize + 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn clean_watcher_restarts_discard_an_earlier_failure_reason() {
     let (root, _, _, binding) = fixture();
     let welcome = welcome("session-watch-clean-restart-12345678");

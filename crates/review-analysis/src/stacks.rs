@@ -161,7 +161,11 @@ pub(crate) fn group(
             continue;
         }
         for chunk in members.chunks(maximum) {
-            groups.push(chunk.to_vec());
+            if chunk.len() < minimum {
+                unrelated.extend_from_slice(chunk);
+            } else {
+                groups.push(chunk.to_vec());
+            }
         }
     }
 

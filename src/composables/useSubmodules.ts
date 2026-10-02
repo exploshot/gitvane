@@ -332,6 +332,7 @@ export function useSubmodules() {
     const request = ++listGeneration
     const superseded = listJob
     listJob = null
+    listError.value = null
     void releaseJob(superseded, error => { listError.value = error; listState.value = 'error' })
     if (path === null) {
       entries.value = []
@@ -357,9 +358,8 @@ export function useSubmodules() {
     if (!current()) return
     listJob = job
     if (listState.value === 'ready') listRefreshing.value = true
-    else {
+    else if (listError.value === null) {
       listState.value = 'loading'
-      listError.value = null
     }
     try {
       const result = await fetchSubmodules(path, job)

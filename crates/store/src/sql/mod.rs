@@ -81,7 +81,8 @@ pub use presets::{
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
 pub use provider_account_teams::{
-    ProviderAccountTeamRefresh, find_provider_account_team_refresh, replace_provider_account_teams,
+    ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
+    find_provider_account_team_refresh, replace_provider_account_teams,
     replace_provider_account_teams_if_newer,
 };
 pub use pull_request_cache::{

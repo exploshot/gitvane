@@ -124,6 +124,7 @@ pub use schema::ACCOUNT_REGISTRY_TABLE;
 
 pub use job_sequence_ledger::JobSequenceLedger;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
+pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,

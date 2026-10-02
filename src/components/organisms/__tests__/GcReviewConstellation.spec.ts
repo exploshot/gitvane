@@ -446,8 +446,6 @@ describe('GcReviewConstellation', () => {
     expect(expected.sections).toHaveLength(4)
     const wrapper = canvas()
     await nextTick()
-    api(wrapper).zoomToFit()
-    await nextTick()
     expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(4)
     expect(wrapper.findAll('[data-review-canvas-file]')).toHaveLength(0)
     expect(wrapper.findAll('[data-review-canvas-node]')).toHaveLength(4)

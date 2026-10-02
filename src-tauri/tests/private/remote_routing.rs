@@ -1095,6 +1095,14 @@ fn stale_abandonment_guard_leaves_a_reused_job_id_running() {
         recover(&state).jobs.register(last, &owner, Weak::new(), false, JobKind::Read).unwrap();
     assert!(recover(&state).jobs.poll(&reused, Some(&owner)).unwrap().is_none());
     recover(&state).jobs.complete(last, evictor, true, None).unwrap();
+    for index in 0..(READ_SEQUENCE_CAPACITY - fillers.len()) {
+        let filler = job_id(&format!("{REUSE_KEY}:retire:{index}"), 1);
+        let (_, registration) = recover(&state)
+            .jobs
+            .register(&filler, &owner, Weak::new(), false, JobKind::Read)
+            .unwrap();
+        recover(&state).jobs.complete(&filler, registration, true, None).unwrap();
+    }
     let (stop, fresh) =
         recover(&state).jobs.register(&reused, &owner, Weak::new(), false, JobKind::Read).unwrap();
     assert_ne!(fresh, old);

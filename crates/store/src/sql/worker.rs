@@ -1716,6 +1716,21 @@ impl SqlStore {
         .await
     }
 
+    pub async fn clear_provider_account_teams_if_refresh_matches(
+        &self,
+        provider_account_id: RecordId,
+        refreshed_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            provider_account_teams::clear_provider_account_teams_if_refresh_matches(
+                connection,
+                &provider_account_id,
+                refreshed_at,
+            )
+        })
+        .await
+    }
+
     pub async fn find_provider_account_team_refresh(
         &self,
         provider_account_id: RecordId,

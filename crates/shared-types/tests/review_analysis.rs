@@ -164,10 +164,6 @@ fn streaming_pages_validate_cross_page_identity_and_deferred_relations() {
         tree: ReviewTree { branches: Vec::new() },
     });
     value.files[1].ranking.order_rank = 0;
-    for file in &mut value.files {
-        file.ranking.role = ReviewRole::Core;
-        file.ranking.order_reason = ReviewOrderReason::RoleRank { role: ReviewRole::Core };
-    }
     value.relations.push(ReviewRelation {
         from_node_id: ReviewNodeId::File { file_id: "file-runtime".to_owned() },
         to_node_id: ReviewNodeId::File { file_id: "file-logo".to_owned() },
@@ -1192,6 +1188,20 @@ fn relation_graph_requires_known_endpoints_canonical_order_and_matching_roles() 
         weight: ReviewRelationKind::SiblingPath.default_weight(),
         evidence: ReviewRelationEvidence::PathAffinity { shared_prefix: String::new() },
     });
+    connected_isolate
+        .validated_against(&inventory())
+        .expect("sibling relation keeps isolated role");
+
+    let mut sibling_ranked_core = connected_isolate.clone();
+    sibling_ranked_core.files[0].ranking.role = ReviewRole::Core;
+    sibling_ranked_core.files[0].ranking.order_reason =
+        ReviewOrderReason::RoleRank { role: ReviewRole::Core };
+    assert!(sibling_ranked_core.validated_against(&inventory()).is_err());
+
+    let mut connected_isolate = connected_isolate;
+    connected_isolate.relations[0].kind = ReviewRelationKind::SymbolDefUse;
+    connected_isolate.relations[0].weight = ReviewRelationKind::SymbolDefUse.default_weight();
+    connected_isolate.relations[0].evidence = related_evidence(ReviewRelationKind::SymbolDefUse);
     assert!(connected_isolate.validated_against(&inventory()).is_err());
 }
 

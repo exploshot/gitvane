@@ -1,5 +1,5 @@
 use super::{
-    ConnectResult, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow, lock,
+    ConnectResult, Emit, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow, lock,
     merge, refused,
 };
 use providers_remote::{
@@ -104,6 +104,7 @@ struct WindowScope {
     service: Arc<()>,
     label: String,
     owner: RemoteWindow,
+    reconnect_emit: Emit,
     stop: Cancellation,
     attempts: Mutex<Vec<Arc<Attempt>>>,
     intents: Arc<Mutex<HashMap<(String, String), RemoteConnectIntent>>>,
@@ -269,6 +270,7 @@ impl RemoteConnectionService {
         let (queue, mut receiver) = ReconnectQueue::new();
         let mut owner = owner;
         let emit = Arc::clone(&owner.emit);
+        let reconnect_emit = Arc::clone(&emit);
         let event_intents = Arc::clone(&intents);
         let event_stop = stop.clone();
         let event_sender = queue.sender.clone();
@@ -322,6 +324,7 @@ impl RemoteConnectionService {
             service: Arc::clone(&self.0.identity),
             label,
             owner,
+            reconnect_emit,
             stop,
             attempts: Mutex::new(Vec::new()),
             intents,
@@ -361,7 +364,7 @@ impl RemoteConnectionService {
         )
         .await;
         if !matches!(observed, Ok(Ok(true))) {
-            return (scope.owner.emit)(event);
+            return (scope.reconnect_emit)(event);
         }
         let registered = RegisteredRemoteWindow(Arc::clone(&scope));
         for attempt in 0..RECONNECT_ATTEMPTS {
@@ -384,7 +387,7 @@ impl RemoteConnectionService {
                 Err(error) => {
                     let session_id = event.session_id().as_str().to_owned();
                     let incarnation = event.incarnation().as_str().to_owned();
-                    let emitted = (scope.owner.emit)(event);
+                    let emitted = (scope.reconnect_emit)(event);
                     let outcome = match emitted {
                         Ok(()) => self.0.registry.discharge_retired(&session_id, &incarnation),
                         Err(emit_error) => Err(emit_error),
@@ -395,7 +398,7 @@ impl RemoteConnectionService {
         }
         let session_id = event.session_id().as_str().to_owned();
         let incarnation = event.incarnation().as_str().to_owned();
-        match (scope.owner.emit)(event) {
+        match (scope.reconnect_emit)(event) {
             Ok(()) => self.0.registry.discharge_retired(&session_id, &incarnation),
             Err(error) => Err(error),
         }

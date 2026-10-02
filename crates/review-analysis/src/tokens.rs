@@ -928,7 +928,7 @@ pub(crate) fn rust_module_scopes(source: &str) -> Result<Vec<RustLineScope>> {
                     index = group_index + 1;
                     continue;
                 }
-                if macro_name && code_tokens.get(group_index).is_none() {
+                if code_tokens.get(group_index).is_none() {
                     awaiting_macro_group = true;
                     pending_module = None;
                     awaiting_name = false;

@@ -1674,6 +1674,28 @@ fn rust_macro_invocation_does_not_declare_external_module() {
 }
 
 #[test]
+fn rust_macro_invocation_with_later_opening_delimiter_does_not_declare_external_module() {
+    let invocations = [
+        "stringify!\n{ mod nested; }\n",
+        "stringify!\n(mod nested;)\n",
+        "stringify!\n[mod nested;]\n",
+        "stringify! // body follows\n\n{ mod nested; }\n",
+        "stringify! /* body\ncontinues */\n{ mod nested; }\n",
+    ];
+    for invocation in invocations {
+        let files = [
+            ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),
+            ("src/lib.rs", "pub fn old_lib() {}\n", invocation),
+        ];
+        let fixture = rust_import_fixture(&files);
+        let analysis = analyze(&fixture);
+        assert_eq!(analysis.files.len(), files.len());
+        assert!(analysis.files.len() >= NESTED_MODULE_REVIEW_FILE_COUNT);
+        assert!(import_sources(&analysis, "src/lib.rs").is_empty(), "{invocation}");
+    }
+}
+
+#[test]
 fn rust_macro_definition_does_not_declare_external_module() {
     let files = [
         ("src/nested.rs", "pub fn old_nested() {}\n", "pub fn new_nested() {}\n"),

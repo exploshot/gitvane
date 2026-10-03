@@ -223,6 +223,28 @@ impl RepositoryLocalLeaseBackend {
         established(&lock, &state, &control)?;
         Ok(Some(frame(&control, &state.instance, state.lock)?.record))
     }
+    pub fn live_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
+        self.validate()?;
+        let _arbiter = arbiter(self)?;
+        let Some((lock, state)) = optional_lock(self)? else {
+            return Ok(None);
+        };
+        if !matches!(state.stage, Stage::Established(_)) {
+            return Ok(None);
+        }
+        let mut control = existing_control(self)?;
+        recover_broken_header(&lock, &state, &mut control)?;
+        established(&lock, &state, &control)?;
+        let record = frame(&control, &state.instance, state.lock)?.record;
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                flock(&lock, FlockOperation::Unlock).map_err(io)?;
+                Ok(None)
+            }
+            Err(error) if error == Errno::WOULDBLOCK => Ok(Some(record)),
+            Err(error) => Err(io(error)),
+        }
+    }
     pub(crate) fn retire_broken(&self, lease_id: &str) -> LeaseResult<()> {
         self.validate()?;
         let _arbiter = arbiter(self)?;

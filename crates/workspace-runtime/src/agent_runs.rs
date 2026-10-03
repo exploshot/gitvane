@@ -1,7 +1,7 @@
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::MutationAdmission;
-use crate::repository_lease_admin::{RepositoryLeaseState, inspect_repository_lease};
+use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::RepositoryScope;
 use agents::{LeaseService, RunTransition, apply_run_transition};
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
@@ -87,6 +87,8 @@ impl RunServices {
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
                 if let Some(existing) = existing_run(store.as_ref(), &request, &repository_id)? {
+                    job.checkpoint()?;
+                    scope.admit(&path)?;
                     return Ok(existing);
                 }
                 let admission = Arc::new(scope.admit(&path)?);
@@ -344,7 +346,7 @@ impl RunServices {
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
         let admission = Arc::new(self.scope.admit(&path)?);
-        let lease = inspect_repository_lease(Arc::clone(&self.scope), admission)?;
+        let lease = inspect_live_repository_lease(Arc::clone(&self.scope), admission)?;
         Ok(lease.is_some_and(|lease| {
             lease.lease_id == lease_id
                 && lease.fence == fence

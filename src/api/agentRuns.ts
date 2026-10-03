@@ -5,7 +5,8 @@ import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest
 
 export class AgentRunApiError extends IpcApiError {}
 
-const AGENT_RUN_SUBSCRIPTION_RENEW_MS = 25_000
+export const AGENT_RUN_SUBSCRIPTION_RENEW_MS = 25_000
+const AGENT_RUN_SUBSCRIPTION_ERROR = 'Agent run subscription renewal failed'
 
 export async function startAgentRun(request: AgentRunRequest & { runId: AgentRunId }): Promise<AgentRun> {
   return unwrapIpc(await commands.startAgentRun(request), AgentRunApiError)
@@ -39,6 +40,7 @@ export async function subscribeAgentRuns(
   repositoryPath: string,
   sinceSequence: number,
   onEvent: (event: AgentRunEvent) => void,
+  onError: (error: AgentRunApiError) => void,
 ): Promise<() => void> {
   let active = true
   let sequence = sinceSequence
@@ -52,9 +54,21 @@ export async function subscribeAgentRuns(
       onEvent(event)
     }
     unwrapIpc(await commands.subscribeAgentRuns(repositoryPath, sequence, channel), AgentRunApiError)
-    if (active) renewal = setTimeout(() => { void open().catch(console.error) }, AGENT_RUN_SUBSCRIPTION_RENEW_MS)
   }
   await open()
+  const renew = async (): Promise<void> => {
+    try {
+      await open()
+    } catch (error) {
+      const ipcError = error instanceof IpcApiError
+        ? error.ipcError
+        : { code: 'ipc' as const, message: AGENT_RUN_SUBSCRIPTION_ERROR }
+      onError(new AgentRunApiError(ipcError))
+    } finally {
+      if (active) renewal = setTimeout(() => { void renew() }, AGENT_RUN_SUBSCRIPTION_RENEW_MS)
+    }
+  }
+  renewal = setTimeout(() => { void renew() }, AGENT_RUN_SUBSCRIPTION_RENEW_MS)
   return () => {
     active = false
     if (renewal !== undefined) clearTimeout(renewal)

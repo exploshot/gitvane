@@ -10,6 +10,8 @@ import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect
 import type {
   AdvisoryCorpusStatus,
   AdvisoryProvenance,
+  AgentRun,
+  AgentRunPage,
   AgentWorktreeLease,
   AppSettings,
   ApplicationIdentity,
@@ -143,6 +145,26 @@ import type {
 
 const QA_MODE = 'qa'
 const DEFAULT_PATH = '/qa/gitvane'
+const AGENT_RUN_ID = '00000000000000000000000000000001'
+const AGENT_RUN_TIMESTAMP_MS = 1788512400000
+const AGENT_RUN: AgentRun = {
+  runId: AGENT_RUN_ID,
+  runGroupId: AGENT_RUN_ID,
+  repositoryId: DEFAULT_PATH,
+  worktreeId: null,
+  worktreePath: null,
+  kind: 'localTask',
+  state: 'queued',
+  requiredIsolation: 'directProcess',
+  actualIsolation: null,
+  attempt: 0,
+  revision: 0,
+  disposition: 'none',
+  failure: null,
+  createdAtMs: AGENT_RUN_TIMESTAMP_MS,
+  updatedAtMs: AGENT_RUN_TIMESTAMP_MS,
+}
+const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const CANONICALIZE_PATH_REQUIRED = 'canonicalize_repository_path requires a string path'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -623,6 +645,13 @@ export function noFixtureMessage(command: string): string {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  start_agent_run: (): AgentRun => AGENT_RUN,
+  get_agent_run: (): AgentRun => AGENT_RUN,
+  list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
+  cancel_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'cancelled', revision: 1 }),
+  pause_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'paused', revision: 1 }),
+  resume_agent_run: (): AgentRun => AGENT_RUN,
+  subscribe_agent_runs: (): null => null,
   load_recent_repositories: (): [] => [],
   replace_recent_repositories: (): null => null,
   list_dropped_entity_changes: () => [],

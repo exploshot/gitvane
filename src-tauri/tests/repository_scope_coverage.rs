@@ -438,11 +438,12 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
+    (IPC_COMMAND_MODULE, "recover_stack_operations"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -476,6 +477,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",
     ),
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::restore_repository_grant",
+    ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -495,6 +500,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
         "RepositoryScope::grant_linked_worktree",
     ),
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
+    ("../crates/workspace-runtime/src/repository_watch.rs", "repository_unavailable"),
     // see NGG-268
     (
         "../crates/workspace-runtime/src/repository_watch.rs",
@@ -542,6 +548,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
     (DEPENDENCY_INSIGHTS_DISPATCH_SOURCE, DEPENDENCY_REVISION_READER),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
+    ("src/recent_repository_commands.rs", "classify_recent_repository_availability"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
     ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),

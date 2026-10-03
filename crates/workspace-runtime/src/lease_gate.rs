@@ -85,6 +85,23 @@ impl LeaseMutationAdmission {
             .try_acquire(repository_lease_request(&admission, owner, task)?)
             .map_err(|error| map_lease_error(&admission, error))
     }
+
+    pub fn acquire_run_lease(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        owner: &str,
+        task: &str,
+        worktree_path: &Path,
+    ) -> Result<RepositoryLocalLeasePermit, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            worktree_path,
+        )?;
+        let request = repository_lease_request_at(&admission, owner, task, worktree_path)?;
+        backend.try_acquire(request).map_err(|error| map_lease_error(&admission, error))
+    }
 }
 struct PinnedAuthority {
     scope: Arc<RepositoryScope>,
@@ -291,6 +308,15 @@ pub(crate) fn repository_lease_request(
     owner: &str,
     task: &str,
 ) -> Result<RepositoryLeaseAcquire, Error> {
+    repository_lease_request_at(admission, owner, task, admission.canonical())
+}
+
+fn repository_lease_request_at(
+    admission: &RepositoryAdmission,
+    owner: &str,
+    task: &str,
+    worktree_path: &Path,
+) -> Result<RepositoryLeaseAcquire, Error> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
     let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
@@ -300,7 +326,7 @@ pub(crate) fn repository_lease_request(
         .map_err(|error| map_lease_error(admission, error))?;
     RepositoryLeaseAcquire::new(
         admission.common().to_path_buf(),
-        admission.canonical().to_path_buf(),
+        worktree_path.to_path_buf(),
         holder,
     )
     .map_err(|error| map_lease_error(admission, error))

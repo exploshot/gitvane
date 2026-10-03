@@ -9,19 +9,25 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
 use tauri::ipc::Channel;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 
-pub fn initialize(store: Arc<store::SqlStore>) -> Result<Arc<RunServices>> {
+pub fn initialize(
+    store: Arc<store::SqlStore>,
+    app_data_dir: &std::path::Path,
+) -> Result<Arc<RunServices>> {
     RunServices::new(
         dispatch::repository_scope_handle(),
         store,
         dispatch::scheduler().runtime_clone(),
         desktop_workers::current()?.leases(),
         DEFAULT_RUN_CAPACITY,
+        app_data_dir.join(RUN_WORKTREE_DIRECTORY),
+        RunLaunchConfig::from_host_environment(),
     )
     .map(Arc::new)
 }

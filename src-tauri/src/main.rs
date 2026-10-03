@@ -302,7 +302,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
-    let run_services = ngg::agent_run_commands::initialize(Arc::clone(&sql_store))?;
+    let run_services = ngg::agent_run_commands::initialize(Arc::clone(&sql_store), &app_data_dir)?;
     let reconciliation = Arc::clone(&run_services);
     tauri::async_runtime::spawn(async move {
         match reconciliation.reconcile().await {

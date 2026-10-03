@@ -1175,6 +1175,7 @@ impl RunLifecycle {
         if !matches!(
             current.run.state,
             RunState::Pausing
+                | RunState::Paused
                 | RunState::Cancelling
                 | RunState::Completed
                 | RunState::Failed

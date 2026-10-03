@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyRemoteProvider, hostFromSanitizedRemoteUrl, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
+import {
+  classifyRemoteProvider, hostFromSanitizedRemoteUrl, remoteMatchesWebOrigin,
+  repositoryPathFromSanitizedRemoteUrl,
+} from '@/composables/useRemoteProvider'
+
+describe('remoteMatchesWebOrigin', () => {
+  it('does not match different explicit ports', () => {
+    expect(remoteMatchesWebOrigin('https://git.example.com:8443/team/repo.git', 'https://git.example.com')).toBe(false)
+    expect(remoteMatchesWebOrigin('https://git.example.com:8443/team/repo.git', 'https://git.example.com:8443')).toBe(true)
+  })
+
+  it('matches explicit and implicit default web ports', () => {
+    expect(remoteMatchesWebOrigin('https://git.example.com:443/team/repo.git', 'https://git.example.com')).toBe(true)
+    expect(remoteMatchesWebOrigin('http://git.example.com/team/repo.git', 'http://git.example.com:80')).toBe(true)
+  })
+
+  it('matches SSH remotes by host regardless of transport port', () => {
+    expect(remoteMatchesWebOrigin('ssh://git@git.example.com:2222/team/repo.git', 'https://git.example.com')).toBe(true)
+  })
+})
 
 describe('classifyRemoteProvider', () => {
   it('classifies a GitHub HTTPS origin with URL and host populated', () => {

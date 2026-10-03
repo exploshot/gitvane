@@ -6,7 +6,7 @@ import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSetting
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
-import { classifyRemoteProvider } from '@/composables/useRemoteProvider'
+import { classifyRemoteProvider, remoteMatchesWebOrigin } from '@/composables/useRemoteProvider'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
@@ -60,12 +60,7 @@ const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
   const matchingAccounts = provider.host === null ? [] : accounts.value.filter(account => {
     if (kind === 'github' && account.kind !== 'gitHub') return false
     if (kind === 'gitlab' && account.kind !== 'gitLab') return false
-    try {
-      const origin = new URL(account.webOrigin)
-      return (origin.protocol === 'https:' || origin.protocol === 'http:') && origin.hostname.toLowerCase() === provider.host
-    } catch {
-      return false
-    }
+    return remoteMatchesWebOrigin(remote.sanitizedUrl, account.webOrigin)
   })
   const accountKind = matchingAccounts[0]?.kind
   const label = kind === 'github' || accountKind === 'gitHub' ? copy.providerGitHub

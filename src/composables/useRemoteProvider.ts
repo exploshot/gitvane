@@ -29,6 +29,27 @@ export function hostFromSanitizedRemoteUrl(sanitizedUrl: string): string | null 
   }
 }
 
+export function remoteMatchesWebOrigin(sanitizedUrl: string | null, webOrigin: string): boolean {
+  if (sanitizedUrl === null) return false
+  const scpMatch = SCP_LIKE_REMOTE_URL_HOST_PATTERN.exec(sanitizedUrl)
+  try {
+    const remote = scpMatch === null ? new URL(sanitizedUrl) : null
+    const origin = new URL(webOrigin)
+    const remoteHost = scpMatch === null ? remote?.hostname : scpMatch[1]
+    if (
+      remoteHost === undefined
+      || remoteHost === null
+      || remoteHost.toLocaleLowerCase() !== origin.hostname.toLocaleLowerCase()
+    ) return false
+    if (origin.protocol !== 'https:' && origin.protocol !== 'http:') return false
+    if (scpMatch !== null || remote?.protocol === 'ssh:') return true
+    if (remote === null || !NETWORK_REMOTE_URL_PROTOCOLS.has(remote.protocol)) return false
+    return remote.port === origin.port
+  } catch {
+    return false
+  }
+}
+
 function normalizedRemotePath(path: string): string | null {
   const trimmed = path.replace(REMOTE_PATH_EDGE_SLASHES, '').replace(REMOTE_PATH_GIT_SUFFIX, '')
   return trimmed.length === 0 ? null : trimmed

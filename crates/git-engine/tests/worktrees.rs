@@ -72,6 +72,8 @@ const DIRTY_FILE: &str = "dirty.txt";
 const README_FILE: &str = "README.md";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const GITLINK_FILE: &str = ".git";
+const HEAD_FILE: &str = "HEAD";
+const CORRUPT_WORKTREE_HEAD: &str = "invalid head\n";
 const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
@@ -983,6 +985,10 @@ fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
     let state = git_engine::get_worktree_state(repo_path(&fixture), &added.worktree.path)
         .expect("a deleted-but-registered worktree must still report a typed state");
     assert!(state.worktree.prunable, "the worktree must now be reported as prunable");
+    assert_eq!(
+        state.worktree.unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::Missing)
+    );
     assert!(!state.is_current, "a deleted worktree must not be reported as current");
     assert!(state.status.head.is_none(), "a missing worktree must not report a head ref");
     assert!(state.status.head_sha.is_none(), "a missing worktree must not report a head sha");
@@ -994,6 +1000,47 @@ fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
         EXPECTED_WORKTREE_COUNT_AFTER_ADD,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
+    let missing = worktrees.iter().find(|worktree| worktree.path == added.worktree.path).unwrap();
+    assert_eq!(missing.unavailable_reason, Some(shared_types::WorktreeUnavailableReason::Missing));
+}
+
+#[test]
+fn list_worktrees_keeps_a_registered_worktree_with_corrupt_head() {
+    let fixture = build_fixture("corrupt-linked-head");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let head = fixture
+        .path
+        .join(".git")
+        .join(WORKTREE_ADMIN_DIRECTORY)
+        .join(FEATURE_WORKTREE_NAME)
+        .join(HEAD_FILE);
+    std::fs::write(head, CORRUPT_WORKTREE_HEAD).expect("head must be corruptible");
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("other worktrees list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let corrupt = worktrees.iter().find(|worktree| worktree.path == added.worktree.path).unwrap();
+    assert_eq!(
+        corrupt.unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
+    );
+    let state = git_engine::get_worktree_state(repo_path(&fixture), &added.worktree.path)
+        .expect("corrupt worktree has typed state");
+    assert_eq!(
+        state.worktree.unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
+    );
+    assert!(state.status.entries.is_empty());
 }
 
 #[test]

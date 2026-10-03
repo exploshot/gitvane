@@ -44,6 +44,7 @@ pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
+pub mod repository_unavailable;
 pub mod review_marks;
 
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
@@ -73,6 +74,7 @@ pub use local_review_threads::{
 pub mod identity;
 
 pub use identity::{RepositoryIdentity, RepositoryIdentityError};
+pub use repository_unavailable::RepositoryUnavailableReason;
 
 pub mod pr_query;
 pub mod provider;
@@ -655,6 +657,8 @@ pub struct Worktree {
 #[serde(rename_all = "camelCase")]
 pub enum WorktreeUnavailableReason {
     PermissionDenied,
+    Missing,
+    InvalidRepository,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

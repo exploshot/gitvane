@@ -9,6 +9,7 @@ import { commands } from '@/types/generated/bindings'
 export interface RecentRepository {
   path: string
   openedAt: number
+  availability?: 'available' | 'missing' | 'invalidRepository' | 'permissionDenied'
 }
 
 export interface DisplayRecentRepository extends RecentRepository {
@@ -31,7 +32,9 @@ function isRecentRepository(value: unknown): value is RecentRepository {
     typeof value.openedAt === 'number' &&
     Number.isSafeInteger(value.openedAt) &&
     value.openedAt >= 0 &&
-    Number.isFinite(new Date(value.openedAt).getTime())
+    Number.isFinite(new Date(value.openedAt).getTime()) &&
+    (!('availability' in value) || value.availability === 'available' || value.availability === 'missing'
+      || value.availability === 'invalidRepository' || value.availability === 'permissionDenied')
   )
 }
 
@@ -46,7 +49,8 @@ function normalize(entries: RecentRepository[]): RecentRepository[] {
       return true
     })
     .slice(0, RECENT_REPOSITORIES_LIMIT)
-    .map(({ path, openedAt }) => ({ path, openedAt }))
+    .map(({ path, openedAt, availability }) => availability === undefined
+      ? { path, openedAt } : { path, openedAt, availability })
 }
 
 export function readRecentRepositories(): RecentRepository[] {

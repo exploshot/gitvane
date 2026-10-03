@@ -57,7 +57,7 @@ fn a_grant_whose_repository_vanished_does_not_hide_the_remaining_worktrees() {
 }
 
 #[test]
-fn a_repository_failure_surfaces_only_when_no_admitted_worktree_matches() {
+fn an_unavailable_repository_surfaces_only_when_no_admitted_worktree_matches() {
     let root = tempfile::tempdir().unwrap();
     let scope = RepositoryScope::default();
     let broken =
@@ -74,8 +74,8 @@ fn a_repository_failure_surfaces_only_when_no_admitted_worktree_matches() {
     );
     let failure = scope.admit(&broken);
     assert!(
-        matches!(failure, Err(shared_errors::Error::Repo { .. })),
-        "the fixture must fail admission with a repository error, not a stale grant: {failure:?}"
+        matches!(failure, Err(shared_errors::Error::RepositoryPathUnavailable { .. })),
+        "the fixture must fail admission as unavailable: {failure:?}"
     );
     let common = git_engine::repository_identity(surviving.to_str().unwrap()).unwrap();
 
@@ -91,7 +91,7 @@ fn a_repository_failure_surfaces_only_when_no_admitted_worktree_matches() {
     let missing = admitted_worktree_in_scope(&scope, &unmatched);
 
     assert!(
-        matches!(missing, Err(shared_errors::Error::Repo { .. })),
-        "without a match the repository failure must surface, never a missing grant: {missing:?}"
+        matches!(missing, Err(shared_errors::Error::RepositoryPathUnavailable { .. })),
+        "without a match the unavailable repository must surface: {missing:?}"
     );
 }

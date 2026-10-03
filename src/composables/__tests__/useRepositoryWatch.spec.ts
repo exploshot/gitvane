@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
-import { REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn(), native: vi.fn(), stop: vi.fn() }))
@@ -131,6 +131,28 @@ describe('native repository invalidations', () => {
     expect(status().kind).toBe('idle')
     event({ sequence: 2 })
     expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('records a typed unavailable state when the watched repository disappears', async () => {
+    const { changed } = setup()
+    await flushPromises()
+    event({ unavailableReason: 'missing', error: 'repository no longer opens' })
+    const tab = useRepositoryStore().resolveTab(TAB_ID)
+    expect(tab).not.toBeNull()
+    expect(tab?.state.refreshState).toBe('error')
+    expect(tab?.state.refreshError?.code).toBe('repository_path_unavailable')
+    expect(tab?.state.refreshError?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.missing)
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('records a typed unavailable state when a repository vanishes before watch setup', async () => {
+    mocks.watch.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'Missing repository' } })
+    setup()
+    await flushPromises()
+    const tab = useRepositoryStore().resolveTab(TAB_ID)
+    expect(tab).not.toBeNull()
+    expect(tab?.state.refreshState).toBe('error')
+    expect(tab?.state.refreshError?.code).toBe('repository_path_unavailable')
   })
 
   it('uses shared error copy for malformed native watcher data', async () => {

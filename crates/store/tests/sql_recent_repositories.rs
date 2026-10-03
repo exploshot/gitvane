@@ -22,7 +22,25 @@ struct RowCount {
 }
 
 fn entry(path: &str, opened_at: i64) -> RecentRepositoryEntry {
-    RecentRepositoryEntry { path: path.to_string(), opened_at }
+    RecentRepositoryEntry { path: path.to_string(), opened_at, availability: None }
+}
+
+#[test]
+fn recent_repository_history_keeps_a_deleted_path_for_unavailable_display() {
+    let directory = scratch();
+    let repository = directory.path().join("deleted-repository");
+    std::fs::create_dir(&repository).unwrap();
+    let path = repository.to_str().unwrap();
+    let mut connection = open_in(directory.path());
+    let saved = vec![entry(path, 1)];
+    replace_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &saved).unwrap();
+    std::fs::remove_dir(&repository).unwrap();
+
+    let loaded = load_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &[])
+        .expect("missing path must remain in recent history");
+    assert_eq!(loaded.len(), saved.len());
+    assert_eq!(loaded, saved);
+    assert_eq!(loaded[0].availability, None);
 }
 
 #[test]

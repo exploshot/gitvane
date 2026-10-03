@@ -29,6 +29,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
@@ -43,6 +44,7 @@ const commands = vi.hoisted(() => ({
   getCommitIndexStatus: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
+  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
@@ -58,6 +60,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
+  commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
+  commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
@@ -158,6 +162,27 @@ describe('GcRepositoryView', () => {
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
     expect(commands.openRepository).toHaveBeenCalledOnce()
+  })
+
+  it('shows a way out when an open repository disappears during refresh', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const workspace = useWorkspaceStore(pinia)
+    const recent = useRecentRepositories(pinia)
+    await recent.load()
+    recent.repositories = [{ path: '/missing', openedAt: 1 }]
+    workspace.openRepositoryTab('/missing')
+    store.$patch({ repoPath: '/missing', loadState: 'ready', refreshState: 'error',
+      refreshError: { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' } })
+    await nextTick()
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_COPY.unavailableHeading)
+    expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
+    await wrapper.get('[data-ui="repo.locate"]').trigger('click')
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+    await wrapper.get('[data-ui="repo.remove-unavailable"]').trigger('click')
+    await flushPromises()
+    expect(recent.repositories).toHaveLength(0)
+    expect(workspace.repositoryTabFor('/missing')).toBeNull()
   })
 
   it('keeps the blocked tab visible when the grant picker selects another repository', async () => {

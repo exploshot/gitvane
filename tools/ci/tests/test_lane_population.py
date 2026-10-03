@@ -17,15 +17,15 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1907))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1906)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1910))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1909)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 657))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '2bcc7554d259ea43a18d9bb3d5d04489ce73d16ff42a949febbedfd8a3939a65')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 656))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 658))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '8188371448843f6156b1b3054bb9b9cd2305ccb32d33a63d4eba5c91bb334d16')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 657))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 412))
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 414))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 695))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '3fbb35f024dc3a7abcdb5b46b1fb428b5bf03d0f3bb4657d820cefc47a493202')
 
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1907),
+            ('git-engine', 'git_engine_integration', 1910),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

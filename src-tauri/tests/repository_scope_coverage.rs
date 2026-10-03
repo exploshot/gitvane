@@ -391,6 +391,8 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "resolve_review_pull_request_id",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
+const RECENT_REPOSITORY_DISCOVERY_COMMAND: &str = "load_recent_repositories";
+const RECENT_REPOSITORY_DISCOVERY_HELPER: &str = "classify_recent_repository_availability";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
 const START_PULL_REQUEST_IMPL: &str = "start_pull_request_url_impl";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT: &str = "snapshot_remote_branch_review";
@@ -438,11 +440,12 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
+    (IPC_COMMAND_MODULE, "recover_stack_operations"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -476,6 +479,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",
     ),
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::restore_repository_grant",
+    ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -495,6 +502,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
         "RepositoryScope::grant_linked_worktree",
     ),
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
+    ("../crates/workspace-runtime/src/repository_watch.rs", "repository_unavailable"),
     // see NGG-268
     (
         "../crates/workspace-runtime/src/repository_watch.rs",
@@ -542,6 +550,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 77] = [
     (DEPENDENCY_INSIGHTS_DISPATCH_SOURCE, DEPENDENCY_REVISION_READER),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
+    ("src/recent_repository_commands.rs", "classify_recent_repository_availability"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
     ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
@@ -2086,6 +2095,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let mut dispatched = BTreeSet::new();
     let mut engine_typed = BTreeSet::new();
     let mut escaping: Vec<String> = Vec::new();
+    let mut recent_repository_discovery = BTreeSet::new();
     let mut chokepoint_sites = 0;
 
     for (name, (signature, block)) in &universe.commands {
@@ -2106,7 +2116,11 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
             escaping.push(format!("{name} names {GIT_ENGINE} outside a chokepoint closure"));
         }
         for helper in scan.calls.intersection(&helpers) {
-            if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
+            if name.as_str() == RECENT_REPOSITORY_DISCOVERY_COMMAND
+                && helper.as_str() == RECENT_REPOSITORY_DISCOVERY_HELPER
+            {
+                recent_repository_discovery.insert((name.clone(), helper.clone()));
+            } else if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
                 name.as_str() == *command && helper.as_str() == *validator_helper
             }) {
                 escaping
@@ -2169,6 +2183,14 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
 
     assert!(escaping.is_empty(), "the repository-grant chokepoint is bypassed: {escaping:?}");
+    assert!(!recent_repository_discovery.is_empty());
+    assert_eq!(
+        recent_repository_discovery,
+        BTreeSet::from([(
+            RECENT_REPOSITORY_DISCOVERY_COMMAND.to_owned(),
+            RECENT_REPOSITORY_DISCOVERY_HELPER.to_owned(),
+        )]),
+    );
 }
 
 #[test]

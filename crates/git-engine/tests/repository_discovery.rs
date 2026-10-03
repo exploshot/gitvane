@@ -1,3 +1,75 @@
+use std::path::{Path, PathBuf};
+
+use shared_types::RepositoryUnavailableReason;
+
+const GIT_DIRECTORY_FILE: &str = ".git";
+const GIT_DIRECTORY_PREFIX: &str = "gitdir: ";
+const HEAD_FILE: &str = "HEAD";
+
+#[cfg(unix)]
+struct RestorePermissions {
+    path: PathBuf,
+    permissions: std::fs::Permissions,
+}
+
+#[cfg(unix)]
+impl RestorePermissions {
+    fn deny(path: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Self { path, permissions }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RestorePermissions {
+    fn drop(&mut self) {
+        std::fs::set_permissions(&self.path, self.permissions.clone()).unwrap();
+    }
+}
+
+fn worktree_with_gitdir_target(target: &Path) -> (tempfile::TempDir, PathBuf) {
+    let fixture = tempfile::tempdir().unwrap();
+    let worktree = fixture.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let gitdir = fixture.path().join(target);
+    std::fs::create_dir_all(&gitdir).unwrap();
+    std::fs::write(
+        worktree.join(GIT_DIRECTORY_FILE),
+        format!("{GIT_DIRECTORY_PREFIX}../{}\n", target.display()),
+    )
+    .unwrap();
+    (fixture, gitdir)
+}
+
+#[cfg(unix)]
+#[test]
+fn gitdir_file_reports_permission_denied_for_unreadable_target() {
+    let (fixture, gitdir) = worktree_with_gitdir_target(Path::new("admin"));
+    std::fs::write(gitdir.join(HEAD_FILE), "ref: refs/heads/main\n").unwrap();
+    let _restore = RestorePermissions::deny(gitdir);
+    let worktree = fixture.path().join("worktree");
+
+    assert_eq!(
+        git_engine::repository_unavailable_reason(&worktree),
+        RepositoryUnavailableReason::PermissionDenied
+    );
+}
+
+#[test]
+fn gitdir_file_reports_invalid_repository_for_missing_target() {
+    let (fixture, gitdir) = worktree_with_gitdir_target(Path::new("missing"));
+    std::fs::remove_dir(gitdir).unwrap();
+    let worktree = fixture.path().join("worktree");
+
+    assert_eq!(
+        git_engine::repository_unavailable_reason(&worktree),
+        RepositoryUnavailableReason::InvalidRepository
+    );
+}
+
 #[test]
 fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     const ISOLATED: &str = "GITVANE_REPOSITORY_DISCOVERY_ISOLATED";

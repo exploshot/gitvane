@@ -57,7 +57,7 @@ pub fn grant_repository_to_scope(
 ) -> shared_errors::Result<()> {
     repository_scope().grant_repository_identity(identity, canonical, granted)
 }
-pub fn restore_repository_grant(
+pub fn restore_recorded_repository_grant(
     recorded_identity: &str,
     canonical: &Path,
 ) -> shared_errors::Result<RestoredGrant> {

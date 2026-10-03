@@ -72,7 +72,7 @@ export function useExplorer() {
     : null)
   const trees = computed<ExplorerWorktree[]>(() => worktreeLoadState.value === 'ready'
     ? worktreeRows.value.map((row) => {
-      const missing = row.state !== null && row.state.worktree.prunable
+      const missing = row.state !== null && (row.state.worktree.prunable || row.state.worktree.unavailableReason != null)
       return {
         row,
         missing,

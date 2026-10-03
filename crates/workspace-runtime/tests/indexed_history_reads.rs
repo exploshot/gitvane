@@ -32,6 +32,27 @@ const LARGE_HISTORY_NODES: usize = 150;
 const OLD_LAYOUT_CAP_BYTES: usize = 128 * 1024 * 1024;
 const PAUSED_INDEX_BATCH: usize = 256;
 const PAUSED_HISTORY_COMMITS: usize = PAUSED_INDEX_BATCH + 1;
+const HEAD_FILE: &str = "HEAD";
+
+#[tokio::test]
+async fn history_index_refuses_a_repository_that_no_longer_opens() {
+    let fixture = Fixture::build();
+    let admission = fixture.admission();
+    let authority = workspace_runtime::history_index::HistoryAdmission::new(
+        Arc::clone(&fixture.scope),
+        admission,
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    std::fs::remove_file(fixture.path.join(".git").join(HEAD_FILE)).unwrap();
+    let result = fixture.history().start_admitted_history(
+        fixture.path.to_str().unwrap().to_owned(),
+        None,
+        authority,
+        false,
+    );
+    assert!(matches!(result, Err(Error::RepositoryPathUnavailable { .. })));
+}
 
 fn git(path: &Path, arguments: &[&str]) {
     let output = Command::new("git").arg("-C").arg(path).args(arguments).output().unwrap();

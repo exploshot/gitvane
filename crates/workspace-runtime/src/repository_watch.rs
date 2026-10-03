@@ -35,6 +35,7 @@ const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 // see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
 const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
+const REPOSITORY_AVAILABILITY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 pub enum WatchProfile {
@@ -98,6 +99,7 @@ pub struct RepositoryWatchEvent {
     pub generation: u32,
     pub sequence: u32,
     pub error: Option<String>,
+    pub unavailable_reason: Option<shared_types::RepositoryUnavailableReason>,
     #[serde(skip)]
     #[specta(skip)]
     pub ref_changes: Option<Vec<String>>,
@@ -668,6 +670,7 @@ impl RepositoryWatchService {
             generation,
             sequence: 0,
             error: None,
+            unavailable_reason: None,
             ref_changes: None,
         };
         let policy = self.profile.policy();
@@ -1034,10 +1037,25 @@ fn emit_terminal(
         Some(detail) => format!("{detail}; {TOPOLOGY_RESYNC}"),
         None => TOPOLOGY_RESYNC.to_string(),
     });
+    repository_unavailable(event);
     event.ref_changes = None;
     emit(event.clone())?;
     stop.store(true, Ordering::Release);
     Ok(())
+}
+
+fn repository_unavailable(event: &mut RepositoryWatchEvent) -> bool {
+    match git_engine::repository_metadata(&event.repo_path) {
+        Ok(_) => false,
+        Err(error) => {
+            event.error = Some(error.to_string());
+            event.unavailable_reason = Some(git_engine::repository_unavailable_reason(
+                std::path::Path::new(&event.repo_path),
+            ));
+            event.ref_changes = None;
+            true
+        }
+    }
 }
 
 fn run_events(
@@ -1049,6 +1067,7 @@ fn run_events(
     mut event: RepositoryWatchEvent,
     mut worker: RecoveryWorker,
 ) -> Result<(), Error> {
+    let mut availability_checked = std::time::Instant::now();
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -1065,6 +1084,18 @@ fn run_events(
         return Ok(());
     }
     while !stop.load(Ordering::Acquire) {
+        if availability_checked.elapsed() >= REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
+            availability_checked = std::time::Instant::now();
+            if repository_unavailable(&mut event) {
+                event.sequence = event
+                    .sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
+                emit(event.clone())?;
+                stop.store(true, Ordering::Release);
+                return Ok(());
+            }
+        }
         match receiver.recv_timeout(worker.policy.max_window) {
             Ok(()) => {
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
@@ -1119,6 +1150,9 @@ fn run_events(
                     },
                     None => None,
                 };
+                if terminal {
+                    repository_unavailable(&mut event);
+                }
                 emit(event.clone())?;
                 if terminal {
                     stop.store(true, Ordering::Release);

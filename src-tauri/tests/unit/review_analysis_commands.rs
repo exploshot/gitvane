@@ -62,6 +62,7 @@ const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 const STARTUP_REPOSITORY_COUNT: usize = 2;
+const HEAD_FILE: &str = "HEAD";
 
 async fn analyze_pull_request_manifest_impl(
     review: WorkspaceReview,
@@ -621,6 +622,10 @@ async fn github_ceiling_with_linked_repository_returns_a_complete_manifest() {
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
         "/repositories/42/pulls/7".to_owned(),
     ]);
+    std::fs::remove_file(worktree.join(".git").join(HEAD_FILE)).unwrap();
+    let unavailable =
+        crate::review_repository::linked_repository(&store, &target.repository.id).await;
+    assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
 }
 
 async fn link_admitted_repository(

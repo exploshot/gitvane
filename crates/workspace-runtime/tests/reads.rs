@@ -20,6 +20,52 @@ const SNAPSHOT_FILE: &str = "large.bin";
 const CANCEL_SNAPSHOT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const CANCEL_CHECKPOINT_CALL: usize = 8;
 const CANCELLED_SNAPSHOT: &str = "snapshot checkpoint cancelled";
+const HEAD_FILE: &str = "HEAD";
+
+#[tokio::test]
+async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let cache = Arc::new(GraphCacheService::new(database).unwrap());
+    let services =
+        ReadServices { graph_cache: Some(cache.clone()), graph_pages: None, history_index: None };
+    let scheduler = GitScheduler::default();
+    let initial = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::CommitGraph { seed_filter: None },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("graph cache can read the repository");
+    assert!(matches!(initial, ReadResult::CommitGraph(_)));
+    std::fs::remove_file(path.join(".git").join(HEAD_FILE)).unwrap();
+
+    let unavailable = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        ReadOperation::CommitGraph { seed_filter: None },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await;
+    assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
+    cache.shutdown().unwrap();
+}
 
 #[tokio::test]
 async fn status_snapshot_bounds_paths_and_hash_bytes_and_checkpoints_during_hashing() {

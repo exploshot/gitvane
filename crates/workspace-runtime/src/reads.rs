@@ -506,11 +506,14 @@ pub async fn execute_read(
             authority.scope.validate_repository_admission(&authority.admission)?;
             context.checkpoint()?;
             let path = authority.canonical_path()?;
-            authority.admission.with_binding(|| {
+            let result = authority.admission.with_binding(|| {
                 dispatch_read(path, operation, &services, &authority, environment, &|| {
                     context.checkpoint()
                 })
-            })
+            })?;
+            authority.scope.validate_repository_admission(&authority.admission)?;
+            context.checkpoint()?;
+            Ok(result)
         })
         .await
 }

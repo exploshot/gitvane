@@ -1,0 +1,36 @@
+use shared_types::recent_repositories::{RecentRepositoryAvailability, RecentRepositoryEntry};
+
+const HEAD_FILE: &str = "HEAD";
+
+#[test]
+fn recent_repository_availability_survives_missing_and_unopenable_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let available = directory.path().join("available");
+    let missing = directory.path().join("missing");
+    let corrupt = directory.path().join("corrupt");
+    git2::Repository::init(&available).unwrap();
+    git2::Repository::init(&corrupt).unwrap();
+    std::fs::remove_file(corrupt.join(".git").join(HEAD_FILE)).unwrap();
+    let mut entries = vec![available, missing, corrupt]
+        .into_iter()
+        .enumerate()
+        .map(|(opened_at, path)| RecentRepositoryEntry {
+            path: path.to_str().unwrap().to_owned(),
+            opened_at: i64::try_from(opened_at).unwrap(),
+            availability: None,
+        })
+        .collect::<Vec<_>>();
+    entries.push(RecentRepositoryEntry {
+        path: "remote://host/repository".to_owned(),
+        opened_at: 3,
+        availability: None,
+    });
+
+    ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries);
+
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::Available));
+    assert_eq!(entries[1].availability, Some(RecentRepositoryAvailability::Missing));
+    assert_eq!(entries[2].availability, Some(RecentRepositoryAvailability::InvalidRepository));
+    assert_eq!(entries[3].availability, None);
+}

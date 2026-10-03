@@ -17,7 +17,7 @@ import { AGENT_LEASE_COPY, formatLeaseRemaining, isStoppableAgentLease, leaseSta
 import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { useClock } from '@/composables/useClock'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -236,9 +236,9 @@ function requestBreakLease(leaseId: string): void {
                   <GcStatusPill v-if="entry.row.state?.isCurrent" tone="passed" :label="WORKTREE_COPY.current" data-worktree-state="current" />
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
                   <GcStatusPill v-if="entry.row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
-                  <GcStatusPill v-if="entry.row.worktree.unavailableReason === 'permissionDenied'" tone="failed" :label="WORKTREE_COPY.unavailable" data-worktree-state="unavailable" />
+                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="failed" :label="WORKTREE_COPY.unavailable" data-worktree-state="unavailable" />
                 </div>
-                <p v-if="entry.row.worktree.unavailableReason === 'permissionDenied'" role="status" class="text-red">{{ WORKTREE_COPY.permissionDenied }}</p>
+                <p v-if="entry.row.worktree.unavailableReason != null" role="status" class="text-red">{{ WORKTREE_UNAVAILABLE_REASON_COPY[entry.row.worktree.unavailableReason] }}</p>
                 <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" :data-lease-status="entry.lease.status" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
                   <GcStatusPill :tone="leaseStatusTone(entry.lease.status)" :label="AGENT_LEASE_COPY.statusTag(entry.lease.status)" data-worktree-state="leased" />
                   <p data-ui="worktree-lease-owner" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.owner(entry.lease.owner) }}</p>

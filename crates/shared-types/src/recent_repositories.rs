@@ -25,4 +25,16 @@ impl RecentRepositoryProfile {
 pub struct RecentRepositoryEntry {
     pub path: String,
     pub opened_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub availability: Option<RecentRepositoryAvailability>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RecentRepositoryAvailability {
+    Available,
+    Missing,
+    InvalidRepository,
+    PermissionDenied,
 }

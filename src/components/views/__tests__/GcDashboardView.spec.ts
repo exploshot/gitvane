@@ -8,6 +8,7 @@ import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_SUMMARY_COPY } from '@/constants/dashboardSummary'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
@@ -41,6 +42,23 @@ describe('GcDashboardView', () => {
     expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.empty)
     expect(wrapper.text()).toContain(DASHBOARD_COPY.noRecent)
     expect(wrapper.find('[data-connection-id="reviews"]').exists()).toBe(false)
+  })
+
+  it('shows a saved unavailable repository before the first status refresh', async () => {
+    const { wrapper, recent, dashboard } = mountDashboard()
+    recent.repositories = [
+      { path: '/missing', openedAt: 1, availability: 'missing' },
+      { path: '/corrupt', openedAt: 2, availability: 'invalidRepository' },
+      { path: '/denied', openedAt: 3, availability: 'permissionDenied' },
+    ]
+    await wrapper.vm.$nextTick()
+    expect(dashboard.rows).toHaveLength(3)
+    expect(dashboard.rows[0]?.phase).toBe('unavailable')
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.unavailable)
+    expect(dashboard.rows[0]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.missing)
+    expect(dashboard.rows[1]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.invalidRepository)
+    expect(dashboard.rows[2]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.permissionDenied)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(3)
   })
 
   it('activates repository status tracking and disposes it on unmount', () => {

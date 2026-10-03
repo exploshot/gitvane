@@ -49,6 +49,7 @@ import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useCompactWidth } from '@/composables/useCompactWidth'
 import { useRepositoryModes } from '@/composables/useRepositoryModes'
 import { useRepositoryOperation } from '@/composables/useRepositoryOperation'
@@ -70,7 +71,7 @@ import type { RepositorySurface } from '@/constants/repositoryView'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
-import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
@@ -97,7 +98,27 @@ const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
+const recentRepositories = useRecentRepositories()
 const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
+const repositoryUnavailable = computed(() => {
+  const failure = repository.loadState === 'error' ? repository.error
+    : repository.refreshState === 'error' ? repository.refreshError : null
+  return failure !== null && failure !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)
+})
+async function removeUnavailableRepository(): Promise<void> {
+  const path = repoPath.value
+  if (path === null) return
+  const removed = recentRepositories.removeRepository(path)
+  if (removed !== null) {
+    await recentRepositories.flush()
+    if (recentRepositories.storageUnavailable) {
+      recentRepositories.rollbackFailedMutation(path, 'remove')
+      toasts.show({ key: `unavailable-repository:${path}`, kind: 'error', message: REPOSITORY_COPY.removeUnavailableFailed })
+      return
+    }
+  }
+  if (workspace.activeTabId !== null) navigation.closeTab(workspace.activeTabId)
+}
 async function reopenRepository(): Promise<void> {
   const path = repoPath.value
   if (path !== null) await picker.openRepository(path)
@@ -955,6 +976,16 @@ watch(tab, async value => {
   <div v-if="sessionGrantRequired" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <p role="alert">{{ repository.error?.message }}</p>
     <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
+    <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
+  </div>
+  <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+    <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
+    <p role="alert">{{ repository.refreshError?.message ?? repository.error?.message ?? REPOSITORY_COPY.unavailableDetail }}</p>
+    <p class="break-all">{{ repoPath }}</p>
+    <div class="flex gap-gc-8">
+      <button type="button" data-ui="repo.locate" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</button>
+      <button type="button" data-ui="repo.remove-unavailable" class="gc-settings-button" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</button>
+    </div>
     <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
   </div>
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">

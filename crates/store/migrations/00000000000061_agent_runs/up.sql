@@ -26,7 +26,7 @@ CREATE TABLE agent_runs (
 ) STRICT;
 
 CREATE TABLE agent_run_steps (
-    event_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_sequence INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL REFERENCES agent_runs(run_id) ON DELETE CASCADE,
     sequence INTEGER NOT NULL,
     attempt INTEGER NOT NULL,

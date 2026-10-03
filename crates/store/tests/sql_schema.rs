@@ -1,21 +1,22 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, conditional_request_validator, dependency_analysis_provenance,
-    draft_comment, dropped_entity_change, durable_account_registry, durable_app_settings,
-    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
-    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
-    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
-    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_provider_link,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
-    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    advisory_corpus_pointer, agent_run_steps, agent_runs, conditional_request_validator,
+    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
+    durable_app_settings, durable_authorized_repositories, durable_import_completion,
+    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
+    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
+    durable_worktree_view_state, local_check_definitions, local_check_runs,
+    local_pull_request_projection, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
+    pull_request_sync_state, recent_repository, recent_repository_import, repository,
+    repository_provider_link, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
     worktree,
@@ -30,6 +31,77 @@ fn every_declared_column_survives_the_applied_migrations() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let mut covered = 0usize;
+
+    let run_identity_rows = agent_runs::table
+        .select((
+            agent_runs::run_id,
+            agent_runs::run_group_id,
+            agent_runs::repository_id,
+            agent_runs::worktree_id,
+            agent_runs::worktree_path,
+            agent_runs::worktree_admin_identity,
+            agent_runs::kind,
+            agent_runs::task_ref,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, Option<String>, Option<String>, Option<String>, String, String)>(&mut connection)
+        .expect("agent runs identity projection");
+    let run_state_rows = agent_runs::table
+        .select((
+            agent_runs::state,
+            agent_runs::required_isolation,
+            agent_runs::actual_isolation,
+            agent_runs::attempt,
+            agent_runs::revision,
+            agent_runs::lease_id,
+            agent_runs::lease_fence,
+            agent_runs::owner_instance_id,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, Option<String>, i64, i64, Option<String>, Option<i64>, Option<String>)>(&mut connection)
+        .expect("agent runs state projection");
+    let run_end_rows = agent_runs::table
+        .select((
+            agent_runs::disposition,
+            agent_runs::failure_code,
+            agent_runs::created_at_ms,
+            agent_runs::updated_at_ms,
+            agent_runs::ended_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, Option<String>, i64, i64, Option<i64>)>(&mut connection)
+        .expect("agent runs end projection");
+    assert!(run_identity_rows.is_empty());
+    assert!(run_state_rows.is_empty());
+    assert!(run_end_rows.is_empty());
+    covered += 1;
+
+    let step_identity_rows = agent_run_steps::table
+        .select((
+            agent_run_steps::event_sequence,
+            agent_run_steps::run_id,
+            agent_run_steps::sequence,
+            agent_run_steps::attempt,
+            agent_run_steps::revision,
+            agent_run_steps::run_state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i64, String, i64, i64, i64, String)>(&mut connection)
+        .expect("agent run steps identity projection");
+    let step_outcome_rows = agent_run_steps::table
+        .select((
+            agent_run_steps::kind,
+            agent_run_steps::state,
+            agent_run_steps::started_at_ms,
+            agent_run_steps::finished_at_ms,
+            agent_run_steps::failure_code,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, i64, Option<i64>, Option<String>)>(&mut connection)
+        .expect("agent run steps outcome projection");
+    assert!(step_identity_rows.is_empty());
+    assert!(step_outcome_rows.is_empty());
+    covered += 1;
 
     let durable_account_registry_rows = durable_account_registry::table
         .select((durable_account_registry::record_key, durable_account_registry::payload))

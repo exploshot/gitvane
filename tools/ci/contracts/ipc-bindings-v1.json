@@ -1,8 +1,15 @@
 {
   "version": 1,
-  "baselineCommit": "04ca79c5f7adc68b3212933257232e90cd06e740",
-  "commandCount": 258,
+  "baselineCommit": "e9b7878de32e11a197a7b73519a8b0aca617f23c",
+  "commandCount": 265,
   "commands": [
+    "start_agent_run",
+    "get_agent_run",
+    "list_agent_runs",
+    "cancel_agent_run",
+    "pause_agent_run",
+    "resume_agent_run",
+    "subscribe_agent_runs",
     "load_recent_repositories",
     "replace_recent_repositories",
     "list_issue_tracker_connections",
@@ -262,6 +269,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 185583,
-  "sha256": "c7b6d2cbbb8810c18c525ffdfba0be7e857181f0e36359ac47429e70475e56ad"
+  "byteLength": 189308,
+  "sha256": "f7e4bc1d0410bc1863957dda032a61813e0eb5d70a5ee218f1bcf070d41ce0b6"
 }

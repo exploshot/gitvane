@@ -1,4 +1,5 @@
 pub mod agent_leases;
+pub mod agent_runs;
 pub mod branch_hygiene;
 pub mod credential_settlement;
 pub mod graph_cache;

@@ -233,7 +233,7 @@ fn validated_root(repo: &Repository, root: &Path, run_id: AgentRunId) -> Result<
         let name = name.map_err(|_| changed(run_id))?.ok_or_else(|| changed(run_id))?;
         let worktree = repo.find_worktree(name).map_err(|_| changed(run_id))?;
         match worktree.path().canonicalize() {
-            Ok(linked) if canonical.starts_with(linked) => return Err(invalid_request()),
+            Ok(linked) if canonical.starts_with(&linked) => return Err(invalid_request()),
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => return Err(changed(run_id)),

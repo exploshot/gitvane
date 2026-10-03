@@ -30,12 +30,15 @@ name = "agents"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "git-engine",
+ "git2",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "shared-errors",
  "shared-types",
+ "store",
  "tempfile",
  "tokio",
 ]

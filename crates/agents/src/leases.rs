@@ -107,6 +107,14 @@ pub struct WorktreeHandle {
     authority: Arc<dyn WorktreeAuthority>,
 }
 impl WorktreeHandle {
+    pub fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn common_repository_path(&self) -> &Path {
+        &self.common
+    }
+
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }

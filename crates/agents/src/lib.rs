@@ -30,3 +30,9 @@ pub use process::{
 };
 
 mod advisory;
+mod run_lifecycle;
+pub use run_lifecycle::{
+    AgentRunFuture, AgentRunner, DirectProcessRunner, ReconcileObservation, ReconcileReport,
+    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport,
+    apply_run_transition,
+};

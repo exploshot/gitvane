@@ -9,6 +9,48 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_runs (run_id) {
+        run_id -> Text,
+        run_group_id -> Text,
+        repository_id -> Text,
+        worktree_id -> Nullable<Text>,
+        worktree_path -> Nullable<Text>,
+        worktree_admin_identity -> Nullable<Text>,
+        kind -> Text,
+        task_ref -> Text,
+        state -> Text,
+        required_isolation -> Text,
+        actual_isolation -> Nullable<Text>,
+        attempt -> BigInt,
+        revision -> BigInt,
+        lease_id -> Nullable<Text>,
+        lease_fence -> Nullable<BigInt>,
+        owner_instance_id -> Nullable<Text>,
+        disposition -> Text,
+        failure_code -> Nullable<Text>,
+        created_at_ms -> BigInt,
+        updated_at_ms -> BigInt,
+        ended_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    agent_run_steps (event_sequence) {
+        event_sequence -> BigInt,
+        run_id -> Text,
+        sequence -> BigInt,
+        attempt -> BigInt,
+        revision -> BigInt,
+        run_state -> Text,
+        kind -> Text,
+        state -> Text,
+        started_at_ms -> BigInt,
+        finished_at_ms -> Nullable<BigInt>,
+        failure_code -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
     recent_repository_import (profile) {
         profile -> Text,
     }
@@ -707,6 +749,7 @@ diesel::joinable!(stack_node -> stack (stack_id));
 diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id));
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
+diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 
 diesel::joinable!(review_mark -> provider_account (provider_account_id));
 diesel::joinable!(review_mark -> provider_repository (provider_repository_id));
@@ -716,6 +759,8 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    agent_runs,
+    agent_run_steps,
     recent_repository,
     recent_repository_import,
     dropped_entity_change,

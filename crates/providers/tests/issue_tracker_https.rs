@@ -549,6 +549,34 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
 }
 
 #[tokio::test]
+async fn open_issue_list_accepts_optional_fields_and_all_fixture_value_shapes() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/youtrack/issue-list-shapes.json")).unwrap();
+    let shapes = ["singleEnum", "user", "state", "period", "multiValue", "null"];
+    assert_eq!(fixture.as_object().unwrap().len(), shapes.len());
+    let rows: Vec<_> = shapes
+        .iter()
+        .enumerate()
+        .map(|(index, shape)| {
+            let mut row = issue();
+            row["idReadable"] = json!(format!("NGG-{}", index + 1));
+            row.as_object_mut().unwrap().remove("resolved");
+            row["tags"] = serde_json::Value::Null;
+            row["customFields"] = json!([fixture.get(*shape).unwrap()]);
+            row
+        })
+        .collect();
+    assert!(!rows.is_empty());
+    let server = Server::new(vec![Reply::json(200, json!(rows))]);
+    let result = server.client(true).open_issues("NGG", 0).await.unwrap();
+    assert!(matches!(
+        result,
+        TrackerIssueFetch::Page { issues, has_more: false } if issues.len() == shapes.len()
+    ));
+    assert_eq!(server.captured().len(), 1);
+}
+
+#[tokio::test]
 async fn assigned_open_list_rejects_foreign_or_resolved_rows_and_denied_access() {
     let mut foreign = issue();
     foreign["idReadable"] = json!("OTHER-1");

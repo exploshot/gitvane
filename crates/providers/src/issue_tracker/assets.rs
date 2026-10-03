@@ -1,6 +1,6 @@
 use super::{
     REQUEST_LIMIT, TrackerClient, ValidatedTrackerConnection, config::within_base_path, failure,
-    validate_issue_id,
+    parser, validate_issue_id,
 };
 use crate::contract::auth::ApiToken;
 use crate::wire;
@@ -117,11 +117,11 @@ impl TrackerAssets {
             &issue.issue_id,
             optional_asset_text(project, "iconUrl")?,
         )?;
-        for field in wire::list(value, "customFields")? {
+        for field in parser::optional_list(value, "customFields")? {
             if wire::text(field, "name")? != "Assignee" {
                 continue;
             }
-            let users: Vec<&Value> = match wire::present(field, "value")? {
+            let users: Vec<&Value> = match parser::optional_value(field, "value") {
                 Value::Null => Vec::new(),
                 Value::Array(users) => users.iter().collect(),
                 user @ Value::Object(_) => vec![user],

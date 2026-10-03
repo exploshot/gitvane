@@ -1,0 +1,308 @@
+use serde_json::{Value, json};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
+use shared_types::{
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,
+    AgentWorktreeOwner, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
+    RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+};
+
+const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
+const WORKTREE_HEX: &str = "fedcba9876543210fedcba9876543210";
+
+fn run_id() -> AgentRunId {
+    AgentRunId::try_from(RUN_HEX.to_owned()).unwrap()
+}
+
+fn worktree_id() -> WorktreeId {
+    WorktreeId::try_from(WORKTREE_HEX.to_owned()).unwrap()
+}
+
+fn run() -> AgentRun {
+    AgentRun {
+        run_id: run_id(),
+        run_group_id: RunGroupId::new("group-1".to_owned()).unwrap(),
+        repository_id: "directory:1:2".to_owned(),
+        worktree_id: Some(worktree_id()),
+        worktree_path: Some("/repo/.gitvane/run".to_owned()),
+        kind: RunKind::Reviewer,
+        state: RunState::Running,
+        required_isolation: IsolationClass::MicroVm,
+        actual_isolation: Some(IsolationClass::MicroVm),
+        attempt: RunAttempt::new(1),
+        revision: 2,
+        disposition: WorktreeDisposition::Active,
+        failure: None,
+        created_at_ms: 1_700_000_000_000,
+        updated_at_ms: 1_700_000_000_100,
+    }
+}
+
+#[test]
+fn run_id_round_trip_rejects_malformed() {
+    let run = run_id();
+    let worktree = worktree_id();
+    assert_eq!(run.to_hex(), RUN_HEX);
+    assert_eq!(worktree.to_hex(), WORKTREE_HEX);
+    assert_eq!(run.bytes(), AgentRunId::from_bytes(run.bytes()).bytes());
+    assert_eq!(serde_json::to_value(run).unwrap(), json!(RUN_HEX));
+    assert_eq!(serde_json::from_value::<AgentRunId>(json!(RUN_HEX)).unwrap(), run);
+    assert_eq!(serde_json::from_value::<WorktreeId>(json!(WORKTREE_HEX)).unwrap(), worktree);
+    let malformed = [
+        "",
+        "a",
+        "0123456789abcdef0123456789abcde",
+        "0123456789abcdef0123456789abcdef0",
+        "0123456789ABCDEF0123456789ABCDEF",
+        "0123456789abcdef0123456789abcdeg",
+    ];
+    assert!(malformed.contains(&""));
+    assert!(malformed.iter().any(|value| value.len() > RUN_HEX.len()));
+    let rejected = malformed
+        .iter()
+        .filter(|value| {
+            serde_json::from_value::<AgentRunId>(json!(value)).is_err()
+                && serde_json::from_value::<WorktreeId>(json!(value)).is_err()
+        })
+        .count();
+    assert_eq!(rejected, malformed.len());
+    assert!(serde_json::from_value::<AgentRunId>(json!(null)).is_err());
+    let generated_run = AgentRunId::generate().unwrap();
+    let generated_worktree = WorktreeId::generate().unwrap();
+    assert_eq!(AgentRunId::try_from(generated_run.to_hex()).unwrap(), generated_run);
+    assert_eq!(WorktreeId::try_from(generated_worktree.to_hex()).unwrap(), generated_worktree);
+}
+
+#[test]
+fn run_request_validates_before_and_during_deserialization() {
+    let request = AgentRunRequest::new(
+        "/repo".to_owned(),
+        RunKind::LocalTask,
+        "NGG-1426".to_owned(),
+        IsolationClass::DirectProcess,
+    )
+    .unwrap();
+    let value = serde_json::to_value(&request).unwrap();
+    assert_eq!(value["requiredIsolation"], json!("directProcess"));
+    assert_eq!(serde_json::from_value::<AgentRunRequest>(value.clone()).unwrap(), request);
+    let mut invalid = Vec::new();
+    for (field, replacement) in [
+        ("repositoryPath", json!("relative/repo")),
+        ("repositoryPath", json!("/repo/../other")),
+        ("repositoryPath", json!("/".repeat(4_097))),
+        ("taskRef", json!(" ")),
+        ("taskRef", json!("prompt\nnext")),
+        ("taskRef", json!("x".repeat(4_097))),
+    ] {
+        let mut document = value.clone();
+        document[field] = replacement;
+        invalid.push(document);
+    }
+    assert!(invalid.iter().any(|document| document["repositoryPath"] == json!("relative/repo")));
+    assert!(invalid.iter().any(|document| document["taskRef"] == json!(" ")));
+    assert_eq!(
+        invalid
+            .iter()
+            .filter(
+                |document| serde_json::from_value::<AgentRunRequest>((*document).clone()).is_err()
+            )
+            .count(),
+        invalid.len()
+    );
+    let mut unknown = value;
+    unknown["untrusted"] = json!(true);
+    assert!(serde_json::from_value::<AgentRunRequest>(unknown).is_err());
+    for group in ["", "with space", "../escape", "a\n"] {
+        assert!(RunGroupId::new(group.to_owned()).is_err());
+    }
+    assert!(serde_json::from_value::<RunGroupId>(json!("../escape")).is_err());
+    assert!(serde_json::from_value::<RunGroupId>(json!("x".repeat(129))).is_err());
+}
+
+#[test]
+fn run_dtos_round_trip_with_nested_validated_ids() {
+    let row = run();
+    let step = AgentRunStep {
+        run_id: row.run_id,
+        sequence: 1,
+        event_sequence: 7,
+        attempt: row.attempt,
+        revision: row.revision,
+        run_state: RunState::Failed,
+        kind: RunStepKind::RunnerStart,
+        state: RunStepState::Failed,
+        started_at_ms: row.created_at_ms,
+        finished_at_ms: Some(row.updated_at_ms),
+        failure: Some(RunFailure::RunnerFailed),
+    };
+    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let event = AgentRunEvent { run_id: row.run_id, state: row.state, revision: 2, sequence: 7 };
+    let owner = AgentWorktreeOwner {
+        repository_id: row.repository_id.clone(),
+        worktree_id: worktree_id(),
+        worktree_path: row.worktree_path.clone().unwrap(),
+        run_id: row.run_id,
+        state: row.state,
+    };
+    let encoded = [
+        serde_json::to_value(&row).unwrap(),
+        serde_json::to_value(&step).unwrap(),
+        serde_json::to_value(&page).unwrap(),
+        serde_json::to_value(&event).unwrap(),
+        serde_json::to_value(&owner).unwrap(),
+    ];
+    let dto_population = encoded.iter().filter(|value| value.is_object()).count();
+    assert!(dto_population >= 5);
+    assert_eq!(serde_json::from_value::<AgentRun>(encoded[0].clone()).unwrap(), row);
+    assert_eq!(serde_json::from_value::<AgentRunStep>(encoded[1].clone()).unwrap(), step);
+    assert_eq!(serde_json::from_value::<AgentRunPage>(encoded[2].clone()).unwrap(), page);
+    assert_eq!(serde_json::from_value::<AgentRunEvent>(encoded[3].clone()).unwrap(), event);
+    assert_eq!(serde_json::from_value::<AgentWorktreeOwner>(encoded[4].clone()).unwrap(), owner);
+    let malformed: Vec<Value> = encoded
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut document)| {
+            if index == 2 {
+                document["rows"][0]["runId"] = json!("bad");
+            } else {
+                document["runId"] = json!("bad");
+            }
+            document
+        })
+        .collect();
+    assert_eq!(malformed.len(), dto_population);
+    assert!(serde_json::from_value::<AgentRun>(malformed[0].clone()).is_err());
+    assert!(serde_json::from_value::<AgentRunStep>(malformed[1].clone()).is_err());
+    assert!(serde_json::from_value::<AgentRunPage>(malformed[2].clone()).is_err());
+    assert!(serde_json::from_value::<AgentRunEvent>(malformed[3].clone()).is_err());
+    assert!(serde_json::from_value::<AgentWorktreeOwner>(malformed[4].clone()).is_err());
+}
+
+#[test]
+fn run_records_reject_unbounded_or_invalid_identity_fields() {
+    let value = serde_json::to_value(run()).unwrap();
+    let mut invalid = Vec::new();
+    for (field, replacement) in [
+        ("repositoryId", json!(" ")),
+        ("repositoryId", json!("x".repeat(4_097))),
+        ("worktreePath", json!("relative/worktree")),
+        ("worktreePath", json!("/repo/../escape")),
+        ("worktreePath", json!("/repo/\nworktree")),
+        ("worktreePath", json!("/".repeat(4_097))),
+        ("worktreeId", Value::Null),
+        ("actualIsolation", json!("directProcess")),
+        ("updatedAtMs", json!(0)),
+    ] {
+        let mut document = value.clone();
+        document[field] = replacement;
+        invalid.push(document);
+    }
+    assert!(!invalid.is_empty());
+    assert_eq!(
+        invalid
+            .iter()
+            .filter(|document| serde_json::from_value::<AgentRun>((*document).clone()).is_err())
+            .count(),
+        invalid.len()
+    );
+}
+
+#[test]
+fn run_page_and_worktree_owner_reject_unbounded_or_invalid_fields() {
+    let row = run();
+    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let page_value = serde_json::to_value(page).unwrap();
+    let mut invalid_pages = Vec::new();
+    for cursor in [json!(""), json!("has space"), json!("x".repeat(4_097))] {
+        let mut document = page_value.clone();
+        document["nextCursor"] = cursor;
+        invalid_pages.push(document);
+    }
+    let mut oversized_page = page_value;
+    oversized_page["rows"] = json!(vec![row.clone(); 1_001]);
+    invalid_pages.push(oversized_page);
+    assert!(!invalid_pages.is_empty());
+    assert_eq!(
+        invalid_pages
+            .iter()
+            .filter(|document| serde_json::from_value::<AgentRunPage>((*document).clone()).is_err())
+            .count(),
+        invalid_pages.len()
+    );
+
+    let owner = AgentWorktreeOwner {
+        repository_id: row.repository_id,
+        worktree_id: worktree_id(),
+        worktree_path: row.worktree_path.unwrap(),
+        run_id: row.run_id,
+        state: row.state,
+    };
+    let owner_value = serde_json::to_value(owner).unwrap();
+    let mut invalid_owners = Vec::new();
+    for (field, replacement) in [
+        ("repositoryId", json!("x".repeat(4_097))),
+        ("worktreePath", json!("relative/worktree")),
+        ("worktreePath", json!("/repo/../escape")),
+    ] {
+        let mut document = owner_value.clone();
+        document[field] = replacement;
+        invalid_owners.push(document);
+    }
+    assert!(!invalid_owners.is_empty());
+    assert_eq!(
+        invalid_owners
+            .iter()
+            .filter(|document| {
+                serde_json::from_value::<AgentWorktreeOwner>((*document).clone()).is_err()
+            })
+            .count(),
+        invalid_owners.len()
+    );
+}
+
+#[test]
+fn run_refusal_uses_typed_ipc_reason() {
+    let error =
+        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest };
+    let value = refusal(&error).unwrap();
+    assert_eq!(value, IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequest });
+    assert!(value.matches_code(error.code()));
+    assert_eq!(
+        serde_json::to_value(value).unwrap(),
+        json!({"kind":"agentRun","reason":"invalidRequest"})
+    );
+}
+
+#[test]
+fn agent_run_refusals_preserve_code() {
+    use shared_errors::AgentRunError;
+
+    let reasons = [
+        AgentRunError::InvalidRequest,
+        AgentRunError::NotFound { run_id: RUN_HEX.into() },
+        AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },
+        AgentRunError::RevisionConflict { run_id: RUN_HEX.into() },
+        AgentRunError::StepConflict { run_id: RUN_HEX.into() },
+        AgentRunError::Capacity,
+        AgentRunError::IsolationUnavailable { required: "microVm".into() },
+        AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
+        AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
+        AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
+        AgentRunError::RunnerLost { run_id: RUN_HEX.into() },
+        AgentRunError::StopUnconfirmed { run_id: RUN_HEX.into() },
+        AgentRunError::Persistence,
+        AgentRunError::RandomUnavailable,
+    ];
+    let mapped_code_count =
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    assert!(mapped_code_count >= 14);
+    assert_eq!(reasons.len(), mapped_code_count);
+    let offenders: Vec<_> = reasons
+        .into_iter()
+        .filter_map(|reason| {
+            let error = shared_errors::Error::AgentRun { reason };
+            let mapped = refusal(&error).expect("agent run refusal must be mapped");
+            (!mapped.matches_code(error.code())).then_some(error.code())
+        })
+        .collect();
+    assert!(offenders.is_empty(), "mismatched IPC codes: {offenders:?}");
+}

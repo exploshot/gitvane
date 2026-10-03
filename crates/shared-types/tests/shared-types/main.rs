@@ -2,6 +2,8 @@
 mod account_registry;
 #[path = "../agent_lease_advisory.rs"]
 mod agent_lease_advisory;
+#[path = "../agent_runtime.rs"]
+mod agent_runtime;
 #[path = "../branch_integration_contract.rs"]
 mod branch_integration_contract;
 #[path = "../branch_integration_settings.rs"]

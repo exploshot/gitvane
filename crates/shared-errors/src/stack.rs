@@ -54,6 +54,8 @@ pub enum StackRejection {
     BranchInTwoStacks { branch_name: String, stack_id: String, other_stack_id: String },
     #[error("no observed tip was supplied for branch '{branch_name}'")]
     ObservedTipMissing { branch_name: String },
+    #[error("stack branch '{branch_name}' is missing")]
+    BranchTipMissing { branch_name: String },
     #[error("branch '{branch_name}' is at '{observed_oid}', expected '{expected_oid}'")]
     ExpectedTipMismatch { branch_name: String, expected_oid: String, observed_oid: String },
     #[error("{tool} stack metadata version '{found}' is not importable by this version")]

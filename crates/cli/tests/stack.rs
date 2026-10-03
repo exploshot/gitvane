@@ -69,6 +69,22 @@ fn advance_trunk(fixture: &common::Fixture, trunk_branch: &str) -> git2::Oid {
     new_tip
 }
 
+fn commit_on_branch(
+    fixture: &common::Fixture,
+    branch_name: &str,
+    parent_oid: git2::Oid,
+    message: &str,
+) -> git2::Oid {
+    let parent = fixture.repo.find_commit(parent_oid).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let branch_ref = format!("refs/heads/{branch_name}");
+    fixture
+        .repo
+        .commit(Some(&branch_ref), &signature, &signature, message, &tree, &[&parent])
+        .unwrap()
+}
+
 fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
@@ -208,6 +224,96 @@ fn create_then_list_returns_exactly_one_stack() {
     assert_eq!(stacks.len(), 1, "expected exactly 1 stack after create, found {}", stacks.len());
     assert_eq!(stacks[0]["id"], stacked.stack_id);
     assert_eq!(stacks[0]["trunkBranch"], stacked.trunk_branch);
+}
+
+#[test]
+fn update_persists_the_stack_payload() {
+    let stacked = stacked_fixture();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "update", stacked.stack_id.as_str(), "--payload", stacked.payload.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.update", "update");
+    assert_eq!(reply["result"]["data"]["id"], stacked.stack_id);
+}
+
+#[test]
+fn reconcile_reports_current_stack_branch_tips() {
+    let stacked = stacked_fixture();
+    let node_ref = format!("refs/heads/{}", stacked.node_branch);
+    let original_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
+    commit_on_branch(&stacked.fixture, &stacked.node_branch, original_tip, "advance feature");
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "reconcile", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.reconcile", "reconcile");
+    let reconciliations = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(reconciliations.len(), 1, "expected one node reconciliation: {reply}");
+    assert_eq!(reconciliations[0]["branchName"], stacked.node_branch);
+}
+
+#[test]
+fn sync_adopts_fast_forwarded_stack_branch_tips() {
+    let stacked = stacked_fixture();
+    let node_ref = format!("refs/heads/{}", stacked.node_branch);
+    let original_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
+    let new_tip =
+        commit_on_branch(&stacked.fixture, &stacked.node_branch, original_tip, "advance feature");
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "sync", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.sync", "sync");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "expected one synchronized node: {reply}");
+    assert_eq!(nodes[0]["tipOid"], new_tip.to_string());
+}
+
+#[test]
+fn sync_refuses_a_rewritten_stack_branch_tip() {
+    let stacked = stacked_fixture();
+    let rewritten_tip = commit_on_branch(
+        &stacked.fixture,
+        &stacked.node_branch,
+        stacked.fixture.head,
+        "rewrite feature",
+    );
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "sync", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 4, "{reply}");
+    assert_failure(&reply, "stack", "refusal");
+    assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
+    assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), rewritten_tip);
+}
+
+#[test]
+fn sync_refuses_a_missing_stack_branch_tip() {
+    let stacked = stacked_fixture();
+    stacked
+        .fixture
+        .repo
+        .find_branch(&stacked.node_branch, git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "sync", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 4, "{reply}");
+    assert_failure(&reply, "stack", "refusal");
+    assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
 }
 
 #[test]

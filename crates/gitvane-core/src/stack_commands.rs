@@ -1303,6 +1303,44 @@ pub fn reconcile_stack_impl(
     repository.reconcile(&validated)
 }
 
+pub fn sync_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    mut stack: Stack,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let repository =
+        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    git_engine::validate_stack(&stack, &repository)?;
+    for node in &mut stack.nodes {
+        let current_tip_oid = match repository.branch_tip(&node.branch_name) {
+            Ok(tip) => tip,
+            Err(Error::GitRefNotFound { .. }) => {
+                return Err(Error::Stack {
+                    reason: shared_errors::StackRejection::BranchTipMissing {
+                        branch_name: node.branch_name.clone(),
+                    },
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        if !repository.is_ancestor(&node.tip_oid, &current_tip_oid)? {
+            return Err(Error::Stack {
+                reason: shared_errors::StackRejection::ExpectedTipMismatch {
+                    branch_name: node.branch_name.clone(),
+                    expected_oid: node.tip_oid.clone(),
+                    observed_oid: current_tip_oid,
+                },
+            });
+        }
+        node.tip_oid = current_tip_oid;
+    }
+    git_engine::validate_stack(&stack, &repository)?;
+    update_stack_impl(services, store, repo_path, stack, canonical, job_context)
+}
+
 pub fn get_stack_provider_projection_impl(
     _services: &StackServices,
     repo_path: String,

@@ -136,6 +136,10 @@ impl StackRepository {
         Ok(self.branch_tip_oid(branch_name)?.to_string())
     }
 
+    pub fn is_ancestor(&self, candidate_oid: &str, descendant_oid: &str) -> Result<bool, Error> {
+        CommitAncestry::is_ancestor(self, candidate_oid, descendant_oid)
+    }
+
     pub fn merge_base(&self, one_oid: &str, two_oid: &str) -> Result<Option<String>, Error> {
         let one = canonical_oid(one_oid, NON_CANONICAL_OID_REASON)?;
         let two = canonical_oid(two_oid, NON_CANONICAL_OID_REASON)?;

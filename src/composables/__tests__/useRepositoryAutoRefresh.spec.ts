@@ -8,10 +8,19 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useStacksStore } from '@/stores/stacks'
+import { linearStackFixture } from '@/tests/support/stackFixtures'
 import { control, internals } from '../../../qa/ipc-mock'
 
-const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
+const { getToken, stackRevision, listStacks, reconcileStack } = vi.hoisted(() => ({
+  getToken: vi.fn(), stackRevision: vi.fn(), listStacks: vi.fn(), reconcileStack: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: {
+  getRepositoryChangeToken: getToken,
+  stackRevision,
+  listStacksForRepository: listStacks,
+  reconcileStack,
+} }))
 
 interface WatchInstance { rebuild: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; invalidate: () => void }
 const watchInstances = new Map<string, WatchInstance>()
@@ -33,6 +42,9 @@ let visibility: 'visible' | 'hidden'
 beforeEach(() => {
   vi.useFakeTimers()
   getToken.mockReset().mockResolvedValue({ status: 'ok', data: TOKEN_A })
+  stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
+  listStacks.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  reconcileStack.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   clearGraphSeedFilters()
   watchInstances.clear()
   visibility = 'visible'
@@ -43,11 +55,12 @@ afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks();
 function setup(tabId = 'tab-a') {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  const stacks = useStacksStore(pinia)
   store.registerTab(tabId)
   store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store, refresh, tabId }
+  return { store, stacks, refresh, tabId }
 }
 function watchFor(tabId: string): WatchInstance {
   const instance = watchInstances.get(tabId)
@@ -56,6 +69,88 @@ function watchFor(tabId: string): WatchInstance {
 }
 
 describe('automatic repository refresh', () => {
+  it('reloads the stack list and reconciliation after a repository watch invalidation', async () => {
+    const stack = linearStackFixture()
+    listStacks.mockResolvedValue({ status: 'ok', data: [stack] })
+    reconcileStack.mockResolvedValue({
+      status: 'ok', data: stack.nodes.map(node => ({ branchName: node.branchName, outcome: { kind: 'inSync' } })),
+    })
+    const { store, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
+    await flushPromises()
+    const initialLists = listStacks.mock.calls.length
+    const initialReconciliations = reconcileStack.mock.calls.length
+
+    watchFor(tabId).invalidate()
+    await flushPromises()
+
+    expect(listStacks).toHaveBeenCalledTimes(initialLists + 1)
+    expect(reconcileStack).toHaveBeenCalledTimes(initialReconciliations + 1)
+    expect(reconcileStack).toHaveBeenLastCalledWith('/repo', stack)
+  })
+
+  it('coalesces a watch burst while a stack reload is in flight', async () => {
+    const { store, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
+    await flushPromises()
+    listStacks.mockClear()
+    let release: (value: unknown) => void = () => { throw new Error('Stack reload did not start') }
+    listStacks.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+
+    watchFor(tabId).invalidate()
+    watchFor(tabId).invalidate()
+    await flushPromises()
+    expect(listStacks).toHaveBeenCalledOnce()
+    watchFor(tabId).invalidate()
+    release({ status: 'ok', data: [] })
+    await flushPromises()
+
+    expect(listStacks).toHaveBeenCalledOnce()
+  })
+
+  it('checks a peer stack revision on focus without reloading unchanged stacks', async () => {
+    setup()
+    await flushPromises()
+    const initialLists = listStacks.mock.calls.length
+
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(listStacks).toHaveBeenCalledTimes(initialLists)
+
+    stackRevision.mockResolvedValue({ status: 'ok', data: 1 })
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(listStacks).toHaveBeenCalledTimes(initialLists + 1)
+  })
+
+  it('reloads a peer stack revision during reconciliation without a ref move', async () => {
+    const { store } = setup()
+    await flushPromises()
+    const initialLists = listStacks.mock.calls.length
+    const initialRefreshes = vi.mocked(store.refreshRepository).mock.calls.length
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(listStacks).toHaveBeenCalledTimes(initialLists)
+
+    stackRevision.mockResolvedValue({ status: 'ok', data: 1 })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(listStacks).toHaveBeenCalledTimes(initialLists + 1)
+    expect(store.refreshRepository).toHaveBeenCalledTimes(initialRefreshes + 2)
+    expect(getToken).toHaveBeenLastCalledWith('/repo')
+  })
+
+  it('keeps repository refresh ready when the stack revision is unavailable', async () => {
+    const { store, stacks } = setup()
+    await flushPromises()
+    stackRevision.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'Repository unavailable' } })
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+
+    expect(store.refreshState).toBe('ready')
+    expect(stacks.stateFor('/repo').loadState).toBe('error')
+    expect(stacks.stateFor('/repo').loadError?.code).toBe('repository_not_found')
+  })
+
   it('waits for the QA fixture change token before completing the open refresh', async () => {
     control.reset()
     let release: () => void = () => { throw new Error('Change-token check did not start') }

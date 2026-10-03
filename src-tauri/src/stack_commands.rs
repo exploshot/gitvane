@@ -120,6 +120,20 @@ pub async fn list_stacks_for_repository_impl(
     .map_err(stack_read_error)
 }
 
+pub async fn stack_revision_impl(
+    store: &store::SqlStore,
+    repo_path: String,
+) -> Result<i64, IpcError> {
+    let identity_path = dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+    )
+    .await?;
+    let identity = path_to_utf8_owned(&identity_path).map_err(stack_read_error)?;
+    store.stack_revision(identity).await.map_err(stack_read_error)
+}
+
 pub async fn list_dropped_entity_changes_impl(
     store: &store::SqlStore,
     repo_path: String,
@@ -643,6 +657,15 @@ pub async fn list_stacks_for_repository(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<Stack>, IpcError> {
     list_stacks_for_repository_impl(store.inner(), repo_path).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn stack_revision(
+    repo_path: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<i64, IpcError> {
+    stack_revision_impl(store.inner(), repo_path).await
 }
 
 #[tauri::command]

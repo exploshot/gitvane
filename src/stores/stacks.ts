@@ -319,6 +319,8 @@ function newJobId(prefix: string): Promise<JobId> {
 
 interface StackStoreState {
   repos: Record<string, StackRepoState>
+  revisions: Record<string, number>
+  reloading: Record<string, boolean>
   generations: Record<string, number>
   reconciliationGenerations: Record<string, number>
   previewGenerations: Record<string, number>
@@ -354,9 +356,11 @@ export const ipcForeignStackSource: StackForeignStackSource = {
   },
 }
 
+const reloadFlights = new WeakMap<object, Map<string, Promise<void>>>()
+
 export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
-    repos: {}, generations: {}, reconciliationGenerations: {}, previewGenerations: {}, joinGenerations: {},
+    repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, previewGenerations: {}, joinGenerations: {},
     submissionGenerations: {}, importDetectionGenerations: {}, restorePointGenerations: {},
   }),
   getters: {
@@ -474,11 +478,49 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.stacks = result.data
         state.loadState = 'ready'
-        if (state.selectedStackId === null && result.data.length > 0) this.selectStack(repoPath, result.data[0].id)
+        if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
         state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.loadState = 'error'
+      }
+    },
+    async reload(repoPath: string, revision?: number): Promise<void> {
+      let flights = reloadFlights.get(this)
+      if (flights === undefined) {
+        flights = new Map()
+        reloadFlights.set(this, flights)
+      }
+      const running = flights.get(repoPath)
+      if (running !== undefined) return running
+      const task = (async () => {
+        this.reloading[repoPath] = true
+        try {
+          let currentRevision = revision
+          if (currentRevision === undefined) {
+            const result = await commands.stackRevision(repoPath)
+            if (result.status === 'error') throw result.error
+            currentRevision = result.data
+          }
+          if (typeof currentRevision !== 'number' || !Number.isSafeInteger(currentRevision) || currentRevision < 0) throw malformedPayloadError()
+          await this.load(repoPath)
+          const state = this.repoState(repoPath)
+          if (state.loadState === 'ready') this.revisions[repoPath] = currentRevision
+          const selected = state.stacks.find((stack) => stack.id === state.selectedStackId)
+          if (state.loadState === 'ready' && selected !== undefined) await this.reconcile(repoPath, selected)
+        } catch (reason: unknown) {
+          const state = this.repoState(repoPath)
+          state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          state.loadState = 'error'
+        } finally {
+          delete this.reloading[repoPath]
+        }
+      })()
+      flights.set(repoPath, task)
+      try {
+        await task
+      } finally {
+        if (flights.get(repoPath) === task) flights.delete(repoPath)
       }
     },
     async reconcile(repoPath: string, stack: Stack): Promise<void> {

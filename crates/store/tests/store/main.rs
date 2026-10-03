@@ -170,6 +170,8 @@ mod sql_stack_repository;
 mod sql_stack_resolution;
 #[path = "../sql_stack_restack_completion.rs"]
 mod sql_stack_restack_completion;
+#[path = "../sql_stack_revision.rs"]
+mod sql_stack_revision;
 #[path = "../sql_support/mod.rs"]
 mod sql_support;
 #[path = "../sql_types.rs"]

@@ -72,6 +72,7 @@ const mockCommands = vi.hoisted(() => ({
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
   listStacksForRepository: vi.fn(),
+  stackRevision: vi.fn(),
   previewStackRestack: vi.fn(),
   applyStackRestack: vi.fn(),
   continueStackRestack: vi.fn(),
@@ -317,6 +318,7 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
 
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.stackRevision.mockResolvedValue(ok(0))
   mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>
     ok(stackOperationFixture({ id: operationId })),
   )

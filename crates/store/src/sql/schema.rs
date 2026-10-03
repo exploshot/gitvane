@@ -352,6 +352,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    stack_revision (repository_identity) {
+        repository_identity -> Text,
+        revision -> BigInt,
+    }
+}
+
+diesel::table! {
     pull_request_sync_state (provider_repository_id) {
         provider_repository_id -> Text,
         generation -> BigInt,
@@ -737,6 +744,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_repository,
     pull_request,
     pull_request_cache_revision,
+    stack_revision,
     pull_request_review_comparison,
     pull_request_review_publication_state,
     pull_request_inbox_entry,

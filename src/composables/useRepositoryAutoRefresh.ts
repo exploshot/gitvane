@@ -97,7 +97,12 @@ function createTabController(
   }
   async function refreshStacks(path: string, force: boolean): Promise<void> {
     const result = await commands.stackRevision(path)
-    if (result.status === 'error') throw result.error
+    if (result.status === 'error') {
+      const state = stacks.repoState(path)
+      state.loadError = result.error
+      state.loadState = 'error'
+      return
+    }
     const revision = result.data
     if (!Number.isSafeInteger(revision) || revision < 0) throw { code: 'validation', message: REFRESH_COPY.invalidStackRevision }
     if (force || stacks.revisions[path] !== revision || stacks.stateFor(path).loadState === 'error') {
@@ -181,7 +186,7 @@ function createTabController(
           deferred = !unblockedWhileRunning
         }
       }
-      if (!remote && trigger === 'focus' && !stackChecked && alive && current === generation && path === repoPath.value) await refreshStacks(path, false)
+      if (!remote && (trigger === 'focus' || trigger === 'reconcile') && !stackChecked && alive && current === generation && path === repoPath.value) await refreshStacks(path, false)
     } catch (reason: unknown) {
       if (remote && alive && current === generation && path === repoPath.value) {
         pendingInvalidation = true

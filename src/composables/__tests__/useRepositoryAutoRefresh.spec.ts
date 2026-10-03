@@ -8,6 +8,7 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
 import { control, internals } from '../../../qa/ipc-mock'
 
@@ -54,11 +55,12 @@ afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks();
 function setup(tabId = 'tab-a') {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  const stacks = useStacksStore(pinia)
   store.registerTab(tabId)
   store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store, refresh, tabId }
+  return { store, stacks, refresh, tabId }
 }
 function watchFor(tabId: string): WatchInstance {
   const instance = watchInstances.get(tabId)
@@ -119,6 +121,34 @@ describe('automatic repository refresh', () => {
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
     expect(listStacks).toHaveBeenCalledTimes(initialLists + 1)
+  })
+
+  it('reloads a peer stack revision during reconciliation without a ref move', async () => {
+    const { store } = setup()
+    await flushPromises()
+    const initialLists = listStacks.mock.calls.length
+    const initialRefreshes = vi.mocked(store.refreshRepository).mock.calls.length
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(listStacks).toHaveBeenCalledTimes(initialLists)
+
+    stackRevision.mockResolvedValue({ status: 'ok', data: 1 })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(listStacks).toHaveBeenCalledTimes(initialLists + 1)
+    expect(store.refreshRepository).toHaveBeenCalledTimes(initialRefreshes + 2)
+    expect(getToken).toHaveBeenLastCalledWith('/repo')
+  })
+
+  it('keeps repository refresh ready when the stack revision is unavailable', async () => {
+    const { store, stacks } = setup()
+    await flushPromises()
+    stackRevision.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'Repository unavailable' } })
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+
+    expect(store.refreshState).toBe('ready')
+    expect(stacks.stateFor('/repo').loadState).toBe('error')
+    expect(stacks.stateFor('/repo').loadError?.code).toBe('repository_not_found')
   })
 
   it('waits for the QA fixture change token before completing the open refresh', async () => {

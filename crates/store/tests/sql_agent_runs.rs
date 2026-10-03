@@ -17,8 +17,10 @@ const PREVIOUS_VERSION: &str = "00000000000060";
 const MIGRATION_COUNT: usize = 61;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
-const PAGE_FIXTURE_FLOOR: i64 = 3;
+const PAGE_FIXTURE_FLOOR: i64 = 2;
 const PAGE_SIZE: u32 = 2;
+const OVERSIZE_METADATA_BYTES: usize = 4097;
+const OVERSIZE_CURSOR_BYTES: usize = 65;
 const REPOSITORY: &str = "repository:agent-runs";
 const OTHER_REPOSITORY: &str = "repository:other";
 
@@ -272,6 +274,29 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
     let (blocked, step) = advance(&current, RunState::RecoveryBlocked, RunStepKind::Reconcile, 2);
     AgentRunRepository::transition(&mut connection, current.run.run_id, 0, &blocked, &step)
         .expect("recovery blocked");
+    let (direct_cancel, direct_step) = advance(&blocked, RunState::Cancelled, RunStepKind::Stop, 3);
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            current.run.run_id,
+            blocked.run.revision,
+            &direct_cancel,
+            &direct_step,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
+    ));
+    let (same_attempt, resume_step) =
+        advance(&blocked, RunState::Queued, RunStepKind::Reconcile, 3);
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            current.run.run_id,
+            blocked.run.revision,
+            &same_attempt,
+            &resume_step,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
     let paused_id = AgentRunId::from_bytes([4; 16]);
     let mut pausing = AgentRunRepository::get(&mut connection, paused_id).expect("pause candidate");
     for (sequence, state, kind) in [
@@ -366,4 +391,167 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
     .expect("event replay");
     assert_eq!(replay.len(), PAGE_SIZE as usize);
     assert!(replay[0].sequence > events[1].sequence);
+
+    let (mut resumed, mut resume_step) =
+        advance(&blocked, RunState::Queued, RunStepKind::Reconcile, 3);
+    resumed.run.attempt = RunAttempt::new(blocked.run.attempt.value() + 1);
+    resume_step.attempt = resumed.run.attempt;
+    AgentRunRepository::transition(
+        &mut connection,
+        blocked.run.run_id,
+        blocked.run.revision,
+        &resumed,
+        &resume_step,
+    )
+    .expect("reviewed run requeued with new attempt");
+}
+
+#[test]
+fn agent_run_rejects_invalid_metadata_and_repository_queries() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut invalid = record(8, REPOSITORY, 80);
+    invalid.owner_instance_id = Some("x".repeat(OVERSIZE_METADATA_BYTES));
+    assert!(matches!(
+        AgentRunRepository::insert(&mut connection, &invalid),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    invalid.owner_instance_id = None;
+    invalid.run.repository_id = "\n".to_owned();
+    assert!(matches!(
+        AgentRunRepository::insert(&mut connection, &invalid),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert!(matches!(
+        AgentRunRepository::list(&mut connection, "\n", None, 1),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert!(matches!(
+        AgentRunRepository::events_since(&mut connection, "\n", 0, 1),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert!(matches!(
+        AgentRunRepository::list(
+            &mut connection,
+            REPOSITORY,
+            Some(&"x".repeat(OVERSIZE_CURSOR_BYTES)),
+            1,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert!(matches!(
+        AgentRunRepository::list(
+            &mut connection,
+            REPOSITORY,
+            Some(&format!("+1:{}", AgentRunId::from_bytes([8; 16]))),
+            1,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+}
+
+#[test]
+fn agent_run_rejects_illegal_state_and_terminal_mutation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(9, REPOSITORY, 90);
+    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
+
+    let (wrong_step, cleanup_step) =
+        advance(&initial, RunState::Preparing, RunStepKind::WorktreeCleanup, 2);
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            initial.run.run_id,
+            initial.run.revision,
+            &wrong_step,
+            &cleanup_step,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
+    ));
+
+    let (mut wrong_worktree, step) = advance(&initial, RunState::Cancelling, RunStepKind::Stop, 2);
+    wrong_worktree.run.worktree_id =
+        Some(shared_types::agent_runtime::WorktreeId::from_bytes([9; 16]));
+    wrong_worktree.run.worktree_path = Some("/tmp/agent-run".to_owned());
+    wrong_worktree.worktree_admin_identity = Some("admin".to_owned());
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            initial.run.run_id,
+            initial.run.revision,
+            &wrong_worktree,
+            &step,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+
+    let (cancelling, stop_step) = advance(&initial, RunState::Cancelling, RunStepKind::Stop, 2);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &cancelling,
+        &stop_step,
+    )
+    .expect("cancel intent");
+    let (cancelled, settled_step) = advance(&cancelling, RunState::Cancelled, RunStepKind::Stop, 3);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        cancelling.run.revision,
+        &cancelled,
+        &settled_step,
+    )
+    .expect("cancel settled");
+
+    let (mut changed, cleanup_step) =
+        advance(&cancelled, RunState::Cancelled, RunStepKind::WorktreeCleanup, 4);
+    changed.owner_instance_id = Some("replacement".to_owned());
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            initial.run.run_id,
+            cancelled.run.revision,
+            &changed,
+            &cleanup_step,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, 0, 10)
+        .expect("steps read");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[2].kind, RunStepKind::Stop);
+}
+
+#[test]
+fn agent_run_transition_refuses_missing_admission_step() {
+    use store::sql_schema::agent_run_steps;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(10, REPOSITORY, 100);
+    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
+    let removed = diesel::delete(
+        agent_run_steps::table.filter(agent_run_steps::run_id.eq(initial.run.run_id.to_hex())),
+    )
+    .execute(&mut connection)
+    .expect("admission step removed");
+    assert_eq!(removed, 1);
+
+    let (next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            initial.run.run_id,
+            initial.run.revision,
+            &next,
+            &step,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, initial.run.run_id).expect("row preserved"),
+        initial
+    );
 }

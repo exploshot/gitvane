@@ -7,7 +7,7 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunStep, IsolationClass, RunAttempt,
     RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
-    WorktreeId,
+    WorktreeId, validate_repository_id,
 };
 
 use crate::sql::error::write_transaction;
@@ -22,7 +22,9 @@ const FIRST_ATTEMPT: u64 = 0;
 const FIRST_STEP_SEQUENCE: u64 = 1;
 const NO_EVENT_SEQUENCE: u64 = 0;
 const CURSOR_SEPARATOR: char = ':';
+const MAX_CURSOR_BYTES: usize = 64;
 const MAX_TASK_REF_BYTES: usize = 4096;
+const MAX_METADATA_BYTES: usize = 4096;
 const INSERT_OPERATION: &str = "agent_run_insert";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
 
@@ -149,22 +151,31 @@ fn positive_u64(value: i64) -> Result<u64> {
 
 fn validate_record(record: &AgentRunRecord) -> Result<()> {
     let run = &record.run;
-    if run.repository_id.trim().is_empty()
-        || record.task_ref.trim().is_empty()
+    run.validate()?;
+    if record.task_ref.trim().is_empty()
         || record.task_ref.len() > MAX_TASK_REF_BYTES
         || record.task_ref.chars().any(char::is_control)
-        || run.worktree_id.is_some() != run.worktree_path.is_some()
         || run.worktree_id.is_some() != record.worktree_admin_identity.is_some()
         || record.lease_id.is_some() != record.lease_fence.is_some()
         || run.updated_at_ms < run.created_at_ms
-        || record.ended_at_ms.is_some_and(|ended| ended < run.created_at_ms)
+        || record
+            .ended_at_ms
+            .is_some_and(|ended| ended < run.created_at_ms || ended > run.updated_at_ms)
     {
         return Err(invalid_request());
     }
-    if run.worktree_path.as_ref().is_some_and(|path| path.trim().is_empty())
-        || record.worktree_admin_identity.as_ref().is_some_and(|id| id.trim().is_empty())
-        || record.lease_id.as_ref().is_some_and(|id| id.trim().is_empty())
-    {
+    if [
+        record.worktree_admin_identity.as_deref(),
+        record.lease_id.as_deref(),
+        record.owner_instance_id.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| {
+        value.trim().is_empty()
+            || value.len() > MAX_METADATA_BYTES
+            || value.chars().any(char::is_control)
+    }) {
         return Err(invalid_request());
     }
     Ok(())
@@ -275,17 +286,51 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
     if matches!(from, Completed | Failed | Cancelled) {
         return from == to && step == RunStepKind::WorktreeCleanup;
     }
+    if step == RunStepKind::WorktreeCleanup {
+        return false;
+    }
     if from == to {
-        return true;
+        return match from {
+            Queued => matches!(step, RunStepKind::Admission | RunStepKind::Reconcile),
+            Preparing => matches!(
+                step,
+                RunStepKind::WorktreeCreate | RunStepKind::RunnerStart | RunStepKind::Reconcile
+            ),
+            Running => matches!(
+                step,
+                RunStepKind::Execution
+                    | RunStepKind::EgressDenied
+                    | RunStepKind::GuestExit
+                    | RunStepKind::OutputArtifact
+                    | RunStepKind::Reconcile
+            ),
+            Pausing => {
+                matches!(step, RunStepKind::Pause | RunStepKind::Stop | RunStepKind::Reconcile)
+            }
+            Paused => matches!(step, RunStepKind::Pause | RunStepKind::Reconcile),
+            Cancelling => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
+            RecoveryBlocked => step == RunStepKind::Reconcile,
+            Completed | Failed | Cancelled => false,
+        };
     }
     match (from, to) {
-        (Queued, Preparing | Cancelling | Failed | RecoveryBlocked)
-        | (Preparing, Running | Cancelling | Failed | RecoveryBlocked)
-        | (Running, Pausing | Cancelling | Completed | Failed | RecoveryBlocked)
-        | (Pausing, Paused | Cancelling | Failed | RecoveryBlocked)
-        | (Paused, Queued | Cancelling | Failed | RecoveryBlocked)
-        | (Cancelling, Cancelled | Failed | RecoveryBlocked)
-        | (RecoveryBlocked, Queued | Cancelling | Cancelled | Failed) => true,
+        (Queued, Preparing) => step == RunStepKind::Admission,
+        (Preparing, Running) => step == RunStepKind::RunnerStart,
+        (Running, Pausing) => step == RunStepKind::Pause,
+        (Pausing, Paused) => matches!(step, RunStepKind::Pause | RunStepKind::Stop),
+        (Paused | RecoveryBlocked, Queued) => {
+            matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
+        }
+        (Queued | Preparing | Running | Paused | RecoveryBlocked, Cancelling) => {
+            step == RunStepKind::Stop
+        }
+        (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
+        (Running, Completed) => step == RunStepKind::GuestExit,
+        (
+            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked,
+            Failed,
+        )
+        | (Queued | Preparing | Running | Pausing | Paused | Cancelling, RecoveryBlocked) => true,
         _ => false,
     }
 }
@@ -300,9 +345,15 @@ fn page_limit(limit: u32) -> Result<i64> {
 fn parse_cursor(cursor: Option<&str>) -> Result<Option<(i64, String)>> {
     cursor
         .map(|value| {
-            let (timestamp, run_id) =
+            if value.len() > MAX_CURSOR_BYTES {
+                return Err(invalid_request());
+            }
+            let (timestamp_text, run_id) =
                 value.split_once(CURSOR_SEPARATOR).ok_or_else(invalid_request)?;
-            let timestamp = timestamp.parse::<i64>().map_err(|_| invalid_request())?;
+            let timestamp = timestamp_text.parse::<i64>().map_err(|_| invalid_request())?;
+            if timestamp.to_string() != timestamp_text {
+                return Err(invalid_request());
+            }
             let run_id = AgentRunId::try_from(run_id.to_owned())?;
             Ok((timestamp, run_id.to_hex()))
         })
@@ -340,6 +391,11 @@ impl AgentRunRepository {
             || record.run.attempt.value() != FIRST_ATTEMPT
             || record.run.worktree_id.is_some()
             || record.run.failure.is_some()
+            || record.run.actual_isolation.is_some()
+            || record.run.disposition != WorktreeDisposition::None
+            || record.lease_id.is_some()
+            || record.owner_instance_id.is_some()
+            || record.ended_at_ms.is_some()
         {
             return Err(invalid_request());
         }
@@ -413,6 +469,18 @@ impl AgentRunRepository {
                 || current.run.created_at_ms != next.run.created_at_ms
                 || next.run.updated_at_ms < current.run.updated_at_ms
                 || next.run.attempt.value() < current.run.attempt.value()
+                || next.run.attempt.value()
+                    > current.run.attempt.value().checked_add(1).ok_or_else(invalid_request)?
+                || next.run.attempt != current.run.attempt
+                    && !matches!(
+                        (current.run.state, next.run.state),
+                        (RunState::Queued, RunState::Preparing)
+                            | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                    )
+                || matches!(
+                    (current.run.state, next.run.state),
+                    (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                ) && next.run.attempt == current.run.attempt
                 || current.run.worktree_id.is_some()
                     && (current.run.worktree_id != next.run.worktree_id
                         || current.run.worktree_path != next.run.worktree_path
@@ -420,6 +488,24 @@ impl AgentRunRepository {
                 || next.run.required_isolation == IsolationClass::MicroVm
                     && next.run.actual_isolation == Some(IsolationClass::DirectProcess)
                 || step.finished_at_ms.is_some_and(|finished| finished < step.started_at_ms)
+                || (current.run.worktree_id.is_none() && next.run.worktree_id.is_some())
+                    && (current.run.state != RunState::Preparing
+                        || next.run.state != RunState::Preparing
+                        || step.kind != RunStepKind::WorktreeCreate)
+                || matches!(
+                    current.run.state,
+                    RunState::Completed | RunState::Failed | RunState::Cancelled
+                ) && (current.run.state != next.run.state
+                    || current.run.worktree_id != next.run.worktree_id
+                    || current.run.worktree_path != next.run.worktree_path
+                    || current.worktree_admin_identity != next.worktree_admin_identity
+                    || current.run.actual_isolation != next.run.actual_isolation
+                    || current.run.attempt != next.run.attempt
+                    || current.run.failure != next.run.failure
+                    || current.lease_id != next.lease_id
+                    || current.lease_fence != next.lease_fence
+                    || current.owner_instance_id != next.owner_instance_id
+                    || current.ended_at_ms != next.ended_at_ms)
             {
                 return Err(invalid_request());
             }
@@ -434,10 +520,8 @@ impl AgentRunRepository {
                 .select(max(agent_run_steps::sequence))
                 .first(connection)
                 .map_err(|_| persistence())?;
-            let sequence = match last {
-                Some(last) => positive_u64(last)?.checked_add(1).ok_or_else(persistence)?,
-                None => FIRST_STEP_SEQUENCE,
-            };
+            let last = last.ok_or_else(persistence)?;
+            let sequence = positive_u64(last)?.checked_add(1).ok_or_else(persistence)?;
             if step.sequence != sequence {
                 return Err(run_error(AgentRunError::StepConflict { run_id: run_id.to_hex() }));
             }
@@ -471,6 +555,7 @@ impl AgentRunRepository {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<AgentRunPage> {
+        validate_repository_id(repository_id)?;
         let query_limit = page_limit(limit)?;
         let cursor = parse_cursor(cursor)?;
         let mut query =
@@ -539,6 +624,7 @@ impl AgentRunRepository {
         sequence: u64,
         limit: u32,
     ) -> Result<Vec<AgentRunEvent>> {
+        validate_repository_id(repository_id)?;
         let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
         let rows: Vec<(String, String, i64, i64)> = agent_run_steps::table
             .inner_join(agent_runs::table)

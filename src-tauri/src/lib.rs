@@ -1,3 +1,4 @@
+pub mod agent_run_commands;
 pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
 pub mod dependency_insights_commands;
@@ -113,6 +114,13 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            agent_run_commands::start_agent_run,
+            agent_run_commands::get_agent_run,
+            agent_run_commands::list_agent_runs,
+            agent_run_commands::cancel_agent_run,
+            agent_run_commands::pause_agent_run,
+            agent_run_commands::resume_agent_run,
+            agent_run_commands::subscribe_agent_runs,
             recent_repository_commands::load_recent_repositories,
             recent_repository_commands::replace_recent_repositories,
             issue_tracker_commands::list_issue_tracker_connections,
@@ -387,6 +395,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             },
         )
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
+        .typ::<shared_types::agent_runtime::AgentRunEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
         .typ::<shared_types::remote_connect::RemoteConnectFailure>()

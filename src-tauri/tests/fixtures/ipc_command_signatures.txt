@@ -1,3 +1,10 @@
+async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcError>> {
+async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
+async listAgentRuns(repositoryPath: string, cursor: string | null, limit: number) : Promise<Result<AgentRunPage, IpcError>> {
+async cancelAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
+async pauseAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
+async resumeAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
+async subscribeAgentRuns(repositoryPath: string, sinceSequence: number, channel: TAURI_CHANNEL<AgentRunEvent>) : Promise<Result<null, IpcError>> {
 async loadRecentRepositories(profile: RecentRepositoryProfile, legacyEntries: RecentRepositoryEntry[]) : Promise<Result<RecentRepositoryEntry[], IpcError>> {
 async replaceRecentRepositories(profile: RecentRepositoryProfile, entries: RecentRepositoryEntry[]) : Promise<Result<null, IpcError>> {
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {

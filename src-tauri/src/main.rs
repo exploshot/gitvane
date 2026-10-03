@@ -77,6 +77,8 @@ const DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED: &str =
     "remote deployment consent service state is already managed";
 const LOCAL_CLONE_REGISTRY_ALREADY_MANAGED: &str = "local clone registry state is already managed";
 const PR_INBOX_GATE_ALREADY_MANAGED: &str = "pull request inbox gate state is already managed";
+const AGENT_RUN_SERVICES_ALREADY_MANAGED: &str = "agent run services are already managed";
+const AGENT_RUN_RECONCILIATION_PREFIX: &str = "agent run reconciliation";
 // see NGG-269: the artifact verifier refuses a `..` component.
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
@@ -300,6 +302,18 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
+    let run_services = ngg::agent_run_commands::initialize(Arc::clone(&sql_store))?;
+    let reconciliation = Arc::clone(&run_services);
+    tauri::async_runtime::spawn(async move {
+        match reconciliation.reconcile().await {
+            Ok(report) => eprintln!(
+                "{AGENT_RUN_RECONCILIATION_PREFIX}: examined={} blocked={} settled={}",
+                report.examined, report.blocked, report.settled
+            ),
+            Err(error) => eprintln!("{AGENT_RUN_RECONCILIATION_PREFIX} unavailable: {error}"),
+        }
+    });
+    manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?;
     let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
     app.manage(Arc::new(graph_cache));
     app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(

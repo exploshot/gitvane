@@ -34,6 +34,13 @@ fn valid_absolute_path(value: &str, max_bytes: usize) -> bool {
         && !value.split('/').any(|component| matches!(component, "." | ".."))
 }
 
+pub fn validate_agent_run_repository_path(value: &str) -> Result<()> {
+    if !valid_absolute_path(value, MAX_REPOSITORY_PATH_BYTES) {
+        return Err(invalid_request());
+    }
+    Ok(())
+}
+
 fn decode_id(value: &str) -> Result<[u8; ID_BYTES]> {
     if value.len() != ID_HEX_BYTES
         || !value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
@@ -270,9 +277,8 @@ impl AgentRunRequest {
         task_ref: String,
         required_isolation: IsolationClass,
     ) -> Result<Self> {
-        if !valid_absolute_path(&repository_path, MAX_REPOSITORY_PATH_BYTES)
-            || !valid_text(&task_ref, MAX_TASK_REF_BYTES)
-        {
+        validate_agent_run_repository_path(&repository_path)?;
+        if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
             return Err(invalid_request());
         }
         Ok(Self { repository_path, kind, task_ref, required_isolation })

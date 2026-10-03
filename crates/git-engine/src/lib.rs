@@ -1,3 +1,4 @@
+mod agent_worktrees;
 mod anchor_source;
 mod atomic_write;
 mod branch_integration;
@@ -67,6 +68,10 @@ mod workdir_paths;
 mod working_file;
 mod worktrees;
 
+pub use agent_worktrees::{
+    AgentWorktreeIdentity, AgentWorktreeInspection, create_agent_worktree, identify_agent_worktree,
+    inspect_agent_worktree, remove_clean_agent_worktree,
+};
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,

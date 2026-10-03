@@ -444,8 +444,33 @@ pub fn add_detached_worktree(
         name,
         worktree_path,
         oid,
-        WorktreePlacement::ContainedInRepository,
-        environment,
+        DetachedAddPolicy {
+            placement: WorktreePlacement::ContainedInRepository,
+            environment,
+            post_checkout: PostCheckoutHook::Run,
+        },
+    )
+}
+
+pub(crate) fn add_detached_agent_worktree(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.head().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let commit = head.peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
+    add_worktree_detached_at_revision(
+        repo_path,
+        &repo,
+        name,
+        worktree_path,
+        commit.id(),
+        DetachedAddPolicy {
+            placement: WorktreePlacement::OutsideRepository,
+            environment: GitEnvironmentPolicy::ScrubInherited,
+            post_checkout: PostCheckoutHook::Skip,
+        },
     )
 }
 
@@ -491,8 +516,7 @@ pub fn add_worktree_at_revision_with_placement(
                 name,
                 worktree_path,
                 commit_oid,
-                placement,
-                environment,
+                DetachedAddPolicy { placement, environment, post_checkout: PostCheckoutHook::Run },
             )
         }
         Err(resolution_err) => {
@@ -631,15 +655,28 @@ fn add_worktree_from_tracking_branch(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PostCheckoutHook {
+    Run,
+    Skip,
+}
+
+#[derive(Clone, Copy)]
+struct DetachedAddPolicy {
+    placement: WorktreePlacement,
+    environment: GitEnvironmentPolicy,
+    post_checkout: PostCheckoutHook,
+}
+
 fn add_worktree_detached_at_revision(
     repo_path: &str,
     repo: &Repository,
     name: &str,
     worktree_path: &str,
     commit_oid: Oid,
-    placement: WorktreePlacement,
-    environment: GitEnvironmentPolicy,
+    policy: DetachedAddPolicy,
 ) -> Result<WorktreeState, Error> {
+    let DetachedAddPolicy { placement, environment, post_checkout } = policy;
     // NGG-590: validate before creating anything, so a refused add leaves no
     // temporary branch or ref behind.
     validate_worktree_name(name)?;
@@ -667,13 +704,15 @@ fn add_worktree_detached_at_revision(
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
-    run_post_checkout_hook(
-        Path::new(&state.worktree.path),
-        &git_dir,
-        Oid::ZERO_SHA1,
-        commit_oid,
-        environment,
-    )?;
+    if post_checkout == PostCheckoutHook::Run {
+        run_post_checkout_hook(
+            Path::new(&state.worktree.path),
+            &git_dir,
+            Oid::ZERO_SHA1,
+            commit_oid,
+            environment,
+        )?;
+    }
     get_worktree_state(repo_path, &state.worktree.path)
 }
 

@@ -12,6 +12,20 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    AgentRunInvalidRequest,
+    AgentRunNotFound,
+    AgentRunInvalidTransition,
+    AgentRunRevisionConflict,
+    AgentRunStepConflict,
+    AgentRunCapacity,
+    AgentRunIsolationUnavailable,
+    AgentRunLeaseOccupied,
+    AgentRunLeaseFenced,
+    AgentRunWorktreeChanged,
+    AgentRunRunnerLost,
+    AgentRunStopUnconfirmed,
+    AgentRunPersistence,
+    AgentRunRandomUnavailable,
     HistoryPurgeRefused,
     HistoryPurgeRefMoved,
     HistoryPurgePlanChanged,
@@ -163,6 +177,20 @@ macro_rules! define_ipc_error_codes {
 }
 
 define_ipc_error_codes! {
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::RevisionConflict { .. } } => AgentRunRevisionConflict,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::StepConflict { .. } } => AgentRunStepConflict,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::Capacity } => AgentRunCapacity,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::IsolationUnavailable { .. } } => AgentRunIsolationUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::LeaseOccupied { .. } } => AgentRunLeaseOccupied,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::LeaseFenced { .. } } => AgentRunLeaseFenced,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::WorktreeChanged { .. } } => AgentRunWorktreeChanged,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::RunnerLost { .. } } => AgentRunRunnerLost,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::StopUnconfirmed { .. } } => AgentRunStopUnconfirmed,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::Persistence } => AgentRunPersistence,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::RandomUnavailable } => AgentRunRandomUnavailable,
     shared_errors::Error::HistoryPurgeRefused { .. } => HistoryPurgeRefused,
     shared_errors::Error::HistoryPurgeRefMoved { .. } => HistoryPurgeRefMoved,
     shared_errors::Error::HistoryPurgePlanChanged => HistoryPurgePlanChanged,

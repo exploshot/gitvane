@@ -2,9 +2,61 @@ use std::path::PathBuf;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
-    BranchRemovalRejection, Error, StashMutationRefusal, SubmoduleRemovalRefusal,
+    AgentRunError, BranchRemovalRejection, Error, StashMutationRefusal, SubmoduleRemovalRefusal,
     SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
+
+#[test]
+fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
+    let cases = [
+        (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),
+        (AgentRunError::NotFound { run_id: "run".into() }, IpcErrorCode::AgentRunNotFound),
+        (
+            AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },
+            IpcErrorCode::AgentRunInvalidTransition,
+        ),
+        (
+            AgentRunError::RevisionConflict { run_id: "run".into() },
+            IpcErrorCode::AgentRunRevisionConflict,
+        ),
+        (AgentRunError::StepConflict { run_id: "run".into() }, IpcErrorCode::AgentRunStepConflict),
+        (AgentRunError::Capacity, IpcErrorCode::AgentRunCapacity),
+        (
+            AgentRunError::IsolationUnavailable { required: "microVm".into() },
+            IpcErrorCode::AgentRunIsolationUnavailable,
+        ),
+        (
+            AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
+            IpcErrorCode::AgentRunLeaseOccupied,
+        ),
+        (
+            AgentRunError::LeaseFenced { run_id: "run".into(), attempt: 1 },
+            IpcErrorCode::AgentRunLeaseFenced,
+        ),
+        (
+            AgentRunError::WorktreeChanged { run_id: "run".into() },
+            IpcErrorCode::AgentRunWorktreeChanged,
+        ),
+        (AgentRunError::RunnerLost { run_id: "run".into() }, IpcErrorCode::AgentRunRunnerLost),
+        (
+            AgentRunError::StopUnconfirmed { run_id: "run".into() },
+            IpcErrorCode::AgentRunStopUnconfirmed,
+        ),
+        (AgentRunError::Persistence, IpcErrorCode::AgentRunPersistence),
+        (AgentRunError::RandomUnavailable, IpcErrorCode::AgentRunRandomUnavailable),
+    ];
+    let mapped =
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    assert!(mapped >= 14);
+    assert_eq!(cases.len(), mapped);
+    for (reason, expected) in cases {
+        let error = Error::AgentRun { reason };
+        let ipc = IpcError::from(&error);
+        assert_eq!(ipc.code, expected);
+        assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
+        assert!(ipc.refusal.expect("agent run refusal").matches_code(error.code()));
+    }
+}
 
 #[test]
 fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {

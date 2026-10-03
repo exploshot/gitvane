@@ -7,10 +7,24 @@ const ID_BYTES: usize = 16;
 const ID_HEX_BYTES: usize = ID_BYTES * 2;
 const MAX_RUN_GROUP_ID_BYTES: usize = 128;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
+const MAX_REPOSITORY_ID_BYTES: usize = 4096;
+const MAX_WORKTREE_PATH_BYTES: usize = 4096;
 const MAX_TASK_REF_BYTES: usize = 4096;
+const MAX_CURSOR_BYTES: usize = 4096;
+const MAX_PAGE_ROWS: usize = 1000;
 
 fn invalid_request() -> Error {
     Error::AgentRun { reason: AgentRunError::InvalidRequest }
+}
+
+fn valid_text(value: &str, max_bytes: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
+}
+
+fn valid_absolute_path(value: &str, max_bytes: usize) -> bool {
+    valid_text(value, max_bytes)
+        && std::path::Path::new(value).is_absolute()
+        && !value.split('/').any(|component| matches!(component, "." | ".."))
 }
 
 fn decode_id(value: &str) -> Result<[u8; ID_BYTES]> {
@@ -249,15 +263,8 @@ impl AgentRunRequest {
         task_ref: String,
         required_isolation: IsolationClass,
     ) -> Result<Self> {
-        let path = std::path::Path::new(&repository_path);
-        if repository_path.is_empty()
-            || repository_path.len() > MAX_REPOSITORY_PATH_BYTES
-            || repository_path.chars().any(char::is_control)
-            || !path.is_absolute()
-            || repository_path.split('/').any(|component| matches!(component, "." | ".."))
-            || task_ref.trim().is_empty()
-            || task_ref.len() > MAX_TASK_REF_BYTES
-            || task_ref.chars().any(char::is_control)
+        if !valid_absolute_path(&repository_path, MAX_REPOSITORY_PATH_BYTES)
+            || !valid_text(&task_ref, MAX_TASK_REF_BYTES)
         {
             return Err(invalid_request());
         }
@@ -274,7 +281,7 @@ impl TryFrom<WireAgentRunRequest> for AgentRunRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", try_from = "WireAgentRun")]
 pub struct AgentRun {
     pub run_id: AgentRunId,
     pub run_group_id: RunGroupId,
@@ -291,6 +298,64 @@ pub struct AgentRun {
     pub failure: Option<RunFailure>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAgentRun {
+    run_id: AgentRunId,
+    run_group_id: RunGroupId,
+    repository_id: String,
+    worktree_id: Option<WorktreeId>,
+    worktree_path: Option<String>,
+    kind: RunKind,
+    state: RunState,
+    required_isolation: IsolationClass,
+    actual_isolation: Option<IsolationClass>,
+    attempt: RunAttempt,
+    revision: u64,
+    disposition: WorktreeDisposition,
+    failure: Option<RunFailure>,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+}
+
+impl TryFrom<WireAgentRun> for AgentRun {
+    type Error = Error;
+
+    fn try_from(wire: WireAgentRun) -> Result<Self> {
+        if !valid_text(&wire.repository_id, MAX_REPOSITORY_ID_BYTES)
+            || wire.worktree_id.is_some() != wire.worktree_path.is_some()
+            || matches!(
+                (wire.required_isolation, wire.actual_isolation),
+                (IsolationClass::MicroVm, Some(IsolationClass::DirectProcess))
+            )
+            || wire
+                .worktree_path
+                .as_deref()
+                .is_some_and(|path| !valid_absolute_path(path, MAX_WORKTREE_PATH_BYTES))
+            || wire.updated_at_ms < wire.created_at_ms
+        {
+            return Err(invalid_request());
+        }
+        Ok(Self {
+            run_id: wire.run_id,
+            run_group_id: wire.run_group_id,
+            repository_id: wire.repository_id,
+            worktree_id: wire.worktree_id,
+            worktree_path: wire.worktree_path,
+            kind: wire.kind,
+            state: wire.state,
+            required_isolation: wire.required_isolation,
+            actual_isolation: wire.actual_isolation,
+            attempt: wire.attempt,
+            revision: wire.revision,
+            disposition: wire.disposition,
+            failure: wire.failure,
+            created_at_ms: wire.created_at_ms,
+            updated_at_ms: wire.updated_at_ms,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -310,10 +375,34 @@ pub struct AgentRunStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", try_from = "WireAgentRunPage")]
 pub struct AgentRunPage {
     pub rows: Vec<AgentRun>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAgentRunPage {
+    rows: Vec<AgentRun>,
+    next_cursor: Option<String>,
+}
+
+impl TryFrom<WireAgentRunPage> for AgentRunPage {
+    type Error = Error;
+
+    fn try_from(wire: WireAgentRunPage) -> Result<Self> {
+        if wire.rows.len() > MAX_PAGE_ROWS
+            || wire.next_cursor.as_deref().is_some_and(|cursor| {
+                cursor.is_empty()
+                    || cursor.len() > MAX_CURSOR_BYTES
+                    || !cursor.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+        {
+            return Err(invalid_request());
+        }
+        Ok(Self { rows: wire.rows, next_cursor: wire.next_cursor })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -326,11 +415,40 @@ pub struct AgentRunEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", try_from = "WireAgentWorktreeOwner")]
 pub struct AgentWorktreeOwner {
     pub repository_id: String,
     pub worktree_id: WorktreeId,
     pub worktree_path: String,
     pub run_id: AgentRunId,
     pub state: RunState,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAgentWorktreeOwner {
+    repository_id: String,
+    worktree_id: WorktreeId,
+    worktree_path: String,
+    run_id: AgentRunId,
+    state: RunState,
+}
+
+impl TryFrom<WireAgentWorktreeOwner> for AgentWorktreeOwner {
+    type Error = Error;
+
+    fn try_from(wire: WireAgentWorktreeOwner) -> Result<Self> {
+        if !valid_text(&wire.repository_id, MAX_REPOSITORY_ID_BYTES)
+            || !valid_absolute_path(&wire.worktree_path, MAX_WORKTREE_PATH_BYTES)
+        {
+            return Err(invalid_request());
+        }
+        Ok(Self {
+            repository_id: wire.repository_id,
+            worktree_id: wire.worktree_id,
+            worktree_path: wire.worktree_path,
+            run_id: wire.run_id,
+            state: wire.state,
+        })
+    }
 }

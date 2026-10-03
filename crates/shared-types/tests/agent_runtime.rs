@@ -88,8 +88,10 @@ fn run_request_validates_before_and_during_deserialization() {
     for (field, replacement) in [
         ("repositoryPath", json!("relative/repo")),
         ("repositoryPath", json!("/repo/../other")),
+        ("repositoryPath", json!("/".repeat(4_097))),
         ("taskRef", json!(" ")),
         ("taskRef", json!("prompt\nnext")),
+        ("taskRef", json!("x".repeat(4_097))),
     ] {
         let mut document = value.clone();
         document[field] = replacement;
@@ -113,6 +115,7 @@ fn run_request_validates_before_and_during_deserialization() {
         assert!(RunGroupId::new(group.to_owned()).is_err());
     }
     assert!(serde_json::from_value::<RunGroupId>(json!("../escape")).is_err());
+    assert!(serde_json::from_value::<RunGroupId>(json!("x".repeat(129))).is_err());
 }
 
 #[test]
@@ -147,7 +150,8 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
         serde_json::to_value(&event).unwrap(),
         serde_json::to_value(&owner).unwrap(),
     ];
-    assert_eq!(encoded.len(), 5);
+    let dto_population = encoded.iter().filter(|value| value.is_object()).count();
+    assert!(dto_population >= 5);
     assert_eq!(serde_json::from_value::<AgentRun>(encoded[0].clone()).unwrap(), row);
     assert_eq!(serde_json::from_value::<AgentRunStep>(encoded[1].clone()).unwrap(), step);
     assert_eq!(serde_json::from_value::<AgentRunPage>(encoded[2].clone()).unwrap(), page);
@@ -165,12 +169,94 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
             document
         })
         .collect();
-    assert_eq!(malformed.len(), 5);
+    assert_eq!(malformed.len(), dto_population);
     assert!(serde_json::from_value::<AgentRun>(malformed[0].clone()).is_err());
     assert!(serde_json::from_value::<AgentRunStep>(malformed[1].clone()).is_err());
     assert!(serde_json::from_value::<AgentRunPage>(malformed[2].clone()).is_err());
     assert!(serde_json::from_value::<AgentRunEvent>(malformed[3].clone()).is_err());
     assert!(serde_json::from_value::<AgentWorktreeOwner>(malformed[4].clone()).is_err());
+}
+
+#[test]
+fn run_records_reject_unbounded_or_invalid_identity_fields() {
+    let value = serde_json::to_value(run()).unwrap();
+    let mut invalid = Vec::new();
+    for (field, replacement) in [
+        ("repositoryId", json!(" ")),
+        ("repositoryId", json!("x".repeat(4_097))),
+        ("worktreePath", json!("relative/worktree")),
+        ("worktreePath", json!("/repo/../escape")),
+        ("worktreePath", json!("/repo/\nworktree")),
+        ("worktreePath", json!("/".repeat(4_097))),
+        ("worktreeId", Value::Null),
+        ("actualIsolation", json!("directProcess")),
+        ("updatedAtMs", json!(0)),
+    ] {
+        let mut document = value.clone();
+        document[field] = replacement;
+        invalid.push(document);
+    }
+    assert!(!invalid.is_empty());
+    assert_eq!(
+        invalid
+            .iter()
+            .filter(|document| serde_json::from_value::<AgentRun>((*document).clone()).is_err())
+            .count(),
+        invalid.len()
+    );
+}
+
+#[test]
+fn run_page_and_worktree_owner_reject_unbounded_or_invalid_fields() {
+    let row = run();
+    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let page_value = serde_json::to_value(page).unwrap();
+    let mut invalid_pages = Vec::new();
+    for cursor in [json!(""), json!("has space"), json!("x".repeat(4_097))] {
+        let mut document = page_value.clone();
+        document["nextCursor"] = cursor;
+        invalid_pages.push(document);
+    }
+    let mut oversized_page = page_value;
+    oversized_page["rows"] = json!(vec![row.clone(); 1_001]);
+    invalid_pages.push(oversized_page);
+    assert!(!invalid_pages.is_empty());
+    assert_eq!(
+        invalid_pages
+            .iter()
+            .filter(|document| serde_json::from_value::<AgentRunPage>((*document).clone()).is_err())
+            .count(),
+        invalid_pages.len()
+    );
+
+    let owner = AgentWorktreeOwner {
+        repository_id: row.repository_id,
+        worktree_id: worktree_id(),
+        worktree_path: row.worktree_path.unwrap(),
+        run_id: row.run_id,
+        state: row.state,
+    };
+    let owner_value = serde_json::to_value(owner).unwrap();
+    let mut invalid_owners = Vec::new();
+    for (field, replacement) in [
+        ("repositoryId", json!("x".repeat(4_097))),
+        ("worktreePath", json!("relative/worktree")),
+        ("worktreePath", json!("/repo/../escape")),
+    ] {
+        let mut document = owner_value.clone();
+        document[field] = replacement;
+        invalid_owners.push(document);
+    }
+    assert!(!invalid_owners.is_empty());
+    assert_eq!(
+        invalid_owners
+            .iter()
+            .filter(|document| {
+                serde_json::from_value::<AgentWorktreeOwner>((*document).clone()).is_err()
+            })
+            .count(),
+        invalid_owners.len()
+    );
 }
 
 #[test]

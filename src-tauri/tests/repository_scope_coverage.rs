@@ -483,6 +483,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
     // see NGG-243
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
+    // see NGG-1430
+    ("../crates/workspace-runtime/src/agent_runs.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",

@@ -682,6 +682,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_latest_local_check_run: (): LocalCheckRun | null => null,
   list_stacks_for_repository: (): Stack[] => [stackFixture()],
+  stack_revision: (): number => 0,
   get_stack: stackFixture,
   reconcile_stack: (): StackReconciliation[] => [
     { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },

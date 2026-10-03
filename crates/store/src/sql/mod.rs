@@ -142,7 +142,7 @@ pub use stack::{
     REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,
     WRITE_STACK_OPERATION, apply_stack_import, create_stack, delete_stack, import_stack,
     list_stacks_for_repository, load_stack, load_stack_with_import, replace_stack_if_unchanged,
-    write_stack,
+    stack_revision, write_stack,
 };
 pub use stack_operation::{
     APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION, COMPLETE_STACK_RESTACK,

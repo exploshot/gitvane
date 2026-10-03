@@ -20,6 +20,7 @@ const rootBranch = 'feature/b'
 const stack = diamondStackFixture()
 function setup() {
   const store = useStacksStore()
+  vi.spyOn(store, 'reload').mockResolvedValue(undefined)
   store.repoState(repoPath).stacks = [stack]
   store.selectStack(repoPath, stack.id)
   return store

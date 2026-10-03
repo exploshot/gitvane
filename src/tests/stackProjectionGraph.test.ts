@@ -26,6 +26,7 @@ function setup() {
   store.repoState(repoPath).stacks = [structuredClone(stack)]
   store.selectStack(repoPath, stack.id)
   vi.spyOn(store, 'load').mockResolvedValue(undefined)
+  vi.spyOn(store, 'reload').mockResolvedValue(undefined)
   vi.spyOn(store, 'loadRecoveries').mockResolvedValue(undefined)
   vi.spyOn(store, 'loadRestorePoints').mockResolvedValue(undefined)
   vi.spyOn(store, 'detectImportable').mockResolvedValue(undefined)

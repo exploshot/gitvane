@@ -9,7 +9,7 @@ import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS, STACK_VIEW_COPY } from '@/c
 import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture, stackPause } from '@/tests/support/stackFixtures'
 import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn(), listIncompleteStackOperations: vi.fn(), listRecoverableStackOperations: vi.fn(), listStacksForRepository: vi.fn(), listStackRestorePoints: vi.fn(), getStackOperation: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn(), listIncompleteStackOperations: vi.fn(), listRecoverableStackOperations: vi.fn(), listStacksForRepository: vi.fn(), stackRevision: vi.fn(), listStackRestorePoints: vi.fn(), getStackOperation: vi.fn() }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -47,6 +47,7 @@ function setup(restart = false) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.stackRevision.mockResolvedValue({ status: 'ok', data: 0 })
   mocks.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ({
     status: 'ok', data: {
       stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],

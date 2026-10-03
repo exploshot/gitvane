@@ -17,7 +17,8 @@ use store::sql_schema::{
     review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
     saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_recorded_resolution, worktree,
+    stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
+    worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -653,6 +654,14 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64)>(&mut connection)
         .expect("provider account team refresh projection");
     assert!(team_refreshes.is_empty());
+    covered += 1;
+
+    let revisions = stack_revision::table
+        .select((stack_revision::repository_identity, stack_revision::revision))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64)>(&mut connection)
+        .expect("stack revision projection");
+    assert!(revisions.is_empty());
     covered += 1;
 
     let stacks = stack::table

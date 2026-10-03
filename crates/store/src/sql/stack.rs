@@ -1,13 +1,13 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result, StackRejection};
 
-use crate::sql::error::{SqlTransactionError, unwrap_transaction};
+use crate::sql::error::{SqlTransactionError, map_backend_error, unwrap_transaction};
 use crate::sql::repositories::stack::StackRepository;
 use crate::sql::repositories::stack_operation::StackOperationRepository;
 use crate::sql::stack_records::{
     StackImportRecord, StackProvenanceRecord, StackRecord, StackWithImport,
 };
-use crate::sql::tables::{STACK_IMPORT_TABLE, STACK_TABLE};
+use crate::sql::tables::{STACK_IMPORT_TABLE, STACK_REVISION_TABLE, STACK_TABLE};
 
 pub const WRITE_STACK_OPERATION: &str = "write_stack";
 pub const IMPORT_STACK_OPERATION: &str = "import_stack";
@@ -15,6 +15,24 @@ pub const CREATE_STACK_OPERATION: &str = "create_stack";
 pub const DELETE_STACK_OPERATION: &str = "delete_stack";
 pub const APPLY_STACK_IMPORT_OPERATION: &str = "apply_stack_import";
 pub const REPLACE_STACK_IF_UNCHANGED_OPERATION: &str = "replace_stack_if_unchanged";
+const READ_STACK_REVISION_OPERATION: &str = "read_stack_revision";
+const READ_STACK_REVISION_QUERY: &str = "SELECT COALESCE((SELECT revision FROM stack_revision WHERE repository_identity = ?), 0) AS revision";
+
+#[derive(QueryableByName)]
+struct StackRevisionRow {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    revision: i64,
+}
+
+pub fn stack_revision(connection: &mut SqliteConnection, repository_identity: &str) -> Result<i64> {
+    diesel::sql_query(READ_STACK_REVISION_QUERY)
+        .bind::<diesel::sql_types::Text, _>(repository_identity)
+        .get_result::<StackRevisionRow>(connection)
+        .map(|row| row.revision)
+        .map_err(|error| {
+            map_backend_error(READ_STACK_REVISION_OPERATION, STACK_REVISION_TABLE, error)
+        })
+}
 
 const NON_IMPORTED_PROVENANCE_REQUIRED: &str =
     "write_stack rejects imported provenance; use import_stack";

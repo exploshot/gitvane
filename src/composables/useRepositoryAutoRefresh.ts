@@ -15,6 +15,7 @@ import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/con
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import { useStacksStore } from '@/stores/stacks'
 import type { RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
@@ -27,7 +28,7 @@ interface RepositoryChangeToken {
   graphContext: string
 }
 
-type PollReason = 'restart' | 'reconcile' | 'native' | 'manual'
+type PollReason = 'restart' | 'reconcile' | 'native' | 'manual' | 'focus'
 type RepositoryStore = ReturnType<typeof useRepositoryStore>
 type RemoteConnectionsStore = ReturnType<typeof useRemoteConnectionsStore>
 
@@ -71,6 +72,9 @@ function createTabController(
   let boundPath: string | null = null
   let closedEndpoint: string | null = null
   let closedSession: { sessionId: string; incarnation: string } | null = null
+  let stackReloadCoveredPending = false
+  let pendingFocus = false
+  const stacks = useStacksStore()
 
   const repoPath = computed(() => store.resolveTab(tabId)?.state.repoPath ?? null)
   const loadGeneration = computed(() => store.resolveTab(tabId)?.handles.loadGeneration ?? 0)
@@ -91,6 +95,16 @@ function createTabController(
       timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
   }
+  async function refreshStacks(path: string, force: boolean): Promise<void> {
+    const result = await commands.stackRevision(path)
+    if (result.status === 'error') throw result.error
+    const revision = result.data
+    if (!Number.isSafeInteger(revision) || revision < 0) throw { code: 'validation', message: REFRESH_COPY.invalidStackRevision }
+    if (force || stacks.revisions[path] !== revision || stacks.stateFor(path).loadState === 'error') {
+      await stacks.reload(path, revision)
+      if (stacks.stateFor(path).loadState === 'ready' && stacks.revisions[path] !== revision) await stacks.reload(path, revision)
+    }
+  }
   async function poll(trigger: PollReason): Promise<void> {
     const current = generation
     const path = repoPath.value
@@ -99,6 +113,7 @@ function createTabController(
     if (remote && (closedEndpoint === path || (!pendingInvalidation && trigger !== 'manual'))) return
     let deferred = false
     let refreshSkipped = false
+    let stackChecked = false
     let settledBeforeCheck: RepositoryLoadState = 'idle'
     let refreshGenerationBeforeRefresh: number | null = null
     const generationAtStart = loadGeneration.value
@@ -107,6 +122,8 @@ function createTabController(
     running = current
     unblockedWhileRunning = false
     const nativeInvalidation = pendingInvalidation && (remote || watchKind.value === 'active')
+    const forceStackReload = !stackReloadCoveredPending
+    stackReloadCoveredPending = false
     pendingInvalidation = false
     clearTimer()
     try {
@@ -116,6 +133,11 @@ function createTabController(
         if (refreshed && alive && current === generation && path === repoPath.value) {
           accepted = null
           if (!remote) void nativeWatch.rebuild()
+          if (!remote) {
+            await refreshStacks(path, forceStackReload)
+            stackChecked = true
+            if (pendingInvalidation) stackReloadCoveredPending = true
+          }
         }
         if (!refreshed && alive && current === generation && path === repoPath.value) {
           pendingInvalidation = true
@@ -135,8 +157,8 @@ function createTabController(
         throw { code: 'validation', message: REFRESH_COPY.invalid }
       }
       const tab = store.resolveTab(tabId)
-      if (trigger === 'reconcile' || result.data !== acceptedToken || tab?.state.refreshState === 'error') {
-        const skipGraph = trigger === 'reconcile' && acceptedToken !== null
+      if (trigger === 'reconcile' || trigger === 'focus' || trigger === 'manual' || result.data !== acceptedToken || tab?.state.refreshState === 'error') {
+        const skipGraph = (trigger === 'reconcile' || trigger === 'focus') && acceptedToken !== null
           && result.data === acceptedToken && tab?.state.graphLoadError === null
           && accepted?.graphContext === requestedGraphContext
         refreshGenerationBeforeRefresh = tab?.handles.refreshGeneration ?? null
@@ -150,11 +172,16 @@ function createTabController(
           }
           accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data, graphContext: requestedGraphContext }
           if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
+          if (!remote && (result.data !== acceptedToken || trigger === 'manual')) {
+            await refreshStacks(path, true)
+            stackChecked = true
+          }
         } else if (!refreshed && alive && current === generation && path === repoPath.value) {
           pendingInvalidation = true
           deferred = !unblockedWhileRunning
         }
       }
+      if (!remote && trigger === 'focus' && !stackChecked && alive && current === generation && path === repoPath.value) await refreshStacks(path, false)
     } catch (reason: unknown) {
       if (remote && alive && current === generation && path === repoPath.value) {
         pendingInvalidation = true
@@ -182,6 +209,9 @@ function createTabController(
         }
         if (retryNow) {
           void poll('native')
+        } else if (pendingFocus && alive && visible()) {
+          pendingFocus = false
+          void poll('focus')
         } else {
           schedule()
           // see NGG-244: settle syncing->connected once no immediate retry
@@ -244,6 +274,8 @@ function createTabController(
   }
   function restart(): void {
     generation += 1
+    stackReloadCoveredPending = false
+    pendingFocus = false
     pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
     boundPath = repoPath.value
     if (listenerFailed()) notificationsUnavailable()
@@ -252,7 +284,10 @@ function createTabController(
     void poll('restart')
   }
   function wake(): void {
-    if (visible()) void poll('reconcile')
+    if (visible()) {
+      if (running === generation) pendingFocus = true
+      else void poll('focus')
+    }
     else clearTimer()
   }
 

@@ -148,7 +148,7 @@ watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
     return
   }
   const repositoryBranchTips = new Map(branchTips.value)
-  await stacks.load(repoPath)
+  await stacks.reload(repoPath)
   if (!current) return
   await stacks.loadRecoveries(repoPath)
   if (!current) return
@@ -164,8 +164,8 @@ watch([stack, branchTips], async () => {
   await stacks.loadJoinNavigation(props.repoPath, stack.value)
 }, { immediate: true, deep: true })
 
-watch([stack, branchTips, () => state.value.operation?.updatedAtUnixMs], async () => {
-  if (props.repoPath !== null && stack.value !== null) await stacks.reconcile(props.repoPath, stack.value)
+watch([stack, () => state.value.operation?.updatedAtUnixMs], async () => {
+  if (props.repoPath !== null && stack.value !== null && !stacks.reloading[props.repoPath]) await stacks.reconcile(props.repoPath, stack.value)
 }, { immediate: true, deep: true })
 
 const orderedNodes = computed(() => stack.value === null ? [] : orderStackTreeNodes(stack.value))

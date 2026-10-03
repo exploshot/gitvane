@@ -1876,6 +1876,10 @@ impl SqlStore {
         .await
     }
 
+    pub async fn stack_revision(&self, repository_identity: String) -> Result<i64> {
+        self.call(move |connection| stack::stack_revision(connection, &repository_identity)).await
+    }
+
     pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
         self.call(move |connection| stack::delete_stack(connection, &id, &repository_identity))
             .await

@@ -38,6 +38,7 @@ pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_valid
 pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
 pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
 pub const STACK_TABLE: &str = "stack";
+pub const STACK_REVISION_TABLE: &str = "stack_revision";
 pub const STACK_NODE_TABLE: &str = "stack_node";
 pub const STACK_EDGE_TABLE: &str = "stack_edge";
 pub const STACK_FROZEN_BRANCH_TABLE: &str = "stack_frozen_branch";
@@ -62,7 +63,7 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 61] = [
+pub const SQL_TABLE_NAMES: [&str; 62] = [
     RECENT_REPOSITORY_TABLE,
     RECENT_REPOSITORY_IMPORT_TABLE,
     DROPPED_ENTITY_CHANGE_TABLE,
@@ -112,6 +113,7 @@ pub const SQL_TABLE_NAMES: [&str; 61] = [
     PROVIDER_ACCOUNT_TEAM_TABLE,
     PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
     STACK_TABLE,
+    STACK_REVISION_TABLE,
     STACK_NODE_TABLE,
     STACK_EDGE_TABLE,
     STACK_FROZEN_BRANCH_TABLE,

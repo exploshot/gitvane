@@ -1477,6 +1477,20 @@ fn host_credential_refusals_become_a_static_credential_error() {
 #[test]
 fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
     let cases = [
+        ("agent_run_invalid_request", IpcErrorCode::AgentRunInvalidRequest),
+        ("agent_run_not_found", IpcErrorCode::AgentRunNotFound),
+        ("agent_run_invalid_transition", IpcErrorCode::AgentRunInvalidTransition),
+        ("agent_run_revision_conflict", IpcErrorCode::AgentRunRevisionConflict),
+        ("agent_run_step_conflict", IpcErrorCode::AgentRunStepConflict),
+        ("agent_run_capacity", IpcErrorCode::AgentRunCapacity),
+        ("agent_run_isolation_unavailable", IpcErrorCode::AgentRunIsolationUnavailable),
+        ("agent_run_lease_occupied", IpcErrorCode::AgentRunLeaseOccupied),
+        ("agent_run_lease_fenced", IpcErrorCode::AgentRunLeaseFenced),
+        ("agent_run_worktree_changed", IpcErrorCode::AgentRunWorktreeChanged),
+        ("agent_run_runner_lost", IpcErrorCode::AgentRunRunnerLost),
+        ("agent_run_stop_unconfirmed", IpcErrorCode::AgentRunStopUnconfirmed),
+        ("agent_run_persistence", IpcErrorCode::AgentRunPersistence),
+        ("agent_run_random_unavailable", IpcErrorCode::AgentRunRandomUnavailable),
         ("branch_integration", IpcErrorCode::BranchIntegration),
         ("authentication", IpcErrorCode::Credential),
         ("transport_dns", IpcErrorCode::Transport),
@@ -1674,6 +1688,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
 #[test]
 fn typed_daemon_refusals_round_trip_each_payload_kind() {
     let cases = [
+        (
+            "agent_run_invalid_request",
+            serde_json::json!({"kind": "agentRun", "reason": "invalidRequest"}),
+        ),
         ("stash_mutation_refused", serde_json::json!({"kind": "stash", "reason": "entryMoved"})),
         (
             "submodule_url_unusable",

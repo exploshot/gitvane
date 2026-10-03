@@ -95,6 +95,8 @@ mod pull_request_inbox_bindings;
 mod pull_request_inbox_commands;
 #[path = "../pull_request_sync.rs"]
 mod pull_request_sync;
+#[path = "../recent_repository_commands.rs"]
+mod recent_repository_commands;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
 #[path = "../remote_event_bindings.rs"]

@@ -57,7 +57,7 @@ fn list(
     }
     let entries = rows
         .into_iter()
-        .map(|(path, opened_at)| RecentRepositoryEntry { path, opened_at })
+        .map(|(path, opened_at)| RecentRepositoryEntry { path, opened_at, availability: None })
         .collect::<Vec<_>>();
     validate(&entries)?;
     Ok(entries)

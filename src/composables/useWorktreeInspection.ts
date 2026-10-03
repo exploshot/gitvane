@@ -118,7 +118,7 @@ export function useWorktreeInspection() {
     selectedPath.value = nextPath
     error.value = null
     fileLoading.value = true
-    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable) {
+    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable || row.value.state.worktree.unavailableReason != null) {
       error.value = row.value?.error ?? { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
       fileLoading.value = false
       files.value = []
@@ -188,7 +188,7 @@ export function useWorktreeInspection() {
     listLoading.value = true
     const listedComparison = comparison.value
     const listedFor = workingListScope(capturedOpPath, { kind: listedComparison })
-    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable) {
+    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable || row.value.state.worktree.unavailableReason != null) {
       error.value = row.value?.error ?? { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
       loadedFor.value = listedFor
       listLoading.value = false

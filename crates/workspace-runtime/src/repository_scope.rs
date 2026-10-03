@@ -367,7 +367,7 @@ impl RepositoryScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoredGrant {
     Granted,
-    Unavailable,
+    Unavailable(shared_types::RepositoryUnavailableReason),
     IdentityMismatch,
 }
 
@@ -388,12 +388,16 @@ impl RepositoryScope {
                     Err(
                         shared_errors::Error::Repo { .. }
                         | shared_errors::Error::RepositoryNotFound { .. },
-                    ) => Ok(RestoredGrant::Unavailable),
+                    ) => Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
+                        canonical,
+                    ))),
                     Err(error) => Err(error),
                 }
             }
             Ok(_) => Ok(RestoredGrant::IdentityMismatch),
-            Err(RepositoryIdentityError::Metadata { .. }) => Ok(RestoredGrant::Unavailable),
+            Err(RepositoryIdentityError::Metadata { .. }) => {
+                Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(canonical)))
+            }
             Err(error) => Err(map_repository_identity_error(error)),
         }
     }

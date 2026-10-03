@@ -41,6 +41,7 @@ mod ref_prefixes;
 mod remote_guard;
 mod remotes;
 mod repository;
+mod repository_unavailable;
 mod reset;
 mod revert;
 mod review_diff;
@@ -191,6 +192,7 @@ pub use repository::{
     repository_identity, repository_metadata, status_relative_paths, with_repository_binding,
     worktree_metadata_directory,
 };
+pub use repository_unavailable::repository_unavailable_reason;
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,

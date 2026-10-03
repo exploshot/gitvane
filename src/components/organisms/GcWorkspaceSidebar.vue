@@ -48,7 +48,7 @@ import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules'
 import { STASH_COPY } from '@/constants/stash'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -738,7 +738,7 @@ watch(repoPath, (path) => {
 
             <GcContextMenu v-else-if="row.kind === 'worktree'" class="h-full" :actions="worktreeContextActions(row.tree)" @select="chooseWorktreeAction($event, row.tree.row)">
               <div data-ui="explorer-worktree" class="flex h-full min-w-0 items-center gap-gc-2 px-gc-4"
-                :title="row.tree.row.worktree.unavailableReason === 'permissionDenied' ? WORKTREE_COPY.permissionDenied : worktreeReason(row.tree.row.worktree.branchName) ?? undefined"
+                :title="row.tree.row.worktree.unavailableReason != null ? WORKTREE_UNAVAILABLE_REASON_COPY[row.tree.row.worktree.unavailableReason] : worktreeReason(row.tree.row.worktree.branchName) ?? undefined"
                 :draggable="row.tree.row.worktree.unavailableReason == null && worktreeBranch(row.tree.row.worktree.branchName) !== null"
                 :data-valid-drop="worktreeValid(row.tree.row.worktree.branchName)"
                 :class="worktreeValid(row.tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"

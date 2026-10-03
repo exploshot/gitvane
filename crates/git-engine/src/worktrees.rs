@@ -1569,15 +1569,51 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
         });
     }
-    let (locked, lock_reason) =
-        match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
-            WorktreeLockStatus::Unlocked => (false, None),
-            WorktreeLockStatus::Locked(reason) => (true, reason),
-        };
-    let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
+    let (locked, lock_reason, lock_unavailable) = match worktree.is_locked() {
+        Ok(WorktreeLockStatus::Unlocked) => (false, None, false),
+        Ok(WorktreeLockStatus::Locked(reason)) => (true, reason, false),
+        Err(error) => {
+            eprintln!("worktree lock state unavailable: {}: {error}", worktree.path().display());
+            (false, None, true)
+        }
+    };
+    let (prunable, metadata_unavailable) = match worktree.is_prunable(None) {
+        Ok(prunable) => (prunable, false),
+        Err(error) => {
+            eprintln!("worktree prune state unavailable: {}: {error}", worktree.path().display());
+            (false, true)
+        }
+    };
     // see NGG-501
     let missing = directory_missing(worktree.path(), STATE_OPERATION)?;
-    let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
+    let ((branch_name, head_oid), head_unavailable) = match admin_head_details(repo, worktree) {
+        Ok(details) => (details, false),
+        Err(error @ (Error::Worktree { .. } | Error::Git { .. })) => {
+            eprintln!("worktree metadata unavailable: {}: {error}", worktree.path().display());
+            ((None, None), true)
+        }
+        Err(error) => return Err(error),
+    };
+    let unavailable_reason = if missing {
+        Some(WorktreeUnavailableReason::Missing)
+    } else if lock_unavailable || metadata_unavailable || head_unavailable || prunable {
+        Some(worktree_unavailable_reason(worktree.path()))
+    } else {
+        let path = path_as_string(worktree.path(), STATE_OPERATION)?;
+        match open_repository(&path) {
+            Ok(_) => None,
+            Err(
+                error @ (Error::Repo { .. }
+                | Error::RepositoryNotFound { .. }
+                | Error::Validation { .. }
+                | Error::Git { .. }),
+            ) => {
+                eprintln!("worktree cannot be opened: {path}: {error}");
+                Some(worktree_unavailable_reason(worktree.path()))
+            }
+            Err(error) => return Err(error),
+        }
+    };
     let path = if prunable || missing {
         worktree.path().to_path_buf()
     } else {
@@ -1591,8 +1627,20 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         locked,
         lock_reason,
         prunable,
-        unavailable_reason: None,
+        unavailable_reason,
     })
+}
+
+fn worktree_unavailable_reason(path: &Path) -> WorktreeUnavailableReason {
+    match crate::repository_unavailable_reason(path) {
+        shared_types::RepositoryUnavailableReason::Missing => WorktreeUnavailableReason::Missing,
+        shared_types::RepositoryUnavailableReason::InvalidRepository => {
+            WorktreeUnavailableReason::InvalidRepository
+        }
+        shared_types::RepositoryUnavailableReason::PermissionDenied => {
+            WorktreeUnavailableReason::PermissionDenied
+        }
+    }
 }
 
 fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<WorktreeState, Error> {

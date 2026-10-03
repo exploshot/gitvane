@@ -48,3 +48,9 @@ export const WORKTREE_COPY = {
   compareLoading: 'Loading comparison…',
   compareClose: 'Close comparison',
 } as const
+
+export const WORKTREE_UNAVAILABLE_REASON_COPY = {
+  permissionDenied: WORKTREE_COPY.permissionDenied,
+  missing: 'Worktree unavailable: its directory is missing.',
+  invalidRepository: 'Worktree unavailable: its Git metadata is invalid.',
+} as const

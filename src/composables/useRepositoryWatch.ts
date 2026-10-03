@@ -5,14 +5,15 @@ import type { Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
-import { REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryWatchStatus } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 
 const EVENT_NAME = 'repository-invalidated'
 interface Subscription { subscription: number; repoPath: string; generation: number; watchedDirectories: number }
-interface Invalidation { subscription: number; repoPath: string; generation: number; sequence: number; error: string | null }
+type UnavailableReason = keyof typeof REPOSITORY_UNAVAILABLE_REASON_COPY
+interface Invalidation { subscription: number; repoPath: string; generation: number; sequence: number; error: string | null; unavailableReason?: UnavailableReason | null }
 
 function unsigned(value: unknown): value is number { return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff }
 function subscription(value: unknown): value is Subscription {
@@ -24,6 +25,9 @@ function invalidation(value: unknown): value is Invalidation {
   return typeof value === 'object' && value !== null && 'subscription' in value && unsigned(value.subscription)
     && 'repoPath' in value && typeof value.repoPath === 'string' && 'generation' in value && unsigned(value.generation)
     && 'sequence' in value && unsigned(value.sequence) && 'error' in value && (value.error === null || typeof value.error === 'string')
+    && (!('unavailableReason' in value) || value.unavailableReason === null
+      || (typeof value.unavailableReason === 'string'
+        && Object.hasOwn(REPOSITORY_UNAVAILABLE_REASON_COPY, value.unavailableReason)))
 }
 
 // NGG-240: built outside setup(), so there's no onBeforeUnmount hook; the
@@ -44,6 +48,16 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
       ? reason.message : errorMessage(reason, String(reason))
     setStatus({ kind: 'polling', message: `${REPOSITORY_WATCH_COPY.polling} ${detail}` })
+  }
+
+  function markRepositoryUnavailable(reason: UnavailableReason | null = null, detail: string | null = null): void {
+    const message = detail ?? (reason === null ? REPOSITORY_WATCH_COPY.unavailable : REPOSITORY_UNAVAILABLE_REASON_COPY[reason])
+    const tab = store.resolveTab(tabId)
+    if (tab !== null) {
+      tab.state.refreshError = { code: 'repository_path_unavailable', message }
+      tab.state.refreshState = 'error'
+    }
+    unavailable(new Error(message))
   }
 
   async function remove(value: Subscription | null, requestEpoch: number): Promise<void> {
@@ -69,7 +83,10 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     try {
       const result = await commands.watchRepository(path, generation, tabId)
       if (result.status === 'error') {
-        if (active && requestEpoch === epoch) unavailable(result.error)
+        if (active && requestEpoch === epoch) {
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) markRepositoryUnavailable(null, result.error.message)
+          else unavailable(result.error)
+        }
         return
       }
       if (!subscription(result.data)) throw new Error(REPOSITORY_WATCH_COPY.invalidSubscription)
@@ -97,6 +114,10 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       if (!active || current === null || value.subscription !== current.subscription
         || value.repoPath !== repoPath.value || value.generation !== revision.value || value.sequence <= lastSequence) return
       lastSequence = value.sequence
+      if (value.unavailableReason !== undefined && value.unavailableReason !== null) {
+        markRepositoryUnavailable(value.unavailableReason)
+        return
+      }
       if (value.error !== null) unavailable(new Error(value.error))
       onInvalidation()
     }).then(unlisten => {

@@ -228,6 +228,17 @@ describe('useRecentRepositories', () => {
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
+  it('keeps the typed unavailable flag returned for a stored repository', async () => {
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [
+      { path: '/missing', openedAt: 1, availability: 'missing' },
+    ] })
+    const recent = useRecentRepositories()
+    await recent.load()
+    expect(recent.repositories).toHaveLength(1)
+    expect(recent.repositories[0]?.availability).toBe('missing')
+    expect(recent.displayRepositories[0]?.availability).toBe('missing')
+  })
+
   it('escapes stored path text without changing its identity', async () => {
     const path = '/qa/\u202eevil'
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path, openedAt: 1 }] })

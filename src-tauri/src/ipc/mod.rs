@@ -1939,21 +1939,23 @@ pub struct RepositoryGrantList {
     pub unreadable_count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryScopeSeed {
     pub restored: usize,
     pub unavailable: usize,
     pub mismatched: usize,
     pub unreadable: usize,
+    pub unavailable_reasons: Vec<shared_types::RepositoryUnavailableReason>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StackRecoverySeed {
     pub repositories_scanned: usize,
     pub repositories_unavailable: usize,
     pub repositories_with_recoverable: usize,
     pub recoverable_operations: usize,
     pub repositories_failed: usize,
+    pub unavailable_reasons: Vec<shared_types::RepositoryUnavailableReason>,
 }
 
 async fn recover_repository_operation_count(
@@ -1998,9 +2000,19 @@ pub async fn recover_stack_operations(
                 Ok(admission) => admission,
                 Err(
                     shared_errors::Error::RepositoryNotInSession { .. }
-                    | shared_errors::Error::Repo { .. },
+                    | shared_errors::Error::Repo { .. }
+                    | shared_errors::Error::RepositoryNotFound { .. }
+                    | shared_errors::Error::RepositoryPathUnavailable { .. },
                 ) => {
                     seed.repositories_unavailable += 1;
+                    let reason = git_engine::repository_unavailable_reason(std::path::Path::new(
+                        &grant.canonical_path,
+                    ));
+                    eprintln!(
+                        "{STACK_RECOVERY_GRANT_SKIPPED_PREFIX}: {}: {reason:?}",
+                        grant.canonical_path
+                    );
+                    seed.unavailable_reasons.push(reason);
                     continue;
                 }
                 Err(shared_errors::Error::Validation { reason }) => {
@@ -2030,6 +2042,24 @@ pub async fn recover_stack_operations(
         .await
         {
             Ok(count) => count,
+            Err(error)
+                if matches!(
+                    error.code,
+                    crate::error::IpcErrorCode::RepositoryPathUnavailable
+                        | crate::error::IpcErrorCode::RepositoryNotFound
+                        | crate::error::IpcErrorCode::Repo
+                ) =>
+            {
+                eprintln!(
+                    "{STACK_RECOVERY_GRANT_SKIPPED_PREFIX}: {repository_identity}: {}",
+                    error.message
+                );
+                seed.repositories_unavailable += 1;
+                seed.unavailable_reasons.push(git_engine::repository_unavailable_reason(
+                    std::path::Path::new(&grant.canonical_path),
+                ));
+                continue;
+            }
             Err(error) => {
                 eprintln!(
                     "{STACK_RECOVERY_REPOSITORY_FAILED_PREFIX}: {repository_identity}: {:?}: {}",
@@ -2056,6 +2086,7 @@ pub fn seed_repository_scope(
         unavailable: 0,
         mismatched: 0,
         unreadable: load.recoveries.len(),
+        unavailable_reasons: Vec::new(),
     };
     for recovery in &load.recoveries {
         eprintln!("{GRANT_RECOVERY_PREFIX}: {recovery}");
@@ -2064,7 +2095,11 @@ pub fn seed_repository_scope(
         let canonical = std::path::PathBuf::from(&grant.canonical_path);
         match dispatch::restore_repository_grant(&grant.identity, &canonical)? {
             dispatch::RestoredGrant::Granted => seed.restored += 1,
-            dispatch::RestoredGrant::Unavailable => seed.unavailable += 1,
+            dispatch::RestoredGrant::Unavailable(reason) => {
+                eprintln!("repository grant unavailable: {}: {reason:?}", grant.canonical_path);
+                seed.unavailable += 1;
+                seed.unavailable_reasons.push(reason);
+            }
             dispatch::RestoredGrant::IdentityMismatch => {
                 store::remove_authorized_repository(
                     sql_store,

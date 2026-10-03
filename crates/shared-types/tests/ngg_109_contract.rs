@@ -872,6 +872,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeUnavailableReason::PermissionDenied.serialize(WireSerializer).unwrap(),
         WireValue::String("permissionDenied".into())
     );
+    assert_eq!(
+        WorktreeUnavailableReason::Missing.serialize(WireSerializer).unwrap(),
+        WireValue::String("missing".into())
+    );
+    assert_eq!(
+        WorktreeUnavailableReason::InvalidRepository.serialize(WireSerializer).unwrap(),
+        WireValue::String("invalidRepository".into())
+    );
     let baseline: BTreeSet<_> = [
         "Signature",
         "CommitNode",

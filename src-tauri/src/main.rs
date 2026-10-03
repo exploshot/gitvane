@@ -59,6 +59,7 @@ mod mcp {
 }
 
 const NORMAL_EXIT_CODE: i32 = 0;
+const FATAL_EXIT_CODE: i32 = 1;
 const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
 const E2E_PROFILE_ENABLED: &str = "1";
 const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge");
@@ -632,7 +633,13 @@ fn main() {
         .manage(runtime)
         .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
             as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
-        .setup(register_services);
+        .setup(|app| {
+            if let Err(error) = register_services(app) {
+                eprintln!("fatal: GitVane services could not start: {error}");
+                std::process::exit(FATAL_EXIT_CODE);
+            }
+            Ok(())
+        });
 
     #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());

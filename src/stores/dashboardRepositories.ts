@@ -10,6 +10,7 @@ import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepositor
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -56,13 +57,21 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   function snapshotFor(path: string): DashboardRepositorySnapshot {
+    const state = openState(path)
+    const activeFailure = state?.error ?? state?.stagingError ?? state?.refreshError ?? null
+    if (activeFailure !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeFailure.code)) {
+      return unavailable(WORKSPACE_COPY.unavailable, activeFailure.message)
+    }
+    const saved = recent.repositories.find((entry) => entry.path === path)
+    if (saved?.availability !== undefined && saved.availability !== 'available') {
+      return unavailable(WORKSPACE_COPY.unavailable, REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
+    }
     const snapshot = snapshots.value[path]
     if (!isRemoteRepository(path) && snapshot !== undefined) {
       if (snapshot.phase === 'loading' && !refreshing.value) return snapshot.status === null ? unavailable(WORKSPACE_COPY.notChecked)
         : { ...snapshot, phase: 'stale', message: WORKSPACE_COPY.snapshot }
       return snapshot
     }
-    const state = openState(path)
     if (state === null) return unavailable(isRemoteRepository(path) ? WORKSPACE_COPY.remoteClosed : WORKSPACE_COPY.notChecked)
     const status = isDashboardRepositoryStatus(state.status) ? state.status : null
     const branches = state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null
@@ -107,7 +116,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       const status = await fetchRepositoryStatus(path)
       if (!current()) return
       if (status.status === 'error') {
-        fail(path, WORKSPACE_COPY.unavailable, status.error.message)
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.error.code)) {
+          snapshots.value[path] = unavailable(WORKSPACE_COPY.unavailable, status.error.message)
+        } else fail(path, WORKSPACE_COPY.unavailable, status.error.message)
         return
       }
       if (!isDashboardRepositoryStatus(status.data)) {

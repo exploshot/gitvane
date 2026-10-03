@@ -13,6 +13,37 @@ use workspace_runtime::repository_watch::{MAX_SUBSCRIPTIONS, RepositoryWatchServ
 const WATCH_EVENT_DEADLINE: Duration = Duration::from_secs(10);
 const TOPOLOGY_RESYNC_MESSAGE: &str = "Native watch topology changed; resynchronization required";
 
+#[test]
+fn deleted_watched_repository_emits_typed_unavailable_event() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("watched");
+    std::fs::create_dir(&repository).unwrap();
+    git(&repository, &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |event| {
+        sender.send(event).map_err(|error| Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main", "main").unwrap().unwrap();
+    let subscription = service.subscribe("main", request, repository.to_str().unwrap(), 1).unwrap();
+    std::fs::remove_dir_all(&repository).unwrap();
+    let deadline = Instant::now() + WATCH_EVENT_DEADLINE;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let event = receiver.recv_timeout(remaining).unwrap();
+        assert_eq!(event.subscription, subscription.subscription);
+        if event.unavailable_reason.is_some() {
+            assert_eq!(
+                event.unavailable_reason,
+                Some(shared_types::RepositoryUnavailableReason::Missing)
+            );
+            assert!(event.error.is_some());
+            break;
+        }
+    }
+    service.shutdown().unwrap();
+}
+
 fn git(path: &Path, args: &[&str]) {
     let result = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));

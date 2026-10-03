@@ -13,6 +13,13 @@ export const REPOSITORY_WATCH_COPY = {
   invalidSubscription: 'Invalid native watcher subscription.',
   mismatchedSubscription: 'Native watcher subscription does not match the repository.',
   invalidEvent: 'Invalid native watcher event.',
+  unavailable: 'The repository path can no longer be opened.',
+} as const
+
+export const REPOSITORY_UNAVAILABLE_REASON_COPY = {
+  missing: 'The repository directory is missing.',
+  invalidRepository: 'The path is no longer a valid repository.',
+  permissionDenied: 'Permission to open the repository was denied.',
 } as const
 
 export function isRepositoryChangeToken(value: unknown): value is string {
@@ -23,3 +30,7 @@ export const REFRESH_COPY = {
   invalid: 'The application returned an invalid repository change token.',
   retry: 'Retry refresh',
 } as const
+
+export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'repo', 'repository_not_found', 'repository_path_unavailable',
+])

@@ -332,7 +332,7 @@ fn restoration_reports_a_repository_that_can_no_longer_be_opened_as_unavailable(
     let scope = RepositoryScope::default();
     assert_eq!(
         scope.restore_repository_grant(recorded.as_str(), &broken).unwrap(),
-        RestoredGrant::Unavailable
+        RestoredGrant::Unavailable(shared_types::RepositoryUnavailableReason::InvalidRepository)
     );
     assert_eq!(scope.list().unwrap().len(), 0);
 }
@@ -352,7 +352,7 @@ fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance()
     );
     assert_eq!(
         scope.restore_repository_grant(recorded.as_str(), &root.path().join("missing")).unwrap(),
-        RestoredGrant::Unavailable
+        RestoredGrant::Unavailable(shared_types::RepositoryUnavailableReason::Missing)
     );
     assert_eq!(scope.list().unwrap().len(), 0);
     assert_eq!(

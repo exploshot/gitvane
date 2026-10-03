@@ -115,6 +115,7 @@ const CANCEL_AT_BOUNDARY: u32 = 2;
 const GH_STACK_METADATA_FILE: &str = "gh-stack";
 const IMPORT_HINT_REQUEST_NUMBER: u64 = 17;
 const GIT_DIRECTORY: &str = ".git";
+const GIT_HEAD_FILE: &str = "HEAD";
 const IMPORT_SCHEMA_VERSION: u64 = 1;
 const EXISTING_IMPORT_STACK_ID: &str = "ngg-411-existing-stack";
 const MOVED_BRANCH_SUFFIX: &str = "-moved";
@@ -2377,6 +2378,38 @@ async fn startup_recovery_scan_reports_a_git_probe_failure_and_continues() {
     assert_eq!(seed.repositories_failed, 1);
     assert_eq!(seed.repositories_with_recoverable, 1);
     assert_eq!(seed.recoverable_operations, 1);
+}
+
+#[tokio::test]
+async fn startup_recovery_scan_counts_a_repository_that_no_longer_opens_as_unavailable() {
+    common::initialize_desktop_workers();
+    let store_directory = tempfile::tempdir().unwrap();
+    let sql_store = sql_store_fixture(store_directory.path()).await;
+    let repository_directory = tempfile::tempdir().unwrap();
+    let repository_path = repository_directory.path();
+    let _stack = build_linear_two_node_stack(repository_path);
+    enroll(repository_path);
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(repository_path).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        identity.as_str(),
+        repository_path.to_str().unwrap(),
+    )
+    .unwrap();
+    let head = repository_path.join(GIT_DIRECTORY).join(GIT_HEAD_FILE);
+    std::fs::remove_file(head).unwrap();
+
+    let seed = ngg::ipc::recover_stack_operations(&sql_store).await.unwrap();
+    assert_eq!(seed.repositories_scanned + seed.repositories_unavailable, 1);
+    assert_eq!(seed.repositories_unavailable, 1);
+    assert_eq!(seed.repositories_failed, 0);
+    assert_eq!(seed.repositories_with_recoverable, 0);
+    assert_eq!(seed.recoverable_operations, 0);
+    assert_eq!(
+        seed.unavailable_reasons,
+        vec![shared_types::RepositoryUnavailableReason::InvalidRepository]
+    );
 }
 
 // see NGG-419: restore_stack_backup had no IPC coverage, so a wrong

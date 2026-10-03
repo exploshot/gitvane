@@ -21,6 +21,13 @@ fn valid_text(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
 
+pub fn validate_repository_id(value: &str) -> Result<()> {
+    if !valid_text(value, MAX_REPOSITORY_ID_BYTES) {
+        return Err(invalid_request());
+    }
+    Ok(())
+}
+
 fn valid_absolute_path(value: &str, max_bytes: usize) -> bool {
     valid_text(value, max_bytes)
         && std::path::Path::new(value).is_absolute()
@@ -324,21 +331,7 @@ impl TryFrom<WireAgentRun> for AgentRun {
     type Error = Error;
 
     fn try_from(wire: WireAgentRun) -> Result<Self> {
-        if !valid_text(&wire.repository_id, MAX_REPOSITORY_ID_BYTES)
-            || wire.worktree_id.is_some() != wire.worktree_path.is_some()
-            || matches!(
-                (wire.required_isolation, wire.actual_isolation),
-                (IsolationClass::MicroVm, Some(IsolationClass::DirectProcess))
-            )
-            || wire
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| !valid_absolute_path(path, MAX_WORKTREE_PATH_BYTES))
-            || wire.updated_at_ms < wire.created_at_ms
-        {
-            return Err(invalid_request());
-        }
-        Ok(Self {
+        let run = Self {
             run_id: wire.run_id,
             run_group_id: wire.run_group_id,
             repository_id: wire.repository_id,
@@ -354,7 +347,29 @@ impl TryFrom<WireAgentRun> for AgentRun {
             failure: wire.failure,
             created_at_ms: wire.created_at_ms,
             updated_at_ms: wire.updated_at_ms,
-        })
+        };
+        run.validate()?;
+        Ok(run)
+    }
+}
+
+impl AgentRun {
+    pub fn validate(&self) -> Result<()> {
+        validate_repository_id(&self.repository_id)?;
+        if self.worktree_id.is_some() != self.worktree_path.is_some()
+            || matches!(
+                (self.required_isolation, self.actual_isolation),
+                (IsolationClass::MicroVm, Some(IsolationClass::DirectProcess))
+            )
+            || self
+                .worktree_path
+                .as_deref()
+                .is_some_and(|path| !valid_absolute_path(path, MAX_WORKTREE_PATH_BYTES))
+            || self.updated_at_ms < self.created_at_ms
+        {
+            return Err(invalid_request());
+        }
+        Ok(())
     }
 }
 

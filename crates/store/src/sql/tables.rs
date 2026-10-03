@@ -1,5 +1,7 @@
 pub const SQL_RECORD_SUBJECT: &str = "sql_record";
 pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
+pub const AGENT_RUNS_TABLE: &str = "agent_runs";
+pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const REPOSITORY_TABLE: &str = "repository";
 pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
 pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
@@ -63,7 +65,9 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 62] = [
+pub const SQL_TABLE_NAMES: [&str; 64] = [
+    AGENT_RUNS_TABLE,
+    AGENT_RUN_STEPS_TABLE,
     RECENT_REPOSITORY_TABLE,
     RECENT_REPOSITORY_IMPORT_TABLE,
     DROPPED_ENTITY_CHANGE_TABLE,

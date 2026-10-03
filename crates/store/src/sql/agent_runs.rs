@@ -1,0 +1,733 @@
+use diesel::dsl::max;
+use diesel::prelude::*;
+use diesel::result::{DatabaseErrorKind, Error as DieselError};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use shared_errors::{AgentRunError, Error, Result};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunStep, IsolationClass, RunAttempt,
+    RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    WorktreeId, validate_repository_id,
+};
+
+use crate::sql::error::write_transaction;
+use crate::sql::schema::{agent_run_steps, agent_runs};
+use crate::sql::tables::AGENT_RUNS_TABLE;
+use crate::sql::worker::SqlStore;
+
+pub const AGENT_RUN_PAGE_LIMIT: u32 = 100;
+const PAGE_PROBE: u32 = 1;
+const FIRST_REVISION: u64 = 0;
+const FIRST_ATTEMPT: u64 = 0;
+const FIRST_STEP_SEQUENCE: u64 = 1;
+const NO_EVENT_SEQUENCE: u64 = 0;
+const CURSOR_SEPARATOR: char = ':';
+const MAX_CURSOR_BYTES: usize = 64;
+const MAX_TASK_REF_BYTES: usize = 4096;
+const MAX_METADATA_BYTES: usize = 4096;
+const INSERT_OPERATION: &str = "agent_run_insert";
+const TRANSITION_OPERATION: &str = "agent_run_transition";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRunRecord {
+    pub run: AgentRun,
+    pub task_ref: String,
+    pub worktree_admin_identity: Option<String>,
+    pub lease_id: Option<String>,
+    pub lease_fence: Option<u64>,
+    pub owner_instance_id: Option<String>,
+    pub ended_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRunRecordPage {
+    pub rows: Vec<AgentRunRecord>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Queryable, Insertable, AsChangeset)]
+#[diesel(table_name = agent_runs, treat_none_as_null = true)]
+struct DbAgentRun {
+    run_id: String,
+    run_group_id: String,
+    repository_id: String,
+    worktree_id: Option<String>,
+    worktree_path: Option<String>,
+    worktree_admin_identity: Option<String>,
+    kind: String,
+    task_ref: String,
+    state: String,
+    required_isolation: String,
+    actual_isolation: Option<String>,
+    attempt: i64,
+    revision: i64,
+    lease_id: Option<String>,
+    lease_fence: Option<i64>,
+    owner_instance_id: Option<String>,
+    disposition: String,
+    failure_code: Option<String>,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    ended_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Queryable)]
+struct DbAgentRunStep {
+    event_sequence: i64,
+    run_id: String,
+    sequence: i64,
+    attempt: i64,
+    revision: i64,
+    run_state: String,
+    kind: String,
+    state: String,
+    started_at_ms: i64,
+    finished_at_ms: Option<i64>,
+    failure_code: Option<String>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = agent_run_steps)]
+struct NewAgentRunStep {
+    run_id: String,
+    sequence: i64,
+    attempt: i64,
+    revision: i64,
+    run_state: String,
+    kind: String,
+    state: String,
+    started_at_ms: i64,
+    finished_at_ms: Option<i64>,
+    failure_code: Option<String>,
+}
+
+fn run_error(reason: AgentRunError) -> Error {
+    Error::AgentRun { reason }
+}
+
+fn invalid_request() -> Error {
+    run_error(AgentRunError::InvalidRequest)
+}
+
+fn persistence() -> Error {
+    run_error(AgentRunError::Persistence)
+}
+
+fn typed_store_error(error: Error) -> Error {
+    match error {
+        typed @ Error::AgentRun { .. } => typed,
+        _ => persistence(),
+    }
+}
+
+fn encode<T: Serialize>(value: &T) -> Result<String> {
+    let serde_json::Value::String(encoded) =
+        serde_json::to_value(value).map_err(|_| invalid_request())?
+    else {
+        return Err(invalid_request());
+    };
+    Ok(encoded)
+}
+
+fn decode<T: DeserializeOwned>(value: String) -> Result<T> {
+    serde_json::from_value(serde_json::Value::String(value)).map_err(|_| persistence())
+}
+
+fn encode_optional<T: Serialize>(value: &Option<T>) -> Result<Option<String>> {
+    value.as_ref().map(encode).transpose()
+}
+
+fn decode_optional<T: DeserializeOwned>(value: Option<String>) -> Result<Option<T>> {
+    value.map(decode).transpose()
+}
+
+fn positive_i64(value: u64) -> Result<i64> {
+    i64::try_from(value).map_err(|_| invalid_request())
+}
+
+fn positive_u64(value: i64) -> Result<u64> {
+    u64::try_from(value).map_err(|_| persistence())
+}
+
+fn validate_record(record: &AgentRunRecord) -> Result<()> {
+    let run = &record.run;
+    run.validate()?;
+    if record.task_ref.trim().is_empty()
+        || record.task_ref.len() > MAX_TASK_REF_BYTES
+        || record.task_ref.chars().any(char::is_control)
+        || run.worktree_id.is_some() != record.worktree_admin_identity.is_some()
+        || record.lease_id.is_some() != record.lease_fence.is_some()
+        || run.updated_at_ms < run.created_at_ms
+        || record
+            .ended_at_ms
+            .is_some_and(|ended| ended < run.created_at_ms || ended > run.updated_at_ms)
+    {
+        return Err(invalid_request());
+    }
+    if [
+        record.worktree_admin_identity.as_deref(),
+        record.lease_id.as_deref(),
+        record.owner_instance_id.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| {
+        value.trim().is_empty()
+            || value.len() > MAX_METADATA_BYTES
+            || value.chars().any(char::is_control)
+    }) {
+        return Err(invalid_request());
+    }
+    Ok(())
+}
+
+impl DbAgentRun {
+    fn from_record(record: &AgentRunRecord) -> Result<Self> {
+        validate_record(record)?;
+        let run = &record.run;
+        Ok(Self {
+            run_id: run.run_id.to_hex(),
+            run_group_id: run.run_group_id.as_str().to_owned(),
+            repository_id: run.repository_id.clone(),
+            worktree_id: run.worktree_id.map(WorktreeId::to_hex),
+            worktree_path: run.worktree_path.clone(),
+            worktree_admin_identity: record.worktree_admin_identity.clone(),
+            kind: encode(&run.kind)?,
+            task_ref: record.task_ref.clone(),
+            state: encode(&run.state)?,
+            required_isolation: encode(&run.required_isolation)?,
+            actual_isolation: encode_optional(&run.actual_isolation)?,
+            attempt: positive_i64(run.attempt.value())?,
+            revision: positive_i64(run.revision)?,
+            lease_id: record.lease_id.clone(),
+            lease_fence: record.lease_fence.map(positive_i64).transpose()?,
+            owner_instance_id: record.owner_instance_id.clone(),
+            disposition: encode(&run.disposition)?,
+            failure_code: encode_optional(&run.failure)?,
+            created_at_ms: run.created_at_ms,
+            updated_at_ms: run.updated_at_ms,
+            ended_at_ms: record.ended_at_ms,
+        })
+    }
+
+    fn into_record(self) -> Result<AgentRunRecord> {
+        let run = AgentRun {
+            run_id: AgentRunId::try_from(self.run_id).map_err(|_| persistence())?,
+            run_group_id: RunGroupId::new(self.run_group_id).map_err(|_| persistence())?,
+            repository_id: self.repository_id,
+            worktree_id: self
+                .worktree_id
+                .map(WorktreeId::try_from)
+                .transpose()
+                .map_err(|_| persistence())?,
+            worktree_path: self.worktree_path,
+            kind: decode::<RunKind>(self.kind)?,
+            state: decode::<RunState>(self.state)?,
+            required_isolation: decode::<IsolationClass>(self.required_isolation)?,
+            actual_isolation: decode_optional::<IsolationClass>(self.actual_isolation)?,
+            attempt: RunAttempt::new(positive_u64(self.attempt)?),
+            revision: positive_u64(self.revision)?,
+            disposition: decode::<WorktreeDisposition>(self.disposition)?,
+            failure: decode_optional::<RunFailure>(self.failure_code)?,
+            created_at_ms: self.created_at_ms,
+            updated_at_ms: self.updated_at_ms,
+        };
+        let record = AgentRunRecord {
+            run,
+            task_ref: self.task_ref,
+            worktree_admin_identity: self.worktree_admin_identity,
+            lease_id: self.lease_id,
+            lease_fence: self.lease_fence.map(positive_u64).transpose()?,
+            owner_instance_id: self.owner_instance_id,
+            ended_at_ms: self.ended_at_ms,
+        };
+        validate_record(&record).map_err(|_| persistence())?;
+        Ok(record)
+    }
+}
+
+impl NewAgentRunStep {
+    fn from_step(step: &AgentRunStep) -> Result<Self> {
+        Ok(Self {
+            run_id: step.run_id.to_hex(),
+            sequence: positive_i64(step.sequence)?,
+            attempt: positive_i64(step.attempt.value())?,
+            revision: positive_i64(step.revision)?,
+            run_state: encode(&step.run_state)?,
+            kind: encode(&step.kind)?,
+            state: encode(&step.state)?,
+            started_at_ms: step.started_at_ms,
+            finished_at_ms: step.finished_at_ms,
+            failure_code: encode_optional(&step.failure)?,
+        })
+    }
+}
+
+impl DbAgentRunStep {
+    fn into_step(self) -> Result<AgentRunStep> {
+        Ok(AgentRunStep {
+            run_id: AgentRunId::try_from(self.run_id).map_err(|_| persistence())?,
+            sequence: positive_u64(self.sequence)?,
+            event_sequence: positive_u64(self.event_sequence)?,
+            attempt: RunAttempt::new(positive_u64(self.attempt)?),
+            revision: positive_u64(self.revision)?,
+            run_state: decode::<RunState>(self.run_state)?,
+            kind: decode::<RunStepKind>(self.kind)?,
+            state: decode::<RunStepState>(self.state)?,
+            started_at_ms: self.started_at_ms,
+            finished_at_ms: self.finished_at_ms,
+            failure: decode_optional::<RunFailure>(self.failure_code)?,
+        })
+    }
+}
+
+fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
+    use RunState::*;
+    if matches!(from, Completed | Failed | Cancelled) {
+        return from == to && step == RunStepKind::WorktreeCleanup;
+    }
+    if step == RunStepKind::WorktreeCleanup {
+        return false;
+    }
+    if from == to {
+        return match from {
+            Queued => matches!(step, RunStepKind::Admission | RunStepKind::Reconcile),
+            Preparing => matches!(
+                step,
+                RunStepKind::WorktreeCreate | RunStepKind::RunnerStart | RunStepKind::Reconcile
+            ),
+            Running => matches!(
+                step,
+                RunStepKind::Execution
+                    | RunStepKind::EgressDenied
+                    | RunStepKind::GuestExit
+                    | RunStepKind::OutputArtifact
+                    | RunStepKind::Reconcile
+            ),
+            Pausing => {
+                matches!(step, RunStepKind::Pause | RunStepKind::Stop | RunStepKind::Reconcile)
+            }
+            Paused => matches!(step, RunStepKind::Pause | RunStepKind::Reconcile),
+            Cancelling => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
+            RecoveryBlocked => step == RunStepKind::Reconcile,
+            Completed | Failed | Cancelled => false,
+        };
+    }
+    match (from, to) {
+        (Queued, Preparing) => step == RunStepKind::Admission,
+        (Preparing, Running) => step == RunStepKind::RunnerStart,
+        (Running, Pausing) => step == RunStepKind::Pause,
+        (Pausing, Paused) => matches!(step, RunStepKind::Pause | RunStepKind::Stop),
+        (Paused | RecoveryBlocked, Queued) => {
+            matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
+        }
+        (Queued | Preparing | Running | Paused | RecoveryBlocked, Cancelling) => {
+            step == RunStepKind::Stop
+        }
+        (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
+        (Running, Completed) => step == RunStepKind::GuestExit,
+        (
+            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked,
+            Failed,
+        )
+        | (Queued | Preparing | Running | Pausing | Paused | Cancelling, RecoveryBlocked) => true,
+        _ => false,
+    }
+}
+
+fn page_limit(limit: u32) -> Result<i64> {
+    if limit == 0 || limit > AGENT_RUN_PAGE_LIMIT {
+        return Err(invalid_request());
+    }
+    Ok(i64::from(limit + PAGE_PROBE))
+}
+
+fn parse_cursor(cursor: Option<&str>) -> Result<Option<(i64, String)>> {
+    cursor
+        .map(|value| {
+            if value.len() > MAX_CURSOR_BYTES {
+                return Err(invalid_request());
+            }
+            let (timestamp_text, run_id) =
+                value.split_once(CURSOR_SEPARATOR).ok_or_else(invalid_request)?;
+            let timestamp = timestamp_text.parse::<i64>().map_err(|_| invalid_request())?;
+            if timestamp.to_string() != timestamp_text {
+                return Err(invalid_request());
+            }
+            let run_id = AgentRunId::try_from(run_id.to_owned())?;
+            Ok((timestamp, run_id.to_hex()))
+        })
+        .transpose()
+}
+
+fn page_records(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunRecordPage> {
+    let has_more = rows.len() > limit as usize;
+    let mut rows = rows;
+    rows.truncate(limit as usize);
+    let next_cursor = if has_more {
+        rows.last().map(|row| format!("{}:{}", row.created_at_ms, row.run_id))
+    } else {
+        None
+    };
+    let rows = rows.into_iter().map(DbAgentRun::into_record).collect::<Result<Vec<_>>>()?;
+    Ok(AgentRunRecordPage { rows, next_cursor })
+}
+
+fn page(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunPage> {
+    let records = page_records(rows, limit)?;
+    Ok(AgentRunPage {
+        rows: records.rows.into_iter().map(|record| record.run).collect(),
+        next_cursor: records.next_cursor,
+    })
+}
+
+pub struct AgentRunRepository;
+
+impl AgentRunRepository {
+    pub fn insert(connection: &mut SqliteConnection, record: &AgentRunRecord) -> Result<()> {
+        let row = DbAgentRun::from_record(record)?;
+        if record.run.state != RunState::Queued
+            || record.run.revision != FIRST_REVISION
+            || record.run.attempt.value() != FIRST_ATTEMPT
+            || record.run.worktree_id.is_some()
+            || record.run.failure.is_some()
+            || record.run.actual_isolation.is_some()
+            || record.run.disposition != WorktreeDisposition::None
+            || record.lease_id.is_some()
+            || record.owner_instance_id.is_some()
+            || record.ended_at_ms.is_some()
+        {
+            return Err(invalid_request());
+        }
+        let admission = NewAgentRunStep::from_step(&AgentRunStep {
+            run_id: record.run.run_id,
+            sequence: FIRST_STEP_SEQUENCE,
+            event_sequence: NO_EVENT_SEQUENCE,
+            attempt: record.run.attempt,
+            revision: record.run.revision,
+            run_state: RunState::Queued,
+            kind: RunStepKind::Admission,
+            state: RunStepState::Succeeded,
+            started_at_ms: record.run.created_at_ms,
+            finished_at_ms: Some(record.run.created_at_ms),
+            failure: None,
+        })?;
+        write_transaction(connection, INSERT_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            diesel::insert_into(agent_runs::table)
+                .values(&row)
+                .execute(connection)
+                .map_err(|_| persistence())?;
+            diesel::insert_into(agent_run_steps::table)
+                .values(admission)
+                .execute(connection)
+                .map_err(|_| persistence())?;
+            Ok(())
+        })
+    }
+
+    pub fn get(connection: &mut SqliteConnection, run_id: AgentRunId) -> Result<AgentRunRecord> {
+        let row: Option<DbAgentRun> = agent_runs::table
+            .find(run_id.to_hex())
+            .first(connection)
+            .optional()
+            .map_err(|_| persistence())?;
+        row.ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?
+            .into_record()
+    }
+
+    pub fn transition(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+    ) -> Result<AgentRun> {
+        let row = DbAgentRun::from_record(next)?;
+        if next.run.run_id != run_id
+            || step.run_id != run_id
+            || step.event_sequence != NO_EVENT_SEQUENCE
+        {
+            return Err(invalid_request());
+        }
+        write_transaction(connection, TRANSITION_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            let current = Self::get(connection, run_id)?;
+            if current.run.revision != revision {
+                return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+            }
+            if next.run.revision != revision.checked_add(1).ok_or_else(invalid_request)?
+                || step.revision != next.run.revision
+                || step.attempt != next.run.attempt
+                || step.run_state != next.run.state
+            {
+                return Err(invalid_request());
+            }
+            if current.run.repository_id != next.run.repository_id
+                || current.run.run_group_id != next.run.run_group_id
+                || current.run.kind != next.run.kind
+                || current.run.required_isolation != next.run.required_isolation
+                || current.task_ref != next.task_ref
+                || current.run.created_at_ms != next.run.created_at_ms
+                || next.run.updated_at_ms < current.run.updated_at_ms
+                || next.run.attempt.value() < current.run.attempt.value()
+                || next.run.attempt.value()
+                    > current.run.attempt.value().checked_add(1).ok_or_else(invalid_request)?
+                || next.run.attempt != current.run.attempt
+                    && !matches!(
+                        (current.run.state, next.run.state),
+                        (RunState::Queued, RunState::Preparing)
+                            | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                    )
+                || matches!(
+                    (current.run.state, next.run.state),
+                    (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                ) && next.run.attempt == current.run.attempt
+                || current.run.worktree_id.is_some()
+                    && (current.run.worktree_id != next.run.worktree_id
+                        || current.run.worktree_path != next.run.worktree_path
+                        || current.worktree_admin_identity != next.worktree_admin_identity)
+                || next.run.required_isolation == IsolationClass::MicroVm
+                    && next.run.actual_isolation == Some(IsolationClass::DirectProcess)
+                || step.finished_at_ms.is_some_and(|finished| finished < step.started_at_ms)
+                || (current.run.worktree_id.is_none() && next.run.worktree_id.is_some())
+                    && (current.run.state != RunState::Preparing
+                        || next.run.state != RunState::Preparing
+                        || step.kind != RunStepKind::WorktreeCreate)
+                || matches!(
+                    current.run.state,
+                    RunState::Completed | RunState::Failed | RunState::Cancelled
+                ) && (current.run.state != next.run.state
+                    || current.run.worktree_id != next.run.worktree_id
+                    || current.run.worktree_path != next.run.worktree_path
+                    || current.worktree_admin_identity != next.worktree_admin_identity
+                    || current.run.actual_isolation != next.run.actual_isolation
+                    || current.run.attempt != next.run.attempt
+                    || current.run.failure != next.run.failure
+                    || current.lease_id != next.lease_id
+                    || current.lease_fence != next.lease_fence
+                    || current.owner_instance_id != next.owner_instance_id
+                    || current.ended_at_ms != next.ended_at_ms)
+            {
+                return Err(invalid_request());
+            }
+            if !valid_transition(current.run.state, next.run.state, step.kind) {
+                return Err(run_error(AgentRunError::InvalidTransition {
+                    from: encode(&current.run.state)?,
+                    to: encode(&next.run.state)?,
+                }));
+            }
+            let last: Option<i64> = agent_run_steps::table
+                .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
+                .select(max(agent_run_steps::sequence))
+                .first(connection)
+                .map_err(|_| persistence())?;
+            let last = last.ok_or_else(persistence)?;
+            let sequence = positive_u64(last)?.checked_add(1).ok_or_else(persistence)?;
+            if step.sequence != sequence {
+                return Err(run_error(AgentRunError::StepConflict { run_id: run_id.to_hex() }));
+            }
+            let changed = diesel::update(
+                agent_runs::table
+                    .filter(agent_runs::run_id.eq(run_id.to_hex()))
+                    .filter(agent_runs::revision.eq(positive_i64(revision)?)),
+            )
+            .set(&row)
+            .execute(connection)
+            .map_err(|_| persistence())?;
+            if changed != 1 {
+                return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+            }
+            diesel::insert_into(agent_run_steps::table)
+                .values(NewAgentRunStep::from_step(step)?)
+                .execute(connection)
+                .map_err(|error| match error {
+                    DieselError::DatabaseError(DatabaseErrorKind::UniqueViolation, _) => {
+                        run_error(AgentRunError::StepConflict { run_id: run_id.to_hex() })
+                    }
+                    _ => persistence(),
+                })?;
+            Ok(next.run.clone())
+        })
+    }
+
+    pub fn list(
+        connection: &mut SqliteConnection,
+        repository_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<AgentRunPage> {
+        validate_repository_id(repository_id)?;
+        let query_limit = page_limit(limit)?;
+        let cursor = parse_cursor(cursor)?;
+        let mut query =
+            agent_runs::table.filter(agent_runs::repository_id.eq(repository_id)).into_boxed();
+        if let Some((timestamp, run_id)) = cursor {
+            query =
+                query.filter(agent_runs::created_at_ms.lt(timestamp).or(
+                    agent_runs::created_at_ms.eq(timestamp).and(agent_runs::run_id.lt(run_id)),
+                ));
+        }
+        let rows: Vec<DbAgentRun> = query
+            .order((agent_runs::created_at_ms.desc(), agent_runs::run_id.desc()))
+            .limit(query_limit)
+            .load(connection)
+            .map_err(|_| persistence())?;
+        page(rows, limit)
+    }
+
+    pub fn list_reconcile(
+        connection: &mut SqliteConnection,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<AgentRunRecordPage> {
+        let query_limit = page_limit(limit)?;
+        let cursor = parse_cursor(cursor)?;
+        let mut query = agent_runs::table
+            .filter(agent_runs::state.ne(encode(&RunState::Completed)?))
+            .filter(agent_runs::state.ne(encode(&RunState::Failed)?))
+            .filter(agent_runs::state.ne(encode(&RunState::Cancelled)?))
+            .into_boxed();
+        if let Some((timestamp, run_id)) = cursor {
+            query =
+                query.filter(agent_runs::created_at_ms.lt(timestamp).or(
+                    agent_runs::created_at_ms.eq(timestamp).and(agent_runs::run_id.lt(run_id)),
+                ));
+        }
+        let rows: Vec<DbAgentRun> = query
+            .order((agent_runs::created_at_ms.desc(), agent_runs::run_id.desc()))
+            .limit(query_limit)
+            .load(connection)
+            .map_err(|_| persistence())?;
+        page_records(rows, limit)
+    }
+
+    pub fn steps_since(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        after_sequence: u64,
+        limit: u32,
+    ) -> Result<Vec<AgentRunStep>> {
+        Self::get(connection, run_id)?;
+        let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
+        let rows: Vec<DbAgentRunStep> = agent_run_steps::table
+            .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
+            .filter(agent_run_steps::sequence.gt(positive_i64(after_sequence)?))
+            .order(agent_run_steps::sequence.asc())
+            .limit(query_limit)
+            .load(connection)
+            .map_err(|_| persistence())?;
+        rows.into_iter().map(DbAgentRunStep::into_step).collect()
+    }
+
+    pub fn events_since(
+        connection: &mut SqliteConnection,
+        repository_id: &str,
+        sequence: u64,
+        limit: u32,
+    ) -> Result<Vec<AgentRunEvent>> {
+        validate_repository_id(repository_id)?;
+        let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
+        let rows: Vec<(String, String, i64, i64)> = agent_run_steps::table
+            .inner_join(agent_runs::table)
+            .filter(agent_runs::repository_id.eq(repository_id))
+            .filter(agent_run_steps::event_sequence.gt(positive_i64(sequence)?))
+            .select((
+                agent_run_steps::run_id,
+                agent_run_steps::run_state,
+                agent_run_steps::revision,
+                agent_run_steps::event_sequence,
+            ))
+            .order(agent_run_steps::event_sequence.asc())
+            .limit(query_limit)
+            .load(connection)
+            .map_err(|_| persistence())?;
+        rows.into_iter()
+            .map(|(run_id, state, revision, sequence)| {
+                Ok(AgentRunEvent {
+                    run_id: AgentRunId::try_from(run_id).map_err(|_| persistence())?,
+                    state: decode(state)?,
+                    revision: positive_u64(revision)?,
+                    sequence: positive_u64(sequence)?,
+                })
+            })
+            .collect()
+    }
+}
+
+impl SqlStore {
+    pub async fn insert_agent_run(&self, record: AgentRunRecord) -> Result<()> {
+        self.call(move |connection| AgentRunRepository::insert(connection, &record))
+            .await
+            .map_err(typed_store_error)
+    }
+
+    pub async fn get_agent_run(&self, run_id: AgentRunId) -> Result<AgentRunRecord> {
+        self.call(move |connection| AgentRunRepository::get(connection, run_id))
+            .await
+            .map_err(typed_store_error)
+    }
+
+    pub async fn transition_agent_run(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+    ) -> Result<AgentRun> {
+        self.call(move |connection| {
+            AgentRunRepository::transition(connection, run_id, revision, &next, &step)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn list_agent_runs(
+        &self,
+        repository_id: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunPage> {
+        self.call(move |connection| {
+            AgentRunRepository::list(connection, &repository_id, cursor.as_deref(), limit)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn list_agent_runs_for_reconcile(
+        &self,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunRecordPage> {
+        self.call(move |connection| {
+            AgentRunRepository::list_reconcile(connection, cursor.as_deref(), limit)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn list_agent_run_steps(
+        &self,
+        run_id: AgentRunId,
+        after_sequence: u64,
+        limit: u32,
+    ) -> Result<Vec<AgentRunStep>> {
+        self.call(move |connection| {
+            AgentRunRepository::steps_since(connection, run_id, after_sequence, limit)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn agent_run_events_since(
+        &self,
+        repository_id: String,
+        sequence: u64,
+        limit: u32,
+    ) -> Result<Vec<AgentRunEvent>> {
+        self.call(move |connection| {
+            AgentRunRepository::events_since(connection, &repository_id, sequence, limit)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+}

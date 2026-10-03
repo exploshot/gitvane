@@ -791,10 +791,7 @@ pub fn submission_run_action(
                         provider: repository.provider,
                         account_id: account_id.clone(),
                         remote_repository_id: repository.remote_repository_id.clone(),
-                        source_repository_id: request
-                            .source
-                            .repository_id
-                            .map(|id| id.as_str().to_owned()),
+                        source_repository_id: None,
                         change_request_number: request.number,
                         last_seen_head_oid: request.head_oid,
                         target_branch: target_branch.clone(),

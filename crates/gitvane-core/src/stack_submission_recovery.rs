@@ -79,10 +79,15 @@ pub fn recover_uncertain_submission(
             .filter(|step| {
                 matches!(
                     step.state,
-                    StackStepState::Applied | StackStepState::NotApplied | StackStepState::Diverged
+                    StackStepState::Applied
+                        | StackStepState::NotApplied
+                        | StackStepState::Diverged
+                        | StackStepState::Failed
                 ) && matches!(
                     &step.action,
-                    StackStepAction::LeasePush { .. } | StackStepAction::CreateChangeRequest { .. }
+                    StackStepAction::LeasePush { .. }
+                        | StackStepAction::CreateChangeRequest { .. }
+                        | StackStepAction::SubmissionRetargetBase { .. }
                 )
             })
             .collect();
@@ -153,6 +158,65 @@ pub fn recover_uncertain_submission_with_provider(
     let [step] = uncertain.as_slice() else {
         return recover_uncertain_submission(store, repo_path, operation_id, credentials);
     };
+    if let StackStepAction::SubmissionRetargetBase { branch_name, binding, projected_base } =
+        &step.action
+    {
+        if operation.kind != StackOperationKind::Submit
+            || !matches!(operation.state, StackOperationState::Failed { .. })
+            || step.branch_name != *branch_name
+            || projected_base.branch_name != *branch_name
+        {
+            return Err(Error::Validation { reason: INVALID_RECOVERY_OPERATION.to_owned() });
+        }
+        let stack = block_on(crate::stack_submission::load_stack(
+            store,
+            identity,
+            operation.stack_id.as_str(),
+        ))?;
+        let node = stack
+            .nodes
+            .iter()
+            .find(|node| node.branch_name == *branch_name)
+            .ok_or_else(|| Error::Validation { reason: INVALID_RECOVERY_STEP.to_owned() })?;
+        if node.provider_binding.as_ref() != Some(binding) {
+            return Err(Error::Validation { reason: INVALID_RECOVERY_STEP.to_owned() });
+        }
+        let repositories =
+            block_on(crate::stack_submission::bound_repositories(store, provider, &stack))?;
+        let bound = crate::stack_submission::bound_for(&repositories, binding)?;
+        let request = block_on(
+            bound.connection.adapter().request(&bound.identity, binding.change_request_number),
+        )?;
+        let expected_source = binding
+            .source_repository_id
+            .as_deref()
+            .unwrap_or(binding.remote_repository_id.as_str());
+        if request.number != binding.change_request_number
+            || request.source.ref_name != *branch_name
+            || request.source.repository_id.as_ref().map(|id| id.as_str()) != Some(expected_source)
+            || request.target.repository_id.as_ref() != Some(bound.identity.remote_id())
+            || request.from_fork != binding.source_repository_id.is_some()
+            || request.head_oid != binding.last_seen_head_oid
+            || request.state != ChangeRequestState::Open
+        {
+            return Err(Error::Validation { reason: INVALID_REMOTE_OBSERVATION.to_owned() });
+        }
+        let state = if request.target.ref_name == projected_base.target_branch {
+            StackStepState::Applied
+        } else {
+            StackStepState::Failed
+        };
+        let ordinal = i32::try_from(step.ordinal)
+            .map_err(|_| Error::Validation { reason: INVALID_RECOVERY_STEP.to_owned() })?;
+        let record = block_on(store.resolve_uncertain_submission_step(
+            record_id,
+            identity.to_owned(),
+            ordinal,
+            crate::stack_convert::stack_step_state_to_stored(state),
+            now_unix_ms()?,
+        ))?;
+        return stored_stack_operation_to_dto(record);
+    }
     let StackStepAction::CreateChangeRequest { branch_name, target_branch, account_id, repository } =
         &step.action
     else {
@@ -215,7 +279,7 @@ pub fn recover_uncertain_submission_with_provider(
         provider: repository.provider,
         account_id: account_id.clone(),
         remote_repository_id: repository.remote_repository_id.clone(),
-        source_repository_id: request.source.repository_id.map(|id| id.as_str().to_owned()),
+        source_repository_id: None,
         change_request_number: request.number,
         last_seen_head_oid: request.head_oid,
         target_branch: target_branch.clone(),

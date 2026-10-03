@@ -892,7 +892,8 @@ async fn submit_recover(
         StackStepAction::LeasePush { remote_name, .. } => {
             (submission_credentials(local, &token, remote_name)?, None)
         }
-        StackStepAction::CreateChangeRequest { .. } => {
+        StackStepAction::CreateChangeRequest { .. }
+        | StackStepAction::SubmissionRetargetBase { .. } => {
             let source: Arc<dyn git_engine::CredentialSource> = Arc::new(
                 providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
                     local.path().to_path_buf(),

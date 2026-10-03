@@ -1302,6 +1302,20 @@ fn submission_adapter(
     )
 }
 
+fn observed_submission_request(
+    branch: &str,
+    base: &str,
+    head: &str,
+    number: u64,
+) -> providers::contract::dto::ChangeRequest {
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_response(branch, base, head, number),
+    ]);
+    let (adapter, identity) = submission_adapter(transport);
+    tokio::runtime::Runtime::new().unwrap().block_on(adapter.request(&identity, number)).unwrap()
+}
+
 fn create_action(branch: &str, base: &str) -> shared_types::StackSubmissionAction {
     shared_types::StackSubmissionAction::CreateChangeRequest {
         branch_name: branch.to_owned(),
@@ -1419,6 +1433,18 @@ fn confirm_actions_create_pull_requests_with_parent_bases() {
     assert_eq!(recorded.len(), 2);
     assert_eq!(recorded[0].1.target_branch, "main");
     assert_eq!(recorded[1].1.target_branch, "feature");
+    assert_eq!(recorded[0].1.source_repository_id, None);
+    assert_eq!(recorded[1].1.source_repository_id, None);
+    let stacked = stacked_fixture();
+    let mut saved: Stack = serde_json::from_str(&stacked.payload).unwrap();
+    saved.nodes[0].provider_binding = Some(recorded[0].1.clone());
+    let observed = observed_submission_request("feature", "main", &"a".repeat(40), 1);
+    let next_preview = gitvane_core::stack_submission_sources::enrich_observed_sources(
+        &saved,
+        &[("feature".to_owned(), observed)],
+    )
+    .unwrap();
+    assert_eq!(next_preview.nodes[0].provider_binding, saved.nodes[0].provider_binding);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
     let posts: Vec<_> =
@@ -1541,7 +1567,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         registered.account.id.as_str().to_owned(),
     );
     let provider = RecoverySubmissionProvider {
-        account,
+        account: account.clone(),
         connection: Arc::new(SubmissionConnection(adapter)),
         repository: shared_types::ProviderRepositoryKey {
             provider: ProviderKind::GitHub,
@@ -1591,10 +1617,11 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
     .unwrap();
     let operation_id = operation_id.as_str().to_owned();
     let path = stacked.fixture.path.clone();
+    let recovery_store = Arc::clone(&sql);
     let recovered = runtime.block_on(async {
         tokio::task::spawn_blocking(move || {
             gitvane_core::stack_submission_recovery::recover_uncertain_submission_with_provider(
-                &sql,
+                &recovery_store,
                 &path,
                 &operation_id,
                 &NoSubmissionCredentials,
@@ -1617,7 +1644,99 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         ))
         .unwrap()
         .unwrap();
-    let binding = stored.stack.nodes[0].provider_binding.as_ref().unwrap();
+    let saved = gitvane_core::stack_convert::stack_with_import_to_dto(stored).unwrap();
+    let binding = saved.nodes[0].provider_binding.as_ref().unwrap();
     assert_eq!(binding.change_request_number, 7);
     assert_eq!(binding.target_branch, stacked.trunk_branch);
+    assert_eq!(binding.source_repository_id, None);
+    let observed = observed_submission_request(
+        &stacked.node_branch,
+        &stacked.trunk_branch,
+        &stack.nodes[0].tip_oid,
+        7,
+    );
+    let next_preview = gitvane_core::stack_submission_sources::enrich_observed_sources(
+        &saved,
+        &[(stacked.node_branch.clone(), observed)],
+    )
+    .unwrap();
+    assert_eq!(next_preview.nodes[0].provider_binding, saved.nodes[0].provider_binding);
+
+    for (observed_base, expected_state) in
+        [("review-base", StackStepState::Applied), (&stacked.trunk_branch, StackStepState::Failed)]
+    {
+        let transport = SubmissionTransport::new(vec![
+            submission_repository_response(),
+            submission_response(&stacked.node_branch, observed_base, &stack.nodes[0].tip_oid, 7),
+        ]);
+        let (adapter, _) = submission_adapter(Arc::clone(&transport));
+        let provider = RecoverySubmissionProvider {
+            account: account.clone(),
+            connection: Arc::new(SubmissionConnection(adapter)),
+            repository: shared_types::ProviderRepositoryKey {
+                provider: ProviderKind::GitHub,
+                remote_repository_id: "42".to_owned(),
+            },
+        };
+        let mut base_preview = preview.clone();
+        base_preview.planned_actions = vec![shared_types::StackSubmissionAction::RetargetBase {
+            branch_name: stacked.node_branch.clone(),
+            binding: binding.clone(),
+            projected_base: shared_types::StackProjectedBase {
+                branch_name: stacked.node_branch.clone(),
+                target_branch: "review-base".to_owned(),
+            },
+        }];
+        let base_operation_id =
+            StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_owned());
+        let base_operation = operation_for(&base_preview, base_operation_id.clone()).unwrap();
+        let mut base_journal =
+            SqlStackOperationJournal::new(Arc::clone(&sql), stack.repository_identity.clone());
+        git_engine::StackOperationJournal::begin(&mut base_journal, &base_operation).unwrap();
+        git_engine::StackOperationJournal::set_step_state(
+            &mut base_journal,
+            &base_operation_id,
+            0,
+            StackStepState::Dispatching,
+            gitvane_core::stack_submission::now_unix_ms().unwrap(),
+        )
+        .unwrap();
+        git_engine::StackOperationJournal::set_step_state(
+            &mut base_journal,
+            &base_operation_id,
+            0,
+            StackStepState::Uncertain,
+            gitvane_core::stack_submission::now_unix_ms().unwrap(),
+        )
+        .unwrap();
+        git_engine::StackOperationJournal::transition(
+            &mut base_journal,
+            &base_operation_id,
+            &StackOperationState::Failed {
+                detail: gitvane_core::stack_submission::SUBMISSION_UNCERTAIN.to_owned(),
+            },
+            gitvane_core::stack_submission::now_unix_ms().unwrap(),
+        )
+        .unwrap();
+        let recovery_store = Arc::clone(&sql);
+        let path = stacked.fixture.path.clone();
+        let base_operation_id = base_operation_id.as_str().to_owned();
+        let recovered = runtime.block_on(async {
+            tokio::task::spawn_blocking(move || {
+                gitvane_core::stack_submission_recovery::recover_uncertain_submission_with_provider(
+                    &recovery_store,
+                    &path,
+                    &base_operation_id,
+                    &NoSubmissionCredentials,
+                    &provider,
+                )
+            })
+            .await
+            .unwrap()
+            .unwrap()
+        });
+        assert_eq!(recovered.steps.len(), 1);
+        assert_eq!(recovered.steps[0].state, expected_state);
+        assert_eq!(transport.requests.lock().unwrap().len(), 2);
+    }
 }

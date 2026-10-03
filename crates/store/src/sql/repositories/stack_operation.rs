@@ -372,6 +372,7 @@ impl StackOperationRepository {
             crate::sql::types::StoredStackStepState::Applied
                 | crate::sql::types::StoredStackStepState::NotApplied
                 | crate::sql::types::StoredStackStepState::Diverged
+                | crate::sql::types::StoredStackStepState::Failed
         ) {
             return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
         }
@@ -391,7 +392,13 @@ impl StackOperationRepository {
             &step.action,
             crate::sql::stack_records::StoredStackStepAction::LeasePush { .. }
                 | crate::sql::stack_records::StoredStackStepAction::CreateChangeRequest { .. }
-        ) {
+                | crate::sql::stack_records::StoredStackStepAction::SubmissionRetargetBase { .. }
+        ) || state == crate::sql::types::StoredStackStepState::Failed
+            && !matches!(
+                &step.action,
+                crate::sql::stack_records::StoredStackStepAction::SubmissionRetargetBase { .. }
+            )
+        {
             return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
         }
         if step.state == state {

@@ -2,6 +2,8 @@
 mod admitted_reads;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_runs.rs"]
+mod agent_runs;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../clone_operation.rs"]

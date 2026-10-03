@@ -41,6 +41,14 @@ struct LiveRun {
     permit: Arc<RepositoryLocalLeasePermit>,
 }
 
+struct RunGrant {
+    permit: Arc<RepositoryLocalLeasePermit>,
+    admission: Arc<RepositoryAdmission>,
+    repository_path: String,
+    root: PathBuf,
+    owner: String,
+}
+
 struct RunWorktreeAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -272,36 +280,23 @@ impl RunServices {
             )
             .map_err(map_lease_conflict)?,
         );
-        self.dispatch_with_permit(run, launch, permit, admission, repository_path, root, owner)
-            .await
+        let grant = RunGrant { permit, admission, repository_path, root, owner };
+        self.dispatch_with_permit(run, launch, grant).await
     }
 
     async fn dispatch_with_permit(
         &self,
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
-        permit: Arc<RepositoryLocalLeasePermit>,
-        admission: Arc<RepositoryAdmission>,
-        repository_path: String,
-        root: PathBuf,
-        owner: String,
+        grant: RunGrant,
     ) -> Result<AgentRun> {
         let run_id = run.run_id;
+        let permit = Arc::clone(&grant.permit);
         let prepared = self
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
-        let started = self
-            .start_prepared(
-                prepared.clone(),
-                permit.clone(),
-                admission,
-                repository_path,
-                root,
-                owner,
-                launch,
-            )
-            .await;
+        let started = self.start_prepared(prepared.clone(), grant, launch).await;
         match started {
             Ok((running, handle)) => {
                 let handle = Arc::new(handle);
@@ -387,13 +382,10 @@ impl RunServices {
     async fn start_prepared(
         &self,
         prepared: AgentRunRecord,
-        permit: Arc<RepositoryLocalLeasePermit>,
-        admission: Arc<RepositoryAdmission>,
-        repository_path: String,
-        root: PathBuf,
-        owner: String,
+        grant: RunGrant,
         mut launch: agents::WorkerProcessLaunch,
     ) -> Result<(AgentRunRecord, RunHandle)> {
+        let RunGrant { permit, admission, repository_path, root, owner } = grant;
         let run_id = prepared.run.run_id;
         let prepared = if prepared.run.worktree_id.is_some() {
             if self.worktree_changed(&prepared) {
@@ -534,16 +526,8 @@ impl RunServices {
                 now_ms()?.max(record.run.updated_at_ms),
             )
             .await?;
-        self.dispatch_with_permit(
-            queued.run,
-            launch,
-            permit,
-            admission,
-            repository_path,
-            root,
-            owner,
-        )
-        .await
+        let grant = RunGrant { permit, admission, repository_path, root, owner };
+        self.dispatch_with_permit(queued.run, launch, grant).await
     }
 
     pub async fn events_since(

@@ -525,6 +525,7 @@ function subtreeEntry(): SubtreeEntry {
 }
 
 type InvokeArgs = Record<string, unknown> | undefined
+const UPDATE_STACK_REQUIRES_STACK = 'update_stack requires a stack'
 type Callback = (value: unknown) => void
 const log: { command: string; args: InvokeArgs }[] = []
 const failures = new Map<string, IpcError>()
@@ -694,7 +695,13 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     commits: [{ oid: HEAD_SHA, subject: 'Build the QA stack' }], commitsTruncated: false,
     checkedOut: false, canAdoptTip: false, pullRequest: null, unavailable: null,
   }],
-  update_stack: (_repoPath: string, stack: Stack): Stack => stack,
+  update_stack: (args?: InvokeArgs): Stack => {
+    const stack = args?.stack
+    if (typeof stack !== 'object' || stack === null) {
+      throw { code: 'validation', message: UPDATE_STACK_REQUIRES_STACK } satisfies IpcError
+    }
+    return stack as Stack
+  },
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
   recover_uncertain_stack_submission: recoveredStackSubmission,

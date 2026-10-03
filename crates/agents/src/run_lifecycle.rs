@@ -184,6 +184,12 @@ impl AgentRunner for DirectProcessRunner {
                         ProcessStatus::ExitedSuccess
                     }
                     Ok(_) => ProcessStatus::ExitedFailure,
+                    Err(error)
+                        if matches!(error.error, WorkerError::Cancelled)
+                            && error.outcome.is_some() =>
+                    {
+                        ProcessStatus::ExitedFailure
+                    }
                     Err(_) => ProcessStatus::Unconfirmed,
                 };
                 status.send_replace(settled);
@@ -1175,6 +1181,7 @@ impl RunLifecycle {
         if !matches!(
             current.run.state,
             RunState::Pausing
+                | RunState::Paused
                 | RunState::Cancelling
                 | RunState::Completed
                 | RunState::Failed

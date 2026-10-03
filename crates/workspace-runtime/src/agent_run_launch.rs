@@ -4,7 +4,7 @@ use agents::{
 };
 use serde::Deserialize;
 use shared_errors::{AgentRunError, Error, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const INVALID_HOST_CONFIGURATION: &str = "agent run launch configuration is invalid";
 pub const LOCAL_TASK_PROFILE: &str = "local-task";
 const WORKER_TTL: Duration = Duration::from_secs(3600);
@@ -21,10 +22,13 @@ const WORKER_RUNTIME: Duration = Duration::from_secs(3600);
 const WORKER_STOP_WINDOW: Duration = Duration::from_secs(5);
 const WORKER_OUTPUT_UPDATES: usize = MIN_WORKER_OUTPUT_UPDATES;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
+const THIRD_PARTY_TASK_PREFIXES: &[&str] =
+    &["provider", "pr", "review", "github", "gitlab", "thirdparty"];
 
 #[derive(Default)]
 pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
+    local_task_refs: BTreeSet<String>,
     invalid: bool,
 }
 
@@ -42,19 +46,27 @@ impl RunLaunchConfig {
             Ok(config) => config,
             Err(_) => {
                 eprintln!("{INVALID_HOST_CONFIGURATION}");
-                Self { profiles: BTreeMap::new(), invalid: true }
+                Self { profiles: BTreeMap::new(), local_task_refs: BTreeSet::new(), invalid: true }
             }
         }
     }
 
     fn parse_host_environment() -> Result<Self> {
+        let mut config = Self::default();
+        if let Some(raw) = std::env::var_os(LOCAL_TASK_REFS_ENVIRONMENT) {
+            let raw = raw.into_string().map_err(|_| invalid_profile())?;
+            let refs: BTreeSet<String> =
+                serde_json::from_str(&raw).map_err(|_| invalid_profile())?;
+            for task_ref in refs {
+                config.register_local_task_ref(task_ref)?;
+            }
+        }
         let Some(raw) = std::env::var_os(CONFIG_ENVIRONMENT) else {
-            return Ok(Self::default());
+            return Ok(config);
         };
         let raw = raw.into_string().map_err(|_| invalid_profile())?;
         let entries: BTreeMap<String, HostProfile> =
             serde_json::from_str(&raw).map_err(|_| invalid_profile())?;
-        let mut config = Self::default();
         for (name, profile) in entries {
             if profile.environment_allowlist.len() > MAX_WORKER_PROFILE_ENVIRONMENT {
                 return Err(invalid_profile());
@@ -81,6 +93,24 @@ impl RunLaunchConfig {
             )?;
         }
         Ok(config)
+    }
+
+    pub fn register_local_task_ref(&mut self, task_ref: String) -> Result<()> {
+        let prefix = task_ref.split('-').next().ok_or_else(invalid_profile)?;
+        if task_ref.is_empty()
+            || !task_ref.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            || THIRD_PARTY_TASK_PREFIXES
+                .iter()
+                .any(|reserved| prefix.eq_ignore_ascii_case(reserved))
+            || !self.local_task_refs.insert(task_ref)
+        {
+            return Err(invalid_profile());
+        }
+        Ok(())
+    }
+
+    pub fn proves_local_task_ref(&self, task_ref: &str) -> bool {
+        !self.invalid && self.local_task_refs.contains(task_ref)
     }
 
     pub fn insert(

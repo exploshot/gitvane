@@ -6,7 +6,8 @@ use agents::{
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, IsolationClass, RunFailure, RunKind, RunState, WorktreeId,
+    AgentRunId, AgentRunRequest, IsolationClass, RunFailure, RunKind, RunState,
+    WorktreeDisposition, WorktreeId,
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ const AGENT_WORKERS: usize = 4;
 const FIRST_EVENT_SEQUENCE: u64 = 0;
 const PAGE_LIMIT: u32 = 10;
 const TASK_REF: &str = "fixture-task";
+const DIFFERENT_TASK_REF: &str = "fixture-task-different";
 const OWNER: &str = "fixture-owner";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const FIRST_FENCE: u64 = 1;
@@ -36,6 +38,9 @@ const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
 const PROCESS_PROGRAM: &str = "/bin/sh";
 const PROCESS_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
 const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
+const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; exit 0";
+const THIRD_PARTY_TASK_REF: &str = "provider-pr-review-123";
+const DIRTY_ARTIFACT: &str = "dirty-artifact";
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -49,7 +54,12 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
-    fixture_with_launch(RunLaunchConfig::default()).await
+    let mut config = RunLaunchConfig::default();
+    config.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    config
+        .register_local_task_ref(DIFFERENT_TASK_REF.to_owned())
+        .expect("different local task reference");
+    fixture_with_launch(config).await
 }
 
 async fn live_fixture() -> Fixture {
@@ -58,6 +68,7 @@ async fn live_fixture() -> Fixture {
 
 fn process_config(argument: &str) -> RunLaunchConfig {
     let mut config = RunLaunchConfig::default();
+    config.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
     config
         .insert(
             workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
@@ -138,6 +149,8 @@ async fn trusted_profile_dispatches_and_live_handle_pauses_resumes_and_cancels()
     let cancelled =
         fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel process");
     assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
+    assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
 }
 
 #[tokio::test]
@@ -147,7 +160,9 @@ async fn clean_process_exit_settles_the_live_run() {
     let settled = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
         loop {
             let current = fixture.services.get(started.run_id).await.expect("run");
-            if current.state == RunState::Completed {
+            if current.state == RunState::Completed
+                && current.disposition == WorktreeDisposition::Removed
+            {
                 break current;
             }
             tokio::time::sleep(QUEUED_RETRY_WAIT).await;
@@ -156,6 +171,57 @@ async fn clean_process_exit_settles_the_live_run() {
     .await
     .expect("process settlement deadline");
     assert!(settled.revision > started.revision);
+    assert!(!PathBuf::from(settled.worktree_path.expect("worktree path")).exists());
+}
+
+#[tokio::test]
+async fn spoofed_local_task_with_third_party_provenance_is_refused_before_persistence() {
+    let fixture = live_fixture().await;
+    let mut request = request(&fixture.path);
+    request.task_ref = THIRD_PARTY_TASK_REF.to_owned();
+    let run_id = request.run_id;
+    assert!(matches!(
+        fixture.services.submit(request).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+    assert!(!fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY).join(run_id.to_hex()).exists());
+}
+
+#[tokio::test]
+async fn dirty_process_exit_retains_worktree_with_typed_disposition() {
+    let fixture = fixture_with_launch(process_config(DIRTY_PROCESS_ARGUMENT)).await;
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+    let settled = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let current = fixture.services.get(started.run_id).await.expect("run");
+            if current.state == RunState::Completed
+                && current.disposition == WorktreeDisposition::RetainedDirty
+            {
+                break current;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("process settlement deadline");
+    assert!(
+        PathBuf::from(settled.worktree_path.expect("worktree path")).join(DIRTY_ARTIFACT).exists()
+    );
+}
+
+#[tokio::test]
+async fn paused_run_cancel_cleans_its_worktree() {
+    let fixture = live_fixture().await;
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+    let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+    let cancelled = fixture.services.cancel(paused.run_id, paused.revision).await.expect("cancel");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
+    assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
 }
 
 #[tokio::test]
@@ -213,7 +279,7 @@ async fn retry_with_same_admission_id_returns_existing_run() {
         .expect("runs");
     assert_eq!(rows.rows.len(), 1);
     let mut changed = request;
-    changed.task_ref.push_str("-different");
+    changed.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(
         fixture.services.admit_queued_for_test(changed).await,
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })

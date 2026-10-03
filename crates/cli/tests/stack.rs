@@ -318,23 +318,31 @@ async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
         &["stack", "update", stacked.stack_id.as_str(), "--payload", &updated_payload],
     );
     assert_eq!(exit, 0, "{update_reply}");
+    assert_success(&update_reply, "stack.update", "update");
+    assert_eq!(
+        update_reply["result"]["data"]["frozenBranches"],
+        serde_json::json!([stacked.node_branch.clone()])
+    );
     let node_ref = format!("refs/heads/{}", stacked.node_branch);
     let original_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     commit_on_branch(&stacked.fixture, &stacked.node_branch, original_tip, "advance feature");
     let store = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
     let repo_path = stacked.fixture.path.to_str().unwrap().to_owned();
-    let canonical = git_engine::repository_identity(&repo_path).unwrap();
+    let canonical = stacked.fixture.path.canonicalize().unwrap();
     let error = tokio::task::spawn_blocking(move || {
         sync_stack_impl(&STACK_SERVICES, store, repo_path, stale, canonical, &NoCancellation)
     })
     .await
     .unwrap()
     .expect_err("stale stack must be rejected");
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackSyncStale { stack_id } }
-            if stack_id == stacked.stack_id
-    ));
+    assert!(
+        matches!(
+            &error,
+            Error::Stack { reason: StackRejection::StackSyncStale { stack_id } }
+                if stack_id == &stacked.stack_id
+        ),
+        "unexpected sync refusal: {error:?}"
+    );
     let (exit, persisted) = json_data(
         stacked.data_dir.path(),
         &stacked.fixture.path,

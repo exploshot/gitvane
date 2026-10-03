@@ -4,7 +4,7 @@ use shared_errors::{BranchIntegrationRejection, Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 91;
+const STACK_REFUSAL_VARIANTS: usize = 92;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
@@ -480,6 +480,12 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
     for (reason, wire_reason) in cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }
+    assert_mapping(
+        Error::Stack { reason: Reason::StackSyncStale { stack_id: "private-stack".into() } },
+        IpcErrorCode::Stack,
+        "stack",
+        "stackSyncStale",
+    );
 }
 
 #[test]

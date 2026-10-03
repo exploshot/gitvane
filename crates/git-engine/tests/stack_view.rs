@@ -13,17 +13,7 @@ const FILE_MODE: i32 = 0o100644;
 
 fn fixture() -> (BareRemoteFixture, Stack) {
     let fixture = BareRemoteFixture::new("stack-view");
-    let repository = &fixture.local;
-    let parent_oid = repository.refname_to_id(MAIN_REF).unwrap();
-    let parent = repository.find_commit(parent_oid).unwrap();
-    let parent_tree = parent.tree().unwrap();
-    let blob = repository.blob(b"stack details\n").unwrap();
-    let mut builder = repository.treebuilder(Some(&parent_tree)).unwrap();
-    builder.insert(FILE, blob, FILE_MODE).unwrap();
-    let tree = repository.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    let tip = repository.commit(None, &signature, &signature, SUBJECT, &tree, &[&parent]).unwrap();
-    repository.reference(REF, tip, true, SUBJECT).unwrap();
+    let (parent_oid, tip) = commit_stack_tip(&fixture.local);
     let stack = Stack {
         id: StackId::new("stack-view-test".to_string()),
         repository_identity: "fixture".to_string(),
@@ -45,6 +35,20 @@ fn fixture() -> (BareRemoteFixture, Stack) {
         frozen_branches: Vec::new(),
     };
     (fixture, stack)
+}
+
+fn commit_stack_tip(repository: &git2::Repository) -> (git2::Oid, git2::Oid) {
+    let parent_oid = repository.refname_to_id(MAIN_REF).unwrap();
+    let parent = repository.find_commit(parent_oid).unwrap();
+    let parent_tree = parent.tree().unwrap();
+    let blob = repository.blob(b"stack details\n").unwrap();
+    let mut builder = repository.treebuilder(Some(&parent_tree)).unwrap();
+    builder.insert(FILE, blob, FILE_MODE).unwrap();
+    let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let tip = repository.commit(None, &signature, &signature, SUBJECT, &tree, &[&parent]).unwrap();
+    repository.reference(REF, tip, true, SUBJECT).unwrap();
+    (parent_oid, tip)
 }
 
 #[test]

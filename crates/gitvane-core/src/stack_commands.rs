@@ -1291,12 +1291,14 @@ pub fn update_stack_impl(
     verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
     validated_stack(&target, &stack)?;
     let stack_id = stack.id.as_str().to_string();
-    let existing = block_on(store.load_stack(stack_id.clone(), repository_identity.clone()))?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::STACK_TABLE,
-            detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
-        })?;
-    let recorded = stack_with_import_to_dto(services, existing.clone())?;
+    let existing =
+        block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.clone()))?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+            })?;
+    let created_at = existing.stack.created_at_unix_ms;
+    let recorded = stack_with_import_to_dto(services, existing)?;
     let repository =
         git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
     for node in &stack.nodes {
@@ -1320,7 +1322,7 @@ pub fn update_stack_impl(
     siblings.push(stack.clone());
     git_engine::validate_stack_membership(&siblings)?;
     let updated_at = now_unix_ms()?;
-    let record = stack_to_stored(services, &stack, existing.created_at_unix_ms, updated_at)?;
+    let record = stack_to_stored(services, &stack, created_at, updated_at)?;
     match stack_import_record_for(services, &stack) {
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,

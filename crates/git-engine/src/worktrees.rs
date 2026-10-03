@@ -446,6 +446,27 @@ pub fn add_detached_worktree(
         oid,
         WorktreePlacement::ContainedInRepository,
         environment,
+        true,
+    )
+}
+
+pub(crate) fn add_detached_agent_worktree(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.head().map_err(|err| git_err(ADD_OPERATION, err))?;
+    let commit = head.peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
+    add_worktree_detached_at_revision(
+        repo_path,
+        &repo,
+        name,
+        worktree_path,
+        commit.id(),
+        WorktreePlacement::OutsideRepository,
+        GitEnvironmentPolicy::ScrubInherited,
+        false,
     )
 }
 
@@ -493,6 +514,7 @@ pub fn add_worktree_at_revision_with_placement(
                 commit_oid,
                 placement,
                 environment,
+                true,
             )
         }
         Err(resolution_err) => {
@@ -639,6 +661,7 @@ fn add_worktree_detached_at_revision(
     commit_oid: Oid,
     placement: WorktreePlacement,
     environment: GitEnvironmentPolicy,
+    run_hook: bool,
 ) -> Result<WorktreeState, Error> {
     // NGG-590: validate before creating anything, so a refused add leaves no
     // temporary branch or ref behind.
@@ -667,13 +690,15 @@ fn add_worktree_detached_at_revision(
             rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
         ));
     }
-    run_post_checkout_hook(
-        Path::new(&state.worktree.path),
-        &git_dir,
-        Oid::ZERO_SHA1,
-        commit_oid,
-        environment,
-    )?;
+    if run_hook {
+        run_post_checkout_hook(
+            Path::new(&state.worktree.path),
+            &git_dir,
+            Oid::ZERO_SHA1,
+            commit_oid,
+            environment,
+        )?;
+    }
     get_worktree_state(repo_path, &state.worktree.path)
 }
 

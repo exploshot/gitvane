@@ -1,0 +1,283 @@
+use std::path::PathBuf;
+
+use git2::{Repository, Signature};
+use shared_errors::{AgentRunError, Error};
+use shared_types::{AgentRunId, WorktreeDisposition, WorktreeId};
+use tempfile::TempDir;
+
+const RUN_ID_BYTES: [u8; 16] = [11; 16];
+const FIRST_WORKTREE_ID_BYTES: [u8; 16] = [22; 16];
+const SECOND_WORKTREE_ID_BYTES: [u8; 16] = [33; 16];
+const INITIAL_FILE: &str = "README.md";
+const DIRTY_FILE: &str = "agent-output.txt";
+const INITIAL_CONTENT: &str = "initial\n";
+const DIRTY_CONTENT: &str = "dirty\n";
+const GITLINK_FILE: &str = ".git";
+const HIDDEN_GITLINK_FILE: &str = "gitlink-hidden";
+const INITIAL_COMMIT_MESSAGE: &str = "initial";
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const EXPECTED_AFTER_CREATE: usize = 2;
+const EXPECTED_AFTER_REMOVE: usize = 1;
+
+struct Fixture {
+    _root: TempDir,
+    repo_path: PathBuf,
+    leased_root: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().expect("temporary root must exist");
+        let repo_path = root.path().join("repo");
+        let leased_root = root.path().join("leased");
+        std::fs::create_dir(&leased_root).expect("leased root must be created");
+        let repo = Repository::init(&repo_path).expect("repository must initialize");
+        std::fs::write(repo_path.join(INITIAL_FILE), INITIAL_CONTENT)
+            .expect("initial file must be written");
+        let mut index = repo.index().expect("index must open");
+        index.add_path(std::path::Path::new(INITIAL_FILE)).expect("file must stage");
+        index.write().expect("index must write");
+        let tree_id = index.write_tree().expect("tree must write");
+        let tree = repo.find_tree(tree_id).expect("tree must be found");
+        let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature must construct");
+        repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT_MESSAGE, &tree, &[])
+            .expect("initial commit must be created");
+        Self { _root: root, repo_path, leased_root }
+    }
+
+    fn repo(&self) -> &str {
+        self.repo_path.to_str().expect("repository path must be UTF-8")
+    }
+}
+
+fn run_id() -> AgentRunId {
+    AgentRunId::from_bytes(RUN_ID_BYTES)
+}
+
+fn first_worktree_id() -> WorktreeId {
+    WorktreeId::from_bytes(FIRST_WORKTREE_ID_BYTES)
+}
+
+fn assert_changed(error: Error) {
+    assert!(matches!(error, Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }));
+}
+
+#[test]
+fn agent_worktree_create_identify_inspect_and_remove() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("run worktree must be created");
+    assert_eq!(identity.canonical_path, fixture.leased_root.join(run_id().to_hex()));
+    let records = git_engine::list_worktrees(fixture.repo()).expect("worktrees must list");
+    assert!(records.len() >= EXPECTED_AFTER_CREATE);
+    assert_eq!(records.len(), EXPECTED_AFTER_CREATE);
+    assert_eq!(
+        git_engine::identify_agent_worktree(fixture.repo(), &fixture.leased_root, run_id())
+            .expect("run worktree must be identified"),
+        identity
+    );
+    let inspection =
+        git_engine::inspect_agent_worktree(fixture.repo(), &fixture.leased_root, &identity)
+            .expect("run worktree must inspect");
+    assert!(inspection.identity_matches);
+    assert!(!inspection.dirty);
+    assert!(!inspection.locked);
+    assert_eq!(inspection.disposition, WorktreeDisposition::CleanRemovable);
+    git_engine::remove_clean_agent_worktree(fixture.repo(), &fixture.leased_root, &identity)
+        .expect("clean run worktree must remove");
+    let records = git_engine::list_worktrees(fixture.repo()).expect("worktrees must list");
+    assert!(records.len() >= EXPECTED_AFTER_REMOVE);
+    assert_eq!(records.len(), EXPECTED_AFTER_REMOVE);
+    assert!(fixture.repo_path.join(INITIAL_FILE).exists());
+    assert_changed(
+        git_engine::identify_agent_worktree(fixture.repo(), &fixture.leased_root, run_id())
+            .expect_err("removed run worktree must be unavailable"),
+    );
+}
+
+#[test]
+fn agent_worktree_reused_path_has_new_identity() {
+    let fixture = Fixture::new();
+    let old = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("first worktree must be created");
+    git_engine::remove_clean_agent_worktree(fixture.repo(), &fixture.leased_root, &old)
+        .expect("first worktree must be removed");
+    let new = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        WorktreeId::from_bytes(SECOND_WORKTREE_ID_BYTES),
+    )
+    .expect("replacement worktree must be created");
+    assert_eq!(old.canonical_path, new.canonical_path);
+    assert_ne!(old.admin_identity, new.admin_identity);
+    assert_changed(
+        git_engine::inspect_agent_worktree(fixture.repo(), &fixture.leased_root, &old)
+            .expect_err("old identity must not attach to replacement"),
+    );
+    assert_eq!(
+        git_engine::identify_agent_worktree(fixture.repo(), &fixture.leased_root, run_id())
+            .expect("replacement worktree must identify"),
+        new
+    );
+}
+
+#[test]
+fn dirty_agent_worktree_is_retained() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("worktree must be created");
+    std::fs::write(identity.canonical_path.join(DIRTY_FILE), DIRTY_CONTENT)
+        .expect("dirty file must be written");
+    let inspection =
+        git_engine::inspect_agent_worktree(fixture.repo(), &fixture.leased_root, &identity)
+            .expect("dirty worktree must inspect");
+    assert!(inspection.dirty);
+    assert_eq!(inspection.disposition, WorktreeDisposition::RetainedDirty);
+    assert!(matches!(
+        git_engine::remove_clean_agent_worktree(fixture.repo(), &fixture.leased_root, &identity),
+        Err(Error::WorktreeRemoveDirty { .. })
+    ));
+    assert!(identity.canonical_path.join(DIRTY_FILE).exists());
+}
+
+#[test]
+fn vanished_agent_worktree_is_typed_unavailable() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("worktree must be created");
+    std::fs::remove_dir_all(&identity.canonical_path)
+        .expect("worktree directory must be removed externally");
+    assert_changed(
+        git_engine::inspect_agent_worktree(fixture.repo(), &fixture.leased_root, &identity)
+            .expect_err("vanished worktree must be unavailable"),
+    );
+    assert_changed(
+        git_engine::remove_clean_agent_worktree(fixture.repo(), &fixture.leased_root, &identity)
+            .expect_err("vanished worktree must not be removed as clean"),
+    );
+}
+
+#[test]
+fn unopenable_agent_worktree_is_typed_unavailable() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("worktree must be created");
+    std::fs::rename(
+        identity.canonical_path.join(GITLINK_FILE),
+        identity.canonical_path.join(HIDDEN_GITLINK_FILE),
+    )
+    .expect("Git link must move");
+    assert_changed(
+        git_engine::inspect_agent_worktree(fixture.repo(), &fixture.leased_root, &identity)
+            .expect_err("unopenable worktree must be unavailable"),
+    );
+}
+
+#[test]
+fn traversal_and_symlink_roots_are_refused() {
+    let fixture = Fixture::new();
+    let traversal = fixture.leased_root.join("..").join("repo");
+    assert!(matches!(
+        git_engine::create_agent_worktree(
+            fixture.repo(),
+            &traversal,
+            run_id(),
+            first_worktree_id()
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert!(AgentRunId::try_from("../escape".to_owned()).is_err());
+    assert!(WorktreeId::try_from("/absolute".to_owned()).is_err());
+    #[cfg(unix)]
+    {
+        let link = fixture.leased_root.with_file_name("leased-link");
+        std::os::unix::fs::symlink(&fixture.leased_root, &link).expect("symlink must be created");
+        assert!(matches!(
+            git_engine::create_agent_worktree(fixture.repo(), &link, run_id(), first_worktree_id()),
+            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        ));
+        let outside = fixture.leased_root.with_file_name("outside");
+        std::fs::create_dir(&outside).expect("outside directory must exist");
+        let target_link = fixture.leased_root.join(run_id().to_hex());
+        std::os::unix::fs::symlink(&outside, &target_link)
+            .expect("run target symlink must be created");
+        assert!(matches!(
+            git_engine::create_agent_worktree(
+                fixture.repo(),
+                &fixture.leased_root,
+                run_id(),
+                first_worktree_id()
+            ),
+            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        ));
+        assert!(!outside.join(INITIAL_FILE).exists());
+        assert!(!outside.join(GITLINK_FILE).exists());
+    }
+    assert!(fixture.repo_path.join(INITIAL_FILE).exists());
+}
+
+#[test]
+fn removal_refuses_identity_outside_leased_root() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("worktree must be created");
+    let mut outside = identity.clone();
+    outside.canonical_path = fixture.repo_path.clone();
+    assert_changed(
+        git_engine::remove_clean_agent_worktree(fixture.repo(), &fixture.leased_root, &outside)
+            .expect_err("repository checkout must not be removed"),
+    );
+    assert!(fixture.repo_path.join(INITIAL_FILE).exists());
+    assert!(identity.canonical_path.join(INITIAL_FILE).exists());
+}
+
+#[test]
+fn active_checkout_removal_is_refused() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(
+        fixture.repo(),
+        &fixture.leased_root,
+        run_id(),
+        first_worktree_id(),
+    )
+    .expect("worktree must be created");
+    let active_repo = identity.canonical_path.to_str().expect("worktree path must be UTF-8");
+    assert!(matches!(
+        git_engine::remove_clean_agent_worktree(active_repo, &fixture.leased_root, &identity),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert!(identity.canonical_path.join(INITIAL_FILE).exists());
+    assert!(fixture.repo_path.join(INITIAL_FILE).exists());
+}

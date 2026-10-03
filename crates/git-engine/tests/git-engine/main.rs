@@ -1,5 +1,7 @@
 #[path = "../admitted_reopen_structure.rs"]
 mod admitted_reopen_structure;
+#[path = "../agent_worktrees.rs"]
+mod agent_worktrees;
 #[path = "../anchor_source.rs"]
 mod anchor_source;
 #[path = "../atomic_publication_contract.rs"]

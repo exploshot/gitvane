@@ -9,12 +9,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/git-engine': ('git-engine', 142),
-    'crates/store': ('store', 89),
-    'src-tauri': ('ngg', 69),
+    'crates/git-engine': ('git-engine', 144),
+    'crates/store': ('store', 91),
+    'src-tauri': ('ngg', 70),
     'crates/providers': ('providers', 45),
-    'crates/shared-types': ('shared-types', 46),
-    'crates/workspace-runtime': ('workspace-runtime', 40),
+    'crates/shared-types': ('shared-types', 47),
+    'crates/workspace-runtime': ('workspace-runtime', 41),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)

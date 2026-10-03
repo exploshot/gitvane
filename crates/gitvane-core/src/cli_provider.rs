@@ -259,6 +259,12 @@ pub struct HeadlessConnection {
     can_review: bool,
 }
 
+impl crate::stack_submission::SubmissionConnection for HeadlessConnection {
+    fn adapter(&self) -> &Adapter {
+        &self.adapter
+    }
+}
+
 impl ReviewDraftProvider for HeadlessConnection {
     fn connected_account_identity<'a>(
         &'a self,

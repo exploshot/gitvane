@@ -480,6 +480,29 @@ impl GitlabAdapter {
             Err(_) => Ok(WriteOutcome::uncertain()),
         }
     }
+    pub async fn create_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        source_branch: &str,
+        target_branch: &str,
+        title: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let source_branch = wire::ref_name(source_branch, "source_branch")
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let target_branch = wire::ref_name(target_branch, "target_branch")
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let title = wire::outgoing_prose(title, "title")
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let mut path = self
+            .repository_path(repository)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        path.push("merge_requests".into());
+        let outcome = self.client.post(
+            &borrow_path(&path),
+            json!({"source_branch": source_branch, "target_branch": target_branch, "title": title}),
+        ).await?;
+        map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
+    }
     // see NGG-378: PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(
         &self,

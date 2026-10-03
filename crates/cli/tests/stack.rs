@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 7] = [
+const STACK_READS: [&str; 8] = [
     "list",
     "show",
     "preview",
@@ -20,7 +20,9 @@ const STACK_READS: [&str; 7] = [
     "discover-local",
     "discover-provider",
     "reconcile",
+    "submit-preview",
 ];
+const STACK_PROVIDER_MUTATIONS: [&str; 2] = ["submit", "submit-recover"];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
@@ -871,6 +873,41 @@ fn clap_parses_every_stack_subcommand_shape() {
         cli.command,
         Command::Stack { command: StackCommand::Restore { operation_id: "op-1".to_owned() } }
     );
+
+    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit-preview", "s1"]).unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::SubmitPreview {
+                stack_id: "s1".to_owned(),
+                token: Default::default(),
+            }
+        }
+    );
+    let cli =
+        gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit", "s1", "--confirm", "token"])
+            .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::Submit {
+                stack_id: "s1".to_owned(),
+                confirm: "token".to_owned(),
+                token: Default::default(),
+            }
+        }
+    );
+    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit-recover", "s1"]).unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::SubmitRecover {
+                stack_id: "s1".to_owned(),
+                token: Default::default(),
+            }
+        }
+    );
+    assert!(gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit", "s1"]).is_err());
 }
 
 #[test]
@@ -911,7 +948,7 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     let mut expected: Vec<&str> = stack
         .get_subcommands()
         .map(|sub| sub.get_name())
-        .filter(|name| !STACK_READS.contains(name))
+        .filter(|name| !STACK_READS.contains(name) && !STACK_PROVIDER_MUTATIONS.contains(name))
         .collect();
     expected.sort_unstable();
     let mut covered: Vec<&str> = mutations.iter().map(|arguments| arguments[0]).collect();
@@ -944,4 +981,643 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     );
     assert_eq!(exit, 0, "{deleted}");
     assert_success(&deleted, "stack.delete", "delete");
+}
+
+#[test]
+fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
+    use shared_types::provider::ProviderKind;
+    use shared_types::{
+        ProviderRepositoryKey, StackEdge, StackNode, StackSubmissionAction,
+        StackSubmissionObservedTip, StackSubmissionRemoteTip,
+    };
+
+    let stacked = stacked_fixture();
+    let mut stack: Stack = serde_json::from_str(&stacked.payload).unwrap();
+    let parent_oid = git2::Oid::from_str(&stack.nodes[0].tip_oid).unwrap();
+    let parent = stacked.fixture.repo.find_commit(parent_oid).unwrap();
+    let child_branch = "feature/child";
+    stacked.fixture.repo.branch(child_branch, &parent, false).unwrap();
+    let child_oid = commit_on_branch(&stacked.fixture, child_branch, parent_oid, "child work");
+    stack.nodes.push(StackNode {
+        branch_name: child_branch.to_owned(),
+        tip_oid: child_oid.to_string(),
+        provider_binding: None,
+    });
+    stack.edges.push(StackEdge {
+        child_branch: child_branch.to_owned(),
+        parent_branch: stacked.node_branch.clone(),
+        fork_oid: parent_oid.to_string(),
+        primary: true,
+    });
+    assert_eq!(stack.nodes.len(), 2);
+    let repository = git_engine::StackRepository::open(
+        stacked.fixture.path.to_str().unwrap(),
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )
+    .unwrap();
+    let validated = git_engine::validate_stack(&stack, &repository).unwrap();
+    let projection = git_engine::project_for_providers(&validated);
+    let sync = git_engine::diff_against_observed(
+        &validated,
+        &projection,
+        &git_engine::ObservedProviderState {
+            change_requests: Vec::new(),
+            native_stack_repositories: Vec::new(),
+        },
+    )
+    .unwrap();
+    let tips = stack
+        .nodes
+        .iter()
+        .map(|node| StackSubmissionObservedTip {
+            branch_name: node.branch_name.clone(),
+            tip: StackSubmissionRemoteTip::Absent,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(tips.len(), stack.nodes.len());
+    let creation = git_engine::SubmissionCreateTarget {
+        account_id: "account-1".to_owned(),
+        repository: ProviderRepositoryKey {
+            provider: ProviderKind::GitHub,
+            remote_repository_id: "42".to_owned(),
+        },
+    };
+    let preview = git_engine::plan_stack_subtree_submission_for_creation(
+        &validated,
+        &projection,
+        &sync,
+        "origin",
+        &tips,
+        None,
+        Some(&creation),
+    )
+    .unwrap();
+    assert_eq!(preview.planned_actions.len(), stack.nodes.len() * 2);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == stacked.node_branch)
+    );
+    assert!(
+        matches!(&preview.planned_actions[1], StackSubmissionAction::CreateChangeRequest { branch_name, target_branch, .. } if branch_name == &stacked.node_branch && target_branch == &stacked.trunk_branch)
+    );
+    assert!(
+        matches!(&preview.planned_actions[2], StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == child_branch)
+    );
+    assert!(
+        matches!(&preview.planned_actions[3], StackSubmissionAction::CreateChangeRequest { branch_name, target_branch, .. } if branch_name == child_branch && target_branch == &stacked.node_branch)
+    );
+    let text = gitvane_cli::views::stack::submission_preview(&preview, "confirmation");
+    assert!(text.contains("feature/child"));
+    assert!(text.contains("Confirmation token: confirmation"));
+    stacked.fixture.repo.remote("origin", stacked.fixture.path.to_str().unwrap()).unwrap();
+    git_engine::verify_submission_preview_is_current_for_creation(
+        stacked.fixture.path.to_str().unwrap(),
+        &validated,
+        &projection,
+        &sync,
+        &preview,
+        "origin",
+        Some(&creation),
+    )
+    .unwrap();
+    let mut stale = preview.clone();
+    stale.layers_bottom_to_top[0].tip_oid = "c".repeat(40);
+    assert!(matches!(
+        git_engine::verify_submission_preview_is_current_for_creation(
+            stacked.fixture.path.to_str().unwrap(),
+            &validated,
+            &projection,
+            &sync,
+            &stale,
+            "origin",
+            Some(&creation),
+        ),
+        Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+    ));
+}
+
+#[test]
+fn submit_refuses_invalid_confirmation_token_before_provider_access() {
+    let stacked = stacked_fixture();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "submit", &stacked.stack_id, "--confirm", "invalid-token"],
+    );
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn submit_recover_refuses_when_no_uncertain_operation_exists() {
+    let stacked = stacked_fixture();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "submit-recover", &stacked.stack_id],
+    );
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+struct SubmissionTransport {
+    replies: std::sync::Mutex<std::collections::VecDeque<providers::transport::TransportResult>>,
+    requests: std::sync::Mutex<Vec<reqwest::Request>>,
+}
+
+impl SubmissionTransport {
+    fn new(replies: Vec<providers::transport::TransportResult>) -> Arc<Self> {
+        Arc::new(Self {
+            replies: std::sync::Mutex::new(replies.into()),
+            requests: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl providers::transport::HttpTransport for SubmissionTransport {
+    fn send(&self, request: reqwest::Request) -> providers::transport::ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("scripted reply")
+        })
+    }
+}
+
+struct SubmissionConnection(gitvane_core::provider_adapter::Adapter);
+
+struct RecoverySubmissionProvider {
+    account: shared_types::provider::ProviderAccountView,
+    connection: Arc<SubmissionConnection>,
+    repository: shared_types::ProviderRepositoryKey,
+}
+
+impl gitvane_core::stack_submission::SubmissionProvider for RecoverySubmissionProvider {
+    fn accounts(
+        &self,
+    ) -> gitvane_core::provider_commands::ProviderFuture<
+        '_,
+        shared_types::provider::ProviderAccountListing,
+    > {
+        Box::pin(async {
+            Ok(shared_types::provider::ProviderAccountListing {
+                accounts: vec![self.account.clone()],
+                unavailable: Vec::new(),
+            })
+        })
+    }
+
+    fn connection<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> gitvane_core::provider_commands::ProviderFuture<
+        'a,
+        Arc<dyn gitvane_core::stack_submission::SubmissionConnection>,
+    > {
+        Box::pin(async move {
+            if id != self.account.connection_id {
+                return Err(Error::Validation { reason: "unexpected connection".to_owned() });
+            }
+            let connection: Arc<dyn gitvane_core::stack_submission::SubmissionConnection> =
+                self.connection.clone();
+            Ok(connection)
+        })
+    }
+
+    fn report_credential_warning(&self, warning: String) {
+        panic!("unexpected warning: {warning}");
+    }
+
+    fn creation_target(&self) -> Option<(String, shared_types::ProviderRepositoryKey)> {
+        Some((self.account.provider_account_id.clone(), self.repository.clone()))
+    }
+}
+
+struct NoSubmissionCredentials;
+
+impl git_engine::CredentialSource for NoSubmissionCredentials {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> shared_errors::Result<git_engine::GitCredential> {
+        Err(Error::MissingCredential { host: request.remote().host().to_owned(), username: None })
+    }
+}
+
+impl gitvane_core::stack_submission::SubmissionConnection for SubmissionConnection {
+    fn adapter(&self) -> &gitvane_core::provider_adapter::Adapter {
+        &self.0
+    }
+}
+
+fn submission_response(
+    branch: &str,
+    base: &str,
+    head: &str,
+    number: u64,
+) -> providers::transport::TransportResult {
+    let body = serde_json::json!({
+        "id": number,
+        "number": number,
+        "title": branch,
+        "body": "",
+        "state": "open",
+        "draft": false,
+        "user": {"login": "tester"},
+        "head": {"repo": {"id": 42, "full_name": "group/project"}, "ref": branch, "sha": head},
+        "base": {"repo": {"id": 42, "full_name": "group/project"}, "ref": base, "sha": head},
+        "html_url": format!("https://github.com/group/project/pull/{number}"),
+        "created_at": "2026-10-03T12:00:00Z",
+        "updated_at": "2026-10-03T12:00:00Z"
+    });
+    Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::CREATED,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&body).unwrap(),
+    })
+}
+
+fn submission_repository_response() -> providers::transport::TransportResult {
+    let body = serde_json::json!({
+        "id": 42,
+        "full_name": "group/project",
+        "fork": false,
+        "default_branch": "main",
+        "permissions": {"pull": true, "push": true, "admin": false},
+        "html_url": "https://github.com/group/project",
+    });
+    Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&body).unwrap(),
+    })
+}
+
+fn submission_list_response(
+    branch: &str,
+    base: &str,
+    head: &str,
+    number: u64,
+) -> providers::transport::TransportResult {
+    let single = submission_response(branch, base, head, number).unwrap();
+    let value: Value = serde_json::from_slice(&single.body).unwrap();
+    Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&vec![value]).unwrap(),
+    })
+}
+
+fn submission_adapter(
+    transport: Arc<SubmissionTransport>,
+) -> (gitvane_core::provider_adapter::Adapter, providers::contract::identity::RepositoryIdentity) {
+    use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+    use providers::contract::identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
+    };
+    use providers::transport::origin::InstanceOrigin;
+
+    let instance = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        InstanceOrigin::parse("https://github.com").unwrap(),
+    );
+    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
+    let identity = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    );
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::default_for(ProviderKind::GitHub),
+        ApiToken::new("fixture-token").unwrap(),
+    )
+    .unwrap();
+    let client = providers::transport::ApiClient::new(credential, transport).unwrap();
+    (
+        gitvane_core::provider_adapter::Adapter::for_kind(ProviderKind::GitHub, client).unwrap(),
+        identity,
+    )
+}
+
+fn create_action(branch: &str, base: &str) -> shared_types::StackSubmissionAction {
+    shared_types::StackSubmissionAction::CreateChangeRequest {
+        branch_name: branch.to_owned(),
+        target_branch: base.to_owned(),
+        account_id: "account-1".to_owned(),
+        repository: shared_types::ProviderRepositoryKey {
+            provider: shared_types::provider::ProviderKind::GitHub,
+            remote_repository_id: "42".to_owned(),
+        },
+    }
+}
+
+fn create_preview(
+    actions: Vec<shared_types::StackSubmissionAction>,
+) -> shared_types::StackSubmissionPreview {
+    let layers = actions
+        .iter()
+        .map(|action| {
+            let shared_types::StackSubmissionAction::CreateChangeRequest { branch_name, .. } =
+                action
+            else {
+                panic!("creation action expected");
+            };
+            shared_types::StackSubmissionLayer {
+                branch_name: branch_name.clone(),
+                tip_oid: if branch_name == "feature" { "a".repeat(40) } else { "b".repeat(40) },
+                provider_binding: None,
+            }
+        })
+        .collect();
+    let id = shared_types::StackId::new("stack-test".to_owned());
+    shared_types::StackSubmissionPreview {
+        root_branch: None,
+        repository_identity: "fixture".to_owned(),
+        stack_id: id.clone(),
+        stack_schema_version: shared_types::STACK_SCHEMA_VERSION,
+        trunk_branch: "main".to_owned(),
+        remote_name: "origin".to_owned(),
+        layers_bottom_to_top: layers,
+        observed_remote_tips: Vec::new(),
+        provider_sync_steps: Vec::new(),
+        planned_actions: actions,
+        provider_projection: shared_types::StackProviderProjection {
+            stack_id: id,
+            native_chains: Vec::new(),
+            native_child_by_branch: Default::default(),
+            base_chains: Vec::new(),
+            change_request_bases: Vec::new(),
+            unprojected_edges: Vec::new(),
+            rejected_overrides: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn confirm_actions_create_pull_requests_with_parent_bases() {
+    use gitvane_core::stack_submission::{
+        ActionExecutionContext, ActionResult, BoundRepositories, BoundRepository,
+        submission_run_action,
+    };
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_response("feature", "main", &"a".repeat(40), 1),
+        submission_repository_response(),
+        submission_response("feature/child", "feature", &"b".repeat(40), 2),
+    ]);
+    let (adapter, identity) = submission_adapter(Arc::clone(&transport));
+    let actions = vec![create_action("feature", "main"), create_action("feature/child", "feature")];
+    let preview = create_preview(actions.clone());
+    let mut repositories = BoundRepositories::new();
+    repositories.insert(
+        (
+            "account-1".to_owned(),
+            shared_types::ProviderRepositoryKey {
+                provider: shared_types::provider::ProviderKind::GitHub,
+                remote_repository_id: "42".to_owned(),
+            },
+        ),
+        BoundRepository {
+            connection: Arc::new(SubmissionConnection(adapter)),
+            identity,
+            host: "github.com".to_owned(),
+            full_path: "group/project".to_owned(),
+        },
+    );
+    let bindings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&bindings);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        tokio::task::spawn_blocking(move || {
+            let record = |branch: &str, binding: &shared_types::StackProviderBinding| {
+                captured.lock().unwrap().push((branch.to_owned(), binding.clone()));
+                Ok(())
+            };
+            let context = ActionExecutionContext {
+                repo_path: "unused",
+                remote_name: "origin",
+                preview: &preview,
+                repositories: &repositories,
+                credentials: &NoSubmissionCredentials,
+                report_warning: &|_| {},
+                record_created_binding: &record,
+            };
+            for action in &actions {
+                assert!(matches!(
+                    submission_run_action(action, None, &context).unwrap(),
+                    ActionResult::Applied
+                ));
+            }
+        })
+        .await
+        .unwrap();
+    });
+    let recorded = bindings.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].1.target_branch, "main");
+    assert_eq!(recorded[1].1.target_branch, "feature");
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    let posts: Vec<_> =
+        requests.iter().filter(|request| request.method() == reqwest::Method::POST).collect();
+    assert_eq!(posts.len(), 2);
+    for (request, expected_base) in posts.into_iter().zip(["main", "feature"]) {
+        assert_eq!(request.method(), reqwest::Method::POST);
+        let body: Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["base"], expected_base);
+    }
+}
+
+#[test]
+fn uncertain_pull_request_write_stops_submission() {
+    use gitvane_core::stack_submission::{
+        ActionExecutionContext, ActionResult, BoundRepositories, BoundRepository,
+        submission_run_action,
+    };
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        Err(providers::transport::TransportFault::new(
+            providers::transport::diagnostics::ConnectionFailure::Timeout,
+        )),
+    ]);
+    let (adapter, identity) = submission_adapter(Arc::clone(&transport));
+    let action = create_action("feature", "main");
+    let preview = create_preview(vec![action.clone()]);
+    let mut repositories = BoundRepositories::new();
+    repositories.insert(
+        (
+            "account-1".to_owned(),
+            shared_types::ProviderRepositoryKey {
+                provider: shared_types::provider::ProviderKind::GitHub,
+                remote_repository_id: "42".to_owned(),
+            },
+        ),
+        BoundRepository {
+            connection: Arc::new(SubmissionConnection(adapter)),
+            identity,
+            host: "github.com".to_owned(),
+            full_path: "group/project".to_owned(),
+        },
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let result = runtime.block_on(async {
+        tokio::task::spawn_blocking(move || {
+            submission_run_action(
+                &action,
+                None,
+                &ActionExecutionContext {
+                    repo_path: "unused",
+                    remote_name: "origin",
+                    preview: &preview,
+                    repositories: &repositories,
+                    credentials: &NoSubmissionCredentials,
+                    report_warning: &|_| {},
+                    record_created_binding: &|_, _| panic!("uncertain write cannot bind"),
+                },
+            )
+            .unwrap()
+        })
+        .await
+        .unwrap()
+    });
+    assert!(matches!(result, ActionResult::Uncertain));
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+}
+
+#[test]
+fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
+    use gitvane_core::stack_journal::SqlStackOperationJournal;
+    use gitvane_core::stack_submission::operation_for;
+    use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
+    use shared_types::{StackOperationId, StackOperationState, StackStepState};
+
+    let stacked = stacked_fixture();
+    let stack: Stack = serde_json::from_str(&stacked.payload).unwrap();
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            &stack.nodes[0].tip_oid,
+            7,
+        ),
+    ]);
+    let (adapter, identity) = submission_adapter(Arc::clone(&transport));
+    let sql = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
+    let scope = identity.scope().clone();
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let registration = store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").unwrap(),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "1".to_owned(),
+        credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+        login: Some("tester".to_owned()),
+        remote_repository_id: "42".to_owned(),
+        display_name: "group/project".to_owned(),
+        full_path: "group/project".to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let registered = runtime.block_on(sql.register_pull_request_cache(registration)).unwrap();
+    let account = shared_types::provider::ProviderAccountView::new(
+        ProviderAccount {
+            connection_id: scope.id().as_str().to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        registered.account.id.as_str().to_owned(),
+    );
+    let provider = RecoverySubmissionProvider {
+        account,
+        connection: Arc::new(SubmissionConnection(adapter)),
+        repository: shared_types::ProviderRepositoryKey {
+            provider: ProviderKind::GitHub,
+            remote_repository_id: "42".to_owned(),
+        },
+    };
+    let mut action = create_action(&stacked.node_branch, &stacked.trunk_branch);
+    let shared_types::StackSubmissionAction::CreateChangeRequest { account_id, .. } = &mut action
+    else {
+        panic!("creation action expected");
+    };
+    *account_id = registered.account.id.as_str().to_owned();
+    let mut preview = create_preview(vec![action]);
+    preview.stack_id = stack.id.clone();
+    preview.repository_identity = stack.repository_identity.clone();
+    preview.layers_bottom_to_top[0].tip_oid = stack.nodes[0].tip_oid.clone();
+    let operation_id =
+        StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_owned());
+    let operation = operation_for(&preview, operation_id.clone()).unwrap();
+    let mut journal =
+        SqlStackOperationJournal::new(Arc::clone(&sql), stack.repository_identity.clone());
+    git_engine::StackOperationJournal::begin(&mut journal, &operation).unwrap();
+    git_engine::StackOperationJournal::set_step_state(
+        &mut journal,
+        &operation_id,
+        0,
+        StackStepState::Dispatching,
+        gitvane_core::stack_submission::now_unix_ms().unwrap(),
+    )
+    .unwrap();
+    git_engine::StackOperationJournal::set_step_state(
+        &mut journal,
+        &operation_id,
+        0,
+        StackStepState::Uncertain,
+        gitvane_core::stack_submission::now_unix_ms().unwrap(),
+    )
+    .unwrap();
+    git_engine::StackOperationJournal::transition(
+        &mut journal,
+        &operation_id,
+        &StackOperationState::Failed {
+            detail: gitvane_core::stack_submission::SUBMISSION_UNCERTAIN.to_owned(),
+        },
+        gitvane_core::stack_submission::now_unix_ms().unwrap(),
+    )
+    .unwrap();
+    let operation_id = operation_id.as_str().to_owned();
+    let path = stacked.fixture.path.clone();
+    let recovered = runtime.block_on(async {
+        tokio::task::spawn_blocking(move || {
+            gitvane_core::stack_submission_recovery::recover_uncertain_submission_with_provider(
+                &sql,
+                &path,
+                &operation_id,
+                &NoSubmissionCredentials,
+                &provider,
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap()
+    });
+    assert_eq!(recovered.steps.len(), 1);
+    assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let verify_store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let stored = runtime
+        .block_on(verify_store.load_stack_with_import(
+            stack.id.as_str().to_owned(),
+            stack.repository_identity.clone(),
+        ))
+        .unwrap()
+        .unwrap();
+    let binding = stored.stack.nodes[0].provider_binding.as_ref().unwrap();
+    assert_eq!(binding.change_request_number, 7);
+    assert_eq!(binding.target_branch, stacked.trunk_branch);
 }

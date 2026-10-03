@@ -390,6 +390,7 @@ impl StackOperationRepository {
         if !matches!(
             &step.action,
             crate::sql::stack_records::StoredStackStepAction::LeasePush { .. }
+                | crate::sql::stack_records::StoredStackStepAction::CreateChangeRequest { .. }
         ) {
             return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
         }

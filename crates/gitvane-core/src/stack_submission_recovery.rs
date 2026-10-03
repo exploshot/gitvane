@@ -1,7 +1,11 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use providers::contract::dto::ChangeRequestState;
+use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, Result};
+use shared_types::StackProviderBinding;
+use shared_types::provider::ProviderRequestState;
 use shared_types::{
     StackOperation, StackOperationKind, StackOperationState, StackStepAction, StackStepState,
     StackSubmissionRemoteTip,
@@ -12,9 +16,11 @@ use crate::stack_journal::block_on;
 
 const OPERATION_NOT_FOUND: &str = "stack submission operation is not present in this repository";
 const INVALID_RECOVERY_OPERATION: &str = "operation is not a failed stack submission";
-const INVALID_RECOVERY_STEP: &str = "operation has no single uncertain lease push";
+const INVALID_RECOVERY_STEP: &str = "operation has no single uncertain submission write";
 const INVALID_REMOTE_OBSERVATION: &str = "remote observation does not match the uncertain branch";
 const RECOVERY_CLOCK_FAILURE: &str = "stack submission recovery time could not be represented";
+const CREATE_RECOVERY_UNRESOLVED: &str = "provider pull request creation is still uncertain";
+const MAX_CREATE_RECOVERY_PAGES: usize = 100;
 
 pub fn classify_submission_tip(
     observed: &StackSubmissionRemoteTip,
@@ -74,7 +80,10 @@ pub fn recover_uncertain_submission(
                 matches!(
                     step.state,
                     StackStepState::Applied | StackStepState::NotApplied | StackStepState::Diverged
-                ) && matches!(&step.action, StackStepAction::LeasePush { .. })
+                ) && matches!(
+                    &step.action,
+                    StackStepAction::LeasePush { .. } | StackStepAction::CreateChangeRequest { .. }
+                )
             })
             .collect();
         if let Some(recovered_state) =
@@ -113,6 +122,123 @@ pub fn recover_uncertain_submission(
         identity.to_string(),
         ordinal,
         crate::stack_convert::stack_step_state_to_stored(state),
+        now_unix_ms()?,
+    ))?;
+    stored_stack_operation_to_dto(record)
+}
+
+pub fn recover_uncertain_submission_with_provider(
+    store: &store::SqlStore,
+    repo_path: &Path,
+    operation_id: &str,
+    credentials: &dyn git_engine::CredentialSource,
+    provider: &dyn crate::stack_submission::SubmissionProvider,
+) -> Result<StackOperation> {
+    let path = repo_path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: INVALID_RECOVERY_OPERATION.to_owned() })?;
+    let identity_path = git_engine::repository_identity(path)?;
+    let identity = identity_path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: INVALID_RECOVERY_OPERATION.to_owned() })?;
+    let record_id = store::RecordId::parse(operation_id)?;
+    let record = block_on(store.find_stack_operation(record_id.clone(), identity.to_owned()))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_OPERATION_TABLE,
+            detail: OPERATION_NOT_FOUND.to_owned(),
+        })?;
+    let operation = stored_stack_operation_to_dto(record)?;
+    let uncertain: Vec<_> =
+        operation.steps.iter().filter(|step| step.state == StackStepState::Uncertain).collect();
+    let [step] = uncertain.as_slice() else {
+        return recover_uncertain_submission(store, repo_path, operation_id, credentials);
+    };
+    let StackStepAction::CreateChangeRequest { branch_name, target_branch, account_id, repository } =
+        &step.action
+    else {
+        return recover_uncertain_submission(store, repo_path, operation_id, credentials);
+    };
+    if operation.kind != StackOperationKind::Submit
+        || !matches!(operation.state, StackOperationState::Failed { .. })
+        || step.branch_name != *branch_name
+        || provider.creation_target() != Some((account_id.clone(), repository.clone()))
+    {
+        return Err(Error::Validation { reason: INVALID_RECOVERY_OPERATION.to_owned() });
+    }
+    let stack = block_on(crate::stack_submission::load_stack(
+        store,
+        identity,
+        operation.stack_id.as_str(),
+    ))?;
+    let node = stack
+        .nodes
+        .iter()
+        .find(|node| node.branch_name == *branch_name)
+        .ok_or_else(|| Error::Validation { reason: INVALID_RECOVERY_STEP.to_owned() })?;
+    let repositories =
+        block_on(crate::stack_submission::bound_repositories(store, provider, &stack))?;
+    let bound = repositories
+        .get(&(account_id.clone(), repository.clone()))
+        .ok_or_else(|| Error::Validation { reason: INVALID_RECOVERY_STEP.to_owned() })?;
+    let request = block_on(async {
+        let mut cursor = PageCursor::First;
+        let mut match_found = None;
+        for _ in 0..MAX_CREATE_RECOVERY_PAGES {
+            let page = bound.connection.adapter().requests(&bound.identity, cursor).await?;
+            let next = page.cursor();
+            for candidate in page.items {
+                if candidate.source.ref_name == *branch_name
+                    && candidate.source.repository_id.as_ref() == Some(bound.identity.remote_id())
+                    && candidate.target.ref_name == *target_branch
+                    && candidate.head_oid == node.tip_oid
+                    && candidate.state == ChangeRequestState::Open
+                    && candidate.number > 0
+                {
+                    if match_found.is_some() {
+                        return Err(Error::Validation {
+                            reason: CREATE_RECOVERY_UNRESOLVED.to_owned(),
+                        });
+                    }
+                    match_found = Some(candidate);
+                }
+            }
+            match next {
+                Some(next) => cursor = next,
+                None => return Ok(match_found),
+            }
+        }
+        Err(Error::Validation { reason: CREATE_RECOVERY_UNRESOLVED.to_owned() })
+    })?;
+    let request = request
+        .ok_or_else(|| Error::Validation { reason: CREATE_RECOVERY_UNRESOLVED.to_owned() })?;
+    let binding = StackProviderBinding {
+        provider: repository.provider,
+        account_id: account_id.clone(),
+        remote_repository_id: repository.remote_repository_id.clone(),
+        source_repository_id: request.source.repository_id.map(|id| id.as_str().to_owned()),
+        change_request_number: request.number,
+        last_seen_head_oid: request.head_oid,
+        target_branch: target_branch.clone(),
+        state: ProviderRequestState::Open,
+    };
+    if node.provider_binding.is_none() {
+        crate::stack_submission::record_created_binding(
+            store,
+            identity,
+            &stack,
+            branch_name,
+            &binding,
+        )?;
+    } else if node.provider_binding.as_ref() != Some(&binding) {
+        return Err(Error::Validation { reason: CREATE_RECOVERY_UNRESOLVED.to_owned() });
+    }
+    let ordinal = i32::try_from(step.ordinal)
+        .map_err(|_| Error::Validation { reason: INVALID_RECOVERY_STEP.to_owned() })?;
+    let record = block_on(store.resolve_uncertain_submission_step(
+        record_id,
+        identity.to_owned(),
+        ordinal,
+        crate::stack_convert::stack_step_state_to_stored(StackStepState::Applied),
         now_unix_ms()?,
     ))?;
     stored_stack_operation_to_dto(record)

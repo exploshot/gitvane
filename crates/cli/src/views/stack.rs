@@ -2,6 +2,7 @@ use crate::views::{render_table, sanitize};
 use shared_types::{
     Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
     StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus,
+    StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt,
 };
 
 const LIST_TITLE: &str = "Stacks";
@@ -156,4 +157,53 @@ pub fn restore(restore: &StackBackupRestore) -> String {
         restore.restored_refs.len(),
         sanitize(restore.operation_id.as_str())
     )
+}
+
+const SUBMISSION_TITLE: &str = "Stack submission preview";
+const SUBMISSION_HEADERS: [&str; 3] = ["ORDER", "BRANCH", "ACTION"];
+const CONFIRMATION_PREFIX: &str = "Confirmation token: ";
+
+pub fn submission_preview(preview: &StackSubmissionPreview, token: &str) -> String {
+    let rows = preview
+        .planned_actions
+        .iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let (branch, description) = match action {
+                StackSubmissionAction::LeasePush { layer, .. } => {
+                    (layer.branch_name.clone(), "push branch".to_owned())
+                }
+                StackSubmissionAction::CreateChangeRequest {
+                    branch_name, target_branch, ..
+                } => (
+                    branch_name.clone(),
+                    format!("create pull request to {}", sanitize(target_branch)),
+                ),
+                StackSubmissionAction::RetargetBase { branch_name, projected_base, .. } => (
+                    branch_name.clone(),
+                    format!("update base to {}", sanitize(&projected_base.target_branch)),
+                ),
+                StackSubmissionAction::UnstackPullRequest { branch_name, .. } => {
+                    (branch_name.clone(), "remove from provider stack".to_owned())
+                }
+                StackSubmissionAction::AddToNativeStack { branch_name, .. } => {
+                    (branch_name.clone(), "add to provider stack".to_owned())
+                }
+                StackSubmissionAction::CreateNativeStack { projected_chain, .. } => (
+                    projected_chain.bottom_to_top_branches.join(", "),
+                    "create provider stack".to_owned(),
+                ),
+            };
+            [(index + 1).to_string(), sanitize(&branch), description]
+        })
+        .collect();
+    format!(
+        "{}\n{CONFIRMATION_PREFIX}{}\n",
+        render_table(SUBMISSION_TITLE, SUBMISSION_HEADERS, rows),
+        sanitize(token)
+    )
+}
+
+pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
+    format!("submitted stack operation {}\n", sanitize(receipt.operation_id.as_str()))
 }

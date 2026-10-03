@@ -1834,6 +1834,7 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
         | StackStepAction::RetargetBase { .. }
         | StackStepAction::RecordImport { .. }
         | StackStepAction::LeasePush { .. }
+        | StackStepAction::CreateChangeRequest { .. }
         | StackStepAction::SubmissionRetargetBase { .. }
         | StackStepAction::UnstackPullRequest { .. }
         | StackStepAction::AddToNativeStack { .. }

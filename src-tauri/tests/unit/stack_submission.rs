@@ -455,6 +455,7 @@ fn remote_advanced_by_another_clone_stops_with_both_oids_and_no_further_writes()
         repositories: &repositories,
         credentials: &NoNetworkCredentials,
         report_warning: &|warning| dispatch::report_credential_warning(Some(warning)),
+        record_created_binding: &|_, _| Ok(()),
     };
     let first = submission_run_action(&actions[0], None, &context).unwrap();
     assert!(matches!(first, ActionResult::Applied));
@@ -1071,6 +1072,7 @@ async fn provider_readback_mismatch_is_uncertain_after_the_patch() {
                 repositories: &repositories,
                 credentials: &NoNetworkCredentials,
                 report_warning: &|warning| dispatch::report_credential_warning(Some(warning)),
+                record_created_binding: &|_, _| Ok(()),
             },
         )
         .unwrap()
@@ -1614,6 +1616,7 @@ async fn journaled_provider_action(
                 repositories: &repositories,
                 credentials: &NoNetworkCredentials,
                 report_warning: &|warning| eprintln!("{warning}"),
+                record_created_binding: &|_, _| Ok(()),
             },
         )
         .unwrap();

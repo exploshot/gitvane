@@ -1,8 +1,8 @@
 use agents::{
     DirectProcessRunner, LeaseError, LeaseId, LeaseService, PublicationPermit,
     ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, RunLifecycle,
-    RunTransition, SystemLeaseClock, apply_run_transition,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
+    RunLifecycle, RunTransition, SystemLeaseClock, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -309,9 +309,11 @@ async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
     let settled = lifecycle
         .reconcile_one(
             recorded,
-            repository_path.to_str().expect("UTF-8 checkout"),
-            &runs_root,
-            &lease,
+            RepositoryLeaseScope {
+                repository_path: repository_path.to_str().expect("UTF-8 checkout"),
+                leased_root: &runs_root,
+                permit: &lease,
+            },
             ReconcileObservation::StoppedAndFenced,
             NEXT_TIME,
         )
@@ -335,9 +337,11 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let blocked = lifecycle
         .reconcile_one(
             prepared.clone(),
-            REPOSITORY_ID,
-            Path::new("/repository/runs"),
-            &lease,
+            RepositoryLeaseScope {
+                repository_path: REPOSITORY_ID,
+                leased_root: Path::new("/repository/runs"),
+                permit: &lease,
+            },
             ReconcileObservation::Unknown,
             NEXT_TIME,
         )
@@ -348,9 +352,11 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let repeated = lifecycle
         .reconcile_one(
             blocked.clone(),
-            REPOSITORY_ID,
-            Path::new("/repository/runs"),
-            &lease,
+            RepositoryLeaseScope {
+                repository_path: REPOSITORY_ID,
+                leased_root: Path::new("/repository/runs"),
+                permit: &lease,
+            },
             ReconcileObservation::Unknown,
             NEXT_TIME,
         )
@@ -360,9 +366,11 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let failed = lifecycle
         .reconcile_one(
             blocked,
-            REPOSITORY_ID,
-            Path::new("/repository/runs"),
-            &lease,
+            RepositoryLeaseScope {
+                repository_path: REPOSITORY_ID,
+                leased_root: Path::new("/repository/runs"),
+                permit: &lease,
+            },
             ReconcileObservation::StoppedAndFenced,
             NEXT_TIME,
         )
@@ -383,9 +391,11 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
     let failed = lifecycle
         .reconcile_one(
             prepared,
-            REPOSITORY_ID,
-            Path::new("/repository/runs"),
-            &lease,
+            RepositoryLeaseScope {
+                repository_path: REPOSITORY_ID,
+                leased_root: Path::new("/repository/runs"),
+                permit: &lease,
+            },
             ReconcileObservation::StoppedAndFenced,
             NEXT_TIME,
         )
@@ -480,9 +490,11 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
             .recover_orphan(
                 run_id(),
                 prepared.run.revision,
-                repository_path.to_str().expect("UTF-8 checkout"),
-                &runs_root,
-                &lease,
+                RepositoryLeaseScope {
+                    repository_path: repository_path.to_str().expect("UTF-8 checkout"),
+                    leased_root: &runs_root,
+                    permit: &lease,
+                },
                 NEXT_TIME,
             )
             .await,
@@ -585,9 +597,11 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
         lifecycle
             .reconcile_one(
                 initial,
-                REPOSITORY_ID,
-                Path::new("/repository/runs"),
-                &matching,
+                RepositoryLeaseScope {
+                    repository_path: REPOSITORY_ID,
+                    leased_root: Path::new("/repository/runs"),
+                    permit: &matching,
+                },
                 ReconcileObservation::LiveOwner,
                 NEXT_TIME,
             )
@@ -599,9 +613,11 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
         lifecycle
             .reconcile_one(
                 prepared,
-                REPOSITORY_ID,
-                Path::new("/repository/runs"),
-                &stale,
+                RepositoryLeaseScope {
+                    repository_path: REPOSITORY_ID,
+                    leased_root: Path::new("/repository/runs"),
+                    permit: &stale,
+                },
                 ReconcileObservation::LiveOwner,
                 NEXT_TIME,
             )

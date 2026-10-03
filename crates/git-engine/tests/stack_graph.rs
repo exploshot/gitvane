@@ -958,12 +958,14 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackCheckoutRefreshUntrackedCollision { .. } => 81,
         StackRejection::StackSubmissionNothingToSubmit { .. } => 82,
         StackRejection::StackSubmissionPreviewStale { .. } => 83,
+        StackRejection::StackSyncStale { .. } => 91,
         StackRejection::StackSubmissionInterrupted { .. } => 84,
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
         StackRejection::CheckedOutBranchMissing { .. } => 87,
         StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
         StackRejection::StackSubmissionBaseUnavailable { .. } => 89,
+        StackRejection::BranchTipMissing { .. } => 90,
     }
 }
 
@@ -979,6 +981,11 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 stack_id: "stale-stack".to_string(),
                 child_branch: BRANCH_A.to_string(),
             },
+            BRANCH_A.to_string(),
+        ),
+        (StackRejection::StackSyncStale { stack_id: STACK_ONE.to_string() }, STACK_ONE.to_string()),
+        (
+            StackRejection::BranchTipMissing { branch_name: BRANCH_A.to_string() },
             BRANCH_A.to_string(),
         ),
         (

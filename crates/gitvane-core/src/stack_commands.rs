@@ -1303,6 +1303,73 @@ pub fn reconcile_stack_impl(
     repository.reconcile(&validated)
 }
 
+pub fn sync_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    mut stack: Stack,
+    canonical: PathBuf,
+    _job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
+    let stack_id = stack.id.as_str().to_string();
+    let expected =
+        block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.clone()))?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+            })?;
+    if stack_with_import_to_dto(services, expected.clone())? != stack {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::StackSyncStale { stack_id },
+        });
+    }
+    let repository =
+        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    git_engine::validate_stack(&stack, &repository)?;
+    for node in &mut stack.nodes {
+        let current_tip_oid = match repository.branch_tip(&node.branch_name) {
+            Ok(tip) => tip,
+            Err(Error::GitRefNotFound { .. }) => {
+                return Err(Error::Stack {
+                    reason: shared_errors::StackRejection::BranchTipMissing {
+                        branch_name: node.branch_name.clone(),
+                    },
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        if !git_engine::CommitAncestry::is_ancestor(&repository, &node.tip_oid, &current_tip_oid)? {
+            return Err(Error::Stack {
+                reason: shared_errors::StackRejection::ExpectedTipMismatch {
+                    branch_name: node.branch_name.clone(),
+                    expected_oid: node.tip_oid.clone(),
+                    observed_oid: current_tip_oid,
+                },
+            });
+        }
+        node.tip_oid = current_tip_oid;
+    }
+    git_engine::validate_stack(&stack, &repository)?;
+    validated_stack(&repo_path, &stack)?;
+    let mut siblings =
+        stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
+    siblings.push(stack.clone());
+    git_engine::validate_stack_membership(&siblings)?;
+    let record =
+        stack_to_stored(services, &stack, expected.stack.created_at_unix_ms, now_unix_ms()?)?;
+    match block_on(store.replace_stack_if_unchanged(expected, record)) {
+        Err(Error::Stack {
+            reason: shared_errors::StackRejection::StackSubmissionPreviewStale { .. },
+        }) => {
+            Err(Error::Stack { reason: shared_errors::StackRejection::StackSyncStale { stack_id } })
+        }
+        Err(error) => Err(error),
+        Ok(()) => Ok(stack),
+    }
+}
+
 pub fn get_stack_provider_projection_impl(
     _services: &StackServices,
     repo_path: String,

@@ -18,7 +18,10 @@ const DISCOVER_LOCAL_ABOUT: &str = "Discover stacks from local branches";
 const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch links";
 const SHOW_ABOUT: &str = "Show a stack and its branches";
 const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
+const UPDATE_ABOUT: &str = "Update a stack from a JSON payload";
 const DELETE_ABOUT: &str = "Delete a stack";
+const RECONCILE_ABOUT: &str = "Reconcile a stack against its current branch tips";
+const SYNC_ABOUT: &str = "Adopt fast-forwarded tips of a stack's branches";
 const PREVIEW_ABOUT: &str = "Preview restacking a stack onto its current bases";
 const SHOW_BEFORE_HELP: &str = "Show the current topology before the proposed topology";
 const SHOW_VERDICTS_HELP: &str = "Show the restack verdict for each node";
@@ -30,6 +33,7 @@ const RESTORE_POINTS_ABOUT: &str = "List restore points recorded for a stack";
 const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
+const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
 const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
 const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
 
@@ -38,7 +42,10 @@ const DISCOVER_LOCAL_COMMAND: &str = "stack.discover-local";
 const DISCOVER_PROVIDER_COMMAND: &str = "stack.discover-provider";
 const SHOW_COMMAND: &str = "stack.show";
 const CREATE_COMMAND: &str = "stack.create";
+const UPDATE_COMMAND: &str = "stack.update";
 const DELETE_COMMAND: &str = "stack.delete";
+const RECONCILE_COMMAND: &str = "stack.reconcile";
+const SYNC_COMMAND: &str = "stack.sync";
 const PREVIEW_COMMAND: &str = "stack.preview";
 const RESTACK_COMMAND: &str = "stack.restack";
 const CONTINUE_COMMAND: &str = "stack.continue";
@@ -49,6 +56,7 @@ const RESTORE_COMMAND: &str = "stack.restore";
 
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
+const STACK_ID_MISMATCH: &str = "stack payload id does not match requested id";
 const INVALID_PROVIDER_LINKS_JSON: &str = "invalid provider links JSON payload";
 const BLOCKING_TASK_FAILED: &str = "background stack task did not complete";
 
@@ -78,9 +86,26 @@ pub enum StackCommand {
         #[arg(long, value_name = "JSON", help = CREATE_JSON_HELP, value_parser = crate::parse_text)]
         payload: String,
     },
+    #[command(about = UPDATE_ABOUT)]
+    Update {
+        #[arg(help = "Stack to update", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, value_name = "JSON", help = UPDATE_JSON_HELP, value_parser = crate::parse_text)]
+        payload: String,
+    },
     #[command(about = DELETE_ABOUT)]
     Delete {
         #[arg(help = "Stack to delete", value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = RECONCILE_ABOUT)]
+    Reconcile {
+        #[arg(help = "Stack to reconcile", value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = SYNC_ABOUT)]
+    Sync {
+        #[arg(help = "Stack whose fast-forwarded tips to adopt", value_parser = crate::parse_text)]
         stack_id: String,
     },
     #[command(about = PREVIEW_ABOUT)]
@@ -135,7 +160,10 @@ enum StackResult {
     Discover { stacks: Vec<Stack>, rejected: Vec<DiscoveryRejection> },
     Show(Stack),
     Create(Stack),
+    Update(Stack),
     Delete(()),
+    Reconcile(Vec<shared_types::StackReconciliation>),
+    Sync(Stack),
     Preview(StackPreview),
     Restack(StackOperation),
     Continue(StackOperation),
@@ -167,7 +195,10 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
+        StackCommand::Update { stack_id, payload } => update(local, stack_id, payload).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
+        StackCommand::Reconcile { stack_id } => reconcile(local, stack_id).await,
+        StackCommand::Sync { stack_id } => sync(local, stack_id).await,
         StackCommand::Preview { stack_id, show_before, show_verdicts } => {
             preview(local, stack_id, show_before, show_verdicts).await
         }
@@ -289,6 +320,31 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
     Output::new(CREATE_COMMAND, &result, text)
 }
 
+async fn update(local: &Local, stack_id: String, payload: String) -> Result<Output, Failure> {
+    let stack: Stack = serde_json::from_str(&payload)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
+    if stack.id.as_str() != stack_id {
+        return Err(Error::Validation { reason: STACK_ID_MISMATCH.to_string() }.into());
+    }
+    let repo_path = repo_path_string(local)?;
+    let store = open_store().await?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::update_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
+    let text = views::stack::show(&updated);
+    let result = StackResult::Update(updated);
+    Output::new(UPDATE_COMMAND, &result, text)
+}
+
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
@@ -328,6 +384,43 @@ async fn preview(
     let text = views::stack::preview(&preview, show_before, show_verdicts);
     let result = StackResult::Preview(preview);
     Output::new(PREVIEW_COMMAND, &result, text)
+}
+
+async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path.clone()).await?;
+    let store = open_store().await?;
+    let stack =
+        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let reconciliations = blocking(move || {
+        stack_commands::reconcile_stack_impl(&STACK_SERVICES, repo_path, stack, identity)
+    })
+    .await?;
+    let text = format!("{reconciliations:#?}");
+    let result = StackResult::Reconcile(reconciliations);
+    Output::new(RECONCILE_COMMAND, &result, text)
+}
+
+async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path.clone()).await?;
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::sync_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
+    let text = views::stack::show(&updated);
+    let result = StackResult::Sync(updated);
+    Output::new(SYNC_COMMAND, &result, text)
 }
 
 async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {

@@ -486,6 +486,7 @@ pub enum IpcStackRefusal {
     EdgeForkNotAncestor,
     BranchInTwoStacks,
     ObservedTipMissing,
+    BranchTipMissing,
     ExpectedTipMismatch,
     ForeignSchemaUnsupported,
     ForeignToolBusy,
@@ -551,6 +552,7 @@ pub enum IpcStackRefusal {
     StackCheckoutRefreshNothingStale,
     StackSubmissionNothingToSubmit,
     StackSubmissionPreviewStale,
+    StackSyncStale,
     StackSubmissionInterrupted,
     StackSubmissionProviderAccountUnavailable,
     StackSubmissionUnboundChangeRequest,
@@ -593,6 +595,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::EdgeForkNotAncestor { .. } => Self::EdgeForkNotAncestor,
             shared_errors::StackRejection::BranchInTwoStacks { .. } => Self::BranchInTwoStacks,
             shared_errors::StackRejection::ObservedTipMissing { .. } => Self::ObservedTipMissing,
+            shared_errors::StackRejection::BranchTipMissing { .. } => Self::BranchTipMissing,
             shared_errors::StackRejection::ExpectedTipMismatch { .. } => Self::ExpectedTipMismatch,
             shared_errors::StackRejection::ForeignSchemaUnsupported { .. } => {
                 Self::ForeignSchemaUnsupported
@@ -772,6 +775,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::StackSubmissionPreviewStale { .. } => {
                 Self::StackSubmissionPreviewStale
             }
+            shared_errors::StackRejection::StackSyncStale { .. } => Self::StackSyncStale,
             shared_errors::StackRejection::StackSubmissionInterrupted { .. } => {
                 Self::StackSubmissionInterrupted
             }

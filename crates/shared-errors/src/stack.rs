@@ -54,6 +54,8 @@ pub enum StackRejection {
     BranchInTwoStacks { branch_name: String, stack_id: String, other_stack_id: String },
     #[error("no observed tip was supplied for branch '{branch_name}'")]
     ObservedTipMissing { branch_name: String },
+    #[error("stack branch '{branch_name}' is missing")]
+    BranchTipMissing { branch_name: String },
     #[error("branch '{branch_name}' is at '{observed_oid}', expected '{expected_oid}'")]
     ExpectedTipMismatch { branch_name: String, expected_oid: String, observed_oid: String },
     #[error("{tool} stack metadata version '{found}' is not importable by this version")]
@@ -264,6 +266,8 @@ pub enum StackRejection {
     StackSubmissionNothingToSubmit { stack_id: String },
     #[error("stack '{stack_id}' changed since the submission preview was built")]
     StackSubmissionPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since sync loaded it")]
+    StackSyncStale { stack_id: String },
     #[error(
         "submission operation '{operation_id}' was interrupted; review its journal before retrying"
     )]

@@ -255,6 +255,7 @@ pub enum RunFailure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunRequest")]
 pub struct AgentRunRequest {
+    pub run_id: AgentRunId,
     pub repository_path: String,
     pub kind: RunKind,
     pub task_ref: String,
@@ -264,6 +265,7 @@ pub struct AgentRunRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WireAgentRunRequest {
+    run_id: AgentRunId,
     repository_path: String,
     kind: RunKind,
     task_ref: String,
@@ -272,6 +274,7 @@ struct WireAgentRunRequest {
 
 impl AgentRunRequest {
     pub fn new(
+        run_id: AgentRunId,
         repository_path: String,
         kind: RunKind,
         task_ref: String,
@@ -281,7 +284,7 @@ impl AgentRunRequest {
         if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
             return Err(invalid_request());
         }
-        Ok(Self { repository_path, kind, task_ref, required_isolation })
+        Ok(Self { run_id, repository_path, kind, task_ref, required_isolation })
     }
 }
 
@@ -289,7 +292,13 @@ impl TryFrom<WireAgentRunRequest> for AgentRunRequest {
     type Error = Error;
 
     fn try_from(wire: WireAgentRunRequest) -> Result<Self> {
-        Self::new(wire.repository_path, wire.kind, wire.task_ref, wire.required_isolation)
+        Self::new(
+            wire.run_id,
+            wire.repository_path,
+            wire.kind,
+            wire.task_ref,
+            wire.required_isolation,
+        )
     }
 }
 

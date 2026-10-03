@@ -1,5 +1,7 @@
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_run_subscription.rs"]
+mod agent_run_subscription;
 #[path = "../blocking_ipc.rs"]
 mod blocking_ipc;
 #[path = "../branch_upstream_contract.rs"]

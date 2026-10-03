@@ -1,6 +1,7 @@
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::MutationAdmission;
+use crate::repository_lease_admin::{RepositoryLeaseState, inspect_repository_lease};
 use crate::repository_scope::RepositoryScope;
 use agents::{LeaseService, RunTransition, apply_run_transition};
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
@@ -58,6 +59,7 @@ impl RunServices {
             return Err(persistence());
         }
         let request = AgentRunRequest::new(
+            request.run_id,
             request.repository_path,
             request.kind,
             request.task_ref,
@@ -75,6 +77,7 @@ impl RunServices {
         let path = PathBuf::from(&request.repository_path);
         let admission = self.scope.admit(&path)?;
         let common = admission.common().to_path_buf();
+        let repository_id = repository_id(admission.common())?;
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
@@ -83,6 +86,9 @@ impl RunServices {
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
+                if let Some(existing) = existing_run(store.as_ref(), &request, &repository_id)? {
+                    return Ok(existing);
+                }
                 let admission = Arc::new(scope.admit(&path)?);
                 let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
                 let guard = gate.acquire(Arc::clone(&admission)).map_err(map_lease_conflict)?;
@@ -91,18 +97,23 @@ impl RunServices {
                     .execute_with_publication(&mut |checkpoint| {
                         job.checkpoint()?;
                         checkpoint()?;
+                        if has_unresolved_owner(store.as_ref(), &repository_id)? {
+                            return Err(run_error(AgentRunError::LeaseFenced {
+                                run_id: request.run_id.to_hex(),
+                                attempt: FIRST_ATTEMPT,
+                            }));
+                        }
                         let active = count_active(store.as_ref())?;
                         if active >= capacity {
                             return Err(run_error(AgentRunError::Capacity));
                         }
-                        let run_id = AgentRunId::generate()?;
+                        let run_id = request.run_id;
                         let now = now_ms()?;
-                        let repository_id = repository_id(admission.common())?;
                         let record = AgentRunRecord {
                             run: AgentRun {
                                 run_id,
                                 run_group_id: RunGroupId::new(run_id.to_hex())?,
-                                repository_id,
+                                repository_id: repository_id.clone(),
                                 worktree_id: None,
                                 worktree_path: None,
                                 kind: request.kind,
@@ -124,8 +135,17 @@ impl RunServices {
                             ended_at_ms: None,
                         };
                         record.run.validate()?;
-                        block_on(store.insert_agent_run(record.clone()))?;
-                        outcome = Some(record.run);
+                        match block_on(store.insert_agent_run(record.clone())) {
+                            Ok(()) => outcome = Some(record.run),
+                            Err(error) => {
+                                outcome = Some(
+                                    match existing_run(store.as_ref(), &request, &repository_id)? {
+                                        Some(existing) => existing,
+                                        None => return Err(error),
+                                    },
+                                );
+                            }
+                        }
                         checkpoint()
                     })
                     .map_err(map_lease_conflict)?;
@@ -170,6 +190,9 @@ impl RunServices {
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
+        if record.owner_instance_id.is_some() {
+            return Err(self.owner_conflict(&record)?);
+        }
         Err(run_error(AgentRunError::IsolationUnavailable {
             required: format!("{:?}", record.run.required_isolation),
         }))
@@ -194,6 +217,15 @@ impl RunServices {
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
+                let owner_live = if unavailable
+                    || matches!(
+                        record.run.state,
+                        RunState::Queued | RunState::Paused | RunState::RecoveryBlocked
+                    ) {
+                    false
+                } else {
+                    self.owner_live(&record)?
+                };
                 let transition = if unavailable {
                     match record.run.state {
                         RunState::RecoveryBlocked
@@ -204,6 +236,9 @@ impl RunServices {
                         RunState::RecoveryBlocked => {
                             Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged))
                         }
+                        RunState::Paused if record.owner_instance_id.is_some() => {
+                            Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged))
+                        }
                         RunState::Queued | RunState::Paused => {
                             Some(RunTransition::Failed(RunFailure::WorktreeChanged))
                         }
@@ -212,6 +247,7 @@ impl RunServices {
                 } else {
                     match record.run.state {
                         RunState::Queued | RunState::Paused | RunState::RecoveryBlocked => None,
+                        _ if owner_live => None,
                         _ => Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)),
                     }
                 };
@@ -298,6 +334,38 @@ impl RunServices {
         inspect_agent_worktree(repository_path, root, &identity).is_err()
     }
 
+    fn owner_live(&self, record: &AgentRunRecord) -> Result<bool> {
+        let (Some(lease_id), Some(fence), Some(owner)) =
+            (record.lease_id.as_deref(), record.lease_fence, record.owner_instance_id.as_deref())
+        else {
+            return Ok(false);
+        };
+        let path = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let admission = Arc::new(self.scope.admit(&path)?);
+        let lease = inspect_repository_lease(Arc::clone(&self.scope), admission)?;
+        Ok(lease.is_some_and(|lease| {
+            lease.lease_id == lease_id
+                && lease.fence == fence
+                && lease.owner == owner
+                && lease.state == RepositoryLeaseState::Active
+        }))
+    }
+
+    fn owner_conflict(&self, record: &AgentRunRecord) -> Result<Error> {
+        if self.owner_live(record)? {
+            return Ok(run_error(AgentRunError::LeaseOccupied {
+                owner: record.owner_instance_id.clone().ok_or_else(persistence)?,
+                task_id: record.task_ref.clone(),
+            }));
+        }
+        Ok(run_error(AgentRunError::LeaseFenced {
+            run_id: record.run.run_id.to_hex(),
+            attempt: record.run.attempt.value(),
+        }))
+    }
+
     async fn control(
         &self,
         run_id: AgentRunId,
@@ -325,6 +393,9 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
+        if !matches!(record.run.state, RunState::Queued | RunState::Paused) {
+            return Err(self.owner_conflict(&record)?);
+        }
         let path = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
@@ -332,28 +403,21 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
-        let needs_lease = matches!(record.run.state, RunState::Queued | RunState::Paused);
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let admission = Arc::new(scope.admit(&path)?);
                 job.checkpoint()?;
-                if needs_lease {
-                    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
-                    let guard = gate.acquire(admission).map_err(map_lease_conflict)?;
-                    let mut outcome = None;
-                    guard
-                        .execute_with_publication(&mut |checkpoint| {
-                            checkpoint()?;
-                            outcome =
-                                Some(apply_control(store.as_ref(), run_id, revision, action)?);
-                            checkpoint()
-                        })
-                        .map_err(map_lease_conflict)?;
-                    outcome.ok_or_else(missing_result)
-                } else {
-                    scope.validate_repository_admission(&admission)?;
-                    apply_control(store.as_ref(), run_id, revision, action)
-                }
+                let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+                let guard = gate.acquire(admission).map_err(map_lease_conflict)?;
+                let mut outcome = None;
+                guard
+                    .execute_with_publication(&mut |checkpoint| {
+                        checkpoint()?;
+                        outcome = Some(apply_control(store.as_ref(), run_id, revision, action)?);
+                        checkpoint()
+                    })
+                    .map_err(map_lease_conflict)?;
+                outcome.ok_or_else(missing_result)
             })
             .await
     }
@@ -438,6 +502,43 @@ fn count_active(store: &SqlStore) -> Result<usize> {
             Some(next) => cursor = Some(next),
             None => return Ok(count),
         }
+    }
+}
+
+fn has_unresolved_owner(store: &SqlStore, repository_id: &str) -> Result<bool> {
+    let mut cursor = None;
+    loop {
+        let page = block_on(store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT))?;
+        if page.rows.iter().any(|record| {
+            record.run.repository_id == repository_id && record.owner_instance_id.is_some()
+        }) {
+            return Ok(true);
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(false),
+        }
+    }
+}
+
+fn existing_run(
+    store: &SqlStore,
+    request: &AgentRunRequest,
+    repository_id: &str,
+) -> Result<Option<AgentRun>> {
+    match block_on(store.get_agent_run(request.run_id)) {
+        Ok(record) => {
+            if record.run.repository_id != repository_id
+                || record.run.kind != request.kind
+                || record.task_ref != request.task_ref
+                || record.run.required_isolation != request.required_isolation
+            {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            }
+            Ok(Some(record.run))
+        }
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

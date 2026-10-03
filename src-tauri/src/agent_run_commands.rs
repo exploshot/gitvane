@@ -12,6 +12,7 @@ use tauri::ipc::Channel;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 
 pub fn initialize(store: Arc<store::SqlStore>) -> Result<Arc<RunServices>> {
@@ -95,8 +96,15 @@ pub async fn subscribe_agent_runs(
     let services = Arc::clone(services.inner());
     let initial = services.events_since(repository_path.clone(), since_sequence).await?;
     tauri::async_runtime::spawn(async move {
-        if let Err(error) =
-            stream_events(services, repository_path, since_sequence, initial, channel).await
+        if let Err(error) = stream_events(
+            services,
+            repository_path,
+            since_sequence,
+            initial,
+            channel,
+            AGENT_RUN_SUBSCRIPTION_LIFETIME,
+        )
+        .await
         {
             eprintln!("agent run subscription ended: {error}");
         }
@@ -104,7 +112,26 @@ pub async fn subscribe_agent_runs(
     Ok(())
 }
 
-async fn stream_events(
+pub async fn stream_events(
+    services: Arc<RunServices>,
+    repository_path: String,
+    sequence: u64,
+    events: Vec<AgentRunEvent>,
+    channel: Channel<AgentRunEvent>,
+    lifetime: Duration,
+) -> Result<()> {
+    match tokio::time::timeout(
+        lifetime,
+        poll_events(services, repository_path, sequence, events, channel),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Ok(()),
+    }
+}
+
+async fn poll_events(
     services: Arc<RunServices>,
     repository_path: String,
     mut sequence: u64,

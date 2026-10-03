@@ -11,12 +11,13 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
     RunStepKind, RunStepState, WorktreeDisposition,
 };
+use shared_types::remote_workers::WorkerOutcome;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 
@@ -24,6 +25,8 @@ const INITIAL_ATTEMPT: u64 = 0;
 const ATTEMPT_INCREMENT: u64 = 1;
 const STEP_SEQUENCE_OFFSET: u64 = 1;
 const UNASSIGNED_EVENT_SEQUENCE: u64 = 0;
+const SUCCESS_EXIT_CODE: u8 = 0;
+const FENCE_CHECKPOINT_QUEUE_CAPACITY: usize = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerLiveness {
@@ -34,22 +37,46 @@ pub enum RunnerLiveness {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunnerStopReport {
-    pub confirmed: bool,
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    confirmed: bool,
+    publication_settled: bool,
 }
 
-#[derive(Clone)]
+impl RunnerStopReport {
+    pub fn confirmed(self) -> bool {
+        self.confirmed
+    }
+}
+
 pub struct RunHandle {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
     process: Arc<OwnedProcess>,
     status: watch::Receiver<ProcessStatus>,
+    publication: watch::Receiver<PublicationState>,
+    checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
+}
+
+impl Drop for RunHandle {
+    fn drop(&mut self) {
+        self.process.cancel();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcessStatus {
     Running,
-    Stopped,
+    ExitedSuccess,
+    ExitedFailure,
     Unconfirmed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublicationState {
+    Inactive,
+    Active,
+    Fenced,
 }
 
 pub struct RunContext {
@@ -98,14 +125,20 @@ impl AgentRunner for DirectProcessRunner {
                     required: format!("{:?}", context.required_isolation),
                 }));
             }
-            let (process, output) = start_owned_process(
-                leases,
-                context.worktree_handle,
-                &context.owner,
-                &context.task,
-                context.timing,
-                context.launch,
-            )
+            let run_id = context.run_id;
+            let attempt = context.attempt;
+            let (process, output) = tokio::task::spawn_blocking(move || {
+                start_owned_process(
+                    leases,
+                    context.worktree_handle,
+                    &context.owner,
+                    &context.task,
+                    context.timing,
+                    context.launch,
+                )
+            })
+            .await
+            .map_err(|_| runner_lost(run_id))?
             .map_err(|error| match error {
                 WorkerError::Lease(LeaseError::OccupiedByAgent { owner, task_id, .. })
                 | WorkerError::Lease(LeaseError::RepositoryLeaseOccupied { owner, task_id }) => {
@@ -115,40 +148,54 @@ impl AgentRunner for DirectProcessRunner {
                 WorkerError::Lease(
                     LeaseError::Fenced | LeaseError::RepositoryLeaseFenced { .. },
                 ) => run_error(AgentRunError::LeaseFenced {
-                    run_id: context.run_id.to_hex(),
-                    attempt: context.attempt.value(),
+                    run_id: run_id.to_hex(),
+                    attempt: attempt.value(),
                 }),
-                _ => runner_lost(context.run_id),
+                _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
-            let (status, receiver) = watch::channel(ProcessStatus::Running);
             tokio::spawn(drain_output(output));
+            if process.wait_started().await.is_err() {
+                process.cancel();
+                return match process.wait().await {
+                    Ok(_) => Err(runner_lost(run_id)),
+                    Err(_) => Err(stop_unconfirmed(run_id)),
+                };
+            }
+            let (status, receiver) = watch::channel(ProcessStatus::Running);
+            let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
             let monitored = Arc::clone(&process);
             tokio::spawn(async move {
-                let settled = if monitored.wait().await.is_ok() {
-                    ProcessStatus::Stopped
-                } else {
-                    ProcessStatus::Unconfirmed
+                let settled = match monitored.wait().await {
+                    Ok(WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE }) => {
+                        ProcessStatus::ExitedSuccess
+                    }
+                    Ok(_) => ProcessStatus::ExitedFailure,
+                    Err(_) => ProcessStatus::Unconfirmed,
                 };
                 status.send_replace(settled);
             });
             Ok(RunHandle {
-                run_id: context.run_id,
-                attempt: context.attempt,
+                run_id,
+                attempt,
                 process,
                 status: receiver,
+                publication,
+                checkpoint: None,
             })
         })
     }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
         let status = *handle.status.borrow();
+        let run_id = handle.run_id;
         Box::pin(async move {
-            Ok(match status {
-                ProcessStatus::Running => RunnerLiveness::Alive,
-                ProcessStatus::Stopped => RunnerLiveness::Exited,
-                ProcessStatus::Unconfirmed => RunnerLiveness::Unknown,
-            })
+            match status {
+                ProcessStatus::Running => Ok(RunnerLiveness::Alive),
+                ProcessStatus::ExitedSuccess => Ok(RunnerLiveness::Exited),
+                ProcessStatus::ExitedFailure => Err(runner_lost(run_id)),
+                ProcessStatus::Unconfirmed => Ok(RunnerLiveness::Unknown),
+            }
         })
     }
 
@@ -156,12 +203,21 @@ impl AgentRunner for DirectProcessRunner {
         let process = Arc::clone(&handle.process);
         let mut status = handle.status.clone();
         let run_id = handle.run_id;
+        let attempt = handle.attempt;
         Box::pin(async move {
             process.cancel();
             while *status.borrow_and_update() == ProcessStatus::Running {
                 status.changed().await.map_err(|_| stop_unconfirmed(run_id))?;
             }
-            Ok(RunnerStopReport { confirmed: *status.borrow() == ProcessStatus::Stopped })
+            Ok(RunnerStopReport {
+                run_id,
+                attempt,
+                confirmed: matches!(
+                    *status.borrow(),
+                    ProcessStatus::ExitedSuccess | ProcessStatus::ExitedFailure
+                ),
+                publication_settled: false,
+            })
         })
     }
 }
@@ -172,12 +228,26 @@ async fn drain_output(mut output: WorkerOutputReceiver) {
 
 #[derive(Debug, Clone)]
 pub enum RunTransition {
-    Prepare { lease_id: String, fence: RepositoryLeaseFence, owner_instance_id: String },
+    Prepare {
+        lease_id: String,
+        fence: RepositoryLeaseFence,
+        owner_instance_id: String,
+    },
     WorktreeCreated(AgentWorktreeIdentity),
+    WorktreeRecovered {
+        identity: AgentWorktreeIdentity,
+        lease_id: String,
+        fence: RepositoryLeaseFence,
+        owner_instance_id: String,
+    },
     Started(IsolationClass),
     PauseRequested,
     Paused,
-    Resume { lease_id: String, fence: RepositoryLeaseFence, owner_instance_id: String },
+    Resume {
+        lease_id: String,
+        fence: RepositoryLeaseFence,
+        owner_instance_id: String,
+    },
     CancelRequested,
     Cancelled,
     Completed,
@@ -197,6 +267,9 @@ pub fn apply_run_transition(
     let (to, kind) = match (from, transition) {
         (Queued, RunTransition::Prepare { .. }) => (Preparing, RunStepKind::Admission),
         (Preparing, RunTransition::WorktreeCreated(_)) => (Preparing, RunStepKind::WorktreeCreate),
+        (Preparing, RunTransition::WorktreeRecovered { .. }) => {
+            (Preparing, RunStepKind::WorktreeCreate)
+        }
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
@@ -243,7 +316,8 @@ pub fn apply_run_transition(
             next.lease_fence = Some(fence.get());
             next.owner_instance_id = Some(owner_instance_id.clone());
         }
-        RunTransition::WorktreeCreated(identity) => {
+        RunTransition::WorktreeCreated(identity)
+        | RunTransition::WorktreeRecovered { identity, .. } => {
             if identity.repository_id != next.run.repository_id || next.run.worktree_id.is_some() {
                 return Err(run_error(AgentRunError::WorktreeChanged {
                     run_id: next.run.run_id.to_hex(),
@@ -254,6 +328,19 @@ pub fn apply_run_transition(
                 Some(identity.canonical_path.to_str().ok_or_else(persistence)?.to_owned());
             next.worktree_admin_identity = Some(identity.admin_identity.clone());
             next.run.disposition = WorktreeDisposition::Active;
+            if let RunTransition::WorktreeRecovered { lease_id, fence, owner_instance_id, .. } =
+                transition
+            {
+                if lease_id.is_empty() || owner_instance_id.is_empty() {
+                    return Err(run_error(AgentRunError::InvalidRequest));
+                }
+                if current.lease_fence.is_some_and(|previous| fence.get() <= previous) {
+                    return Err(fenced(&current.run));
+                }
+                next.lease_id = Some(lease_id.clone());
+                next.lease_fence = Some(fence.get());
+                next.owner_instance_id = Some(owner_instance_id.clone());
+            }
         }
         RunTransition::Started(isolation) => {
             if *isolation != next.run.required_isolation || next.run.worktree_id.is_none() {
@@ -266,6 +353,9 @@ pub fn apply_run_transition(
         RunTransition::Resume { lease_id, fence, owner_instance_id } => {
             if lease_id.is_empty() || owner_instance_id.is_empty() {
                 return Err(run_error(AgentRunError::InvalidRequest));
+            }
+            if current.lease_fence.is_some_and(|previous| fence.get() <= previous) {
+                return Err(fenced(&current.run));
             }
             next.run.attempt = increment_attempt(next.run.attempt)?;
             next.lease_id = Some(lease_id.clone());
@@ -286,16 +376,33 @@ pub fn apply_run_transition(
         }
         RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
             next.run.failure = Some(*reason);
+            if matches!(transition, RunTransition::RecoveryBlocked(_))
+                && next.run.worktree_id.is_some()
+            {
+                next.run.disposition = WorktreeDisposition::RetainedUnknown;
+            }
         }
         RunTransition::Cleanup(disposition) => {
-            if !matches!(
-                disposition,
-                WorktreeDisposition::RetainedDirty
-                    | WorktreeDisposition::RetainedUnknown
-                    | WorktreeDisposition::CleanRemovable
-                    | WorktreeDisposition::Removed
-            ) {
-                return Err(run_error(AgentRunError::InvalidRequest));
+            let allowed = match next.run.disposition {
+                WorktreeDisposition::Active
+                | WorktreeDisposition::RetainedDirty
+                | WorktreeDisposition::RetainedUnknown => matches!(
+                    disposition,
+                    WorktreeDisposition::RetainedDirty
+                        | WorktreeDisposition::RetainedUnknown
+                        | WorktreeDisposition::CleanRemovable
+                ),
+                WorktreeDisposition::CleanRemovable => matches!(
+                    disposition,
+                    WorktreeDisposition::RetainedDirty
+                        | WorktreeDisposition::RetainedUnknown
+                        | WorktreeDisposition::CleanRemovable
+                        | WorktreeDisposition::Removed
+                ),
+                WorktreeDisposition::None | WorktreeDisposition::Removed => false,
+            };
+            if !allowed {
+                return Err(invalid_transition(from, transition));
             }
             next.run.disposition = *disposition;
         }
@@ -385,7 +492,7 @@ impl RunLifecycle {
         Self { store, runner }
     }
 
-    pub async fn transition(
+    async fn transition(
         &self,
         run_id: AgentRunId,
         revision: u64,
@@ -401,14 +508,47 @@ impl RunLifecycle {
         Ok(next)
     }
 
-    pub async fn create_worktree<P: RepositoryLeasePermit>(
+    pub async fn prepare<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        now_ms: i64,
+    ) -> Result<AgentRunRecord> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        if current.run.state != RunState::Queued {
+            return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
+        }
+        self.check_permit(&current, permit)?;
+        self.validate_permit(&current, permit)?;
+        let holder = permit.grant().record().holder();
+        if holder.task_id() != current.task_ref {
+            return Err(fenced(&current.run));
+        }
+        self.transition(
+            run_id,
+            revision,
+            RunTransition::Prepare {
+                lease_id: holder.lease_id().to_hex(),
+                fence: permit.grant().record().fence(),
+                owner_instance_id: holder.owner().to_owned(),
+            },
+            now_ms,
+        )
+        .await
+    }
+
+    pub async fn create_worktree<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         run_id: AgentRunId,
         revision: u64,
         repository_path: &str,
         leased_root: &Path,
         worktree_id: shared_types::WorktreeId,
-        permit: &P,
+        permit: &Arc<P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
@@ -429,28 +569,38 @@ impl RunLifecycle {
                 }),
             ));
         }
-        self.check_permit(&current, permit)?;
-        let repository = repository_identity(repository_path)
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        self.check_permit(&current, permit.as_ref())?;
+        let repository_path_owned = repository_path.to_owned();
+        let repository =
+            tokio::task::spawn_blocking(move || repository_identity(&repository_path_owned))
+                .await
+                .map_err(|_| persistence())?
+                .map_err(|_| {
+                    run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+                })?;
         if repository != Path::new(&current.run.repository_id) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
         if permit.grant().record().worktree_path() != leased_root.join(run_id.to_hex()).as_path() {
             return Err(fenced(&current.run));
         }
-        let identity = self.with_publication(&current, permit, || {
-            create_agent_worktree(repository_path, leased_root, run_id, worktree_id)
-        })?;
+        let repository_path = repository_path.to_owned();
+        let leased_root = leased_root.to_path_buf();
+        let identity = self
+            .with_publication(&current, permit, move || {
+                create_agent_worktree(&repository_path, &leased_root, run_id, worktree_id)
+            })
+            .await?;
         self.transition(run_id, revision, RunTransition::WorktreeCreated(identity), now_ms).await
     }
 
-    pub async fn recover_orphan<P: RepositoryLeasePermit>(
+    pub async fn recover_orphan<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         run_id: AgentRunId,
         revision: u64,
         repository_path: &str,
         leased_root: &Path,
-        permit: &P,
+        permit: &Arc<P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
@@ -460,23 +610,38 @@ impl RunLifecycle {
         if current.run.state != RunState::Preparing || current.run.worktree_id.is_some() {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
-        self.check_reconcile_permit(&current, permit)?;
-        let identity = self.with_publication(&current, permit, || {
-            identify_agent_worktree(repository_path, leased_root, run_id)
-        })?;
+        self.check_reconcile_permit(&current, permit.as_ref())?;
+        let repository_path = repository_path.to_owned();
+        let leased_root = leased_root.to_path_buf();
+        let identity = self
+            .with_publication(&current, permit, move || {
+                identify_agent_worktree(&repository_path, &leased_root, run_id)
+            })
+            .await?;
         if identity.repository_id != current.run.repository_id
             || permit.grant().record().worktree_path() != identity.canonical_path.as_path()
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        self.transition(run_id, revision, RunTransition::WorktreeCreated(identity), now_ms).await
+        self.transition(
+            run_id,
+            revision,
+            RunTransition::WorktreeRecovered {
+                identity,
+                lease_id: permit.grant().record().holder().lease_id().to_hex(),
+                fence: permit.grant().record().fence(),
+                owner_instance_id: permit.grant().record().holder().owner().to_owned(),
+            },
+            now_ms,
+        )
+        .await
     }
 
-    pub async fn start<P: RepositoryLeasePermit>(
+    pub async fn start<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         run_id: AgentRunId,
         revision: u64,
-        permit: &P,
+        permit: &Arc<P>,
         context: RunContext,
         now_ms: i64,
     ) -> Result<(AgentRunRecord, RunHandle)> {
@@ -487,7 +652,7 @@ impl RunLifecycle {
         if now_ms < current.run.updated_at_ms {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
-        self.check_permit(&current, permit)?;
+        self.check_permit(&current, permit.as_ref())?;
         if current.run.required_isolation != self.runner.isolation() {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", current.run.required_isolation),
@@ -512,30 +677,16 @@ impl RunLifecycle {
         if context.worktree.repository_id != current.run.repository_id {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        self.inspect_worktree(&current, &context.repository_path, &context.leased_root, permit)?;
-        let publication = permit.enter_publication().map_err(|_| fenced(&current.run))?;
-        let first = publication.checkpoint();
-        let started = match first {
-            Ok(()) => self.runner.start(context).await,
-            Err(_) => Err(fenced(&current.run)),
-        };
-        let checked = publication.checkpoint();
-        let released = publication.release();
-        let handle = started?;
-        if checked.is_err() || released.is_err() {
-            let report = self.runner.stop(&handle).await?;
-            if !report.confirmed {
-                return Err(stop_unconfirmed(run_id));
-            }
-            return Err(fenced(&current.run));
-        }
+        self.inspect_worktree(&current, &context.repository_path, &context.leased_root, permit)
+            .await?;
+        let handle = self.start_with_fence(&current, permit, context).await?;
         match self
             .transition(run_id, revision, RunTransition::Started(self.runner.isolation()), now_ms)
             .await
         {
             Ok(record) => Ok((record, handle)),
             Err(error) => {
-                let report = self.stop_with_fence(&current, permit, &handle).await?;
+                let report = self.runner.stop(&handle).await?;
                 if !report.confirmed {
                     return Err(stop_unconfirmed(run_id));
                 }
@@ -560,6 +711,18 @@ impl RunLifecycle {
             return Ok(current);
         }
         self.check_permit(&current, permit)?;
+        if let Some(handle) = handle {
+            self.check_handle(&current, handle)?;
+        }
+        match handle.map(|handle| *handle.publication.borrow()) {
+            Some(PublicationState::Active) => {
+                if let Some(handle) = handle {
+                    self.checkpoint_handle(&current, handle).await?;
+                }
+            }
+            Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
+            Some(PublicationState::Inactive) | None => self.validate_permit(&current, permit)?,
+        }
         let needs_stop_proof = matches!(
             current.run.state,
             RunState::Running | RunState::Cancelling | RunState::RecoveryBlocked
@@ -571,8 +734,22 @@ impl RunLifecycle {
             self.transition(run_id, revision, RunTransition::CancelRequested, now_ms).await?
         };
         if let Some(handle) = handle {
-            self.check_handle(&intent, handle)?;
-            let report = self.stop_with_fence(&intent, permit, handle).await?;
+            let report = match self.stop_with_fence(&intent, permit, handle).await {
+                Ok(report) => report,
+                Err(Error::AgentRun {
+                    reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
+                }) => {
+                    return self
+                        .transition(
+                            run_id,
+                            intent.run.revision,
+                            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                            now_ms,
+                        )
+                        .await;
+                }
+                Err(error) => return Err(error),
+            };
             if !report.confirmed {
                 return self
                     .transition(
@@ -612,6 +789,18 @@ impl RunLifecycle {
             return Ok(current);
         }
         self.check_permit(&current, permit)?;
+        if let Some(handle) = handle {
+            self.check_handle(&current, handle)?;
+        }
+        match handle.map(|handle| *handle.publication.borrow()) {
+            Some(PublicationState::Active) => {
+                if let Some(handle) = handle {
+                    self.checkpoint_handle(&current, handle).await?;
+                }
+            }
+            Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
+            Some(PublicationState::Inactive) | None => self.validate_permit(&current, permit)?,
+        }
         let intent = if current.run.state == RunState::Pausing {
             current
         } else {
@@ -630,8 +819,22 @@ impl RunLifecycle {
                     .await;
             }
         };
-        self.check_handle(&intent, handle)?;
-        let report = self.stop_with_fence(&intent, permit, handle).await?;
+        let report = match self.stop_with_fence(&intent, permit, handle).await {
+            Ok(report) => report,
+            Err(Error::AgentRun {
+                reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
+            }) => {
+                return self
+                    .transition(
+                        run_id,
+                        intent.run.revision,
+                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                        now_ms,
+                    )
+                    .await;
+            }
+            Err(error) => return Err(error),
+        };
         if !report.confirmed {
             return self
                 .transition(
@@ -645,13 +848,13 @@ impl RunLifecycle {
         self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await
     }
 
-    pub async fn resume<P: RepositoryLeasePermit>(
+    pub async fn resume<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         run_id: AgentRunId,
         revision: u64,
         repository_path: &str,
         leased_root: &Path,
-        permit: &P,
+        permit: &Arc<P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
@@ -668,8 +871,8 @@ impl RunLifecycle {
                 },
             ));
         }
-        self.check_reconcile_permit(&current, permit)?;
-        self.inspect_worktree(&current, repository_path, leased_root, permit)?;
+        self.check_reconcile_permit(&current, permit.as_ref())?;
+        self.inspect_worktree(&current, repository_path, leased_root, permit).await?;
         self.transition(
             run_id,
             revision,
@@ -683,23 +886,30 @@ impl RunLifecycle {
         .await
     }
 
-    pub async fn reconcile_one<P: RepositoryLeasePermit>(
+    pub async fn reconcile_one<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         current: AgentRunRecord,
         repository_path: &str,
         leased_root: &Path,
-        permit: &P,
+        permit: &Arc<P>,
         observation: ReconcileObservation,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
+        let stored = self.store.get_agent_run(current.run.run_id).await?;
+        if stored.run.revision != current.run.revision {
+            return Err(run_error(AgentRunError::RevisionConflict {
+                run_id: current.run.run_id.to_hex(),
+            }));
+        }
         if matches!(current.run.state, RunState::Completed | RunState::Failed | RunState::Cancelled)
         {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
         if observation == ReconcileObservation::LiveOwner {
+            self.check_permit(&current, permit.as_ref())?;
             return Ok(current);
         }
-        self.check_reconcile_permit(&current, permit)?;
+        self.check_reconcile_permit(&current, permit.as_ref())?;
         if observation == ReconcileObservation::Unknown {
             if current.run.state == RunState::RecoveryBlocked {
                 return Ok(current);
@@ -715,7 +925,7 @@ impl RunLifecycle {
         }
         if current.run.worktree_id.is_some() {
             if let Err(error) =
-                self.inspect_worktree(&current, repository_path, leased_root, permit)
+                self.inspect_worktree(&current, repository_path, leased_root, permit).await
             {
                 if matches!(
                     error,
@@ -751,12 +961,24 @@ impl RunLifecycle {
                 return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
             }
         };
-        self.transition(current.run.run_id, current.run.revision, transition, now_ms).await
+        let settled =
+            self.transition(current.run.run_id, current.run.revision, transition, now_ms).await?;
+        if settled.run.state == RunState::Failed && settled.run.worktree_id.is_some() {
+            self.transition(
+                settled.run.run_id,
+                settled.run.revision,
+                RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                now_ms,
+            )
+            .await
+        } else {
+            Ok(settled)
+        }
     }
 
     pub async fn reconcile<P, F>(&self, mut authority: F, now_ms: i64) -> Result<ReconcileReport>
     where
-        P: RepositoryLeasePermit,
+        P: RepositoryLeasePermit + Sync + 'static,
         F: FnMut(
             &AgentRunRecord,
         ) -> Result<Option<(String, PathBuf, Arc<P>, ReconcileObservation)>>,
@@ -774,13 +996,40 @@ impl RunLifecycle {
                             record.clone(),
                             &repository_path,
                             &leased_root,
-                            permit.as_ref(),
+                            &permit,
                             observation,
                             now_ms,
                         )
                         .await?
                     }
-                    None => record.clone(),
+                    None => {
+                        if record.run.state == RunState::RecoveryBlocked
+                            && record.run.failure == Some(RunFailure::WorktreeChanged)
+                        {
+                            record.clone()
+                        } else {
+                            let transition = if matches!(
+                                record.run.state,
+                                RunState::Running
+                                    | RunState::Pausing
+                                    | RunState::Cancelling
+                                    | RunState::RecoveryBlocked
+                            ) || record.run.state == RunState::Preparing
+                                && record.run.worktree_id.is_some()
+                            {
+                                RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged)
+                            } else {
+                                RunTransition::Failed(RunFailure::WorktreeChanged)
+                            };
+                            self.transition(
+                                record.run.run_id,
+                                record.run.revision,
+                                transition,
+                                now_ms,
+                            )
+                            .await?
+                        }
+                    }
                 };
                 if settled.run.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;
@@ -796,13 +1045,13 @@ impl RunLifecycle {
         }
     }
 
-    pub async fn cleanup<P: RepositoryLeasePermit>(
+    pub async fn cleanup<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         run_id: AgentRunId,
         revision: u64,
         repository_path: &str,
         leased_root: &Path,
-        permit: &P,
+        permit: &Arc<P>,
         stop: RunnerStopReport,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
@@ -824,17 +1073,29 @@ impl RunLifecycle {
         {
             return Ok(current);
         }
-        if !stop.confirmed {
+        if stop.run_id != run_id || stop.attempt != current.run.attempt {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
+        if !stop.confirmed || !stop.publication_settled {
             return Err(stop_unconfirmed(run_id));
         }
-        self.check_terminal_permit(&current, permit)?;
+        self.check_terminal_permit(&current, permit.as_ref())?;
         if now_ms < current.run.updated_at_ms {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
         let identity = self.worktree_identity(&current)?;
-        let inspection = self.with_publication(&current, permit, || {
-            inspect_agent_worktree(repository_path, leased_root, &identity)
-        });
+        let inspection = self
+            .with_publication(&current, permit, {
+                let repository_path = repository_path.to_owned();
+                let leased_root = leased_root.to_path_buf();
+                let identity = identity.clone();
+                move || {
+                    inspect_agent_worktree(&repository_path, &leased_root, &identity).map_err(
+                        |_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }),
+                    )
+                }
+            })
+            .await;
         match inspection {
             Ok(inspection) if inspection.locked => {
                 self.transition(
@@ -863,9 +1124,12 @@ impl RunLifecycle {
                         now_ms,
                     )
                     .await?;
-                self.with_publication(&pending, permit, || {
-                    remove_clean_agent_worktree(repository_path, leased_root, &identity)
-                })?;
+                let repository_path = repository_path.to_owned();
+                let leased_root = leased_root.to_path_buf();
+                self.with_publication(&pending, permit, move || {
+                    remove_clean_agent_worktree(&repository_path, &leased_root, &identity)
+                })
+                .await?;
                 self.transition(
                     run_id,
                     pending.run.revision,
@@ -887,12 +1151,129 @@ impl RunLifecycle {
         }
     }
 
+    pub async fn stop<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        handle: &RunHandle,
+    ) -> Result<RunnerStopReport> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        if !matches!(
+            current.run.state,
+            RunState::Pausing
+                | RunState::Cancelling
+                | RunState::Completed
+                | RunState::Failed
+                | RunState::Cancelled
+                | RunState::RecoveryBlocked
+        ) {
+            return Err(invalid_transition(current.run.state, &RunTransition::Cancelled));
+        }
+        self.check_permit(&current, permit)?;
+        self.check_handle(&current, handle)?;
+        let publication_state = *handle.publication.borrow();
+        match publication_state {
+            PublicationState::Active => self.checkpoint_handle(&current, handle).await?,
+            PublicationState::Fenced => return Err(fenced(&current.run)),
+            PublicationState::Inactive => self.validate_permit(&current, permit)?,
+        }
+        self.stop_with_fence(&current, permit, handle).await
+    }
+
+    pub async fn settle<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        handle: &RunHandle,
+        now_ms: i64,
+    ) -> Result<AgentRunRecord> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        if current.run.state != RunState::Running {
+            return Err(invalid_transition(current.run.state, &RunTransition::Completed));
+        }
+        self.check_permit(&current, permit)?;
+        self.check_handle(&current, handle)?;
+        let liveness = self.runner.inspect(handle).await;
+        match liveness {
+            Ok(RunnerLiveness::Alive) => {
+                let publication_state = *handle.publication.borrow();
+                match publication_state {
+                    PublicationState::Active => self.checkpoint_handle(&current, handle).await?,
+                    PublicationState::Inactive => self.validate_permit(&current, permit)?,
+                    PublicationState::Fenced => return Err(fenced(&current.run)),
+                }
+                Ok(current)
+            }
+            Ok(RunnerLiveness::Unknown) => {
+                if *handle.publication.borrow() == PublicationState::Fenced {
+                    return Err(fenced(&current.run));
+                }
+                self.transition(
+                    run_id,
+                    revision,
+                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    now_ms,
+                )
+                .await
+            }
+            Ok(RunnerLiveness::Exited) => {
+                self.wait_publication(&current, handle).await?;
+                self.validate_permit(&current, permit)?;
+                self.transition(run_id, revision, RunTransition::Completed, now_ms).await
+            }
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }) => {
+                self.wait_publication(&current, handle).await?;
+                self.validate_permit(&current, permit)?;
+                let failed = self
+                    .transition(
+                        run_id,
+                        revision,
+                        RunTransition::Failed(RunFailure::RunnerLost),
+                        now_ms,
+                    )
+                    .await?;
+                if failed.run.worktree_id.is_some() {
+                    self.transition(
+                        run_id,
+                        failed.run.revision,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                        now_ms,
+                    )
+                    .await
+                } else {
+                    Ok(failed)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     async fn stop_with_fence<P: RepositoryLeasePermit>(
         &self,
         record: &AgentRunRecord,
         permit: &P,
         handle: &RunHandle,
     ) -> Result<RunnerStopReport> {
+        let publication_state = *handle.publication.borrow();
+        if publication_state == PublicationState::Fenced {
+            return Err(fenced(&record.run));
+        }
+        if publication_state == PublicationState::Active {
+            let mut report = self.runner.stop(handle).await?;
+            if report.confirmed {
+                self.wait_publication(record, handle).await?;
+                report.publication_settled = true;
+            }
+            return Ok(report);
+        }
         let publication = permit.enter_publication().map_err(|_| fenced(&record.run))?;
         let first = publication.checkpoint();
         let stopped = match first {
@@ -901,30 +1282,165 @@ impl RunLifecycle {
         };
         let checked = publication.checkpoint();
         let released = publication.release();
-        let report = stopped?;
+        let mut report = stopped?;
         checked.map_err(|_| fenced(&record.run))?;
         released.map_err(|_| fenced(&record.run))?;
+        report.publication_settled = true;
         Ok(report)
     }
 
-    fn with_publication<P: RepositoryLeasePermit, T>(
+    async fn checkpoint_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
+        let sender = handle.checkpoint.as_ref().ok_or_else(|| fenced(&record.run))?;
+        let (reply, result) = oneshot::channel();
+        sender.send(reply).await.map_err(|_| fenced(&record.run))?;
+        result.await.map_err(|_| fenced(&record.run))?
+    }
+
+    async fn wait_publication(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
+        let mut publication = handle.publication.clone();
+        loop {
+            let state = *publication.borrow_and_update();
+            match state {
+                PublicationState::Inactive => return Ok(()),
+                PublicationState::Fenced => return Err(fenced(&record.run)),
+                PublicationState::Active => {
+                    publication.changed().await.map_err(|_| fenced(&record.run))?;
+                }
+            }
+        }
+    }
+
+    async fn start_with_fence<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         record: &AgentRunRecord,
-        permit: &P,
-        operation: impl FnOnce() -> Result<T>,
+        permit: &Arc<P>,
+        context: RunContext,
+    ) -> Result<RunHandle> {
+        let permit = Arc::clone(permit);
+        let runner = Arc::clone(&self.runner);
+        let run = record.run.clone();
+        let (sender, receiver) = oneshot::channel();
+        tokio::spawn(async move {
+            let publication = match permit.enter_publication() {
+                Ok(publication) => publication,
+                Err(_) => {
+                    let _sent = sender.send(Err(fenced(&run)));
+                    return;
+                }
+            };
+            if publication.checkpoint().is_err() {
+                let _released = publication.release();
+                let _sent = sender.send(Err(fenced(&run)));
+                return;
+            }
+            let handle = match runner.start(context).await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    let unconfirmed = matches!(
+                        error,
+                        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
+                    );
+                    if unconfirmed {
+                        let _sent = sender.send(Err(error));
+                        std::future::pending::<()>().await;
+                        return;
+                    }
+                    let settled = if publication.release().is_ok() { error } else { fenced(&run) };
+                    let _sent = sender.send(Err(settled));
+                    return;
+                }
+            };
+            if publication.checkpoint().is_err() {
+                let stopped = runner.stop(&handle).await;
+                let error = match stopped {
+                    Ok(report) if report.confirmed => fenced(&run),
+                    Ok(_) | Err(_) => stop_unconfirmed(run.run_id),
+                };
+                let unconfirmed = matches!(
+                    error,
+                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
+                );
+                let _sent = sender.send(Err(error));
+                if unconfirmed {
+                    std::future::pending::<()>().await;
+                }
+                let _released = publication.release();
+                return;
+            }
+            let (publication_sender, publication_receiver) =
+                watch::channel(PublicationState::Active);
+            let (checkpoint_sender, mut checkpoints) =
+                mpsc::channel(FENCE_CHECKPOINT_QUEUE_CAPACITY);
+            let mut handle = handle;
+            handle.publication = publication_receiver;
+            handle.checkpoint = Some(checkpoint_sender);
+            let mut status = handle.status.clone();
+            let process = Arc::clone(&handle.process);
+            let _sent = sender.send(Ok(handle));
+            let mut checkpoint_open = true;
+            while *status.borrow_and_update() == ProcessStatus::Running {
+                tokio::select! {
+                    changed = status.changed() => {
+                        if changed.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                    request = checkpoints.recv(), if checkpoint_open => {
+                        match request {
+                            Some(reply) => {
+                                let result = publication.checkpoint().map_err(|_| fenced(&run));
+                                if result.is_err() {
+                                    publication_sender.send_replace(PublicationState::Fenced);
+                                    process.cancel();
+                                }
+                                let _sent = reply.send(result);
+                            }
+                            None => checkpoint_open = false,
+                        }
+                    }
+                }
+            }
+            if *status.borrow() == ProcessStatus::Unconfirmed {
+                std::future::pending::<()>().await;
+            }
+            if publication.checkpoint().is_err() {
+                publication_sender.send_replace(PublicationState::Fenced);
+                std::future::pending::<()>().await;
+            }
+            let state = if publication.release().is_ok() {
+                PublicationState::Inactive
+            } else {
+                PublicationState::Fenced
+            };
+            publication_sender.send_replace(state);
+        });
+        receiver.await.map_err(|_| runner_lost(record.run.run_id))?
+    }
+
+    async fn with_publication<P: RepositoryLeasePermit + Sync + 'static, T: Send + 'static>(
+        &self,
+        record: &AgentRunRecord,
+        permit: &Arc<P>,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let publication = permit.enter_publication().map_err(|_| fenced(&record.run))?;
-        let first = publication.checkpoint();
-        let result = match first {
-            Ok(()) => operation(),
-            Err(_) => Err(fenced(&record.run)),
-        };
-        let checked = publication.checkpoint();
-        let released = publication.release();
-        let value = result?;
-        checked.map_err(|_| fenced(&record.run))?;
-        released.map_err(|_| fenced(&record.run))?;
-        Ok(value)
+        let permit = Arc::clone(permit);
+        let run = record.run.clone();
+        tokio::task::spawn_blocking(move || {
+            let publication = permit.enter_publication().map_err(|_| fenced(&run))?;
+            let first = publication.checkpoint();
+            let result = match first {
+                Ok(()) => operation(),
+                Err(_) => Err(fenced(&run)),
+            };
+            let checked = publication.checkpoint();
+            let released = publication.release();
+            let value = result?;
+            checked.map_err(|_| fenced(&run))?;
+            released.map_err(|_| fenced(&run))?;
+            Ok(value)
+        })
+        .await
+        .map_err(|_| persistence())?
     }
 
     fn check_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
@@ -971,7 +1487,7 @@ impl RunLifecycle {
         {
             return Err(fenced(&record.run));
         }
-        Ok(())
+        self.validate_permit(record, permit)
     }
 
     fn check_terminal_permit<P: RepositoryLeasePermit>(
@@ -994,6 +1510,19 @@ impl RunLifecycle {
         {
             return Err(fenced(&record.run));
         }
+        self.validate_permit(record, permit)
+    }
+
+    fn validate_permit<P: RepositoryLeasePermit>(
+        &self,
+        record: &AgentRunRecord,
+        permit: &P,
+    ) -> Result<()> {
+        let publication = permit.enter_publication().map_err(|_| fenced(&record.run))?;
+        let checked = publication.checkpoint();
+        let released = publication.release();
+        checked.map_err(|_| fenced(&record.run))?;
+        released.map_err(|_| fenced(&record.run))?;
         Ok(())
     }
 
@@ -1015,17 +1544,24 @@ impl RunLifecycle {
         }
     }
 
-    fn inspect_worktree<P: RepositoryLeasePermit>(
+    async fn inspect_worktree<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         record: &AgentRunRecord,
         repository_path: &str,
         leased_root: &Path,
-        permit: &P,
+        permit: &Arc<P>,
     ) -> Result<()> {
         let identity = self.worktree_identity(record)?;
-        let inspection = self.with_publication(record, permit, || {
-            inspect_agent_worktree(repository_path, leased_root, &identity)
-        })?;
+        let repository_path = repository_path.to_owned();
+        let leased_root = leased_root.to_path_buf();
+        let run_id = record.run.run_id;
+        let inspection = self
+            .with_publication(record, permit, move || {
+                inspect_agent_worktree(&repository_path, &leased_root, &identity).map_err(|_| {
+                    run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+                })
+            })
+            .await?;
         if !inspection.identity_matches {
             return Err(run_error(AgentRunError::WorktreeChanged {
                 run_id: record.run.run_id.to_hex(),

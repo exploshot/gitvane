@@ -34,6 +34,7 @@ const DRAIN: Duration = Duration::from_secs(10);
 const UPDATES: usize = 64;
 const FLOOD_BYTES: usize = 1024 * 1024;
 const NONZERO_EXIT: u8 = 7;
+const SUCCESS_EXIT: u8 = 0;
 const SHELL: &str = "/bin/sh";
 const MISSING_EXECUTABLE: &str = "/nonexistent/gitvane-worker-fixture";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
@@ -499,7 +500,7 @@ async fn pinned_working_directory_survives_same_path_replacement() {
     let (process, mut output) = fixture.launch(profile, None, limits()).unwrap();
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&fixture.service, &mut output).await;
-    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
     assert_eq!(
         text(&updates, WorkerStream::Stdout).trim(),
         moved.canonicalize().unwrap().to_str().unwrap()
@@ -766,6 +767,29 @@ async fn spawn_failure_reports_launch_failed_and_releases() {
     assert_eq!(updates.len(), 1);
     assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
     assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn launch_readiness_requires_a_spawned_child() {
+    let fixture = Fixture::new();
+    let (process, mut output) = fixture.start(":", limits());
+    tokio::time::timeout(WAIT, process.wait_started()).await.unwrap().unwrap();
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(updates.len(), 1);
+    let profile =
+        WorkerProcessProfile::new(PathBuf::from(MISSING_EXECUTABLE), Vec::new(), Vec::new())
+            .unwrap();
+    let (failed, mut failed_output) = fixture.launch(profile, None, limits()).unwrap();
+    assert!(matches!(
+        tokio::time::timeout(WAIT, failed.wait_started()).await.unwrap(),
+        Err(WorkerError::JoinFailed)
+    ));
+    let result = tokio::time::timeout(WAIT, failed.wait()).await.unwrap();
+    assert!(result.is_err());
+    let updates = collect(&fixture.service, &mut failed_output).await;
+    assert_eq!(updates.len(), 1);
 }
 
 #[tokio::test]

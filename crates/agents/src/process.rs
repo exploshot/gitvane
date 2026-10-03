@@ -29,6 +29,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, OwnedPermit, Receiver, Sender, error::TrySendError};
+use tokio::sync::watch;
 
 pub const MAX_WORKER_PROFILE_ARGUMENTS: usize = 64;
 pub const MAX_WORKER_PROFILE_ENVIRONMENT: usize = 64;
@@ -158,6 +159,14 @@ pub struct WorkerProcessLaunch {
 pub struct OwnedProcess {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
+    readiness: watch::Receiver<LaunchStatus>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaunchStatus {
+    Pending,
+    Ready,
+    Failed,
 }
 impl OwnedProcess {
     pub fn id(&self) -> LeaseId {
@@ -165,6 +174,18 @@ impl OwnedProcess {
     }
     pub fn cancel(&self) {
         self.worker.cancel();
+    }
+    pub async fn wait_started(&self) -> WorkerResult<()> {
+        let mut readiness = self.readiness.clone();
+        loop {
+            match *readiness.borrow_and_update() {
+                LaunchStatus::Ready => return Ok(()),
+                LaunchStatus::Failed => return Err(WorkerError::JoinFailed),
+                LaunchStatus::Pending => {
+                    readiness.changed().await.map_err(|_| WorkerError::JoinFailed)?;
+                }
+            }
+        }
     }
     pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
         let completion = self.worker.wait().await;
@@ -196,6 +217,7 @@ pub fn start_owned_process(
     let finished = Arc::clone(&outcome);
     let entered = Arc::new(AtomicBool::new(false));
     let admitted = Arc::clone(&entered);
+    let (ready_sender, ready_receiver) = watch::channel(LaunchStatus::Pending);
     let directory = worktree.path().to_path_buf();
     let worker = spawn_owned(
         service,
@@ -205,7 +227,7 @@ pub fn start_owned_process(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, directory, sink, recorded)
+            run(context, launch, directory, sink, recorded, ready_sender)
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
@@ -213,7 +235,7 @@ pub fn start_owned_process(
             }
         },
     )?;
-    Ok((OwnedProcess { worker, outcome }, receiver))
+    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver))
 }
 
 fn run(
@@ -222,15 +244,19 @@ fn run(
     directory: PathBuf,
     sink: OutputSink,
     outcome: Arc<OnceLock<WorkerOutcome>>,
+    readiness: watch::Sender<LaunchStatus>,
 ) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(context, &launch, &directory, sink, &recorded)
+            monitor_inner(context, &launch, &directory, sink, &recorded, &readiness)
         })) {
             Ok(result) => result,
-            Err(_) => launch_failed(&recorded, WorkerError::JoinFailed),
+            Err(_) => {
+                readiness.send_replace(LaunchStatus::Failed);
+                launch_failed(&recorded, WorkerError::JoinFailed)
+            }
         };
         let _observed = report.send(result);
     });
@@ -246,15 +272,20 @@ fn monitor_inner(
     directory: &Path,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
+    readiness: &watch::Sender<LaunchStatus>,
 ) -> WorkerResult<()> {
     let started = context
         .begin_mutation()
         .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
     match started {
         Ok((permit, (child, input_pipe))) => {
+            readiness.send_replace(LaunchStatus::Ready);
             settle(&context, permit, child, input_pipe, launch, sink, outcome)
         }
-        Err(error) => launch_failed(outcome, error),
+        Err(error) => {
+            readiness.send_replace(LaunchStatus::Failed);
+            launch_failed(outcome, error)
+        }
     }
 }
 

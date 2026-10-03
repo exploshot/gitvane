@@ -19,8 +19,8 @@ const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 10;
-const EVENT_COUNT: usize = 13;
-const LEGAL_COUNT: usize = 31;
+const EVENT_COUNT: usize = 14;
+const LEGAL_COUNT: usize = 32;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -105,6 +105,12 @@ fn events() -> Vec<RunTransition> {
         RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
         RunTransition::Requeued,
         RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+        RunTransition::WorktreeRecovered {
+            identity: identity(REPOSITORY_ID, WORKTREE_PATH),
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
     ]
 }
 
@@ -112,7 +118,7 @@ fn allowed(state: RunState, event: usize) -> bool {
     use RunState::*;
     match state {
         Queued => matches!(event, 0 | 6 | 9 | 10),
-        Preparing => matches!(event, 1 | 2 | 6 | 9 | 10),
+        Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
         Running => matches!(event, 3 | 6 | 8 | 9 | 10),
         Pausing => matches!(event, 4 | 9 | 10),
         Paused => matches!(event, 5 | 6 | 9 | 10),
@@ -145,7 +151,7 @@ fn transition_matrix_covers_every_state_and_event() {
     let mut illegal = 0;
     for state in states {
         for (index, event) in events.iter().enumerate() {
-            let worktree_path = if state == RunState::Preparing && index == 1 {
+            let worktree_path = if state == RunState::Preparing && matches!(index, 1 | 13) {
                 None
             } else if state == RunState::Queued {
                 None
@@ -185,7 +191,7 @@ impl PublicationPermit for TestPublication {
     }
 }
 
-struct TestPermit(RepositoryLeaseGrant);
+struct TestPermit(RepositoryLeaseGrant, bool);
 
 impl RepositoryLeasePermit for TestPermit {
     type Publication<'permit>
@@ -198,7 +204,7 @@ impl RepositoryLeasePermit for TestPermit {
     }
 
     fn enter_publication(&self) -> Result<Self::Publication<'_>, LeaseError> {
-        Ok(TestPublication)
+        if self.1 { Ok(TestPublication) } else { Err(LeaseError::Fenced) }
     }
 
     fn release(self) -> Result<(), LeaseError> {
@@ -220,7 +226,10 @@ fn permit(repository_id: &Path, worktree_path: &Path, fence: u64) -> TestPermit 
         RepositoryLeaseStatus::Active,
     )
     .expect("control record");
-    TestPermit(RepositoryLeaseGrant::new(repository_id.to_path_buf(), control).expect("grant"))
+    TestPermit(
+        RepositoryLeaseGrant::new(repository_id.to_path_buf(), control).expect("grant"),
+        true,
+    )
 }
 
 fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
@@ -228,6 +237,18 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
         LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("lease service"),
     );
     RunLifecycle::new(store, Arc::new(DirectProcessRunner::new(leases)))
+}
+
+async fn fixture_transition(
+    store: &store::SqlStore,
+    revision: u64,
+    transition: RunTransition,
+    now_ms: i64,
+) -> Result<AgentRunRecord, Error> {
+    let current = store.get_agent_run(run_id()).await?;
+    let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
+    store.transition_agent_run(run_id(), revision, next.clone(), step).await?;
+    Ok(next)
 }
 
 #[tokio::test]
@@ -238,10 +259,10 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
     store.insert_agent_run(record.clone()).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
     let active =
-        lifecycle.transition(run_id(), 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
     assert_eq!(active.run.state, RunState::Preparing);
     assert!(matches!(
-        lifecycle.transition(run_id(), 0, RunTransition::CancelRequested, NEXT_TIME).await,
+        fixture_transition(&store, 0, RunTransition::CancelRequested, NEXT_TIME).await,
         Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
     ));
     let lease = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), FIRST_FENCE);
@@ -275,17 +296,16 @@ async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
     store.insert_agent_run(initial).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
     let prepared =
-        lifecycle.transition(run_id(), 0, events().remove(0), NEXT_TIME).await.expect("prepare");
-    let recorded = lifecycle
-        .transition(
-            run_id(),
-            prepared.run.revision,
-            RunTransition::WorktreeCreated(identity(repository_id_text, worktree_path_text)),
-            NEXT_TIME,
-        )
-        .await
-        .expect("record worktree identity");
-    let lease = permit(&repository_id, &worktree_path, NEXT_FENCE);
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let recorded = fixture_transition(
+        &store,
+        prepared.run.revision,
+        RunTransition::WorktreeCreated(identity(repository_id_text, worktree_path_text)),
+        NEXT_TIME,
+    )
+    .await
+    .expect("record worktree identity");
+    let lease = Arc::new(permit(&repository_id, &worktree_path, NEXT_FENCE));
     let settled = lifecycle
         .reconcile_one(
             recorded,
@@ -310,8 +330,8 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
     let prepared =
-        lifecycle.transition(run_id(), 0, events().remove(0), NEXT_TIME).await.expect("prepare");
-    let lease = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE);
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
     let blocked = lifecycle
         .reconcile_one(
             prepared.clone(),
@@ -358,8 +378,8 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
     store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
     let prepared =
-        lifecycle.transition(run_id(), 0, events().remove(0), NEXT_TIME).await.expect("prepare");
-    let lease = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE);
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
     let failed = lifecycle
         .reconcile_one(
             prepared,
@@ -405,6 +425,39 @@ fn pause_resume_and_cancel_keep_identity_and_advance_attempts() {
     ));
 }
 
+#[test]
+fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identity() {
+    let terminal = record(RunState::Failed, REPOSITORY_ID, Some(WORKTREE_PATH));
+    assert!(matches!(
+        apply_run_transition(
+            &terminal,
+            &RunTransition::Cleanup(WorktreeDisposition::Removed),
+            NEXT_TIME,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
+    ));
+    let (pending, _) = apply_run_transition(
+        &terminal,
+        &RunTransition::Cleanup(WorktreeDisposition::CleanRemovable),
+        NEXT_TIME,
+    )
+    .expect("pending removal");
+    let (removed, _) = apply_run_transition(
+        &pending,
+        &RunTransition::Cleanup(WorktreeDisposition::Removed),
+        NEXT_TIME,
+    )
+    .expect("removed");
+    assert!(matches!(
+        apply_run_transition(
+            &removed,
+            &RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+            NEXT_TIME,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
+    ));
+}
+
 #[tokio::test]
 async fn orphan_recovery_refuses_an_unmatched_worktree() {
     let scratch = tempfile::tempdir().expect("scratch");
@@ -420,8 +473,8 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
         .expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
     let prepared =
-        lifecycle.transition(run_id(), 0, events().remove(0), NEXT_TIME).await.expect("prepare");
-    let lease = permit(&repository_id, &runs_root.join(run_id().to_hex()), NEXT_FENCE);
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let lease = Arc::new(permit(&repository_id, &runs_root.join(run_id().to_hex()), NEXT_FENCE));
     assert!(matches!(
         lifecycle
             .recover_orphan(
@@ -437,4 +490,158 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
     ));
     let retained = store.get_agent_run(run_id()).await.expect("unchanged row");
     assert_eq!(retained.run.revision, prepared.run.revision);
+}
+
+#[test]
+fn recovered_worktree_replaces_the_old_attempt_fence() {
+    let current = record(RunState::Preparing, REPOSITORY_ID, None);
+    let recovered = RunTransition::WorktreeRecovered {
+        identity: identity(REPOSITORY_ID, WORKTREE_PATH),
+        lease_id: LEASE_ID.to_owned(),
+        fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
+        owner_instance_id: OWNER.to_owned(),
+    };
+    let (next, step) = apply_run_transition(&current, &recovered, NEXT_TIME).expect("recovery");
+    assert_eq!(next.lease_fence, Some(NEXT_FENCE));
+    assert_eq!(next.run.worktree_id, Some(worktree_id()));
+    assert_eq!(step.kind, shared_types::agent_runtime::RunStepKind::WorktreeCreate);
+    let stale = RunTransition::WorktreeRecovered {
+        identity: identity(REPOSITORY_ID, WORKTREE_PATH),
+        lease_id: LEASE_ID.to_owned(),
+        fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+        owner_instance_id: OWNER.to_owned(),
+    };
+    assert!(matches!(
+        apply_run_transition(&current, &stale, NEXT_TIME),
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn reconciliation_records_a_missing_repository_as_typed_failure() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
+    let lifecycle = lifecycle(Arc::clone(&store));
+    let report = lifecycle
+        .reconcile::<TestPermit, _>(|_| Ok(None), NEXT_TIME)
+        .await
+        .expect("reconciliation");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 1);
+    let failed = store.get_agent_run(run_id()).await.expect("failed row");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(RunFailure::WorktreeChanged));
+}
+
+#[tokio::test]
+async fn reconciliation_retains_an_unproven_attempt_when_repository_vanishes() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
+    let lifecycle = lifecycle(Arc::clone(&store));
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    fixture_transition(
+        &store,
+        prepared.run.revision,
+        RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_PATH)),
+        NEXT_TIME,
+    )
+    .await
+    .expect("worktree identity");
+    let first = lifecycle
+        .reconcile::<TestPermit, _>(|_| Ok(None), NEXT_TIME)
+        .await
+        .expect("first reconciliation");
+    assert_eq!(first.examined, 1);
+    assert_eq!(first.blocked, 1);
+    assert_eq!(first.settled, 1);
+    let retained = store.get_agent_run(run_id()).await.expect("retained row");
+    assert_eq!(retained.run.state, RunState::RecoveryBlocked);
+    assert_eq!(retained.run.failure, Some(RunFailure::WorktreeChanged));
+    assert_eq!(retained.run.disposition, WorktreeDisposition::RetainedUnknown);
+    let repeated = lifecycle
+        .reconcile::<TestPermit, _>(|_| Ok(None), NEXT_TIME)
+        .await
+        .expect("repeat reconciliation");
+    assert_eq!(repeated.examined, 1);
+    assert_eq!(repeated.settled, 0);
+}
+
+#[tokio::test]
+async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    let initial = record(RunState::Queued, REPOSITORY_ID, None);
+    store.insert_agent_run(initial.clone()).await.expect("insert");
+    let lifecycle = lifecycle(Arc::clone(&store));
+    let prepared = fixture_transition(&store, initial.run.revision, events().remove(0), NEXT_TIME)
+        .await
+        .expect("prepare");
+    let matching =
+        Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), FIRST_FENCE));
+    assert!(matches!(
+        lifecycle
+            .reconcile_one(
+                initial,
+                REPOSITORY_ID,
+                Path::new("/repository/runs"),
+                &matching,
+                ReconcileObservation::LiveOwner,
+                NEXT_TIME,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    let stale = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
+    assert!(matches!(
+        lifecycle
+            .reconcile_one(
+                prepared,
+                REPOSITORY_ID,
+                Path::new("/repository/runs"),
+                &stale,
+                ReconcileObservation::LiveOwner,
+                NEXT_TIME,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn cancelled_grant_refuses_cancel_before_persisting_intent() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    let initial = record(RunState::Queued, REPOSITORY_ID, None);
+    store.insert_agent_run(initial.clone()).await.expect("insert");
+    let lifecycle = lifecycle(Arc::clone(&store));
+    let stale = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), FIRST_FENCE);
+    let stale = TestPermit(stale.0, false);
+    assert!(matches!(
+        lifecycle.cancel(run_id(), initial.run.revision, &stale, None, NEXT_TIME).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    let retained = store.get_agent_run(run_id()).await.expect("unchanged row");
+    assert_eq!(retained.run.state, RunState::Queued);
+    assert_eq!(retained.run.revision, initial.run.revision);
+}
+
+#[tokio::test]
+async fn prepare_requires_a_live_publication_before_cas() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
+    let lifecycle = lifecycle(Arc::clone(&store));
+    let granted = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), FIRST_FENCE);
+    let stale = TestPermit(granted.0.clone(), false);
+    assert!(matches!(
+        lifecycle.prepare(run_id(), 0, &stale, NEXT_TIME).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    let prepared = lifecycle.prepare(run_id(), 0, &granted, NEXT_TIME).await.expect("prepare");
+    assert_eq!(prepared.run.state, RunState::Preparing);
+    assert_eq!(prepared.lease_fence, Some(FIRST_FENCE));
+    assert_eq!(prepared.run.attempt.value(), 1);
 }

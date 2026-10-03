@@ -7,7 +7,38 @@ use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, Error>;
 
-pub struct DeploymentConsentToken(());
+pub struct DeploymentConsentToken {
+    request: RemoteDeploymentConsentRequest,
+}
+
+impl DeploymentConsentToken {
+    pub(crate) fn ensure_target(
+        &self,
+        host: &str,
+        user: Option<&str>,
+        port: u16,
+        proxy_command: Option<&str>,
+        proxy_jump: Option<&str>,
+    ) -> Result<()> {
+        if self.request.host() != host
+            || self.request.user() != user
+            || self.request.port() != port
+            || self.request.proxy_command() != proxy_command
+            || self.request.proxy_jump() != proxy_jump
+        {
+            return Err(Error::ConsentMissing);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_artifact(&self, artifact: &VerifiedDaemonArtifact) -> Result<()> {
+        let offered = RemoteConsentArtifact::from_manifest(artifact.manifest())?;
+        if !self.request.artifacts().contains(&offered) {
+            return Err(Error::ConsentArtifactUnapproved);
+        }
+        Ok(())
+    }
+}
 
 pub trait DaemonDeploymentConsent: Send + Sync {
     fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<()>;
@@ -17,7 +48,7 @@ pub trait DaemonDeploymentConsent: Send + Sync {
         request: &RemoteDeploymentConsentRequest,
     ) -> Result<DeploymentConsentToken> {
         self.evaluate(request)?;
-        Ok(DeploymentConsentToken(()))
+        Ok(DeploymentConsentToken { request: request.clone() })
     }
 }
 

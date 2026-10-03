@@ -135,6 +135,26 @@ fn workspace_dependency_inheritance_resolves_from_workspace_root() {
 }
 
 #[test]
+fn inherited_workspace_package_version_selects_the_matching_lockfile_root() {
+    let member =
+        "[package]\nname = 'member'\nversion.workspace = true\n\n[dependencies]\nserde = '1'\n";
+    let workspace =
+        "[workspace]\nmembers = ['crates/member']\n\n[workspace.package]\nversion = '0.2.0'\n";
+    let lock = "version = 4\n\n[[package]]\nname = 'member'\nversion = '0.1.0'\ndependencies = ['serde']\n\n[[package]]\nname = 'member'\nversion = '0.2.0'\ndependencies = ['serde']\n\n[[package]]\nname = 'serde'\nversion = '1.0.219'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n";
+    let insights = analyze_cargo(CargoAnalysisInput {
+        manifest_path: "crates/member/Cargo.toml",
+        manifest_text: member,
+        workspace_root: "",
+        workspace_manifest: Some(workspace),
+        lockfile: Some(CargoLockfile { path: "Cargo.lock", text: lock }),
+    })
+    .expect("inherited workspace package version");
+    assert_eq!(insights.len(), 1);
+    assert_eq!(insights[0].resolution_state, ResolutionState::Resolved);
+    assert_eq!(insights[0].resolved.as_ref().expect("lockfile match").version, "1.0.219");
+}
+
+#[test]
 fn package_version_inheritance_preserves_dependency_insights() {
     let fixture = toml_edit::ImDocument::parse(INHERITED_PACKAGE_VERSION).expect("valid fixture");
     let expected_count: usize = ["dependencies", "dev-dependencies", "build-dependencies"]

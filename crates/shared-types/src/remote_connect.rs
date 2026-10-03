@@ -138,6 +138,7 @@ pub struct RemoteRepositoryBinding {
     grant_id: RemoteGrantId,
     #[specta(type = String)]
     label: ProtocolText,
+    repository_path: String,
 }
 impl RemoteRepositoryBinding {
     pub fn endpoint(&self) -> &str {
@@ -148,6 +149,9 @@ impl RemoteRepositoryBinding {
     }
     pub fn label(&self) -> &ProtocolText {
         &self.label
+    }
+    pub fn repository_path(&self) -> &str {
+        &self.repository_path
     }
 }
 #[derive(Debug, Clone, Serialize, Type)]
@@ -197,6 +201,7 @@ impl RemoteConnectionCatalog {
                 endpoint,
                 grant_id: repository.grant_id.clone(),
                 label: repository.label.clone(),
+                repository_path: repository.repository_path.clone(),
             });
         }
         Ok(Self {

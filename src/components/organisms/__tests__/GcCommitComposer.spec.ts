@@ -614,6 +614,30 @@ describe('commit draft amend target', () => {
     expect(commands.createCommit).toHaveBeenCalledTimes(1)
   })
 
+  it('submits an unchecked stale amend after an in-flight identity refresh settles', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Commit after identity refresh')
+    await wrapper.get(field('amend')).setValue(true)
+    context.repository.$patch({ status: statusOf(nextSha) })
+    await flushPromises()
+    await wrapper.get(field('amend')).setValue(false)
+
+    const pendingIdentity = deferredIdentity()
+    commands.getCommitIdentity.mockReturnValue(pendingIdentity.promise)
+    context.repository.loadGeneration += 1
+    await wrapper.get('form').trigger('submit')
+    expect(commands.createCommit).not.toHaveBeenCalled()
+
+    pendingIdentity.resolve({ status: 'ok', data: configured })
+    await flushPromises()
+    expect(wrapper.find(field('amendStale')).exists()).toBe(false)
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+    expect(commands.createCommit).toHaveBeenCalledTimes(1)
+    expect(commands.createCommit.mock.calls[0]?.[1].message).toBe('Commit after identity refresh')
+  })
+
   it('blocks an amend while HEAD is unknown without inventing a target', async () => {
     const context = setup()
     const wrapper = mountComposer(context.pinia)

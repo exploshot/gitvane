@@ -15,6 +15,11 @@ use std::io::Cursor;
 use std::path::Path;
 
 const OVERSIZED_REPLACE_TEXT_BYTES: usize = 1_048_577;
+const CRLF_LITERAL_SECRET_CONTENT: &str = "literal-secret\n";
+const CRLF_REGEX_SECRET_CONTENT: &str = "regex-secret42\n";
+const CRLF_REPLACE_TEXT: &[u8] = b"literal-secret\r\nregex:regex-secret[0-9]+\r\n";
+const CRLF_REPLACE_TEXT_FILE: &str = "replace-text.txt";
+const EXPECTED_REDACTED_CRLF_BLOBS: u64 = 2;
 
 #[test]
 fn history_confirmation_rejects_oversized_input_after_bounded_read() {
@@ -137,6 +142,56 @@ fn purge_rejects_oversized_replace_text_file() {
     assert_eq!(status, 2);
     assert_eq!(reply["status"], "failure");
     assert_eq!(reply["code"], "validation");
+}
+
+#[test]
+fn purge_replace_text_matches_crlf_literal_and_regex_patterns() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join(common::TRACKED), CRLF_LITERAL_SECRET_CONTENT).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "secrets", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    std::fs::write(fixture.path.join(common::TRACKED), CRLF_REGEX_SECRET_CONTENT).unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "regex secret", &tree, &[&parent])
+        .unwrap();
+    let replace_text = fixture.path.join(CRLF_REPLACE_TEXT_FILE);
+    std::fs::write(&replace_text, CRLF_REPLACE_TEXT).unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+
+    let (status, reply) = json_in(
+        &fixture.path,
+        [
+            "history",
+            "purge",
+            CRLF_REPLACE_TEXT_FILE,
+            "--replace-text",
+            replace_text.to_str().expect("pattern file path is valid UTF-8"),
+            "--dry-run",
+        ],
+    );
+
+    assert_eq!(status, 0, "{reply}");
+    assert!(
+        reply["result"]["data"]["blobsRedacted"].as_u64().expect("redacted blob count is numeric")
+            >= EXPECTED_REDACTED_CRLF_BLOBS
+    );
 }
 
 #[test]

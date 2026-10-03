@@ -15,6 +15,8 @@ const REDIRECTED_BRANCH: &str = "redirected-branch";
 const REDIRECTED_MARKER: &str = "redirected-hook.args";
 const FAILED_HOOK_FILE: &str = "hook-created.txt";
 const FAILED_HOOK_CONTENT: &str = "preserve me\n";
+const HOOK_OUTPUT_BYTES: usize = 8_388_608;
+const MAX_HOOK_DIAGNOSTIC_BYTES: usize = 4096;
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new(GIT).arg("-C").arg(directory).args(args).output().expect("git runs");
@@ -219,6 +221,40 @@ fn failed_post_checkout_keeps_created_files_and_registered_worktrees_like_git() 
             repo.find_branch(&actual_name, git2::BranchType::Local)
                 .expect("created worktree branch is preserved");
         }
+    }
+}
+
+#[test]
+fn failed_post_checkout_drains_unbounded_output_and_caps_diagnostics() {
+    let root = tempfile::tempdir().expect("tempdir exists");
+    git(root.path(), &["init", "-q", "-b", "main"]);
+    git(root.path(), &["config", "user.name", "Test"]);
+    git(root.path(), &["config", "user.email", "test@example.test"]);
+    std::fs::write(root.path().join("file.txt"), "content\n").expect("file is writable");
+    git(root.path(), &["add", "."]);
+    git(root.path(), &["commit", "-qm", "initial"]);
+    let hooks = root.path().join("custom-hooks");
+    std::fs::create_dir(&hooks).expect("hook directory is creatable");
+    let hook =
+        format!("#!/bin/sh\nhead -c {HOOK_OUTPUT_BYTES} /dev/zero | tr '\\000' x >&2\nexit 1\n");
+    script_fixture::write_executable(&hooks.join("post-checkout"), &hook);
+    git(root.path(), &["config", "core.hooksPath", hooks.to_str().expect("UTF-8 path")]);
+
+    let error = git_engine::add_worktree_from_start(
+        root.path().to_str().expect("UTF-8 repository path"),
+        "large-hook-output",
+        "large-hook-output",
+        "large-hook-output",
+        "HEAD",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("failed post-checkout hook is reported");
+    match error {
+        shared_errors::Error::Worktree { detail, .. } => {
+            assert_eq!(detail.len(), MAX_HOOK_DIAGNOSTIC_BYTES);
+            assert!(detail.bytes().all(|byte| byte == b'x'));
+        }
+        other => panic!("unexpected error: {other}"),
     }
 }
 

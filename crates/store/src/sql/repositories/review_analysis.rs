@@ -16,7 +16,7 @@ use shared_types::{
 };
 
 use crate::sql::error::{
-    bounded_value, list_limit_exceeded, map_backend_error, sql_err, transaction,
+    bounded_value, list_limit_exceeded, map_backend_error, sql_err, sql_failure, transaction,
 };
 use crate::sql::limits::MAX_CONFIGURED_REVIEW_TEAMMATES;
 use crate::sql::records::{fold_login, validate_login};
@@ -45,6 +45,7 @@ const BACKFILL_OPERATION: &str = "review_analysis_file_index_backfill";
 const PREINDEX_GENERATION: &str = "";
 const SECTION_BACKFILL_OPERATION: &str = "review_analysis_section_index_backfill";
 const SECTION_BACKFILL_USER_VERSION: i32 = 46;
+const CORRUPT_SECTION_MANIFEST: &str = "stored review analysis manifest is malformed";
 const SETTINGS_OPERATION: &str = "review_analysis_settings";
 const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
 const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
@@ -1794,10 +1795,6 @@ fn backfill_sections_for_analysis(connection: &mut SqliteConnection, id: &str) -
         .map_err(|error| {
             map_backend_error(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
         })?;
-    let manifest: ReviewAnalysisManifest = match serde_json::from_slice(&row.payload) {
-        Ok(manifest) => manifest,
-        Err(_) => return delete_corrupt_section_analysis(connection, &row.id),
-    };
     let payload_bytes = match usize::try_from(row.payload_bytes) {
         Ok(payload_bytes) => payload_bytes,
         Err(_) => return delete_corrupt_section_analysis(connection, &row.id),
@@ -1805,6 +1802,14 @@ fn backfill_sections_for_analysis(connection: &mut SqliteConnection, id: &str) -
     if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
         return delete_corrupt_section_analysis(connection, &row.id);
     }
+    let manifest: ReviewAnalysisManifest =
+        serde_json::from_slice(&row.payload).map_err(|error| {
+            sql_failure(
+                SECTION_BACKFILL_OPERATION,
+                REVIEW_ANALYSIS_TABLE,
+                format!("{CORRUPT_SECTION_MANIFEST} for {}: {error}", row.id),
+            )
+        })?;
     for position in 0..manifest.stack_ids.len() {
         let ordinal = i32::try_from(position)
             .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;

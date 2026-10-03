@@ -3,6 +3,7 @@ use crate::remote_connections::tests::{service_connector, service_window, window
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::RpcResponse;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 use tokio::sync::Notify;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -15,6 +16,8 @@ const FIRST_QUEUE_VALUE: usize = 1;
 const OVERFLOW_QUEUE_VALUE: usize = 99;
 const GROUP_EXECUTE_ONLY: u32 = 0o010;
 const OWNER_EXECUTE_ONLY: u32 = 0o100;
+
+type SharedEmit = Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync>;
 
 #[test]
 fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
@@ -39,19 +42,60 @@ fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
 }
 
 #[test]
+fn ssh_discovery_propagates_unexpected_candidate_inspection_errors() {
+    let first_candidate = PathBuf::from("first/ssh");
+    let candidates: Vec<PathBuf> = vec![first_candidate.clone(), PathBuf::from("second/ssh")];
+
+    let result = discover_ssh_binary_from_candidates(
+        candidates,
+        |candidate: &Path| -> std::io::Result<bool> {
+            if candidate == first_candidate {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "candidate metadata denied",
+                ))
+            } else {
+                Ok(false)
+            }
+        },
+    );
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Repo {
+            operation: SSH_CANDIDATE_INSPECTION_OPERATION,
+            path: Some(path),
+            ..
+        }) if path == first_candidate
+    ));
+}
+
+#[test]
+fn ssh_executable_check_ignores_only_missing_or_inaccessible_candidates() {
+    let missing = executable_access_failure(std::io::Error::from_raw_os_error(libc::ENOENT));
+    let inaccessible = executable_access_failure(std::io::Error::from_raw_os_error(libc::EACCES));
+    let inspection_failure =
+        executable_access_failure(std::io::Error::from_raw_os_error(libc::EIO));
+
+    assert!(matches!(missing, Ok(false)));
+    assert!(matches!(inaccessible, Ok(false)));
+    assert_eq!(inspection_failure.err().and_then(|error| error.raw_os_error()), Some(libc::EIO));
+}
+
+#[test]
 fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     let (queue, mut receiver) = ReconnectQueue::new();
     let first_key = ("session-0".to_owned(), "incarnation-0".to_owned());
-    assert!(queue.reserve(&first_key));
+    assert!(matches!(queue.reserve(&first_key), Reservation::Reserved));
     assert!(matches!(
         queue.push_reserved(first_key.clone(), FIRST_QUEUE_VALUE),
         QueuePush::Enqueued
     ));
-    assert!(!queue.reserve(&first_key));
+    assert!(matches!(queue.reserve(&first_key), Reservation::Duplicate));
     let mut enqueued = 1;
     for index in 1..MAX_PENDING_RECONNECT_EVENTS {
         let key = (format!("session-{index}"), format!("incarnation-{index}"));
-        assert!(queue.reserve(&key));
+        assert!(matches!(queue.reserve(&key), Reservation::Reserved));
         assert!(matches!(queue.push_reserved(key, index), QueuePush::Enqueued));
         enqueued += 1;
     }
@@ -61,7 +105,7 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
     drop(pending);
     let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    assert!(!queue.reserve(&overflow_key));
+    assert!(matches!(queue.reserve(&overflow_key), Reservation::Full));
     let pending = super::recover(&queue.pending);
     assert!(pending.len() >= enqueued);
     assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
@@ -71,7 +115,7 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     assert_eq!(first_value, FIRST_QUEUE_VALUE);
     queue.release(&first_key);
     ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
-    assert!(queue.reserve(&overflow_key));
+    assert!(matches!(queue.reserve(&overflow_key), Reservation::Reserved));
     assert!(matches!(
         queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE),
         QueuePush::Enqueued
@@ -90,6 +134,61 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     drop(queue);
     assert!(sender.upgrade().is_none());
     assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
+}
+
+#[test]
+fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
+    let (queue, _receiver) = ReconnectQueue::<()>::new();
+    let mut reserved = 0;
+    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
+        let key = (format!("session-{index}"), format!("incarnation-{index}"));
+        if matches!(queue.reserve(&key), Reservation::Reserved) {
+            reserved += 1;
+        }
+    }
+    assert!(reserved >= 1);
+    assert_eq!(reserved, MAX_PENDING_RECONNECT_EVENTS);
+    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
+    let mut emitted = Vec::new();
+
+    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| {
+        emitted.push(event);
+        Ok(())
+    });
+
+    assert!(matches!(reservation, Ok(None)));
+    assert!(!emitted.is_empty());
+    assert_eq!(emitted, ["disconnect"]);
+
+    let duplicate_key = ("session-0".to_owned(), "incarnation-0".to_owned());
+    let duplicate = queue.reserve_or_emit(&duplicate_key, "duplicate", |event| {
+        emitted.push(event);
+        Ok(())
+    });
+
+    assert!(matches!(duplicate, Ok(None)));
+    assert_eq!(emitted, ["disconnect"]);
+}
+
+#[test]
+fn reconnect_queue_accepts_shared_emit_callback_for_overflow() {
+    let (queue, _receiver) = ReconnectQueue::<()>::new();
+    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
+        let key = (format!("session-{index}"), format!("incarnation-{index}"));
+        assert!(matches!(queue.reserve(&key), Reservation::Reserved));
+    }
+    let emitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&emitted);
+    let emit: SharedEmit = Arc::new(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
+
+    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| emit(event));
+
+    assert!(matches!(reservation, Ok(None)));
+    assert_eq!(emitted.load(Ordering::SeqCst), 1);
 }
 
 async fn launcher_pid(root: &std::path::Path) -> String {

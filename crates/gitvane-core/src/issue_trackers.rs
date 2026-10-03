@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
@@ -32,6 +32,7 @@ const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
 const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
+const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
@@ -208,19 +209,33 @@ struct CachedProjectList {
 }
 
 pub struct ProjectListCache {
-    lists: Mutex<HashMap<String, ProjectListCacheEntry>>,
+    state: Mutex<ProjectListCacheState>,
     access_sequence: AtomicU64,
 }
 
+#[derive(Default)]
+struct ProjectListCacheState {
+    entries: HashMap<String, ProjectListCacheEntry>,
+    in_flight: HashMap<String, Vec<Weak<ProjectListCacheValue>>>,
+}
+
+struct ProjectListCacheValue {
+    cached: Mutex<Option<CachedProjectList>>,
+    explicitly_invalidated: AtomicBool,
+}
+
 struct ProjectListCacheEntry {
-    value: Arc<Mutex<Option<CachedProjectList>>>,
+    value: Arc<ProjectListCacheValue>,
     last_accessed: u64,
     expires_at: Option<Instant>,
 }
 
 impl ProjectListCache {
     pub fn new() -> Self {
-        Self { lists: Mutex::new(HashMap::new()), access_sequence: AtomicU64::new(0) }
+        Self {
+            state: Mutex::new(ProjectListCacheState::default()),
+            access_sequence: AtomicU64::new(0),
+        }
     }
 
     pub async fn get_or_fetch<F, Fut>(
@@ -236,7 +251,8 @@ impl ProjectListCache {
     {
         loop {
             let entry = {
-                let mut lists = self.lists.lock().await;
+                let mut state = self.state.lock().await;
+                let lists = &mut state.entries;
                 let now = Instant::now();
                 let access_sequence = self.access_sequence.fetch_add(1, Ordering::Relaxed);
                 lists.retain(|_, entry| entry.expires_at.is_none_or(|expires_at| expires_at > now));
@@ -253,7 +269,10 @@ impl ProjectListCache {
                             lists.remove(&connection_id);
                         }
                     }
-                    let value = Arc::new(Mutex::new(None));
+                    let value = Arc::new(ProjectListCacheValue {
+                        cached: Mutex::new(None),
+                        explicitly_invalidated: AtomicBool::new(false),
+                    });
                     lists.insert(
                         connection_id.to_owned(),
                         ProjectListCacheEntry {
@@ -265,11 +284,15 @@ impl ProjectListCache {
                     value
                 }
             };
-            let mut cached_entry = entry.lock().await;
-            let lists = self.lists.lock().await;
+            let mut cached_entry = entry.cached.lock().await;
+            let mut state = self.state.lock().await;
+            let lists = &mut state.entries;
             let current =
                 lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(&value.value, &entry));
             if !current {
+                if entry.explicitly_invalidated.load(Ordering::SeqCst) {
+                    return Err(invalid(PROJECT_LIST_INVALIDATED));
+                }
                 continue;
             }
             if let Some(cached) = cached_entry.as_ref() {
@@ -286,32 +309,73 @@ impl ProjectListCache {
                     return Ok(cached.result.clone());
                 }
             }
-            drop(lists);
-            let fetched = fetch().await?;
+            let active = state.in_flight.entry(connection_id.to_owned()).or_default();
+            active.retain(|value| value.strong_count() > 0);
+            active.push(Arc::downgrade(&entry));
+            drop(state);
+            let fetched = fetch().await;
             let fetched_at = Instant::now();
-            let mut lists = self.lists.lock().await;
+            let mut state = self.state.lock().await;
+            let remove_active = if let Some(active) = state.in_flight.get_mut(connection_id) {
+                active.retain(|value| {
+                    value.upgrade().is_some_and(|value| !Arc::ptr_eq(&value, &entry))
+                });
+                active.is_empty()
+            } else {
+                false
+            };
+            if remove_active {
+                state.in_flight.remove(connection_id);
+            }
+            let lists = &mut state.entries;
+            let fetched = fetched?;
+            let Some(cache_entry) = lists.get_mut(connection_id) else {
+                return if entry.explicitly_invalidated.load(Ordering::SeqCst) {
+                    Err(invalid(PROJECT_LIST_INVALIDATED))
+                } else {
+                    Ok(fetched)
+                };
+            };
+            if !Arc::ptr_eq(&cache_entry.value, &entry) {
+                return if entry.explicitly_invalidated.load(Ordering::SeqCst) {
+                    Err(invalid(PROJECT_LIST_INVALIDATED))
+                } else {
+                    Ok(fetched)
+                };
+            }
             let cache_age = match &fetched {
                 Ok(_) => PROJECT_LIST_CACHE_AGE_SECONDS,
                 Err(_) => PROJECT_FAILURE_RETRY_SECONDS,
             };
-            if let Some(cache_entry) = lists.get_mut(connection_id)
-                && Arc::ptr_eq(&cache_entry.value, &entry)
-            {
-                *cached_entry = Some(CachedProjectList { result: fetched.clone(), fetched_at });
-                cache_entry.expires_at = Some(fetched_at + Duration::from_secs(cache_age));
-            }
+            *cached_entry = Some(CachedProjectList { result: fetched.clone(), fetched_at });
+            cache_entry.expires_at = Some(fetched_at + Duration::from_secs(cache_age));
             return Ok(fetched);
         }
     }
 
     pub async fn invalidate(&self, connection_id: &str) {
-        self.lists.lock().await.remove(connection_id);
+        let mut state = self.state.lock().await;
+        if let Some(entry) = state.entries.remove(connection_id) {
+            entry.value.explicitly_invalidated.store(true, Ordering::SeqCst);
+        }
+        if let Some(active) = state.in_flight.remove(connection_id) {
+            for value in active.into_iter().filter_map(|value| value.upgrade()) {
+                value.explicitly_invalidated.store(true, Ordering::SeqCst);
+            }
+        }
     }
 
     pub async fn invalidate_all<'a>(&self, connection_ids: impl IntoIterator<Item = &'a str>) {
-        let mut lists = self.lists.lock().await;
+        let mut state = self.state.lock().await;
         for connection_id in connection_ids {
-            lists.remove(connection_id);
+            if let Some(entry) = state.entries.remove(connection_id) {
+                entry.value.explicitly_invalidated.store(true, Ordering::SeqCst);
+            }
+            if let Some(active) = state.in_flight.remove(connection_id) {
+                for value in active.into_iter().filter_map(|value| value.upgrade()) {
+                    value.explicitly_invalidated.store(true, Ordering::SeqCst);
+                }
+            }
         }
     }
 }

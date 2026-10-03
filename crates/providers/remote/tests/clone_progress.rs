@@ -200,6 +200,7 @@ fn catalog(welcome: &ServerWelcome) -> Result<RepositoryGrants> {
         repositories: vec![GrantedRepository {
             grant_id: grant()?,
             label: ProtocolText::try_from("Clone fixture repository".to_owned())?,
+            repository_path: "/fixture/repository".to_owned(),
         }],
     })
 }

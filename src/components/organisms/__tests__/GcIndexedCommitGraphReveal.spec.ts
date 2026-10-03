@@ -623,6 +623,42 @@ it('groups three distinct WIP HEADs before their own commit rows and keeps keybo
 
 })
 
+it('preserves commit focus after removing a focused worktree row', async () => {
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const removedWorktree = { path: '/removed', headOid: commitAt(15).sha, branchName: 'removed', changeCount: 1, isCurrent: false }
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'removed-focused-worktree', seedFilter: null,
+      commits: Array.from({ length: 100 }, (_, index) => commitAt(index)), layout: layoutFor(100),
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [removedWorktree], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+
+  const removedRow = wrapper.find<HTMLElement>('[data-worktree-path="/removed"]')
+  expect(removedRow.exists()).toBe(true)
+  removedRow.element.focus()
+  await wrapper.setProps({ worktrees: [] })
+  await nextTick()
+  expect(document.activeElement).not.toBe(removedRow.element)
+
+  const focusedCommit = wrapper.get<HTMLElement>('[data-index-row="30"]')
+  expect(focusedCommit.text()).toContain(commitAt(30).summary)
+  focusedCommit.element.focus()
+  await wrapper.setProps({ worktrees: [{ path: '/inserted', headOid: commitAt(5).sha, branchName: 'inserted', changeCount: 1, isCurrent: false }] })
+  await nextTick()
+
+  const relocatedCommit = wrapper.get<HTMLElement>('[data-index-row="31"]')
+  expect(relocatedCommit.text()).toContain(commitAt(30).summary)
+  expect(document.activeElement).toBe(relocatedCommit.element)
+})
+
 it.each([false, true])('preserves scrolled/focused commit identity across catalog reset and late WIP insertion, delayed range: %s', async delayRange => {
   const commitCount = 100
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: commitCount, totalCount: commitCount, isComplete: true } })

@@ -67,10 +67,8 @@ pub fn verify_daemon_artifact_bundle(
     Ok(VerifiedDaemonArtifact { manifest, bytes })
 }
 
-/// Verifies every target directory under `base_dir` and returns whatever
-/// verifies. A target with no directory is skipped (not built here, see
-/// NGG-269); a target whose directory exists but fails verification is
-/// skipped and logged, never trusted, never promoted to a startup panic.
+/// Returns the verified targets under `base_dir`; a missing directory is
+/// skipped (see NGG-269) and a failing one is logged, never trusted.
 pub fn load_daemon_artifact_catalog(
     base_dir: &Path,
     expected_version: &str,

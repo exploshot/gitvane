@@ -3,10 +3,10 @@ use std::path::PathBuf;
 
 use shared_errors::{
     BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    PullRequestStartRejection, TransportCause,
+    PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 160;
+const EXPECTED_ERROR_CODE_COUNT: usize = 162;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -78,6 +78,11 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
         (
+            Error::GitSubprocessTimeout { operation: "remote_show", timeout_milliseconds: 1 },
+            "git_subprocess_timeout",
+            ErrorClass::Transport,
+        ),
+        (
             Error::TagCountLimitExceeded { operation: "list_tags", limit: 1 },
             "tag_count_limit_exceeded",
             ErrorClass::Refused,
@@ -111,6 +116,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::HunkIdInvalid, "hunk_id_invalid", ErrorClass::InvalidInput),
+        (
+            Error::ReviewRepository { reason: ReviewRepositoryRejection::PreparationPanicked },
+            "review_repository",
+            ErrorClass::Refused,
+        ),
         (
             Error::HunkIdStale { id: "a:0:1234567890abcdef".into() },
             "hunk_id_stale",

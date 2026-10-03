@@ -1,8 +1,14 @@
+#[cfg(unix)]
+use std::fs::OpenOptions;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
+#[cfg(unix)]
+use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::Error;
 use tempfile::NamedTempFile;
 
@@ -23,6 +29,9 @@ const TABLE_SHAPE_QUERY: &str =
     "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid";
 const NOT_REGULAR_FILE_REASON: &str = "foreign stack metadata is not a regular file";
 const OVERSIZED_REASON: &str = "foreign stack metadata exceeds its size bound";
+#[cfg(not(unix))]
+const NOFOLLOW_UNAVAILABLE_REASON: &str =
+    "foreign stack metadata cannot be opened without following symlinks";
 const NOT_SQLITE_REASON: &str = "foreign stack database is not an SQLite 3 file";
 const DATABASE_REASON: &str = "foreign stack database could not be read";
 const TEXT_BOUND_REASON: &str = "foreign stack text field exceeds its length bound";
@@ -67,14 +76,72 @@ pub(crate) fn database_sidecar_busy(database_path: &Path) -> Result<bool, Error>
 }
 
 pub(crate) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
-    let metadata = fs::symlink_metadata(path).map_err(|err| repo_err(path, &err))?;
+    let file = open_metadata_file(path)?;
+    read_bounded_file(file, path, max_bytes)
+}
+
+#[cfg(unix)]
+pub(crate) fn read_bounded_beneath(
+    root: &Path,
+    relative: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, Error> {
+    use std::path::Component;
+
+    let path = root.join(relative);
+    let mut directory = open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| metadata_open_err(root, err))?;
+    let parent = relative
+        .parent()
+        .ok_or_else(|| Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() })?;
+    for component in parent.components() {
+        let name = match component {
+            Component::Normal(name) => name,
+            Component::CurDir => continue,
+            _ => return Err(Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() }),
+        };
+        directory = openat(
+            &directory,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|err| metadata_open_err(&path, err))?;
+    }
+    let name = relative
+        .file_name()
+        .ok_or_else(|| Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() })?;
+    let file = openat(
+        &directory,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| metadata_open_err(&path, err))?;
+    read_bounded_file(File::from(file), &path, max_bytes)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn read_bounded_beneath(
+    _root: &Path,
+    _relative: &Path,
+    _max_bytes: u64,
+) -> Result<Vec<u8>, Error> {
+    Err(Error::Validation { reason: NOFOLLOW_UNAVAILABLE_REASON.to_string() })
+}
+
+fn read_bounded_file(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
+    let metadata = file.metadata().map_err(|err| repo_err(path, &err))?;
     if !metadata.is_file() {
         return Err(Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() });
     }
     if metadata.len() > max_bytes {
         return Err(Error::Validation { reason: OVERSIZED_REASON.to_string() });
     }
-    let file = File::open(path).map_err(|err| repo_err(path, &err))?;
     let mut bytes = Vec::new();
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -85,6 +152,32 @@ pub(crate) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error
         return Err(Error::Validation { reason: OVERSIZED_REASON.to_string() });
     }
     Ok(bytes)
+}
+
+#[cfg(unix)]
+fn metadata_open_err(path: &Path, err: rustix::io::Errno) -> Error {
+    if err == rustix::io::Errno::LOOP || err == rustix::io::Errno::NOTDIR {
+        Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() }
+    } else {
+        repo_err(path, &std::io::Error::from(err))
+    }
+}
+
+#[cfg(unix)]
+fn open_metadata_file(path: &Path) -> Result<File, Error> {
+    match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+    {
+        Ok(file) => Ok(file),
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+            Err(Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() })
+        }
+        Err(err) => Err(repo_err(path, &err)),
+    }
+}
+
+#[cfg(not(unix))]
+fn open_metadata_file(_path: &Path) -> Result<File, Error> {
+    Err(Error::Validation { reason: NOFOLLOW_UNAVAILABLE_REASON.to_string() })
 }
 
 pub(crate) fn open_database_copy(mut copy: Vec<u8>) -> Result<DatabaseCopy, Error> {

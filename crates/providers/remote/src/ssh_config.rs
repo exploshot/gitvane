@@ -18,6 +18,8 @@ pub const MAX_INCLUDE_FILES: usize = 64;
 const WHOLE_FILE_LINE: usize = 0;
 const CONFIG_FILE_NAME: &str = "config";
 const SSH_DIRECTORY_NAME: &str = ".ssh";
+const SSH_PATTERN_SEQUENCE: u8 = b'*';
+const SSH_PATTERN_SINGLE: u8 = b'?';
 
 enum ReadOutcome {
     Absent,
@@ -128,6 +130,41 @@ fn is_literal_alias(token: &str) -> bool {
         && !token.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[' | b']'))
 }
 
+fn ssh_pattern_matches(pattern: &str, alias: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let alias = alias.as_bytes();
+    let mut pattern_index = 0;
+    let mut alias_index = 0;
+    let mut sequence_pattern: Option<usize> = None;
+    let mut sequence_alias = 0;
+    while alias_index < alias.len() {
+        let matched = pattern_index < pattern.len()
+            && (pattern[pattern_index].eq_ignore_ascii_case(&alias[alias_index])
+                || pattern[pattern_index] == SSH_PATTERN_SINGLE);
+        if matched {
+            pattern_index += 1;
+            alias_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == SSH_PATTERN_SEQUENCE {
+            sequence_pattern = Some(pattern_index);
+            sequence_alias = alias_index;
+            pattern_index += 1;
+        } else if let Some(resume) = sequence_pattern {
+            sequence_alias += 1;
+            alias_index = sequence_alias;
+            pattern_index = resume + 1;
+        } else {
+            return false;
+        }
+    }
+    pattern[pattern_index..].iter().all(|byte| *byte == SSH_PATTERN_SEQUENCE)
+}
+
+fn is_excluded_by_negated_pattern(tokens: &[String], alias: &str) -> bool {
+    tokens.iter().any(|token| {
+        token.strip_prefix('!').is_some_and(|pattern| ssh_pattern_matches(pattern, alias))
+    })
+}
+
 fn split_directive(trimmed: &str) -> (&str, &str) {
     match trimmed.find(|character: char| character.is_whitespace() || character == '=') {
         Some(boundary) => {
@@ -226,7 +263,13 @@ fn parse_lines(
                 if tokens.is_empty() {
                     return Err(Error::Malformed { line, reason: "Host requires a pattern" });
                 }
-                let aliases = tokens.into_iter().filter(|token| is_literal_alias(token)).collect();
+                let aliases = tokens
+                    .iter()
+                    .filter(|token| {
+                        is_literal_alias(token) && !is_excluded_by_negated_pattern(&tokens, token)
+                    })
+                    .cloned()
+                    .collect();
                 *current = Some(StanzaBuilder { aliases, hostname: None, user: None, port: None });
             }
             "match" => {

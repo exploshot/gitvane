@@ -26,6 +26,7 @@ const LINE_BREAK_COMPANION: &str = "victim";
 const EXPECTED_LINE_BREAK_STATUS_ENTRIES: usize = 3;
 const CONCURRENT_IGNORE_REQUESTS: usize = 24;
 const CONCURRENT_IGNORE_ROUNDS: usize = 2;
+const EXPECTED_GITIGNORE_LIMIT_BYTES: usize = 1024 * 1024;
 
 struct Case {
     target: &'static str,
@@ -191,6 +192,27 @@ fn ignore_file_refuses_read_only_gitignore_without_replacing_it() {
     assert!(matches!(result, Err(shared_errors::Error::Repo { operation: "write_gitignore", .. })));
     assert_eq!(std::fs::read(&ignore_path).expect("ignore file"), b"existing\n");
     assert_eq!(std::fs::metadata(&ignore_path).expect("ignore metadata").ino(), original_inode);
+}
+
+#[test]
+fn ignore_file_rejects_gitignore_over_the_size_limit_without_replacing_it() {
+    let scratch = scratch("ignore-oversized");
+    let ignore_path = scratch.path.join(GITIGNORE);
+    let original = vec![b'x'; EXPECTED_GITIGNORE_LIMIT_BYTES + 1];
+    std::fs::write(&ignore_path, &original).expect("seed oversized gitignore");
+    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), b"content")
+        .expect("target file must be writable");
+
+    let result = git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH);
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::OutputLimitExceeded {
+            operation: "read_gitignore",
+            limit: EXPECTED_GITIGNORE_LIMIT_BYTES,
+        })
+    ));
+    assert_eq!(std::fs::read(&ignore_path).expect("gitignore remains readable"), original);
 }
 
 #[test]

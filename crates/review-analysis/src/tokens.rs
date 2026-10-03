@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{DiffHunk, DiffLineOrigin};
@@ -130,6 +131,12 @@ const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
 const PYTHON_COMMENT_MARKER: char = '#';
+const MAX_TEMPLATE_STATE_DEPTH: usize = 64;
+pub(crate) const MAX_COMMENT_LINE_STATE_BYTES: usize = 16 * 1024 * 1024;
+const COMMENT_LINE_STATES_ALLOCATION_FAILURE_REASON: &str =
+    "review comment line states cannot be allocated";
+const COMMENT_LINE_STATES_ALLOCATION_LIMIT_REASON: &str =
+    "review comment line states exceed the allocation limit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LanguageFamily {
@@ -160,17 +167,30 @@ pub(crate) struct RustLineScope {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct CommentLineStates(Vec<CommentLexState>);
+pub(crate) struct CommentLineStates {
+    checkpoints: Vec<(usize, CommentLexState)>,
+    line_count: usize,
+}
 
 impl CommentLineStates {
+    fn state_at(&self, line_index: usize) -> Option<&CommentLexState> {
+        let checkpoint = self.checkpoints.partition_point(|(line, _)| *line <= line_index);
+        checkpoint
+            .checked_sub(1)
+            .and_then(|index| self.checkpoints.get(index))
+            .map(|(_, state)| state)
+    }
+
     pub(crate) fn is_multiline_string_line(&self, line_number: u32) -> bool {
         usize::try_from(line_number)
             .ok()
             .and_then(|line| line.checked_sub(1))
-            .and_then(|line| self.0.get(line))
+            .filter(|line| *line <= self.line_count)
+            .and_then(|line| self.state_at(line))
             .is_some_and(|state| {
                 state.python_triple_quote.is_some()
-                    || state.quote == Some('`')
+                    || !state.template_states.is_empty()
+                    || state.template_overflow
                     || state.go_raw_string
             })
     }
@@ -447,25 +467,123 @@ enum RustLexState {
     RawString(usize),
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TemplateState {
+    Text,
+    Expression(usize),
+}
+
+#[derive(Clone, Default)]
+struct TemplateStack(Option<Arc<TemplateNode>>);
+
+#[derive(PartialEq, Eq)]
+struct TemplateNode {
+    state: TemplateState,
+    parent: Option<Arc<TemplateNode>>,
+    depth: usize,
+}
+
+impl TemplateStack {
+    fn same_as(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |node| node.depth)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    fn last(&self) -> Option<TemplateState> {
+        self.0.as_ref().map(|node| node.state)
+    }
+
+    fn push(&mut self, state: TemplateState) {
+        let depth = self.len() + 1;
+        self.0 = Some(Arc::new(TemplateNode { state, parent: self.0.clone(), depth }));
+    }
+
+    fn pop(&mut self) {
+        self.0 = self.0.as_ref().and_then(|node| node.parent.clone());
+    }
+
+    fn replace_last(&mut self, state: TemplateState) {
+        if let Some(node) = &self.0 {
+            self.0 = Some(Arc::new(TemplateNode {
+                state,
+                parent: node.parent.clone(),
+                depth: node.depth,
+            }));
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 struct CommentLexState {
     block_comment: bool,
     quote: Option<char>,
     python_triple_quote: Option<char>,
+    template_states: TemplateStack,
+    template_overflow: bool,
     go_raw_string: bool,
     escaped: bool,
 }
 
-pub(crate) fn comment_line_states(family: LanguageFamily, source: &str) -> CommentLineStates {
-    let mut states = Vec::new();
+impl CommentLexState {
+    fn same_as(&self, other: &Self) -> bool {
+        self.block_comment == other.block_comment
+            && self.quote == other.quote
+            && self.python_triple_quote == other.python_triple_quote
+            && self.template_states.same_as(&other.template_states)
+            && self.template_overflow == other.template_overflow
+            && self.go_raw_string == other.go_raw_string
+            && self.escaped == other.escaped
+    }
+}
+
+fn push_comment_checkpoint(
+    checkpoints: &mut Vec<(usize, CommentLexState)>,
+    line: usize,
+    state: &CommentLexState,
+    remaining_bytes: &mut usize,
+) -> Result<()> {
+    if checkpoints.last().is_some_and(|(_, previous)| previous.same_as(state)) {
+        return Ok(());
+    }
+    let previous_capacity = checkpoints.capacity();
+    checkpoints.try_reserve(1).map_err(|_| Error::Validation {
+        reason: COMMENT_LINE_STATES_ALLOCATION_FAILURE_REASON.to_string(),
+    })?;
+    let allocated_bytes = (checkpoints.capacity() - previous_capacity)
+        .checked_mul(std::mem::size_of::<(usize, CommentLexState)>())
+        .ok_or_else(|| Error::Validation {
+            reason: COMMENT_LINE_STATES_ALLOCATION_LIMIT_REASON.to_string(),
+        })?;
+    *remaining_bytes = remaining_bytes.checked_sub(allocated_bytes).ok_or_else(|| {
+        Error::Validation { reason: COMMENT_LINE_STATES_ALLOCATION_LIMIT_REASON.to_string() }
+    })?;
+    checkpoints.push((line, state.clone()));
+    Ok(())
+}
+
+pub(crate) fn comment_line_states(
+    family: LanguageFamily,
+    source: &str,
+    remaining_bytes: &mut usize,
+) -> Result<CommentLineStates> {
+    let mut checkpoints = Vec::new();
     let mut rust_state = RustLexState::Code;
     let mut comment_state = CommentLexState::default();
-    for line in source.lines() {
-        states.push(comment_state);
+    let mut line_count = 0;
+    for (line_index, line) in source.lines().enumerate() {
+        line_count = line_index + 1;
+        push_comment_checkpoint(&mut checkpoints, line_index, &comment_state, remaining_bytes)?;
         let _ = comment_free_line(family, line, &mut rust_state, &mut comment_state);
     }
-    states.push(comment_state);
-    CommentLineStates(states)
+    push_comment_checkpoint(&mut checkpoints, line_count, &comment_state, remaining_bytes)?;
+    Ok(CommentLineStates { checkpoints, line_count })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -681,6 +799,29 @@ fn comment_free_line(
     let mut code = vec![b' '; bytes.len()];
     let mut index = 0;
     while index < bytes.len() {
+        if family == LanguageFamily::Script && comment_state.template_overflow {
+            break;
+        }
+        if family == LanguageFamily::Script
+            && matches!(comment_state.template_states.last(), Some(TemplateState::Text))
+        {
+            if bytes[index] == b'`' {
+                comment_state.template_states.pop();
+                index += 1;
+            } else if bytes[index] == b'\\' {
+                index = index.saturating_add(2).min(bytes.len());
+            } else if bytes.get(index..index + 2) == Some(b"${") {
+                if comment_state.template_states.len() >= MAX_TEMPLATE_STATE_DEPTH {
+                    comment_state.template_overflow = true;
+                    break;
+                }
+                comment_state.template_states.push(TemplateState::Expression(0));
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
         if family == LanguageFamily::Go && comment_state.go_raw_string {
             if bytes[index] == b'`' {
                 comment_state.go_raw_string = false;
@@ -736,13 +877,43 @@ fn comment_free_line(
         }
         if character == '"'
             || (family == LanguageFamily::Go && character == '\'')
-            || (family == LanguageFamily::Script && matches!(character, '\'' | '`'))
+            || (family == LanguageFamily::Script && character == '\'')
             || (family == LanguageFamily::Python && character == '\'')
         {
             comment_state.quote = Some(character);
             code[index] = bytes[index];
             index += 1;
             continue;
+        }
+        if family == LanguageFamily::Script && character == '`' {
+            if comment_state.template_states.len() >= MAX_TEMPLATE_STATE_DEPTH {
+                comment_state.template_overflow = true;
+                break;
+            }
+            comment_state.template_states.push(TemplateState::Text);
+            index += 1;
+            continue;
+        }
+        if family == LanguageFamily::Script
+            && let Some(TemplateState::Expression(depth)) = comment_state.template_states.last()
+        {
+            if character == '}' {
+                if depth == 0 {
+                    comment_state.template_states.pop();
+                } else {
+                    comment_state
+                        .template_states
+                        .replace_last(TemplateState::Expression(depth - 1));
+                    code[index] = bytes[index];
+                }
+                index += 1;
+                continue;
+            }
+            if character == '{' {
+                comment_state
+                    .template_states
+                    .replace_last(TemplateState::Expression(depth.saturating_add(1)));
+            }
         }
         if family == LanguageFamily::Python && character == PYTHON_COMMENT_MARKER {
             break;
@@ -1022,9 +1193,9 @@ pub(crate) fn tokenize_hunk(
         let preceding_lines = usize::try_from(hunk.new_start.saturating_sub(1)).map_err(|_| {
             Error::Validation { reason: "review hunk line index does not fit in usize".to_string() }
         })?;
-        let state_index = preceding_lines.min(states.0.len().saturating_sub(1));
-        comment_lex_state = *states.0.get(state_index).ok_or_else(|| Error::Validation {
-            reason: "review comment lexer state is unavailable".to_string(),
+        let state_index = preceding_lines.min(states.line_count);
+        comment_lex_state = states.state_at(state_index).cloned().ok_or_else(|| {
+            Error::Validation { reason: "review comment lexer state is unavailable".to_string() }
         })?;
     }
     for line in &hunk.lines {
@@ -1055,7 +1226,7 @@ pub(crate) fn tokenize_hunk(
         } else {
             RustLexState::Code
         };
-        let initial_state = comment_lex_state;
+        let initial_state = comment_lex_state.clone();
         let code = comment_free_line(family, content, &mut rust_lex_state, &mut comment_lex_state);
         if line.origin == DiffLineOrigin::Context {
             continue;
@@ -1074,7 +1245,7 @@ pub(crate) fn tokenize_hunk(
             }
         }
         tokens.public_surface = tokens.public_surface || public_surface_line(&code);
-        let line_tokens = identifiers(&code, family, initial_state);
+        let line_tokens = identifiers(&code, family, initial_state.clone());
         let defined = if family == LanguageFamily::Rust {
             rust_keyword_definition(&code, &line_tokens)
         } else {

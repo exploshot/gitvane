@@ -6,7 +6,9 @@ use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
 
 use crate::command_failure::bounded_failure_detail;
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
+use crate::git_environment::{
+    GitEnvironmentPolicy, capture_capped_output, select_repository_location,
+};
 use crate::repository::{git_err, open_repository};
 use crate::structural_replay;
 
@@ -31,6 +33,7 @@ const STRUCTURAL_MERGE_RECORD: &str = "gitvane-structural-merge.json";
 const MERGE_HEAD: &str = "MERGE_HEAD";
 const MAX_STRUCTURAL_MERGE_RECORD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
+const MAX_MERGE_OUTPUT_BYTES: usize = 256 * 1024;
 const INDEX_MERGED_STAGE: i32 = 0;
 const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is absent from index";
 
@@ -73,11 +76,9 @@ pub fn start_merge(
     if let Some(message) = message {
         command.arg(MESSAGE).arg(message);
     }
-    let output = command
-        .arg(ARGUMENT_TERMINATOR)
-        .arg(revision)
-        .output()
-        .map_err(|error| process_error(error.to_string()))?;
+    command.arg(ARGUMENT_TERMINATOR).arg(revision);
+    let output =
+        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
         return paused_merge_or_error(&after, &output);
@@ -112,13 +113,10 @@ pub(crate) fn fast_forward_merge(
     {
         return Ok(false);
     }
-    let output = command(&repo, environment)?
-        .arg(MERGE)
-        .arg(FF_ONLY)
-        .arg(ARGUMENT_TERMINATOR)
-        .arg(target.to_string())
-        .output()
-        .map_err(|error| process_error(error.to_string()))?;
+    let mut command = command(&repo, environment)?;
+    command.arg(MERGE).arg(FF_ONLY).arg(ARGUMENT_TERMINATOR).arg(target.to_string());
+    let output =
+        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     if !output.status.success() {
         return Err(output_error(&output));
     }
@@ -136,12 +134,10 @@ pub fn continue_merge(
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
-    let output = command(&repo, environment)?
-        .env(GIT_EDITOR, NONINTERACTIVE_EDITOR)
-        .arg(MERGE)
-        .arg(CONTINUE)
-        .output()
-        .map_err(|error| process_error(error.to_string()))?;
+    let mut command = command(&repo, environment)?;
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR).arg(MERGE).arg(CONTINUE);
+    let output =
+        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     if !output.status.success() {
         return Err(output_error(&output));
     }
@@ -162,11 +158,10 @@ pub fn abort_merge(
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
-    let output = command(&repo, environment)?
-        .arg(MERGE)
-        .arg(ABORT)
-        .output()
-        .map_err(|error| process_error(error.to_string()))?;
+    let mut command = command(&repo, environment)?;
+    command.arg(MERGE).arg(ABORT);
+    let output =
+        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     if !output.status.success() {
         return Err(output_error(&output));
     }

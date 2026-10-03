@@ -20,7 +20,7 @@ const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_
 function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog {
   return {
     schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-    repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+    repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: DRAFT.path }],
     ...overrides,
   }
 }
@@ -31,6 +31,16 @@ beforeEach(() => {
 })
 
 describe('useRemoteConnectionsStore connect', () => {
+  it('keeps the requested repository path in the typed connection catalog', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    expect(catalog().repositories).toHaveLength(1)
+    expect(catalog().repositories[0]?.repositoryPath).toBe(DRAFT.path)
+    expect(store.recordFor(ENDPOINT)?.path).toBe(DRAFT.path)
+  })
+
   it('keeps an alias port inherited from SSH config through connect and reconnect', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
@@ -231,7 +241,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     const newEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_67890/grant_12345678901`
     store.applyEvent({ ...old, event: { type: 'reconnected', catalog: catalog({
       sessionId: 'session_b_1234567', incarnation: 'incarnation_67890',
-      repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901', label: 'gitvane' }],
+      repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: DRAFT.path }],
     }) } })
     expect(store.recordFor(ENDPOINT)).toBeNull()
     expect(store.recordFor(newEndpoint)?.health).toEqual({ status: 'connected' })

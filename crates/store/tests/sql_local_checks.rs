@@ -1,10 +1,13 @@
+use diesel::RunQueryDsl;
+use diesel::deserialize::QueryableByName;
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_NAME_BYTES,
 };
 use store::{
-    latest_local_check_run, latest_local_check_verdict, list_local_check_definitions,
-    put_local_check_definition, record_local_check_run, remove_local_check_definition,
+    MAX_LOCAL_CHECK_RUNS_PER_HEAD, latest_local_check_run, latest_local_check_verdict,
+    list_local_check_definitions, put_local_check_definition, record_local_check_run,
+    remove_local_check_definition,
 };
 
 use crate::sql_support::{open_in, scratch};
@@ -13,6 +16,13 @@ const REPOSITORY: &str = "repository";
 const PULL_REQUEST: &str = "local-pr";
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const RUNS_TO_RECORD: i64 = MAX_LOCAL_CHECK_RUNS_PER_HEAD + 3;
+
+#[derive(QueryableByName)]
+struct RunPopulation {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    population: i64,
+}
 
 fn definition(name: &str, program: &str) -> LocalCheckDefinition {
     LocalCheckDefinition {
@@ -129,5 +139,43 @@ fn latest_run_is_selected_per_exact_head_and_missing_is_not_run() {
         )
         .expect("missing verdict"),
         LocalCheckVerdict::NotRun
+    );
+}
+
+#[test]
+fn recording_runs_prunes_superseded_rows_per_pull_request_and_head() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
+    let latest = run(HEAD_A, RUNS_TO_RECORD - 1, LocalCheckVerdict::Green);
+
+    for started_at in 0..RUNS_TO_RECORD {
+        let recorded = run(HEAD_A, started_at, LocalCheckVerdict::Green);
+        record_local_check_run(&mut connection, &repository, &pull_request, &recorded)
+            .expect("record check run");
+    }
+
+    let population = diesel::sql_query(
+        "SELECT COUNT(*) AS population FROM local_check_runs WHERE repository_identity = ? AND local_pull_request_id = ? AND head_oid = ?",
+    )
+    .bind::<diesel::sql_types::Text, _>(REPOSITORY)
+    .bind::<diesel::sql_types::Text, _>(PULL_REQUEST)
+    .bind::<diesel::sql_types::Text, _>(HEAD_A)
+    .get_result::<RunPopulation>(&mut connection)
+    .expect("run population")
+    .population;
+
+    assert!(population >= MAX_LOCAL_CHECK_RUNS_PER_HEAD, "retained run population");
+    assert_eq!(population, MAX_LOCAL_CHECK_RUNS_PER_HEAD);
+    assert_eq!(
+        latest_local_check_run(
+            &mut connection,
+            &repository,
+            &pull_request,
+            &LocalCommitOid::new(HEAD_A),
+        )
+        .expect("latest retained run"),
+        Some(latest)
     );
 }

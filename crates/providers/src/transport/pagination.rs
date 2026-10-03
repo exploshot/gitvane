@@ -74,11 +74,16 @@ impl RateLimit {
         let limit = first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?;
         let remaining = first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?;
         let reset_epoch_seconds = first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)?;
+        let mut retry_after_values = headers.get_all(RETRY_AFTER_HEADER).iter();
+        let retry_after = retry_after_values.next();
+        if retry_after_values.next().is_some() {
+            return Err(malformed());
+        }
         let retry_after_seconds = match read_numeric_header(headers, RETRY_AFTER_HEADER) {
             HeaderReading::Absent => None,
             HeaderReading::Value(seconds) => Some(seconds),
             HeaderReading::Malformed => {
-                let raw = headers.get(RETRY_AFTER_HEADER).ok_or_else(malformed)?;
+                let raw = retry_after.ok_or_else(malformed)?;
                 Some(retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?)?)
             }
         };
@@ -94,6 +99,30 @@ fn malformed() -> Error {
     Error::Validation { reason: MALFORMED_LINK_HEADER.to_owned() }
 }
 
+fn split_quoted(value: &str, separator: u8) -> Result<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, byte) in value.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if quoted && byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if byte == separator && !quoted {
+            parts.push(&value[start..index]);
+            start = index + 1;
+        }
+    }
+    if quoted || escaped {
+        return Err(malformed());
+    }
+    parts.push(&value[start..]);
+    Ok(parts)
+}
+
 pub fn next_page(headers: &HeaderMap, origin: &InstanceOrigin) -> Result<Option<Url>> {
     let mut next = None;
     let mut entries = 0;
@@ -104,12 +133,12 @@ pub fn next_page(headers: &HeaderMap, origin: &InstanceOrigin) -> Result<Option<
         if bytes > MAX_LINK_HEADER_BYTES {
             return Err(malformed());
         }
-        for entry in raw.split(ENTRY_SEPARATOR) {
+        for entry in split_quoted(raw, ENTRY_SEPARATOR as u8)? {
             entries += 1;
             if entries > MAX_LINK_ENTRIES {
                 return Err(malformed());
             }
-            let mut parameters = entry.split(PARAMETER_SEPARATOR);
+            let mut parameters = split_quoted(entry, PARAMETER_SEPARATOR as u8)?.into_iter();
             let target = parameters.next().ok_or_else(malformed)?.trim();
             let target = target
                 .strip_prefix('<')

@@ -1,3 +1,4 @@
+use crate::remote_path::is_valid_ssh_absolute_path;
 use crate::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId,
@@ -16,6 +17,7 @@ const INVALID_CATALOG: &str = "remote repository catalog is invalid";
 pub struct GrantedRepository {
     pub grant_id: RemoteGrantId,
     pub label: ProtocolText,
+    pub repository_path: String,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CatalogMethod {
@@ -38,10 +40,11 @@ impl RepositoryGrants {
         let mut ids = BTreeSet::new();
         if self.protocol_version != REMOTE_PROTOCOL_VERSION
             || self.repositories.len() > MAX_GRANTED_REPOSITORIES
-            || self
-                .repositories
-                .iter()
-                .any(|entry| entry.grant_id == self.host_grant_id || !ids.insert(&entry.grant_id))
+            || self.repositories.iter().any(|entry| {
+                entry.grant_id == self.host_grant_id
+                    || !ids.insert(&entry.grant_id)
+                    || !is_valid_ssh_absolute_path(&entry.repository_path)
+            })
             || serde_json::to_vec(self).map_err(|_| invalid())?.len() > MAX_GRANT_CATALOG_BYTES
         {
             return Err(invalid());

@@ -108,7 +108,7 @@ watch([pendingRowFocus, mapping, history.snapshot, history.nodes], async () => {
   if (lookup.kind === 'commit') targetRow = mapping.value.toDisplayRow(lookup.commitIndex)
   else {
     const group = mapping.value.groups.findIndex(entry => entry.worktrees.some(tree => tree.path === lookup.worktree.path))
-    if (group < 0) return
+    if (group < 0) { pendingRowFocus.value = null; return }
     targetRow = mapping.value.worktreeRow(group, mapping.value.groups[group].worktrees.findIndex(tree => tree.path === lookup.worktree.path))
   }
   const rendered = rows.value.find(row => row.index === targetRow)

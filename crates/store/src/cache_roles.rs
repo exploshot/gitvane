@@ -266,36 +266,30 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
     let mut residues = Vec::new();
     let directory_entries =
         Dir::read_from(directory).map_err(store_err("read_directory", CACHE_PATH_SUBJECT))?;
-    let mut entries = Vec::new();
     for entry in directory_entries {
         let entry = entry.map_err(store_err("read_directory", CACHE_PATH_SUBJECT))?;
-        entries.push(
-            entry
-                .file_name()
-                .to_str()
-                .map_err(|_| {
-                    store_failure("claim_inactive", CACHE_OPERATION, "cache filename is not UTF-8")
-                })?
-                .to_owned(),
-        );
-    }
-    let (quarantines, candidates): (Vec<_>, Vec<_>) =
-        entries.into_iter().partition(|name| name.starts_with(QUARANTINE_PREFIX));
-    for quarantine_name in quarantines {
-        let outcome = cleanup_quarantine(directory, &quarantine_name)?;
-        match outcome {
-            QuarantineCleanup::Removed => removed_inactive += 1,
-            QuarantineCleanup::Active => {
-                retained_active += 1;
-                residues.push(CacheCleanupResidue::Active { location: quarantine_name });
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| {
+                store_failure("claim_inactive", CACHE_OPERATION, "cache filename is not UTF-8")
+            })?
+            .to_owned();
+        if name.starts_with(QUARANTINE_PREFIX) {
+            let outcome = cleanup_quarantine(directory, &name)?;
+            match outcome {
+                QuarantineCleanup::Removed => removed_inactive += 1,
+                QuarantineCleanup::Active => {
+                    retained_active += 1;
+                    residues.push(CacheCleanupResidue::Active { location: name });
+                }
+                QuarantineCleanup::Invalid => {
+                    retained_invalid += 1;
+                    residues.push(CacheCleanupResidue::Invalid { location: name });
+                }
             }
-            QuarantineCleanup::Invalid => {
-                retained_invalid += 1;
-                residues.push(CacheCleanupResidue::Invalid { location: quarantine_name });
-            }
+            continue;
         }
-    }
-    for name in candidates {
         let Some(candidate) = parse_cache_file(&name) else {
             continue;
         };
@@ -400,31 +394,34 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
         Err(error) if error == rustix::io::Errno::NOENT => return Ok(QuarantineCleanup::Invalid),
         Err(error) => return Err(store_err("open_quarantine", CACHE_PATH_SUBJECT)(error)),
     };
-    let mut names = Vec::new();
+    let mut name = None;
     for entry in
         Dir::read_from(&quarantine).map_err(store_err("read_quarantine", CACHE_PATH_SUBJECT))?
     {
         let entry = entry.map_err(store_err("read_quarantine", CACHE_PATH_SUBJECT))?;
-        let name = entry.file_name().to_str().map_err(|_| {
+        let entry_name = entry.file_name().to_str().map_err(|_| {
             store_failure("read_quarantine", CACHE_OPERATION, "cache filename is not UTF-8")
         })?;
-        if name != "." && name != ".." {
-            names.push(name.to_owned());
+        if entry_name != "." && entry_name != ".." {
+            if name.is_some() {
+                return Ok(QuarantineCleanup::Invalid);
+            }
+            name = Some(entry_name.to_owned());
         }
     }
-    let [name] = names.as_slice() else {
+    let Some(name) = name else {
         return Ok(QuarantineCleanup::Invalid);
     };
-    let Some(candidate) = parse_cache_file(name) else {
+    let Some(candidate) = parse_cache_file(&name) else {
         return Ok(QuarantineCleanup::Invalid);
     };
-    if !is_regular_cache_candidate(&quarantine, name)? {
+    if !is_regular_cache_candidate(&quarantine, &name)? {
         return Ok(QuarantineCleanup::Invalid);
     }
-    let file = open_existing_cache_file(&quarantine, name)?;
+    let file = open_existing_cache_file(&quarantine, &name)?;
     match crate::db::try_open_file(file)? {
         CacheFileStatus::Open(database) if validate_identity(&database, &candidate).is_ok() => {
-            unlinkat(&quarantine, name, AtFlags::empty())
+            unlinkat(&quarantine, &name, AtFlags::empty())
                 .map_err(store_err("remove_inactive", CACHE_PATH_SUBJECT))?;
             drop(database);
             unlinkat(directory, quarantine_name, AtFlags::REMOVEDIR)

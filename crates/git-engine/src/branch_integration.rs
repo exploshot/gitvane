@@ -44,6 +44,7 @@ const MERGE_MESSAGE_PREFIX: &str = "Merge branch '";
 const MERGE_MESSAGE_SUFFIX: &str = "'";
 const MERGE_MESSAGE_INFIX: &str = " into ";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
+const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
 const SESSION_FILE: &str = "gitvane-branch-integration.json";
 const SESSION_VERSION: u32 = 1;
 const MAX_SESSION_BYTES: u64 = 16 * 1024;
@@ -1145,8 +1146,18 @@ fn require_merge_session(
             branch_ref: request.target_ref.clone(),
         }));
     }
-    let merge_head = fs::read_to_string(worktree.path().join(MERGE_HEAD_FILE))
+    let mut merge_head = String::new();
+    fs::File::open(worktree.path().join(MERGE_HEAD_FILE))
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        .take(MAX_MERGE_HEAD_BYTES as u64 + 1)
+        .read_to_string(&mut merge_head)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if merge_head.len() > MAX_MERGE_HEAD_BYTES {
+        return Err(Error::OutputLimitExceeded {
+            operation: OPERATION,
+            limit: MAX_MERGE_HEAD_BYTES,
+        });
+    }
     if merge_head.lines().count() != 1 || merge_head.trim() != source.to_string() {
         return Err(Error::Validation { reason: MERGE_SOURCE_CHANGED.to_owned() });
     }

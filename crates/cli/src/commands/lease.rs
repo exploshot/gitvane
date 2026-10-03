@@ -35,6 +35,9 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
+const CHILD_STDOUT_PIPE_MISSING: &str = "child stdout pipe is missing";
+const CHILD_STDERR_PIPE_MISSING: &str = "child stderr pipe is missing";
+const CHILD_SETUP_OPERATION: &str = "cli_child_setup";
 pub const STDIN_DRAIN_BUFFER_BYTES: usize = 8_192;
 pub const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 const CHILD_OUTPUT_READ_BYTES: usize = 8_192;
@@ -280,18 +283,21 @@ fn run_child(
                 path: None,
                 detail: error.to_string(),
             })?;
-        let stdout = process.stdout.take().ok_or_else(|| Error::Repo {
-            operation: CHILD_OPERATION,
-            path: None,
-            detail: "child stdout pipe is missing".to_owned(),
+        let (stdout, stderr) = with_child_setup(&mut process, |process| {
+            let stdout = process.stdout.take().ok_or_else(|| Error::Repo {
+                operation: CHILD_OPERATION,
+                path: None,
+                detail: CHILD_STDOUT_PIPE_MISSING.to_owned(),
+            })?;
+            let stderr = process.stderr.take().ok_or_else(|| Error::Repo {
+                operation: CHILD_OPERATION,
+                path: None,
+                detail: CHILD_STDERR_PIPE_MISSING.to_owned(),
+            })?;
+            set_nonblocking(&stdout)?;
+            set_nonblocking(&stderr)?;
+            Ok((stdout, stderr))
         })?;
-        let stderr = process.stderr.take().ok_or_else(|| Error::Repo {
-            operation: CHILD_OPERATION,
-            path: None,
-            detail: "child stderr pipe is missing".to_owned(),
-        })?;
-        set_nonblocking(&stdout)?;
-        set_nonblocking(&stderr)?;
         let stdout_output = Arc::new(Mutex::new(ChildOutput::default()));
         let stderr_output = Arc::new(Mutex::new(ChildOutput::default()));
         let stop_readers = Arc::new(AtomicBool::new(false));
@@ -390,6 +396,37 @@ fn run_child(
             stdout_truncated: false,
             stderr_truncated: false,
         })
+    }
+}
+
+#[doc(hidden)]
+pub fn with_child_setup<T>(
+    process: &mut std::process::Child,
+    setup: impl FnOnce(&mut std::process::Child) -> Result<T, Error>,
+) -> Result<T, Error> {
+    match setup(process) {
+        Ok(value) => Ok(value),
+        Err(primary) => {
+            let kill = process.kill().map_err(child_io_error);
+            let wait = process.wait().map_err(child_io_error);
+            match (kill, wait) {
+                (_, Ok(_)) => Err(primary),
+                (Ok(()), Err(cleanup)) => Err(Error::LeaseSettlement {
+                    operation: CHILD_SETUP_OPERATION,
+                    primary: Box::new(primary),
+                    cleanup: Box::new(cleanup),
+                }),
+                (Err(kill), Err(wait)) => Err(Error::LeaseSettlement {
+                    operation: CHILD_SETUP_OPERATION,
+                    primary: Box::new(primary),
+                    cleanup: Box::new(Error::LeaseSettlement {
+                        operation: CHILD_SETUP_OPERATION,
+                        primary: Box::new(kill),
+                        cleanup: Box::new(wait),
+                    }),
+                }),
+            }
+        }
     }
 }
 

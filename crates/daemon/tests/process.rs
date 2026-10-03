@@ -2,7 +2,7 @@
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use gitvane_cli::{Cli, commands, reply::Reply};
-use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
@@ -20,6 +20,7 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
+const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -70,6 +71,8 @@ fn configure_host_agent(root: &Path) -> UnixListener {
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
     let socket = home.join("host-agent.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(HOST_AGENT_SOCKET_MODE))
+        .unwrap();
     let config = serde_json::json!({"version":1,"sshAgentSocket":socket});
     let path = directory.join("transport-credentials.json");
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
@@ -103,6 +106,7 @@ async fn configured_agent_with_matching_ssh_auth_sock_starts() {
     let root = setup();
     let _listener = configure_host_agent(root.path());
     let socket = root.path().canonicalize().unwrap().join("host-agent.sock");
+    assert!(HostSshAgent::configured(socket.clone()).is_ok());
     let mut daemon = spawn_with_agent(root.path(), Some(&socket));
     let stdout = daemon.0.stdout.take().unwrap();
     let ready = tokio::task::spawn_blocking(move || {

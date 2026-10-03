@@ -746,7 +746,7 @@ fn initialize_and_list_match_the_clap_tree() {
 }
 
 #[test]
-fn explicit_null_id_receives_a_response_and_missing_id_remains_a_notification() {
+fn explicit_null_id_is_rejected_and_missing_id_remains_a_notification() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let notification = json!({"jsonrpc": "2.0", "method": "tools/list"});
@@ -762,13 +762,30 @@ fn explicit_null_id_receives_a_response_and_missing_id_remains_a_notification() 
     let response: Value = serde_json::from_str(&line).unwrap();
     assert!(response.as_object().unwrap().contains_key("id"), "{response}");
     assert_eq!(response["id"], Value::Null, "{response}");
-    assert_eq!(response["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(response["error"]["code"], -32600, "{response}");
+    assert_eq!(response["error"]["message"], "id must be a string or integer");
+    assert!(response.get("result").is_none(), "{response}");
 
     line.clear();
     server.output.read_line(&mut line).unwrap();
     let response: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(response["id"], 742, "{response}");
     assert!(!response["result"]["tools"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn null_request_id_rejects_branch_creation_before_dispatch() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": null, "method": "tools/call",
+        "params": {"name": "branch.create", "arguments": {"name": "null-id-branch"}}
+    }));
+    assert_eq!(response["id"], Value::Null);
+    assert_eq!(response["error"]["code"], -32600);
+    assert_eq!(response["error"]["message"], "id must be a string or integer");
+    assert!(response.get("result").is_none());
+    assert!(fixture.repo.find_branch("null-id-branch", git2::BranchType::Local).is_err());
 }
 
 #[test]

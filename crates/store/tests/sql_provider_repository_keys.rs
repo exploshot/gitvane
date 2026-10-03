@@ -10,6 +10,13 @@ const SINGLE_ROW: usize = 1;
 const STORED_ROWS: usize = 2;
 const OVERFLOW_ROWS: usize = 1;
 const SECOND_ACCOUNT_SEED: &str = "c4";
+const CONCURRENT_OUTCOMES: usize = 2;
+const CONCURRENT_SUCCESS_COUNT: usize = 1;
+const CONCURRENT_FAILURE_COUNT: usize = 1;
+const CONCURRENT_PATH_FIRST: &str = "Exploshot/Shared-Repo";
+const CONCURRENT_PATH_SECOND: &str = "exploshot/shared-repo";
+const CONCURRENT_REMOTE_ID_FIRST: &str = "concurrent-first";
+const CONCURRENT_REMOTE_ID_SECOND: &str = "concurrent-second";
 
 fn seeded_account(connection: &mut SqliteConnection) -> RecordId {
     let account = provider_account();
@@ -109,6 +116,56 @@ fn upsert_still_refuses_a_remote_repository_id_owned_by_another_record() {
     let refused = store::upsert_provider_repository(&mut connection, &colliding);
     assert!(refused.is_err(), "a duplicate remote repository id must be refused: {refused:?}");
     assert_eq!(stored_full_paths(&mut connection, &account_id), population);
+}
+
+#[test]
+fn concurrent_upserts_from_two_connections_cannot_claim_one_case_insensitive_path() {
+    let directory = scratch();
+    let mut first_connection = open_in(directory.path());
+    let mut second_connection = open_in(directory.path());
+    let mut verification_connection = open_in(directory.path());
+    let account_id = seeded_account(&mut first_connection);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(CONCURRENT_OUTCOMES));
+    let mut first = provider_repository();
+    first.id = RecordId::generate().expect("first repository id");
+    first.provider_account_id = account_id.clone();
+    first.remote_repository_id = CONCURRENT_REMOTE_ID_FIRST.to_string();
+    first.full_path = CONCURRENT_PATH_FIRST.to_string();
+    first.display_name = CONCURRENT_PATH_FIRST.to_string();
+    let mut second = provider_repository();
+    second.id = RecordId::generate().expect("second repository id");
+    second.provider_account_id = account_id.clone();
+    second.remote_repository_id = CONCURRENT_REMOTE_ID_SECOND.to_string();
+    second.full_path = CONCURRENT_PATH_SECOND.to_string();
+    second.display_name = CONCURRENT_PATH_SECOND.to_string();
+
+    let first_barrier = barrier.clone();
+    let first_worker = std::thread::spawn(move || -> shared_errors::Result<()> {
+        first_barrier.wait();
+        store::upsert_provider_repository(&mut first_connection, &first)
+    });
+    let second_barrier = barrier.clone();
+    let second_worker = std::thread::spawn(move || -> shared_errors::Result<()> {
+        second_barrier.wait();
+        store::upsert_provider_repository(&mut second_connection, &second)
+    });
+    let outcomes = [
+        first_worker.join().expect("first repository worker"),
+        second_worker.join().expect("second repository worker"),
+    ];
+    assert_eq!(outcomes.len(), CONCURRENT_OUTCOMES);
+    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), CONCURRENT_SUCCESS_COUNT);
+    assert_eq!(
+        outcomes.iter().filter(|outcome| outcome.is_err()).count(),
+        CONCURRENT_FAILURE_COUNT
+    );
+
+    let stored = stored_full_paths(&mut verification_connection, &account_id);
+    assert_eq!(stored.len(), CONCURRENT_SUCCESS_COUNT);
+    assert!(
+        stored[0].eq_ignore_ascii_case(CONCURRENT_PATH_FIRST)
+            || stored[0].eq_ignore_ascii_case(CONCURRENT_PATH_SECOND)
+    );
 }
 
 // see NGG-344: G2 - a full page must report overflow, or the caller cannot tell

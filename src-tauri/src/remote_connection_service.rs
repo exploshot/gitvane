@@ -33,6 +33,7 @@ const MAX_PENDING: usize = 16;
 const SSH_BINARY_NAME: &str = "ssh";
 const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
+const SSH_CANDIDATE_INSPECTION_OPERATION: &str = "inspect ssh candidate";
 const AUTHORITY_REFUSED: &str = "remote window authority refused";
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 const RECONNECT_ATTEMPTS: usize = 3;
@@ -49,6 +50,11 @@ enum QueuePush<T> {
     Enqueued,
     Closed(T),
 }
+enum Reservation {
+    Reserved,
+    Duplicate,
+    Full,
+}
 impl<T> ReconnectQueue<T> {
     fn new() -> (Self, mpsc::Receiver<(SessionKey, T)>) {
         let (sender, receiver) = mpsc::channel(RECONNECT_EVENT_CAPACITY);
@@ -62,12 +68,32 @@ impl<T> ReconnectQueue<T> {
         )
     }
 
-    fn reserve(&self, key: &SessionKey) -> bool {
+    fn reserve(&self, key: &SessionKey) -> Reservation {
         let mut pending = recover(&self.pending);
-        if pending.len() >= MAX_PENDING_RECONNECT_EVENTS {
-            return false;
+        if pending.contains(key) {
+            return Reservation::Duplicate;
         }
-        pending.insert(key.clone())
+        if pending.len() >= MAX_PENDING_RECONNECT_EVENTS {
+            return Reservation::Full;
+        }
+        pending.insert(key.clone());
+        Reservation::Reserved
+    }
+
+    fn reserve_or_emit<E>(
+        &self,
+        key: &SessionKey,
+        event: E,
+        emit: impl FnOnce(E) -> ConnectResult<()>,
+    ) -> ConnectResult<Option<E>> {
+        match self.reserve(key) {
+            Reservation::Reserved => Ok(Some(event)),
+            Reservation::Duplicate => Ok(None),
+            Reservation::Full => {
+                emit(event)?;
+                Ok(None)
+            }
+        }
     }
 
     fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {
@@ -218,24 +244,57 @@ pub(crate) fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
 }
 
 fn discover_ssh_binary_in(search_path: &std::ffi::OsStr) -> shared_errors::Result<PathBuf> {
-    std::env::split_paths(search_path)
-        .map(|directory| directory.join(SSH_BINARY_NAME))
-        .find(|candidate| is_executable_file(candidate))
-        .ok_or_else(|| shared_errors::Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
+    discover_ssh_binary_from_candidates(
+        std::env::split_paths(search_path).map(|directory| directory.join(SSH_BINARY_NAME)),
+        is_executable_file,
+    )
 }
 
-fn is_executable_file(candidate: &Path) -> bool {
-    let Ok(metadata) = candidate.metadata() else {
-        return false;
+fn discover_ssh_binary_from_candidates(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    mut is_executable: impl FnMut(&Path) -> std::io::Result<bool>,
+) -> shared_errors::Result<PathBuf> {
+    for candidate in candidates {
+        match is_executable(&candidate) {
+            Ok(true) => return Ok(candidate),
+            Ok(false) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(shared_errors::Error::Repo {
+                    operation: SSH_CANDIDATE_INSPECTION_OPERATION,
+                    path: Some(candidate),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Err(shared_errors::Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
+}
+
+fn is_executable_file(candidate: &Path) -> std::io::Result<bool> {
+    let metadata = match candidate.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
     };
     if !metadata.is_file() {
-        return false;
+        return Ok(false);
     }
-    let Ok(candidate) = CString::new(candidate.as_os_str().as_bytes()) else {
-        return false;
+    let candidate = CString::new(candidate.as_os_str().as_bytes())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let access_result = unsafe {
+        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS)
     };
-    unsafe {
-        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
+    if access_result == 0 {
+        return Ok(true);
+    }
+    executable_access_failure(std::io::Error::last_os_error())
+}
+
+fn executable_access_failure(error: std::io::Error) -> std::io::Result<bool> {
+    match error.raw_os_error() {
+        Some(code) if code == libc::EACCES || code == libc::ENOENT => Ok(false),
+        _ => Err(error),
     }
 }
 
@@ -346,9 +405,13 @@ impl RemoteConnectionService {
             }
             let key =
                 (event.session_id().as_str().to_owned(), event.incarnation().as_str().to_owned());
-            if !event_reconnect_queue.reserve(&key) {
+            let Some(event) = event_reconnect_queue.reserve_or_emit(&key, event, |event| {
+                let _ = lock(&event_intents)?.remove(&key);
+                emit(event)
+            })?
+            else {
                 return Ok(());
-            }
+            };
             let intent = match lock(&event_intents) {
                 Ok(mut intents) => intents.remove(&key),
                 Err(error) => {

@@ -378,9 +378,18 @@ pub fn finalize_history_purge(
     let purged_blobs = purged_path_blobs(&repo, &manifest)?;
     ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
     let marker = finalizing_path(&repo, id)?;
-    let resuming = match fs::read(&marker) {
-        Ok(bytes) if bytes == id.as_bytes() => true,
-        Ok(_) => return Err(refused("finalize marker mismatch")),
+    let resuming = match fs::File::open(&marker) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take((id.len() + ONE) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|error| refused(error.to_string()))?;
+            if bytes == id.as_bytes() {
+                true
+            } else {
+                return Err(refused("finalize marker mismatch"));
+            }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(refused(error.to_string())),
     };

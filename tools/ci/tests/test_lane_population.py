@@ -17,17 +17,17 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1892))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1891)
-        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 19))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 646))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '8f3a9e9b4a7850b7a1ce271c253c42f8dd50e2df62b975b01be11c6b366b8e8c')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 645))
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1907))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1906)
+        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 657))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '2bcc7554d259ea43a18d9bb3d5d04489ce73d16ff42a949febbedfd8a3939a65')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 656))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
-        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 19)
+        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 412))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 692))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '8322cefb331845ffb235b9bdc0797efd7bd2a775c3a31d98b63eebc5c1964d72')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 695))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '3fbb35f024dc3a7abcdb5b46b1fb428b5bf03d0f3bb4657d820cefc47a493202')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1892),
+            ('git-engine', 'git_engine_integration', 1907),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

@@ -8,7 +8,7 @@ use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableRea
 
 use super::source::{
     TableColumn, bounded_row_count, bounded_text, database_sidecar_busy, entry_present,
-    open_database_copy, read_bounded, sqlite_err, table_present, table_shape,
+    open_database_copy, read_bounded_beneath, sqlite_err, table_present, table_shape,
 };
 use super::{
     FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES, FOREIGN_STACK_MAX_STACKS,
@@ -123,12 +123,13 @@ struct StackMeta {
 }
 
 pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
-    let (database_path, location) = database_location(git)?;
+    let (root, relative, location) = database_location(git)?;
+    let database_path = root.join(&relative);
     if !entry_present(&database_path)? {
         return Ok(None);
     }
     ensure_idle(&database_path)?;
-    let bytes = read_bounded(&database_path, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
+    let bytes = read_bounded_beneath(&root, &relative, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
     ensure_idle(&database_path)?;
     let copy = open_database_copy(bytes)?;
     supported_schema(&copy.connection)?;
@@ -149,7 +150,7 @@ pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     }))
 }
 
-fn database_location(git: &Repository) -> Result<(PathBuf, String), Error> {
+fn database_location(git: &Repository) -> Result<(PathBuf, PathBuf, String), Error> {
     let root = git.commondir().canonicalize().map_err(|err| Error::Repo {
         operation: OPERATION,
         path: Some(git.commondir().to_path_buf()),
@@ -196,13 +197,13 @@ fn database_location(git: &Repository) -> Result<(PathBuf, String), Error> {
                     .to_str()
                     .ok_or_else(invalid_storage_path)?
                     .to_string();
-                return Ok((storage.join(DATABASE_FILE), location));
+                return Ok((root, relative.join(DATABASE_FILE), location));
             }
             Err(err) if err.code() == ErrorCode::NotFound => {}
             Err(err) => return Err(git_err(OPERATION, err)),
         }
     }
-    Ok((root.join(STORAGE_DIR).join(DATABASE_FILE), LOCATION.to_string()))
+    Ok((root, PathBuf::from(STORAGE_DIR).join(DATABASE_FILE), LOCATION.to_string()))
 }
 
 fn invalid_storage_path() -> Error {

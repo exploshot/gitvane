@@ -1,3 +1,4 @@
+use diesel::prelude::*;
 use shared_errors::Error;
 use store::{
     LocalDirectoryPath, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
@@ -92,6 +93,8 @@ fn worktree_list_reports_the_first_record_beyond_its_limit() {
 
 #[test]
 fn provider_account_lists_report_the_first_record_beyond_their_limits() {
+    use store::sql_schema::provider_account::dsl;
+
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let mut record = provider_account();
@@ -115,7 +118,31 @@ fn provider_account_lists_report_the_first_record_beyond_their_limits() {
 
     record.id = record_id(PROVIDER_ACCOUNT_LIST_LIMIT);
     record.remote_account_id = "overflow".to_string();
-    store::upsert_provider_account(&mut connection, &record).expect("overflow account written");
+    let error = store::upsert_provider_account(&mut connection, &record)
+        .expect_err("public upsert refuses the overflow account");
+    assert!(matches!(
+        error,
+        Error::Store {
+            operation: "provider_account_upsert",
+            table,
+            detail,
+        } if table == store::PROVIDER_ACCOUNT_TABLE
+            && detail == "provider account count exceeds configured limit"
+    ));
+    let legacy = record.clone();
+    diesel::insert_into(dsl::provider_account)
+        .values((
+            dsl::id.eq(legacy.id),
+            dsl::provider_kind.eq(legacy.provider_kind),
+            dsl::deployment.eq(legacy.deployment),
+            dsl::host.eq(legacy.host),
+            dsl::origin.eq(legacy.origin),
+            dsl::remote_account_id.eq(legacy.remote_account_id),
+            dsl::credential_reference.eq(legacy.credential_reference),
+            dsl::login.eq(legacy.login),
+        ))
+        .execute(&mut connection)
+        .expect("legacy overflow account inserted");
     assert_eq!(
         store::find_provider_account(&mut connection, &record.id).expect("account found"),
         Some(record.clone())

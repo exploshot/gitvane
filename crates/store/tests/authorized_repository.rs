@@ -3,9 +3,9 @@ use shared_errors::Error;
 use store::{
     AUTHORIZED_REPOSITORY_ENCODING_VERSION, AUTHORIZED_REPOSITORY_LIST_LIMIT,
     AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
-    AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant, DurableGrantee,
-    load_authorized_repositories, open_app_sql_store, record_authorized_repository,
-    remove_authorized_repository, sql_database_path,
+    AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant,
+    DURABLE_RECORD_BUDGET_BYTES, DurableGrantee, load_authorized_repositories, open_app_sql_store,
+    record_authorized_repository, remove_authorized_repository, sql_database_path,
 };
 
 fn insert_grant(connection: &rusqlite::Connection, identity: &str) {
@@ -197,4 +197,103 @@ fn security_listing_bounds_rows_and_payloads_before_decoding() {
             if table == "durable_authorized_repositories"
                 && detail == format!("security key exceeds budget {AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES} bytes")
     ));
+}
+
+#[test]
+fn grant_limit_rejects_new_identity_and_allows_update_at_capacity() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    let mut connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for index in 0..AUTHORIZED_REPOSITORY_LIST_LIMIT {
+        insert_grant(&transaction, &format!("directory:{index:04}"));
+    }
+    transaction.commit().unwrap();
+
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM durable_authorized_repositories WHERE grantee = 'gui'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, AUTHORIZED_REPOSITORY_LIST_LIMIT);
+
+    record_authorized_repository(&store, DurableGrantee::Gui, "directory:0000", "/repo/updated")
+        .unwrap();
+    assert!(matches!(
+        record_authorized_repository(
+            &store,
+            DurableGrantee::Gui,
+            "directory:new",
+            "/repo/new",
+        ),
+        Err(Error::Store { operation: "authorized_repository_validation", table, detail })
+            if table == "durable_authorized_repositories"
+                && detail == "authorized repository grant limit reached"
+    ));
+
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM durable_authorized_repositories WHERE grantee = 'gui'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, AUTHORIZED_REPOSITORY_LIST_LIMIT);
+    let load = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap();
+    assert_eq!(load.grants.len(), AUTHORIZED_REPOSITORY_LIST_LIMIT as usize);
+    let updated = load.grants.iter().find(|grant| grant.identity == "directory:0000").unwrap();
+    assert_eq!(updated.canonical_path, "/repo/updated");
+}
+
+const PAYLOAD_LIMIT_UPDATE_TRIGGER: &str = "durable_authorized_repositories_payload_limit_update";
+
+#[test]
+fn oversized_existing_grant_can_be_replaced_at_capacity() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    let mut connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for index in 0..AUTHORIZED_REPOSITORY_LIST_LIMIT {
+        insert_grant(&transaction, &format!("directory:{index:04}"));
+    }
+    transaction.commit().unwrap();
+    let existing_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM durable_authorized_repositories WHERE grantee = 'gui'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(existing_count >= 1);
+    assert_eq!(existing_count, AUTHORIZED_REPOSITORY_LIST_LIMIT);
+    let oversized = vec![0_u8; DURABLE_RECORD_BUDGET_BYTES + 1];
+    let trigger: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+            params![PAYLOAD_LIMIT_UPDATE_TRIGGER],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection.execute_batch(&format!("DROP TRIGGER {PAYLOAD_LIMIT_UPDATE_TRIGGER}")).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "UPDATE durable_authorized_repositories SET payload = ?1 WHERE grantee = 'gui' AND record_key = ?2",
+                params![oversized, "directory:0000"],
+            )
+            .unwrap(),
+        1
+    );
+    connection.execute_batch(&trigger).unwrap();
+    drop(connection);
+
+    record_authorized_repository(&store, DurableGrantee::Gui, "directory:0000", "/repo/replaced")
+        .unwrap();
+
+    let load = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap();
+    assert_eq!(load.grants.len(), AUTHORIZED_REPOSITORY_LIST_LIMIT as usize);
+    let updated = load.grants.iter().find(|grant| grant.identity == "directory:0000").unwrap();
+    assert_eq!(updated.canonical_path, "/repo/replaced");
 }

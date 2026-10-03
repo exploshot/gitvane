@@ -6,6 +6,8 @@ use std::path::{Component, Path};
 const OPERATION: &str = "checkout_refused";
 const ADMIN_DIRECTORY: &str = "worktrees";
 #[cfg(unix)]
+const LOCK_FILE: &str = "gitvane-checkout.lock";
+#[cfg(unix)]
 const HEAD_FILE: &str = "HEAD";
 const SYMBOLIC_PREFIX: &str = "ref: ";
 #[cfg(unix)]
@@ -13,6 +15,37 @@ const MAX_HEAD_BYTES: usize = 4096;
 #[cfg(unix)]
 const MAX_RESERVATIONS: usize = 4096;
 const INVALID_HEAD: &str = "worktree administrative HEAD is invalid";
+
+#[cfg(unix)]
+pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
+
+    let common = repository_identity(repo_path)?;
+    let directory = open(
+        &common,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| refusal(error.to_string()))?;
+    let descriptor = openat(
+        &directory,
+        LOCK_FILE,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|error| refusal(error.to_string()))?;
+    let file = std::fs::File::from(descriptor);
+    if !file.metadata().map_err(|error| refusal(error.to_string()))?.is_file() {
+        return Err(refusal("checkout reservation lock is not a regular file"));
+    }
+    flock(&file, FlockOperation::LockExclusive).map_err(|error| refusal(error.to_string()))?;
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn lock(_repo_path: &str) -> Result<std::fs::File, Error> {
+    Err(refusal("checkout reservation lock is unavailable on this platform"))
+}
 
 pub(crate) fn require_available(
     repo: &Repository,

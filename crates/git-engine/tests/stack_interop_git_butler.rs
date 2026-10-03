@@ -77,6 +77,12 @@ const NIGHTLY_STORAGE_PATH_KEY: &str = "gitbutler.nightly.storagePath";
 const DEV_STORAGE_PATH_KEY: &str = "gitbutler.dev.storagePath";
 const RELOCATED_STORAGE_DIR: &str = "gitbutler-custom";
 const RELOCATED_LOCATION: &str = "gitbutler-custom/but.sqlite";
+#[cfg(unix)]
+const DIRECTORY_SWAP_READ_ATTEMPTS: usize = 10_000;
+#[cfg(unix)]
+const DIRECTORY_SWAP_PARTICIPANTS: usize = 2;
+#[cfg(unix)]
+const INVALID_SWAP_DATABASE: &[u8] = b"not sqlite";
 const HEADS_COLUMNS_FOUND: &str = "vb_stack_heads columns";
 const STACKS_COLUMNS_FOUND: &str = "vb_stacks columns";
 const REVIEW_ID_COLUMN: &str = "`review_id` TEXT,";
@@ -483,6 +489,55 @@ fn storage_path_symlink_outside_repository_is_rejected() {
     std::os::unix::fs::symlink(&outside, git_dir(&fixture).join(RELOCATED_STORAGE_DIR)).unwrap();
     fixture.local.config().unwrap().set_str(STORAGE_PATH_KEY, RELOCATED_STORAGE_DIR).unwrap();
     assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn swapped_storage_parent_never_imports_external_database() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let fixture = BareRemoteFixture::new("interop-butler-swapped-parent");
+    let lanes = lanes(&fixture);
+    write_database(&fixture, &lanes, &supported());
+    let storage = git_dir(&fixture).join(RELOCATED_STORAGE_DIR);
+    std::fs::rename(git_dir(&fixture).join(STORAGE_DIR), &storage).unwrap();
+    fixture.local.config().unwrap().set_str(STORAGE_PATH_KEY, RELOCATED_STORAGE_DIR).unwrap();
+    let outside = fixture.root().join("outside-storage");
+    let staged = fixture.root().join("staged-storage");
+    std::fs::rename(&storage, &outside).unwrap();
+    std::fs::create_dir(&storage).unwrap();
+    std::fs::write(storage.join(DATABASE_FILE), INVALID_SWAP_DATABASE).unwrap();
+    assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let barrier = Arc::new(Barrier::new(DIRECTORY_SWAP_PARTICIPANTS));
+    let worker_stop = Arc::clone(&stop);
+    let worker_barrier = Arc::clone(&barrier);
+    let worker = std::thread::spawn(move || -> usize {
+        worker_barrier.wait();
+        let mut swaps = 0_usize;
+        while !worker_stop.load(Ordering::Relaxed) {
+            std::fs::rename(&storage, &staged).unwrap();
+            std::os::unix::fs::symlink(&outside, &storage).unwrap();
+            std::fs::remove_file(&storage).unwrap();
+            std::fs::rename(&staged, &storage).unwrap();
+            swaps += 1;
+        }
+        swaps
+    });
+
+    barrier.wait();
+    let mut imported_targets = 0_usize;
+    for _ in 0..DIRECTORY_SWAP_READ_ATTEMPTS {
+        if matches!(detect_foreign_stack(repo_path(&fixture), TOOL), Ok(Some(_))) {
+            imported_targets += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let swaps = worker.join().unwrap();
+    assert!(swaps > 0);
+    assert_eq!(imported_targets, 0);
 }
 
 #[test]

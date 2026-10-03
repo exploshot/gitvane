@@ -186,6 +186,9 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
+    GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },
+
     #[error("git operation '{operation}' exceeded its {limit}-byte output limit")]
     OutputLimitExceeded { operation: &'static str, limit: usize },
 
@@ -400,6 +403,9 @@ pub enum Error {
 
     #[error("review analysis was cancelled")]
     ReviewAnalysisCancelled,
+
+    #[error("review analysis inventory has {actual} files; maximum is {maximum}")]
+    ReviewAnalysisInventoryLimitExceeded { actual: usize, maximum: usize },
 
     #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
     JobNotFound { query_key: String, sequence: u32 },

@@ -1292,6 +1292,21 @@ fn finalize_refuses_a_tag_that_points_to_a_purged_blob() {
 }
 
 #[test]
+fn finalize_marker_read_is_bounded_to_the_id_and_one_extra_byte() {
+    let source = include_str!("../src/history_purge.rs");
+    let finalize = source
+        .split_once("pub fn finalize_history_purge(")
+        .expect("finalize implementation")
+        .1
+        .split_once("pub fn list_history_purges(")
+        .expect("next public function")
+        .0;
+
+    assert!(finalize.contains("file.take((id.len() + ONE) as u64)"));
+    assert!(!finalize.contains("fs::read(&marker)"));
+}
+
+#[test]
 fn appended_ignore_rule_preserves_a_trailing_space_in_the_filename() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

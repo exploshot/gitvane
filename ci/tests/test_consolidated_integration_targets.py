@@ -9,11 +9,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/git-engine': ('git-engine', 138),
-    'crates/store': ('store', 88),
+    'crates/git-engine': ('git-engine', 142),
+    'crates/store': ('store', 89),
     'src-tauri': ('ngg', 69),
     'crates/providers': ('providers', 45),
-    'crates/shared-types': ('shared-types', 45),
+    'crates/shared-types': ('shared-types', 46),
     'crates/workspace-runtime': ('workspace-runtime', 40),
     'crates/cli': ('cli', 37),
 }

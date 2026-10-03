@@ -176,6 +176,12 @@ fn oversized_merge_head_metadata_is_rejected() {
         result,
         Err(shared_errors::Error::OutputLimitExceeded { operation: "merge", .. })
     ));
+    let candidate = git_engine::merge_cleanup_candidate(directory.path().to_str().unwrap());
+    assert!(matches!(
+        candidate,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "MERGE_HEAD exceeds its bound"
+    ));
 }
 
 #[test]

@@ -1,7 +1,8 @@
 use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -38,6 +39,7 @@ const NEWLINE: u8 = b'\n';
 const INVALIDATED_STAT_TIME: i32 = 0;
 const INVALIDATED_STAT_NANOSECONDS: u32 = 0;
 const GITIGNORE_FILE: &str = ".gitignore";
+const GITIGNORE_MAX_BYTES: usize = 1024 * 1024;
 const GITIGNORE_ANCHOR: char = '/';
 const GITIGNORE_ESCAPE: char = '\\';
 const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
@@ -520,9 +522,24 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
             });
         }
     }
-    let existing = match std::fs::read(&gitignore) {
-        Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+    let mut existing = Vec::new();
+    match File::open(&gitignore) {
+        Ok(file) => {
+            file.take((GITIGNORE_MAX_BYTES + 1) as u64).read_to_end(&mut existing).map_err(
+                |error| Error::Repo {
+                    operation: READ_GITIGNORE,
+                    path: Some(gitignore.clone()),
+                    detail: error.to_string(),
+                },
+            )?;
+            if existing.len() > GITIGNORE_MAX_BYTES {
+                return Err(Error::OutputLimitExceeded {
+                    operation: READ_GITIGNORE,
+                    limit: GITIGNORE_MAX_BYTES,
+                });
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(Error::Repo {
                 operation: READ_GITIGNORE,
@@ -530,7 +547,7 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
                 detail: error.to_string(),
             });
         }
-    };
+    }
     let pattern = gitignore_pattern(relative.as_os_str().as_bytes());
     if existing.split(|byte| *byte == NEWLINE).any(|line| line == pattern) {
         return Ok(());
@@ -745,7 +762,7 @@ fn apply_line_selection(
     *slot = mask;
     let content = recompose(&base, &hunks, &masks, reverse)?;
     if matches!(location, ApplyLocation::WorkDir) {
-        return write_partial_workdir(repo, path, &content, &before);
+        return write_partial_workdir(repo, path, &content, &base, &before);
     }
     if before != snapshot(repo)? {
         return Err(selection_error());
@@ -968,6 +985,7 @@ fn write_partial_workdir(
     repo: &Repository,
     path: &str,
     content: &[u8],
+    preimage: &[u8],
     before: &Oid,
 ) -> Result<(), Error> {
     let target = validated_repo_path(repo, path)?;
@@ -975,7 +993,7 @@ fn write_partial_workdir(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    crate::atomic_write::publish(&target, content, false).map_err(snapshot_io)
+    publish_partial_workdir(&target, path, content, preimage)
 }
 
 fn discard_selected_diff(
@@ -1005,7 +1023,19 @@ fn discard_selected_diff(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    crate::atomic_write::publish(&target, blob.content(), false).map_err(snapshot_io)
+    publish_partial_workdir(&target, path, blob.content(), &content)
+}
+
+fn publish_partial_workdir(
+    target: &Path,
+    path: &str,
+    content: &[u8],
+    preimage: &[u8],
+) -> Result<(), Error> {
+    match crate::atomic_write::publish_if_matches(target, content, preimage).map_err(snapshot_io)? {
+        true => Ok(()),
+        false => Err(Error::WorkingFileStale { path: path.to_owned() }),
+    }
 }
 
 fn find_selection(

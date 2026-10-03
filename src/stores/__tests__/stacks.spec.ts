@@ -38,6 +38,7 @@ import type {
   StackImportPreview,
   StackNodePreviewVerdict,
   StackPreview,
+  StackRestorePoint,
   StackSubmissionPreview,
   StackSubmissionReceipt,
 } from '@/types/generated/bindings'
@@ -270,6 +271,41 @@ describe('useStacksStore', () => {
     await store.loadRestorePoints(repoPath)
     expect(store.stateFor(repoPath).restorePointLoadState).toBe('error')
     expect(store.stateFor(repoPath).restorePoints).toHaveLength(0)
+  })
+
+  it('keeps newer restore points when an older list request resolves last', async () => {
+    const olderPoint: StackRestorePoint = {
+      operationId: 'older-operation', stackId: 'older-stack',
+      branches: [{ branchName: 'feature/older', targetOid: NODE_A_SHA }],
+      writtenAtUnixMs: 100,
+      status: { kind: 'restorable' },
+    }
+    const newerPoint: StackRestorePoint = {
+      operationId: 'newer-operation', stackId: 'newer-stack',
+      branches: [{ branchName: 'feature/newer', targetOid: NODE_A_SHA }],
+      writtenAtUnixMs: 200,
+      status: { kind: 'restorable' },
+    }
+    type RestorePointListResult = ReturnType<typeof ok<StackRestorePoint[]>>
+    let resolveOlder!: (result: RestorePointListResult) => void
+    let resolveNewer!: (result: RestorePointListResult) => void
+    mockCommands.listStackRestorePoints
+      .mockReturnValueOnce(new Promise<RestorePointListResult>((resolve) => { resolveOlder = resolve }))
+      .mockReturnValueOnce(new Promise<RestorePointListResult>((resolve) => { resolveNewer = resolve }))
+    const store = useStacksStore()
+
+    const olderLoad = store.loadRestorePoints(repoPath)
+    const newerLoad = store.loadRestorePoints(repoPath)
+    resolveNewer(ok([newerPoint]))
+    await newerLoad
+    resolveOlder(ok([olderPoint]))
+    await olderLoad
+
+    const retainedPoints = store.stateFor(repoPath).restorePoints
+    expect(retainedPoints).toHaveLength(1)
+    expect(retainedPoints.map((point) => point.operationId))
+      .toEqual(['newer-operation'])
+    expect(store.stateFor(repoPath).restorePointLoadState).toBe('ready')
   })
 
   it('loads stacks for a repo and selects the first one', async () => {

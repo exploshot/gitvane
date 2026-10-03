@@ -6,6 +6,7 @@ use shared_errors::{Error, Result};
 use crate::SqlStore;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
+use crate::sql::error::write_transaction;
 use crate::sql::tables::DURABLE_AUTHORIZED_REPOSITORIES_TABLE;
 
 pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
@@ -55,12 +56,38 @@ pub fn record_authorized_repository(
     let value = encode_grant(&grant)?;
     let identity = identity.to_owned();
     store.call_blocking(move |connection| {
-        durable_records::security_put(
+        write_transaction(
             connection,
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-            grantee.as_str(),
-            &identity,
-            &value,
+            |connection| {
+                let existing = durable_records::security_exists(
+                    connection,
+                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                    grantee.as_str(),
+                    &identity,
+                )?;
+                if !existing
+                    && durable_records::security_count(
+                        connection,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        grantee.as_str(),
+                    )? >= AUTHORIZED_REPOSITORY_LIST_LIMIT
+                {
+                    return Err(store_failure(
+                        VALIDATION_OPERATION,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        "authorized repository grant limit reached",
+                    ));
+                }
+                durable_records::security_put(
+                    connection,
+                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                    grantee.as_str(),
+                    &identity,
+                    &value,
+                )
+            },
         )
     })
 }

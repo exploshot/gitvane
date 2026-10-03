@@ -140,6 +140,7 @@ pub async fn execute_admitted_guarded_transport<F>(
 where
     F: Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error> + Send + Sync + 'static,
 {
+    wire::validate(&operation)?;
     let TransportAuthority { scope, admission, credentials } = authority;
     let common = admission.common().to_path_buf();
     scheduler

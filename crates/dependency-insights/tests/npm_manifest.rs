@@ -6,7 +6,7 @@ use dependency_insights::selection::select;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
     ConstraintKind, DependencyInsight, DependencyInsightSelector, DependencyInsightStatus,
-    PackageSource, ResolutionState, TransmittablePackageName,
+    MAX_DEPENDENCY_NAME_BYTES, PackageSource, ResolutionState, TransmittablePackageName,
 };
 
 const MANIFEST: &str = r#"{
@@ -361,6 +361,22 @@ fn pnpm_private_tarball_and_scoped_registry_are_not_transmittable() {
         assert!(TransmittablePackageName::try_from_identity(&row.identity).is_err());
         assert_eq!(row.resolution_state, ResolutionState::UnsupportedSource);
     }
+}
+
+#[test]
+fn oversized_registry_scope_is_rejected_during_length_validation() {
+    let scope = format!("@{}", "a".repeat(MAX_DEPENDENCY_NAME_BYTES));
+    let mut registry = RegistryContext::default();
+    registry.scopes.insert(scope.clone(), RegistryProvenance::Private);
+    let error = parse_manifest("package.json", br#"{"dependencies":{}}"#, None, &registry)
+        .expect_err("oversized registry scope");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::DependencyNameTooLong { length, limit }
+        } if length == scope.len().saturating_add("/scope-validation".len())
+            && limit == MAX_DEPENDENCY_NAME_BYTES
+    ));
 }
 
 #[test]

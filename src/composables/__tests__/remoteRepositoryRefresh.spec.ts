@@ -22,6 +22,14 @@ function event(sequence = '9007199254740993') {
   return { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
     event: { type: 'invalidated', epoch: '9007199254740993', sequence, generation: '18446744073709551615', kind: 'changed' } }
 }
+function reconnectCatalog() {
+  const nextSession = 'session_b_1234567'
+  return { schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_67890',
+    daemonVersion: 'daemon-1', repositories: [{
+      endpoint: `remote://${nextSession.length}-${nextSession}-incarnation_67890/${GRANT}`,
+      grantId: GRANT, label: 'gitvane', repositoryPath: '/home/ada/project',
+    }] }
+}
 function emit(payload: unknown): void { callback({ payload }) }
 function setup() {
   const pinia = createPinia()
@@ -45,17 +53,29 @@ afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks();
 describe('remote invalidation in the existing tab controller', () => {
   it('accepts scoped reconnect events and refuses a mismatched replacement catalog', () => {
     const old = { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION }
-    const nextSession = 'session_b_1234567'
-    const catalog = { schemaVersion: 1, sessionId: nextSession, incarnation: 'incarnation_67890',
-      daemonVersion: 'daemon-1', repositories: [{
-        endpoint: `remote://${nextSession.length}-${nextSession}-incarnation_67890/${GRANT}`,
-        grantId: GRANT, label: 'gitvane',
-      }] }
+    const catalog = reconnectCatalog()
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnecting' } })).toBe(true)
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnected', catalog } })).toBe(true)
     expect(isRemoteRepositoryEvent({ ...old, event: { type: 'reconnected', catalog: {
       ...catalog, repositories: [{ ...catalog.repositories[0], endpoint: ENDPOINT }],
     } } })).toBe(false)
+  })
+  it('requires a valid requested repository path in reconnect catalogs', () => {
+    const catalog = reconnectCatalog()
+    const old = { schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION }
+    const reconnected = (candidate: unknown) => isRemoteRepositoryEvent({
+      ...old, event: { type: 'reconnected', catalog: candidate },
+    })
+    expect(reconnected(catalog)).toBe(true)
+    expect(reconnected({ ...catalog, repositories: [{
+      endpoint: catalog.repositories[0]!.endpoint, grantId: GRANT, label: 'gitvane',
+    }] })).toBe(false)
+    expect(reconnected({ ...catalog, repositories: [{
+      ...catalog.repositories[0], repositoryPath: '/home/ada/../project',
+    }] })).toBe(false)
+    expect(reconnected({ ...catalog, repositories: [{
+      ...catalog.repositories[0], repositoryPath: '/home/ada/project space',
+    }] })).toBe(false)
   })
   it('coalesces scoped native events without local watcher or token polling and retains exact u64 order', async () => {
     const { refresh } = setup()

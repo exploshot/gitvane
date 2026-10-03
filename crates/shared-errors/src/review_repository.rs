@@ -50,6 +50,8 @@ pub enum ReviewRepositoryRejection {
     Interrupted,
     #[error("repository data is corrupt")]
     CorruptRepository,
+    #[error("repository preparation failed internally")]
+    PreparationPanicked,
     #[error("repository storage is unavailable")]
     StorageUnavailable,
     #[error("repository preparation exceeded its {resource} budget")]

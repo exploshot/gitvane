@@ -21,6 +21,7 @@ fn repository_refusals_never_include_external_details() {
         (Reason::DeadlineExceeded, "repository preparation exceeded its deadline"),
         (Reason::Interrupted, "repository preparation was interrupted"),
         (Reason::CorruptRepository, "repository data is corrupt"),
+        (Reason::PreparationPanicked, "repository preparation failed internally"),
         (Reason::StorageUnavailable, "repository storage is unavailable"),
         (
             Reason::OverBudget { resource: Budget::TransferBytes },

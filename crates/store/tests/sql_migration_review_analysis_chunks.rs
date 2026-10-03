@@ -3,10 +3,11 @@ use diesel::prelude::*;
 use diesel::sql_types::{Binary, Integer, Text};
 use diesel_migrations::MigrationHarness;
 use serde_json::{Value, json};
-use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
+use shared_types::{MAX_REVIEW_ANALYSIS_JSON_BYTES, ReviewAnalysisManifest, ReviewAnalysisPage};
 use store::{
-    MIGRATIONS, RecordId, backfill_review_analysis_file_index, get_review_analysis_file,
-    get_review_analysis_manifest, get_review_analysis_page, open_migrated, sql_database_path,
+    MIGRATIONS, RecordId, backfill_review_analysis_file_index, backfill_review_analysis_sections,
+    get_review_analysis_file, get_review_analysis_manifest, get_review_analysis_page,
+    open_migrated, sql_database_path,
 };
 
 use crate::sql_review_analysis::{
@@ -479,6 +480,38 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
         Some(analysis().files[0].clone())
     );
     assert_reopen_indexed(directory.path(), connection, 1, 1);
+}
+
+#[test]
+fn section_backfill_deletes_size_mismatched_and_oversized_manifests() {
+    let oversized = vec![b' '; MAX_REVIEW_ANALYSIS_JSON_BYTES + 1];
+    let oversized_bytes = i32::try_from(oversized.len()).expect("oversized payload byte count");
+    let cases: [(Vec<u8>, i32); 2] = [(b"{".to_vec(), 2), (oversized, oversized_bytes)];
+    for (payload, payload_bytes) in cases {
+        let directory = scratch();
+        let mut connection = open_current(directory.path());
+        seed_chain(&mut connection, &seeded_oid("b2"));
+        preindex_analysis(&mut connection, &page_payload());
+        assert_eq!(count(&mut connection, "review_analysis"), 1);
+        connection.batch_execute("PRAGMA user_version = 0").expect("reset section backfill");
+        connection
+            .batch_execute("PRAGMA ignore_check_constraints = ON")
+            .expect("allow corrupt manifest fixture");
+        let updated = diesel::sql_query(
+            "UPDATE review_analysis SET payload = ?1, payload_bytes = ?2 WHERE id = ?3",
+        )
+        .bind::<Binary, _>(payload)
+        .bind::<Integer, _>(payload_bytes)
+        .bind::<Text, _>(seeded_id("f6").as_str())
+        .execute(&mut connection)
+        .expect("corrupt manifest fixture");
+        assert_eq!(updated, 1);
+        connection
+            .batch_execute("PRAGMA ignore_check_constraints = OFF")
+            .expect("restore manifest constraints");
+        backfill_review_analysis_sections(&mut connection).expect("discard corrupt manifest");
+        assert_eq!(count(&mut connection, "review_analysis"), 0);
+    }
 }
 
 #[test]

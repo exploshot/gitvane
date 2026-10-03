@@ -136,6 +136,8 @@ mod local_pull_request_merge;
 mod local_review_threads;
 #[path = "../managed_review.rs"]
 mod managed_review;
+#[path = "../merge_output_limit.rs"]
+mod merge_output_limit;
 #[path = "../merge_structural.rs"]
 mod merge_structural;
 #[path = "../mode_evidence.rs"]
@@ -176,6 +178,8 @@ mod remote_guard;
 mod remote_guard_rejections;
 #[path = "../remote_show_output_limit.rs"]
 mod remote_show_output_limit;
+#[path = "../remote_show_timeout.rs"]
+mod remote_show_timeout;
 #[path = "../remotes.rs"]
 mod remotes;
 #[path = "../repository_discovery.rs"]
@@ -236,6 +240,8 @@ mod stack_submission_plan;
 mod staging;
 #[path = "../staging_ignore.rs"]
 mod staging_ignore;
+#[path = "../staging_publication.rs"]
+mod staging_publication;
 #[path = "../staging_selection.rs"]
 mod staging_selection;
 #[path = "../staging_snapshot.rs"]
@@ -258,6 +264,8 @@ mod structural_parse;
 mod structural_print;
 #[path = "../structural_replay_dropped.rs"]
 mod structural_replay_dropped;
+#[path = "../submodule_gitdir_metadata.rs"]
+mod submodule_gitdir_metadata;
 #[path = "../submodule_review_regressions.rs"]
 mod submodule_review_regressions;
 #[path = "../submodules.rs"]

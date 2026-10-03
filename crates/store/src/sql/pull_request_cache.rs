@@ -6,8 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::sql::db_models::{
     DbProviderAccount, DbProviderRepository, DbPullRequest, DbPullRequestSyncState,
 };
-use crate::sql::error::{SqlTransactionError, bounded_value, unwrap_transaction};
-use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
+use crate::sql::error::{
+    SqlTransactionError, bounded_value, list_limit_exceeded, unwrap_transaction,
+};
+use crate::sql::limits::{
+    PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
+};
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
 use crate::sql::records::{
     MAX_TEXT_FIELD_BYTES, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
@@ -340,6 +344,14 @@ fn register_account(
             Ok(recorded)
         }
         None => {
+            let account_count: i64 = account_dsl::provider_account.count().get_result(conn)?;
+            if account_count >= PROVIDER_ACCOUNT_LIST_LIMIT {
+                return Err(SqlTransactionError::Domain(list_limit_exceeded(
+                    REGISTER_ACCOUNT_OPERATION,
+                    PROVIDER_ACCOUNT_TABLE,
+                    PROVIDER_ACCOUNT_LIST_LIMIT,
+                )));
+            }
             let new_account = ProviderAccountRecord {
                 id: RecordId::generate()?,
                 provider_kind: registration.provider_kind,
@@ -367,18 +379,20 @@ pub fn register_pull_request_cache(
     unwrap_transaction(
         REGISTER_CACHE_OPERATION,
         PROVIDER_ACCOUNT_TABLE,
-        connection.transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(|conn| {
-            let account = register_account(conn, &account_registration)?;
-            let repository = register_account_repository(
-                conn,
-                &account.id,
-                &registration.remote_repository_id,
-                &registration.display_name,
-                &registration.full_path,
-            )?;
+        connection.immediate_transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(
+            |conn| {
+                let account = register_account(conn, &account_registration)?;
+                let repository = register_account_repository(
+                    conn,
+                    &account.id,
+                    &registration.remote_repository_id,
+                    &registration.display_name,
+                    &registration.full_path,
+                )?;
 
-            Ok(RegisteredPullRequestCache { account, repository })
-        }),
+                Ok(RegisteredPullRequestCache { account, repository })
+            },
+        ),
     )
 }
 

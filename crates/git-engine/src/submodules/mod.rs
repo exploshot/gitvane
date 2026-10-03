@@ -1,4 +1,5 @@
 mod dirty;
+mod gitdir_metadata;
 pub(crate) mod gitmodules;
 mod limits;
 mod metadata;
@@ -1167,8 +1168,8 @@ fn validated_gitdir(
         return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
     };
     let target = match owned_git_directory(&target, child_workdir, &common) {
-        Some(target) => target,
-        None => return Ok(Err(SubmoduleRefusal::GitdirEscapesRepository)),
+        Ok(target) => target,
+        Err(reason) => return Ok(Err(reason)),
     };
     let mut config_root = target.clone();
     let mut child_resolver = Resolver::new(&target);
@@ -1188,8 +1189,8 @@ fn validated_gitdir(
                 return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
             }
             config_root = match owned_git_directory(&target.join(value), child_workdir, &common) {
-                Some(root) => root,
-                None => return Ok(Err(SubmoduleRefusal::GitdirEscapesRepository)),
+                Ok(root) => root,
+                Err(reason) => return Ok(Err(reason)),
             };
         }
         Located::Absent => {}
@@ -1226,7 +1227,11 @@ fn validated_gitdir(
     Ok(Ok(target))
 }
 
-fn owned_git_directory(path: &Path, child: &Path, common: &Path) -> Option<PathBuf> {
+fn owned_git_directory(
+    path: &Path,
+    child: &Path,
+    common: &Path,
+) -> Result<PathBuf, SubmoduleRefusal> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
@@ -1235,10 +1240,10 @@ fn owned_git_directory(path: &Path, child: &Path, common: &Path) -> Option<PathB
             Component::CurDir => {}
             Component::ParentDir => {
                 if !normalized.pop() {
-                    return None;
+                    return Err(SubmoduleRefusal::GitdirEscapesRepository);
                 }
             }
-            Component::Prefix(_) => return None,
+            Component::Prefix(_) => return Err(SubmoduleRefusal::GitdirEscapesRepository),
         }
     }
     let root = if normalized.starts_with(child) && normalized != child {
@@ -1246,17 +1251,19 @@ fn owned_git_directory(path: &Path, child: &Path, common: &Path) -> Option<PathB
     } else if normalized.starts_with(common) && normalized != common {
         common
     } else {
-        return None;
+        return Err(SubmoduleRefusal::GitdirEscapesRepository);
     };
-    let relative = normalized.strip_prefix(root).ok()?.to_str()?;
+    let relative = normalized
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or(SubmoduleRefusal::GitdirEscapesRepository)?;
     let mut resolver = Resolver::new(root);
-    let Located::Opened(file) = resolver.locate(relative, OpenMode::Read) else {
-        return None;
-    };
-    if !file.metadata().ok()?.is_dir() {
-        return None;
+    let file = gitdir_metadata::opened_file(resolver.locate(relative, OpenMode::Read))?;
+    if !gitdir_metadata::is_directory(file.metadata())? {
+        return Err(SubmoduleRefusal::GitdirEscapesRepository);
     }
-    Some(normalized)
+    Ok(normalized)
 }
 
 fn child_gitdir_contained(parent: &Repository, child: &Repository, child_workdir: &Path) -> bool {

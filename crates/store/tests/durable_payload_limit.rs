@@ -10,6 +10,7 @@ use store::{
 use crate::sql_support::revert_after;
 
 const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
+const OVERSIZED_KEY_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
 
 const DURABLE_TABLES: [(&str, bool); 10] = [
     ("durable_app_settings", false),
@@ -24,6 +25,33 @@ const DURABLE_TABLES: [(&str, bool); 10] = [
     ("durable_tracker_bindings", false),
 ];
 const MULTIBYTE_TEXT: &str = "🦀";
+
+#[test]
+fn profile_list_refuses_oversized_persisted_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let path = sql_database_path(root.path());
+    drop(open_migrated(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let oversized_key = "x".repeat(OVERSIZED_KEY_BYTES);
+    let payload = vec![DURABLE_RECORD_ENCODING_VERSION];
+    connection
+        .execute(
+            "INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2)",
+            params![oversized_key, payload],
+        )
+        .unwrap();
+    drop(connection);
+
+    let store = open_app_sql_store(root.path()).unwrap();
+    assert!(matches!(
+        list_provider_profiles(&store),
+        Err(shared_errors::Error::Store {
+            operation: "durable_oversized",
+            table,
+            ..
+        }) if table == "durable_provider_profiles"
+    ));
+}
 
 #[test]
 fn restored_oversized_records_are_refused_on_single_and_list_reads() {

@@ -247,6 +247,27 @@ fn child_failure_has_one_json_reply_and_its_exit_status() {
     assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child output");
 }
 
+#[cfg(unix)]
+#[test]
+fn json_child_setup_failure_kills_and_waits_for_child() {
+    let fixture = common::repository();
+    let marker = fixture.path.join("child-setup-marker");
+    let mut child = Command::new("sh")
+        .args(["-c", "while :; do :; done; : > \"$1\"", "lease-child", marker.to_str().unwrap()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let result = lease::with_child_setup::<()>(&mut child, |_| {
+        Err(shared_errors::Error::Validation { reason: "injected setup failure".to_owned() })
+    });
+
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+    assert!(child.try_wait().unwrap().is_some());
+    assert!(!marker.exists());
+}
+
 #[test]
 fn json_child_exits_before_background_process_closes_stdout() {
     let fixture = common::repository();

@@ -36,6 +36,13 @@ const MAX_IMPORT_SEGMENTS: usize = 16;
 const RUST_IMPORT_SEGMENT_LIMIT_REASON: &str =
     "review Rust import exceeds the segment resolution limit";
 const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TEST_SUBJECT_INDEX_PREFIXES: usize = 65_536;
+const MAX_TEST_SUBJECT_INDEX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DERIVATION_GLOB_WORK: usize = 256 * 1024 * 1024;
+const DERIVATION_GLOB_WORK_LIMIT_REASON: &str =
+    "review derivation glob matching exceeds the aggregate work limit";
+const TEST_SUBJECT_INDEX_ENTRY_OVERHEAD_BYTES: usize =
+    std::mem::size_of::<(String, String)>() + std::mem::size_of::<usize>() * 4;
 const GLOB_ANY: char = '*';
 const GLOB_ONE: char = '?';
 const GLOB_CLASS_START: char = '[';
@@ -242,7 +249,8 @@ fn shared_directory(left: &str, right: &str) -> String {
     prefix.join("/")
 }
 
-pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
+pub(crate) fn glob_matches(pattern: &str, value: &str, remaining_work: &mut usize) -> Result<bool> {
+    consume_glob_work(remaining_work, pattern.len().saturating_add(value.len()))?;
     let pattern = pattern.chars().collect::<Vec<_>>();
     let value = value.chars().collect::<Vec<_>>();
     let mut pattern_index = 0usize;
@@ -250,6 +258,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
     let mut star = None;
     let mut resume = 0usize;
     while value_index < value.len() {
+        consume_glob_work(remaining_work, 1)?;
         match pattern.get(pattern_index) {
             Some(&GLOB_ANY) => {
                 star = Some(pattern_index);
@@ -262,7 +271,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
             }
             Some(&GLOB_CLASS_START) => {
                 if let Some((end, matches)) =
-                    glob_class_matches(&pattern, pattern_index, value[value_index])
+                    glob_class_matches(&pattern, pattern_index, value[value_index], remaining_work)?
                 {
                     if matches {
                         pattern_index = end;
@@ -275,7 +284,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                             resume += 1;
                             value_index = resume;
                         }
-                        None => return false,
+                        None => return Ok(false),
                     }
                 } else if pattern[pattern_index] == value[value_index] {
                     pattern_index += 1;
@@ -287,7 +296,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                             resume += 1;
                             value_index = resume;
                         }
-                        None => return false,
+                        None => return Ok(false),
                     }
                 }
             }
@@ -301,25 +310,43 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                     resume += 1;
                     value_index = resume;
                 }
-                None => return false,
+                None => return Ok(false),
             },
         }
     }
-    pattern[pattern_index..].iter().all(|character| *character == GLOB_ANY)
+    for character in &pattern[pattern_index..] {
+        consume_glob_work(remaining_work, 1)?;
+        if *character != GLOB_ANY {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn glob_class_matches(pattern: &[char], start: usize, value: char) -> Option<(usize, bool)> {
-    let end = pattern
-        .iter()
-        .enumerate()
-        .skip(start + 1)
-        .find_map(|(index, character)| (*character == GLOB_CLASS_END).then_some(index))?;
+fn glob_class_matches(
+    pattern: &[char],
+    start: usize,
+    value: char,
+    remaining_work: &mut usize,
+) -> Result<Option<(usize, bool)>> {
+    let mut end = None;
+    for (index, character) in pattern.iter().enumerate().skip(start + 1) {
+        consume_glob_work(remaining_work, 1)?;
+        if *character == GLOB_CLASS_END {
+            end = Some(index);
+            break;
+        }
+    }
+    let Some(end) = end else {
+        return Ok(None);
+    };
     if end == start + 1 {
-        return None;
+        return Ok(None);
     }
     let mut matched = false;
     let mut index = start + 1;
     while index < end {
+        consume_glob_work(remaining_work, 1)?;
         if index + 2 < end && pattern[index + 1] == GLOB_CLASS_RANGE {
             matched = matched || (pattern[index]..=pattern[index + 2]).contains(&value);
             index += 3;
@@ -328,7 +355,15 @@ fn glob_class_matches(pattern: &[char], start: usize, value: char) -> Option<(us
             index += 1;
         }
     }
-    Some((end + 1, matched))
+    Ok(Some((end + 1, matched)))
+}
+
+fn consume_glob_work(remaining: &mut usize, work: usize) -> Result<()> {
+    if work > *remaining {
+        return Err(invalid(DERIVATION_GLOB_WORK_LIMIT_REASON));
+    }
+    *remaining -= work;
+    Ok(())
 }
 
 fn rust_import_candidates(
@@ -691,14 +726,40 @@ fn test_relations(
     nodes: &[NodeFacts],
     builder: &mut RelationBuilder,
 ) -> usize {
-    let mut subjects: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    let mut prefix_count = 0usize;
+    let mut index_bytes = 0usize;
+    for file in files.iter().filter(|file| !test_kind(file.change_kind)) {
+        let Some(stem) = path_stem(&file.path) else {
+            continue;
+        };
+        for directory in directory_prefixes(&file.path) {
+            prefix_count = prefix_count.saturating_add(1);
+            index_bytes = index_bytes.saturating_add(
+                stem.len()
+                    .saturating_add(directory.len())
+                    .saturating_add(TEST_SUBJECT_INDEX_ENTRY_OVERHEAD_BYTES),
+            );
+            if prefix_count > MAX_TEST_SUBJECT_INDEX_PREFIXES
+                || index_bytes > MAX_TEST_SUBJECT_INDEX_BYTES
+            {
+                builder.truncated = true;
+                return 0;
+            }
+        }
+    }
+    let mut subjects: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         if test_kind(file.change_kind) {
             continue;
         }
         if let Some(stem) = path_stem(&file.path) {
             for directory in directory_prefixes(&file.path) {
-                subjects.entry((stem.to_owned(), directory)).or_default().push(index);
+                subjects
+                    .entry(stem.to_owned())
+                    .or_default()
+                    .entry(directory.to_owned())
+                    .or_default()
+                    .push(index);
             }
         }
     }
@@ -717,7 +778,9 @@ fn test_relations(
         let mut subject_index = None;
         for directory in directory_prefixes(&file.path).into_iter().rev() {
             directory_lookups = directory_lookups.saturating_add(1);
-            if let Some(candidates) = subjects.get(&(stem.to_owned(), directory)) {
+            if let Some(candidates) =
+                subjects.get(stem).and_then(|directories| directories.get(directory))
+            {
                 let matching_extensions = candidates
                     .iter()
                     .filter(|index| {
@@ -761,18 +824,19 @@ fn test_subject_stem(path: &str) -> Option<&str> {
     Some(stem)
 }
 
-fn directory_prefixes(path: &str) -> Vec<String> {
-    let mut prefixes = vec![String::new()];
-    let mut current = String::new();
-    for component in path_directory(path).split('/') {
+fn directory_prefixes(path: &str) -> Vec<&str> {
+    let directory = path_directory(path);
+    let mut prefixes = vec![""];
+    let mut end = 0usize;
+    for component in directory.split('/') {
         if component.is_empty() {
             continue;
         }
-        if !current.is_empty() {
-            current.push('/');
+        if end > 0 {
+            end = end.saturating_add(1);
         }
-        current.push_str(component);
-        prefixes.push(current.clone());
+        end = end.saturating_add(component.len());
+        prefixes.push(&directory[..end]);
     }
     prefixes
 }
@@ -782,7 +846,8 @@ fn derivation_relations(
     nodes: &[NodeFacts],
     table: &ReviewOrderRuleTable,
     builder: &mut RelationBuilder,
-) {
+) -> Result<()> {
+    let mut remaining_work = MAX_DERIVATION_GLOB_WORK;
     for rule in &table.derivations {
         if !matches!(
             rule.kind,
@@ -790,22 +855,20 @@ fn derivation_relations(
         ) {
             continue;
         }
-        let sources = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| glob_matches(&rule.source_glob, &file.path))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        let derived = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| glob_matches(&rule.derived_glob, &file.path))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let mut sources = Vec::new();
+        let mut derived = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            if glob_matches(&rule.source_glob, &file.path, &mut remaining_work)? {
+                sources.push(index);
+            }
+            if glob_matches(&rule.derived_glob, &file.path, &mut remaining_work)? {
+                derived.push(index);
+            }
+        }
         for source in &sources {
             for target in &derived {
                 if builder.truncated {
-                    return;
+                    return Ok(());
                 }
                 builder.insert(
                     &nodes[*source].node_id,
@@ -817,6 +880,7 @@ fn derivation_relations(
             }
         }
     }
+    Ok(())
 }
 
 fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
@@ -889,7 +953,7 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
     import_relations(files, &nodes, &mut builder)?;
     let test_subject_directory_lookups = test_relations(files, &nodes, &mut builder);
-    derivation_relations(files, &nodes, table, &mut builder);
+    derivation_relations(files, &nodes, table, &mut builder)?;
     sibling_relations(files, &nodes, &mut builder);
 
     let index_of = nodes

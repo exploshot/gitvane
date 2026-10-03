@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 use shared_errors::{Error, Result};
 
@@ -53,16 +55,17 @@ impl GrantedToken {
 pub fn parse_scopes(raw: &str) -> Result<Vec<String>> {
     let malformed = || Error::Validation { reason: REJECTED_TOKEN.to_owned() };
     let mut scopes = Vec::new();
+    let mut seen = HashSet::with_capacity(MAX_SCOPE_COUNT);
     for scope in raw.split(SCOPE_SEPARATORS).filter(|scope| !scope.is_empty()) {
         if scope.len() > MAX_SCOPE_BYTES || !scope.chars().all(|value| value.is_ascii_graphic()) {
             return Err(malformed());
         }
-        if !scopes.iter().any(|existing: &String| existing == scope) {
+        if seen.insert(scope) {
+            if scopes.len() == MAX_SCOPE_COUNT {
+                return Err(malformed());
+            }
             scopes.push(scope.to_owned());
         }
-    }
-    if scopes.len() > MAX_SCOPE_COUNT {
-        return Err(malformed());
     }
     Ok(scopes)
 }

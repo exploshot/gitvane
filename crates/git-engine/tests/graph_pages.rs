@@ -57,6 +57,7 @@ const MAX_ENCODED_ROOT_WALK_STEPS: usize =
     2 * ENCODED_ROOTED_FRONTIER_TIPS - ROOT_WALK_CHECKPOINT_INTERVAL / 8;
 const RESPONSE_BOUND_ROOTED_FRONTIER_TIPS: usize = 3_940;
 const RESPONSE_BOUND_FIRST_MESSAGE_BYTES: usize = 32 * 1024;
+const OVERSIZED_CURSOR_KEY_FILE_BYTES: usize = 1024 * 1024;
 const BATCHED_GRAPH_CHAIN_LENGTH: usize = 600;
 const BATCHED_GRAPH_PAGE_LIMIT: u32 = 256;
 const MAX_BATCHED_GRAPH_GIT_PROCESSES: usize = 24;
@@ -135,6 +136,38 @@ fn test_limits() -> git_engine::GraphPageLimits {
         max_parent_walk_time: None,
         ..git_engine::GraphPageLimits::default()
     }
+}
+
+#[test]
+fn portable_cursor_key_rejects_oversized_files_with_a_bounded_read() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(1);
+    assert_eq!(commits.len(), 1);
+    let session = GraphPageSession::capture_for_page(
+        fixture.path(),
+        test_limits(),
+        1,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    )
+    .unwrap();
+    let key_path = fixture.repo.commondir().join("gitvane-log-cursor-key");
+    std::fs::write(&key_path, vec![0; OVERSIZED_CURSOR_KEY_FILE_BYTES]).unwrap();
+    let result = GraphPageStore::new_portable(test_limits()).unwrap().insert(session, 1);
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "log cursor key has an invalid length"
+    ));
+    let source = include_str!("../src/graph_pages.rs");
+    assert!(
+        source.contains(
+            "const STREAMED_CURSOR_KEY_READ_LIMIT: usize = STREAMED_CURSOR_KEY_BYTES + 1;"
+        )
+    );
+    assert!(source.contains(".take(STREAMED_CURSOR_KEY_READ_LIMIT as u64)"));
 }
 
 #[test]

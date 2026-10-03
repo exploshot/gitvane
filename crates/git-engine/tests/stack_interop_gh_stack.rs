@@ -48,6 +48,12 @@ const REPOSITORY: &str = "octo/fixture";
 const UNSUPPORTED_VERSION: u64 = 2;
 const EXPECTED_LINEAR_NODES: usize = 3;
 const EXPECTED_UNIMPORTABLE: usize = 4;
+#[cfg(unix)]
+const SYMLINK_SWAP_READ_ATTEMPTS: usize = 10_000;
+#[cfg(unix)]
+const SYMLINK_SWAP_PARTICIPANTS: usize = 2;
+#[cfg(unix)]
+const INVALID_SWAP_METADATA: &[u8] = b"{ invalid";
 
 type PropertySets<'a> = Vec<BTreeSet<&'a str>>;
 
@@ -249,6 +255,52 @@ fn symlinked_metadata_is_rejected() {
     std::fs::write(&target, serde_json::to_vec(&document(Vec::new())).unwrap()).unwrap();
     std::os::unix::fs::symlink(&target, metadata_path(&fixture)).unwrap();
     assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn swapped_metadata_symlink_never_imports_target() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let fixture = BareRemoteFixture::new("interop-gh-swapped-symlink");
+    let path = metadata_path(&fixture);
+    let target = fixture.root().join("outside-metadata.json");
+    let staged = fixture.root().join("staged-metadata.json");
+    let valid = serde_json::to_vec(&document(Vec::new())).unwrap();
+    std::fs::write(&path, &valid).unwrap();
+    assert!(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().is_some());
+    std::fs::write(&path, INVALID_SWAP_METADATA).unwrap();
+    std::fs::write(&target, valid).unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let barrier = Arc::new(Barrier::new(SYMLINK_SWAP_PARTICIPANTS));
+    let worker_stop = Arc::clone(&stop);
+    let worker_barrier = Arc::clone(&barrier);
+    let worker = std::thread::spawn(move || -> usize {
+        worker_barrier.wait();
+        let mut swaps = 0_usize;
+        while !worker_stop.load(Ordering::Relaxed) {
+            std::fs::rename(&path, &staged).unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::fs::rename(&staged, &path).unwrap();
+            swaps += 1;
+        }
+        swaps
+    });
+
+    barrier.wait();
+    let mut imported_targets = 0_usize;
+    for _ in 0..SYMLINK_SWAP_READ_ATTEMPTS {
+        if matches!(detect_foreign_stack(repo_path(&fixture), TOOL), Ok(Some(_))) {
+            imported_targets += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let swaps = worker.join().unwrap();
+    assert!(swaps > 0);
+    assert_eq!(imported_targets, 0);
 }
 
 #[test]

@@ -10,6 +10,7 @@ import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/t
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'
 export const MAX_PENDING_REMOTE_FRAMES_PER_JOB = 16
 export const MAX_PENDING_REMOTE_JOB_IDS = 8
+export const MAX_RETAINED_TERMINAL_REMOTE_JOBS = 32
 
 // see NGG-335: the shape GcCloneProgress.vue renders, shared by the remote
 // (session/incarnation-scoped) and local (single-host) clone job records.
@@ -114,15 +115,22 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       this.cancelling[jobId] = true
       try {
         const result = await commands.cancelRemoteClone(job.sessionId, job.incarnation, jobId)
-        if (result.status === 'error') { this.cancelErrors[jobId] = result.error; return false }
+        if (result.status === 'error') {
+          if (this.jobs[jobId] === job) this.cancelErrors[jobId] = result.error
+          return false
+        }
         if (!result.data.accepted) {
-          this.cancelErrors[jobId] = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
+          if (this.jobs[jobId] === job) {
+            this.cancelErrors[jobId] = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
+          }
           return false
         }
         if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
         return true
       } catch (reason: unknown) {
-        this.cancelErrors[jobId] = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
+        if (this.jobs[jobId] === job) {
+          this.cancelErrors[jobId] = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
+        }
         return false
       } finally {
         delete this.cancelling[jobId]
@@ -146,6 +154,23 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       if (!Number.isSafeInteger(sequence) || sequence <= job.lastSequence) return
       job.lastSequence = sequence
       applyCloneUpdate(job, frame.update)
+      if (TERMINAL_STATUSES.includes(job.status)) {
+        delete this.jobs[job.jobId]
+        this.jobs[job.jobId] = job
+        this.pruneTerminalJobs()
+      }
+    },
+    pruneTerminalJobs(): void {
+      const terminalJobIds = Object.values(this.jobs)
+        .filter(candidate => TERMINAL_STATUSES.includes(candidate.status))
+        .map(candidate => candidate.jobId)
+      while (terminalJobIds.length > MAX_RETAINED_TERMINAL_REMOTE_JOBS) {
+        const oldestJobId = terminalJobIds.shift()
+        if (oldestJobId !== undefined) {
+          delete this.jobs[oldestJobId]
+          delete this.cancelErrors[oldestJobId]
+        }
+      }
     },
   },
 })

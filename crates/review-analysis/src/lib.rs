@@ -72,6 +72,7 @@ pub const MAX_INBOX_ACCOUNT_STATUS_BYTES: usize = 256 * 1024;
 pub const MAX_INBOX_ROW_BYTES: usize = 1024 * 1024;
 pub const MAX_INBOX_LABELS_PER_ROW: usize = 256;
 pub const MAX_INBOX_LABEL_ALLOCATION_BYTES: usize = 512 * 1024;
+pub const MAX_REVIEW_ANALYSIS_INVENTORY_FILES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnchorVerification {
@@ -280,6 +281,12 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     }
     if inventory.files.is_empty() {
         return Err(invalid("review analysis inventory is empty"));
+    }
+    if inventory.files.len() > MAX_REVIEW_ANALYSIS_INVENTORY_FILES {
+        return Err(Error::ReviewAnalysisInventoryLimitExceeded {
+            actual: inventory.files.len(),
+            maximum: MAX_REVIEW_ANALYSIS_INVENTORY_FILES,
+        });
     }
     Ok(())
 }
@@ -785,13 +792,23 @@ fn build_file(
         } else {
             Vec::new()
         };
+        let mut remaining_comment_state_bytes = tokens::MAX_COMMENT_LINE_STATE_BYTES;
         let comment_states = if family == LanguageFamily::Rust {
             None
         } else {
-            source.as_deref().map(|source| tokens::comment_line_states(family, source))
+            source
+                .as_deref()
+                .map(|source| {
+                    tokens::comment_line_states(family, source, &mut remaining_comment_state_bytes)
+                })
+                .transpose()?
         };
-        let old_comment_states =
-            old_source.as_deref().map(|source| tokens::comment_line_states(family, source));
+        let old_comment_states = old_source
+            .as_deref()
+            .map(|source| {
+                tokens::comment_line_states(family, source, &mut remaining_comment_state_bytes)
+            })
+            .transpose()?;
         let mut section_id_occurrences = BTreeMap::new();
         for hunk in &diff_file.hunks {
             let (fingerprint, content_anchor) = section_fingerprints(&inventory_file.path, hunk);

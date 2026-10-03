@@ -1,9 +1,11 @@
+use std::os::unix::process::CommandExt;
 use std::{
     cell::{Cell, RefCell},
     io::{self, Read},
     path::PathBuf,
     process::{Command, Stdio},
     thread,
+    time::{Duration, Instant},
 };
 
 use git2::{
@@ -11,6 +13,7 @@ use git2::{
     Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect, RemoteUpdateFlags,
     Repository,
 };
+use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
@@ -114,12 +117,15 @@ const REMOTE_SHOW_STDOUT_PIPE_UNAVAILABLE: &str = "git remote show stdout pipe i
 const REMOTE_SHOW_STDERR_PIPE_UNAVAILABLE: &str = "git remote show stderr pipe is unavailable";
 const REMOTE_SHOW_STDOUT_READER_FAILED: &str = "git remote show stdout reader failed";
 const REMOTE_SHOW_STDERR_READER_FAILED: &str = "git remote show stderr reader failed";
+const REMOTE_SHOW_PROCESS_ID_INVALID: &str = "remote show process ID is invalid";
 const MUTATION_EXIT_UNAVAILABLE: &str = "git remote mutation terminated without an exit code";
 const FETCH_URL_LABEL: &str = "Fetch URL";
 const PUSH_URL_LABEL: &str = "Push  URL";
 const REMOTE_SHOW_FIELD_SEPARATOR: &str = ": ";
 const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 256 * 1024;
 const REMOTE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
+const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
+const REMOTE_SHOW_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -226,6 +232,7 @@ pub fn show_remote(
     crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
     let mut child = command
         .args([REMOTE_COMMAND, SHOW_COMMAND, END_OF_OPTIONS, name])
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -244,10 +251,31 @@ pub fn show_remote(
     })?;
     let stdout_reader = thread::spawn(move || read_capped_output(stdout));
     let stderr_reader = thread::spawn(move || read_capped_output(stderr));
-    let status = child.wait().map_err(|error| Error::Git {
-        operation: REMOTE_SHOW_OPERATION,
-        detail: error.to_string(),
-    })?;
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })? {
+            break status;
+        }
+        if started.elapsed() >= REMOTE_SHOW_TIMEOUT {
+            terminate_remote_show(&mut child)?;
+            let _ = stdout_reader.join().map_err(|_| Error::Git {
+                operation: REMOTE_SHOW_OPERATION,
+                detail: REMOTE_SHOW_STDOUT_READER_FAILED.to_owned(),
+            })?;
+            let _ = stderr_reader.join().map_err(|_| Error::Git {
+                operation: REMOTE_SHOW_OPERATION,
+                detail: REMOTE_SHOW_STDERR_READER_FAILED.to_owned(),
+            })?;
+            return Err(Error::GitSubprocessTimeout {
+                operation: REMOTE_SHOW_OPERATION,
+                timeout_milliseconds: REMOTE_SHOW_TIMEOUT.as_millis() as u64,
+            });
+        }
+        thread::sleep(REMOTE_SHOW_POLL_INTERVAL);
+    };
     let (stdout, stdout_exceeded) = stdout_reader
         .join()
         .map_err(|_| Error::Git {
@@ -295,6 +323,30 @@ pub fn show_remote(
         stderr: scrub_userinfo(&stderr),
         exit_code,
     })
+}
+
+fn terminate_remote_show(child: &mut std::process::Child) -> Result<(), Error> {
+    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(|| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: REMOTE_SHOW_PROCESS_ID_INVALID.to_owned(),
+    })?;
+    let signal = match kill_process_group(pid, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(error) => {
+            Err(Error::Git { operation: REMOTE_SHOW_OPERATION, detail: error.to_string() })
+        }
+    };
+    if signal.is_err() {
+        child.kill().map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })?;
+    }
+    child.wait().map_err(|error| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: error.to_string(),
+    })?;
+    signal
 }
 
 fn read_capped_output(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {

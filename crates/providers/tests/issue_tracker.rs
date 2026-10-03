@@ -113,9 +113,8 @@ fn rejects_malformed_or_unsafe_optional_field_values_instead_of_silently_default
         json!([{"name": "Assignee", "value": {"fullName": "Missing login"}}]),
         json!([{"name": "Due Date", "value": false}]),
         json!([{"name": "Due Date", "value": 8_640_000_000_000_001_i64}]),
-        json!([{"name": "Priority"}]),
     ];
-    assert_eq!(cases.len(), 9);
+    assert_eq!(cases.len(), 8);
     for custom_fields in cases {
         let mut value = issue();
         value["customFields"] = custom_fields;
@@ -145,7 +144,94 @@ fn resolution_timestamps_are_nullable_safe_date_integers() {
     }
     let mut value = issue();
     value.as_object_mut().unwrap().remove("resolved");
-    assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).is_err());
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().resolved_at_millis,
+        None
+    );
+}
+
+fn fixture_field(shape: &str) -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/youtrack/issue-list-shapes.json")).unwrap();
+    fixture.get(shape).unwrap().clone()
+}
+
+fn preview_with_field(field: Value) -> shared_types::TrackerIssuePreview {
+    let mut value = issue();
+    value["customFields"] = json!([field]);
+    parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap()
+}
+
+#[test]
+fn issue_list_fixture_accepts_single_enum_field() {
+    let preview = preview_with_field(fixture_field("singleEnum"));
+    assert_eq!(preview.priority.unwrap().name, "Major");
+}
+
+#[test]
+fn issue_list_fixture_accepts_single_user_field() {
+    let preview = preview_with_field(fixture_field("user"));
+    assert_eq!(preview.assignees.len(), 1);
+    assert_eq!(preview.assignees[0].login, "alice");
+}
+
+#[test]
+fn issue_list_fixture_accepts_state_field() {
+    let preview = preview_with_field(fixture_field("state"));
+    assert_eq!(preview.state.unwrap().name, "Open");
+}
+
+#[test]
+fn issue_list_fixture_accepts_period_field() {
+    let preview = preview_with_field(fixture_field("period"));
+    assert_eq!(preview.due_date_millis, None);
+}
+
+#[test]
+fn issue_list_fixture_accepts_multi_value_field() {
+    let preview = preview_with_field(fixture_field("multiValue"));
+    assert_eq!(preview.issue_type, None);
+}
+
+#[test]
+fn issue_list_fixture_accepts_null_field() {
+    let preview = preview_with_field(fixture_field("null"));
+    assert_eq!(preview.priority, None);
+}
+
+#[test]
+fn absent_or_null_optional_issue_list_fields_are_valid() {
+    let mut value = issue();
+    let object = value.as_object_mut().unwrap();
+    object.remove("resolved");
+    object.remove("customFields");
+    object.insert("tags".into(), Value::Null);
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.resolved_at_millis, None);
+    assert!(preview.labels.is_empty());
+    assert!(preview.assignees.is_empty());
+    value["customFields"] = Value::Null;
+    assert!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().assignees.is_empty()
+    );
+    value["customFields"] = json!([{"name": "Priority"}]);
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().priority,
+        None
+    );
+}
+
+#[test]
+fn invalid_issue_field_reports_structural_path() {
+    let mut value = issue();
+    value["customFields"] = json!([{"name": "State", "value": {
+        "name": "secret-payload", "color": {"background": "secret-token"}
+    }}]);
+    let error = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap_err();
+    let diagnostic = error.to_string();
+    assert!(diagnostic.contains("customFields[0].value.color.background"));
+    assert!(!diagnostic.contains("secret-payload"));
+    assert!(!diagnostic.contains("secret-token"));
 }
 
 #[test]

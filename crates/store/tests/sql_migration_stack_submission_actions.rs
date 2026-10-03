@@ -1,13 +1,14 @@
 use diesel::prelude::*;
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    StackProjectedBase, StackProjectedChain, StackProviderBinding, StackSubmissionLayer,
-    StackSubmissionRemoteTip,
+    ProviderRepositoryKey, StackProjectedBase, StackProjectedChain, StackProviderBinding,
+    StackSubmissionLayer, StackSubmissionRemoteTip,
 };
 use store::{
-    LEGACY_STACK_STEP_ACTION_VERSION, SUBMISSION_STACK_STEP_ACTION_VERSION, StackOperationRecord,
-    StackOperationStateRecord, StackOperationStepRecord, StoredStackOperationKind,
-    StoredStackStepAction, StoredStackStepState,
+    CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,
+    SUBMISSION_STACK_STEP_ACTION_VERSION, StackOperationRecord, StackOperationStateRecord,
+    StackOperationStepRecord, StoredStackOperationKind, StoredStackStepAction,
+    StoredStackStepState,
 };
 
 use crate::sql_support::{
@@ -16,6 +17,7 @@ use crate::sql_support::{
 };
 
 const SUBMISSION_ACTIONS_VERSION: &str = "00000000000024";
+const CHANGE_REQUEST_ACTION_VERSION: &str = "00000000000062";
 const OPERATION_SEED: &str = "24";
 const LEGACY_REF_UPDATE_JSON: &str = "{\"kind\":\"ref_update\",\"ref_name\":\"refs/heads/topic-1\",\
      \"expected_oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\
@@ -348,6 +350,80 @@ fn every_submission_action_round_trips_with_its_version_two_payload() {
 }
 
 #[test]
+fn create_change_request_step_round_trips_after_migration_without_losing_existing_steps() {
+    use diesel_migrations::MigrationHarness;
+
+    let directory = scratch();
+    let mut connection = crate::sql_support::open_in(directory.path());
+    revert_after(&mut connection, "00000000000059");
+    let existing = step(
+        StoredStackStepAction::Push {
+            remote_name: "origin".to_string(),
+            expected_remote_oid: None,
+            new_oid: "b".repeat(40),
+        },
+        "topic-1",
+    );
+    let journal = operation(StoredStackOperationKind::Submit, vec![existing.clone()]);
+    store::begin_stack_operation(&mut connection, &journal).expect("existing step stored");
+
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("migration applied");
+    assert_eq!(applied.to_string(), CHANGE_REQUEST_ACTION_VERSION);
+    let preserved =
+        store::find_stack_operation(&mut connection, &journal.id, STACK_REPOSITORY_IDENTITY)
+            .expect("operation read after migration")
+            .expect("operation retained after migration");
+    assert_eq!(preserved.steps, vec![existing]);
+
+    let action = StoredStackStepAction::CreateChangeRequest {
+        branch_name: "topic-1".to_string(),
+        target_branch: "main".to_string(),
+        account_id: "account-1".to_string(),
+        repository: ProviderRepositoryKey {
+            provider: ProviderKind::GitHub,
+            remote_repository_id: "owner/repo".to_string(),
+        },
+    };
+    let mut created = step(action, "topic-1");
+    created.ordinal = 1;
+    store::append_stack_operation_steps(
+        &mut connection,
+        &journal.id,
+        STACK_REPOSITORY_IDENTITY,
+        &[created.clone()],
+        1,
+    )
+    .expect("change request step stored");
+
+    let loaded =
+        store::find_stack_operation(&mut connection, &journal.id, STACK_REPOSITORY_IDENTITY)
+            .expect("operation read")
+            .expect("operation retained");
+    assert_eq!(loaded.steps.len(), 2);
+    assert_eq!(loaded.steps[1], created);
+    use store::sql_schema::stack_operation_step::dsl;
+    let versions = dsl::stack_operation_step
+        .filter(dsl::operation_id.eq(&journal.id))
+        .order(dsl::ordinal.asc())
+        .select(dsl::action_version)
+        .load::<i32>(&mut connection)
+        .expect("action versions read");
+    assert_eq!(
+        versions,
+        vec![LEGACY_STACK_STEP_ACTION_VERSION, CHANGE_REQUEST_STACK_STEP_ACTION_VERSION]
+    );
+
+    connection
+        .revert_last_migration(store::MIGRATIONS)
+        .expect_err("version-three row prevents downgrade");
+    let retained =
+        store::find_stack_operation(&mut connection, &journal.id, STACK_REPOSITORY_IDENTITY)
+            .expect("operation read after rejected downgrade")
+            .expect("operation retained after rejected downgrade");
+    assert_eq!(retained.steps, loaded.steps);
+}
+
+#[test]
 fn a_submission_payload_tagged_as_legacy_is_refused_without_reinterpretation() {
     let directory = scratch();
     let mut connection = crate::sql_support::open_in(directory.path());
@@ -627,7 +703,7 @@ fn legacy_and_unknown_action_versions_are_refused_without_reinterpretation() {
         .execute(&mut connection)
         .expect("check constraints disabled for corrupt-row fixture");
     diesel::update(dsl::stack_operation_step.filter(dsl::operation_id.eq(&legacy.id)))
-        .set(dsl::action_version.eq(3))
+        .set(dsl::action_version.eq(CHANGE_REQUEST_STACK_STEP_ACTION_VERSION + 1))
         .execute(&mut connection)
         .expect("unknown action version written");
     assert!(

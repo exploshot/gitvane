@@ -54,6 +54,7 @@ function leaseFenceLabel(branchName: string): string {
 function actionLabel(action: StackSubmissionAction): string {
   switch (action.kind) {
     case 'leasePush': return STACK_COPY.submissionActionLeasePush(action.layer.branchName)
+    case 'createChangeRequest': return STACK_COPY.submissionActionCreateChangeRequest(action.branchName, action.targetBranch)
     case 'retargetBase': return STACK_COPY.submissionActionRetarget(action.branchName)
     case 'unstackPullRequest': return STACK_COPY.submissionActionUnstack(action.branchName)
     case 'addToNativeStack': return STACK_COPY.submissionActionAdd(action.branchName)

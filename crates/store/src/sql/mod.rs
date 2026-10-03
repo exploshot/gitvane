@@ -155,8 +155,9 @@ pub use stack_operation::{
     set_stack_operation_step_state, stack_operation_in_flight, transition_stack_operation_state,
 };
 pub use stack_records::{
-    LEGACY_STACK_STEP_ACTION_VERSION, SUBMISSION_STACK_STEP_ACTION_VERSION, StackEdgeRecord,
-    StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,
+    SUBMISSION_STACK_STEP_ACTION_VERSION, StackEdgeRecord, StackImportRecord,
+    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
     StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,
     StackProviderBindingDetails, StackRecord, StackWithImport, StoredStackMergeBaseCollapse,
     StoredStackPause, StoredStackPauseReason, StoredStackResolutionDetail, StoredStackStepAction,

@@ -62,6 +62,19 @@ describe('GcStackSubmissionPreview', () => {
     expect(wrapper.text()).toContain('Retarget feature/b')
   })
 
+  it('renders a create change request action with its branch and target', () => {
+    const preview = previewFixture()
+    preview.plannedActions.push({
+      kind: 'createChangeRequest', branchName: 'feature/a', targetBranch: 'main',
+      accountId: 'acct', repository: { provider: 'gitHub', remoteRepositoryId: 'owner/repo' },
+    })
+    const wrapper = mount(GcStackSubmissionPreview, {
+      props: { preview, receipt: null, busy: false },
+    })
+
+    expect(wrapper.get('[data-stack-submission-provider-actions]').text()).toContain('Create PR for feature/a targeting main')
+  })
+
   it('renders a lease rejection with both OIDs and the inconsistent pull requests', () => {
     const receipt = receiptFixture({
       kind: 'rejected',

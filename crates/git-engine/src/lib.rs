@@ -318,10 +318,12 @@ pub use stack_restore_points::{
 };
 
 mod stack_repository;
+mod stack_view;
 pub use stack_repository::{
     ProviderBaseLink, RejectedStackCandidate, STACK_ANCESTRY_MAX_COMMITS,
     STACK_DISCOVERY_MAX_BRANCHES, StackDiscovery, StackRepository,
 };
+pub use stack_view::read_stack_branch_summaries;
 
 mod branch_hygiene;
 pub use branch_hygiene::{

@@ -526,24 +526,33 @@ impl RepositoryScope {
         &self,
         path: &Path,
     ) -> shared_errors::Result<AuthorizedGrant> {
+        let registered = || -> shared_errors::Result<bool> {
+            Ok(self.list()?.iter().any(|(_, entry)| entry.canonical == path))
+        };
+        let unavailable =
+            || shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
         let metadata = path.metadata().map_err(|error| error.kind());
         let metadata = match metadata {
             Ok(metadata) => metadata,
             Err(std::io::ErrorKind::NotFound) => {
-                if self.list()?.iter().any(|(_, entry)| entry.canonical == path) {
-                    return Err(shared_errors::Error::RepositoryPathUnavailable {
-                        path: path.to_path_buf(),
-                    });
+                if registered()? {
+                    return Err(unavailable());
                 }
                 return Err(refuse_repository(path));
             }
-            Err(_) => return Err(refuse_repository(path)),
+            Err(_) => {
+                return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            }
         };
         if !metadata.is_dir() {
-            return Err(refuse_repository(path));
+            return Err(if registered()? { unavailable() } else { refuse_repository(path) });
         }
-        let identity =
-            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+        let identity = match RepositoryIdentity::from_directory(path) {
+            Ok(identity) => identity,
+            Err(_) => {
+                return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            }
+        };
         match self.authorization(&identity)? {
             Some(grant) => {
                 if grant.source == GrantSource::LinkedWorktree {
@@ -760,7 +769,12 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata = git_engine::repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
+            shared_errors::Error::Repo { .. } => {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            }
+            other => other,
+        })?;
         Ok(RepositoryAdmission {
             local: path.to_path_buf(),
             canonical,
@@ -790,7 +804,12 @@ impl RepositoryScope {
                 path: Some(admission.local.clone()),
                 detail: error.to_string(),
             })?;
-        let metadata = git_engine::repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
+            shared_errors::Error::Repo { .. } => {
+                shared_errors::Error::RepositoryPathUnavailable { path: admission.local.clone() }
+            }
+            other => other,
+        })?;
         if current != admission.canonical || metadata != admission.metadata {
             return Err(shared_errors::Error::Validation {
                 reason: REPOSITORY_IDENTITY_CHANGED.to_owned(),

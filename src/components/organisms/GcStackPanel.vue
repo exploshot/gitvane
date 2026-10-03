@@ -6,7 +6,7 @@ import { toIpcError } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
-import { STACK_VIEW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_BRANCH_UNAVAILABLE_COPY, STACK_VERDICT_EXPLAINERS, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -36,15 +36,128 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
+import { openChangeRequestInBrowser } from '@/api/remoteBranchReview'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
-import type { IpcError, StackProviderProjection, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, StackProviderProjection, Stack, StackBranchSummary, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
+const emit = defineEmits<{ openHistory: [oid: string]; openDiff: [oldOid: string, newOid: string] }>()
 
 const stacks = useStacksStore()
 const repository = useRepositoryStore()
+const providers = useProvidersStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const stack = computed(() => stacks.selectedStack(props.repoPath))
+const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
+const expandedCommits = ref<string[]>([])
+const rowErrors = ref<Record<string, string>>({})
+const rowNotices = ref<Record<string, string>>({})
+const summaryCounts = computed(() => {
+  const outcomes = stack.value === null ? [] : state.value.reconciliationByStack[stack.value.id] ?? []
+  return {
+    complete: stack.value !== null && outcomes.length === stack.value.nodes.length,
+    inSync: outcomes.filter((row) => row.outcome.kind === 'inSync').length,
+    restack: outcomes.filter((row) => row.outcome.kind === 'parentMoved' || row.outcome.kind === 'parentMovedAndTipMovedExternally').length,
+    drifted: outcomes.filter((row) => row.outcome.kind === 'tipMovedExternally' || row.outcome.kind === 'parentMovedAndTipMovedExternally').length,
+  }
+})
+const branchSummaryPartial = computed(() => state.value.branchSummaries.some((row) => row.unavailable !== null ||
+  (stack.value?.nodes.find((node) => node.branchName === row.branchName)?.providerBinding != null && row.pullRequest === null)))
+watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath]], ([repoPath]) => {
+  expandedCommits.value = []
+  rowErrors.value = {}
+  rowNotices.value = {}
+  if (repoPath !== null && stack.value !== null) void stacks.readBranchSummaries(repoPath, stack.value)
+}, { immediate: true })
+
+function rowSummary(branchName: string): StackBranchSummary | null {
+  return branchSummaries.value.get(branchName) ?? null
+}
+
+function rowOutcome(branchName: string): StackNodeOutcome['kind'] | null {
+  return stack.value === null ? null : state.value.reconciliationByStack[stack.value.id]?.find((entry) => entry.branchName === branchName)?.outcome.kind ?? null
+}
+
+function stateExplanation(branchName: string): string | null {
+  if (showRestackPreview.value) {
+    const verdict = nodeVerdict(branchName)
+    if (verdict !== null && nodeOutcome(branchName) === null) return STACK_VERDICT_EXPLAINERS[verdict]
+  }
+  const outcome = rowOutcome(branchName)
+  if (outcome === null) return null
+  if ((outcome === 'tipMovedExternally' || outcome === 'parentMovedAndTipMovedExternally') && rowSummary(branchName)?.canAdoptTip === false) {
+    return STACK_ROW_COPY.tipRewritten
+  }
+  return STACK_ROW_COPY[outcome]
+}
+
+function toggleCommits(branchName: string): void {
+  expandedCommits.value = expandedCommits.value.includes(branchName)
+    ? expandedCommits.value.filter((name) => name !== branchName)
+    : [...expandedCommits.value, branchName]
+}
+
+async function checkoutStackBranch(branchName: string): Promise<void> {
+  if (mutationBusy.value) return
+  delete rowErrors.value[branchName]
+  if (!await repository.checkoutBranch(branchName)) {
+    rowErrors.value[branchName] = STACK_ROW_COPY.checkoutFailed
+    return
+  }
+  if (props.repoPath !== null && stack.value !== null) await stacks.readBranchSummaries(props.repoPath, stack.value)
+}
+
+async function adoptTip(branchName: string): Promise<void> {
+  if (props.repoPath === null || stack.value === null || mutationBusy.value) return
+  await stacks.adoptBranchTip(props.repoPath, stack.value, branchName)
+}
+
+async function resolveRowConflict(branchName: string): Promise<void> {
+  if (props.repoPath === null || !pauses.value.some((pause) => pause.branchName === branchName)) return
+  selectedBranch.value = branchName
+  stacks.selectPause(props.repoPath, branchName)
+  await nextTick()
+  if (selectedPause.value?.branchName === branchName) resolverOpen.value = true
+}
+
+function openHistory(branchName: string): void {
+  const tip = rowSummary(branchName)?.tipOid
+  if (tip === null || tip === undefined) { rowErrors.value[branchName] = STACK_ROW_COPY.historyUnavailable; return }
+  emit('openHistory', tip)
+}
+
+function openDiff(branchName: string): void {
+  const row = rowSummary(branchName)
+  if (row === null || row.tipOid === null || row.baseOid === null) {
+    rowErrors.value[branchName] = STACK_ROW_COPY.diffUnavailable
+    return
+  }
+  emit('openDiff', row.baseOid, row.tipOid)
+}
+
+async function openPullRequest(branchName: string): Promise<void> {
+  const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
+  if (binding === null || binding === undefined) return
+  const account = providers.accounts.find((candidate) => candidate.kind === binding.provider && candidate.providerAccountId === binding.accountId)
+  if (account === undefined) { rowErrors.value[branchName] = STACK_ROW_COPY.prOpenFailed; return }
+  try {
+    await openChangeRequestInBrowser(account.connectionId, binding.remoteRepositoryId, binding.changeRequestNumber)
+  } catch {
+    rowErrors.value[branchName] = STACK_ROW_COPY.prOpenFailed
+  }
+}
+
+async function copyBranchName(branchName: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(branchName)
+    delete rowErrors.value[branchName]
+    rowNotices.value[branchName] = STACK_ROW_COPY.copied
+  } catch {
+    delete rowNotices.value[branchName]
+    rowErrors.value[branchName] = STACK_ROW_COPY.copyFailed
+  }
+}
 const nativeChildByBranch = ref<StackProviderProjection['nativeChildByBranch']>({})
 const projectionError = ref<IpcError | null>(null)
 watch([() => props.repoPath, stack], async ([repoPath, candidate], _, onCleanup) => {
@@ -135,6 +248,10 @@ const nodeColors = computed(() => Object.fromEntries(orderedNodes.value.flatMap<
 const branchTips = computed<ReadonlyMap<string, string>>(() =>
   new Map(repository.localBranches.map((branch) => [branch.name, branch.targetSha])))
 
+watch(branchTips, () => {
+  if (props.repoPath !== null && stack.value !== null) void stacks.readBranchSummaries(props.repoPath, stack.value)
+})
+
 async function continueUpstreamMergeScan(): Promise<void> {
   if (props.repoPath !== null) await stacks.checkUpstreamMerges(props.repoPath, branchTips.value)
 }
@@ -203,7 +320,7 @@ const skippedRows = computed(() => operation.value?.stackId === stack.value?.id
 const canUndo = computed(() => operation.value?.kind === 'restack'
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
   && restoredOperationId.value !== operation.value.id)
-const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy)
+const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy || state.value.branchActionBusy !== null)
 const restoredNotice = computed(() => {
   const restore = state.value.restore
   if (restore === null) return null
@@ -472,7 +589,19 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <header class="sp-title"><h2>{{ stackRootLabel(stack) }}</h2><div class="sp-tools">
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
           <GcStatusPill tone="neutral" :label="shapeLabel(stack)" /><GcStatusPill tone="neutral" :label="modeLabel" />
-        </div><div class="sp-tools">
+        </div>
+        <p class="sp-summary" role="status" data-stack-summary>
+          <strong>{{ STACK_ROW_COPY.summary }}</strong>
+          <template v-if="summaryCounts.complete">
+            <span>{{ STACK_ROW_COPY.inSyncCount(summaryCounts.inSync) }}</span>
+            <span>{{ STACK_ROW_COPY.restackCount(summaryCounts.restack) }}</span>
+            <span>{{ STACK_ROW_COPY.driftCount(summaryCounts.drifted) }}</span>
+          </template>
+          <span v-else>{{ STACK_ROW_COPY.checkingStates }}</span>
+          <span>{{ STACK_COPY.trunkBranch(stack.trunkBranch) }}</span>
+          <time v-if="state.lastRefreshedAt !== null" :datetime="new Date(state.lastRefreshedAt).toISOString()">{{ STACK_ROW_COPY.lastRefresh(new Date(state.lastRefreshedAt).toLocaleTimeString(UI_LOCALE)) }}</time>
+          <span v-else>{{ STACK_ROW_COPY.neverRefreshed }}</span>
+        </p><div class="sp-tools">
               <GcButton
                 data-stack-build-preview :disabled="previewBusy || mutationBusy"
                 @click="buildPreview()"
@@ -488,13 +617,20 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               </GcButton>
           <GcButton :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
         </div></header>
-        <p v-if="state.reconciliationErrors[stack.id]" role="alert" data-stack-reconciliation-error>{{ errorMessage(state.reconciliationErrors[stack.id]) }}</p>
+        <div v-if="state.branchSummaryState === 'loading'" role="status" data-stack-row-loading class="sp-summary-loading">
+          <span>{{ STACK_ROW_COPY.branchDetailsLoading }}</span>
+          <div class="sp-skeleton" aria-hidden="true"><span /><span /><span /></div>
+        </div>
+        <div v-if="state.branchSummaryState === 'error'" role="alert" data-stack-row-load-error class="sp-summary-error">
+          {{ STACK_ROW_COPY.branchDetailsError }} <GcButton @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
+        </div>
+        <p v-if="branchSummaryPartial" role="status" data-stack-row-partial>{{ STACK_ROW_COPY.partial }}</p>
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
           <p v-if="projectionError !== null" role="alert">{{ errorMessage(projectionError) }}</p>
-          <GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="nativeChildByBranch" :selected-branch="selectedBranch" :node-colors="nodeColors" @select="selectedBranch = $event">
+          <GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="nativeChildByBranch" :selected-branch="selectedBranch" :node-colors="nodeColors" :expanded-branches="expandedCommits" :details-header="STACK_ROW_COPY.detailsHeader" rich-rows @select="selectedBranch = $event">
             <template #state="{ row }">
               <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
                 :outcome="nodeOutcome(row.branchName)" :state-label="state.submissionPreview?.layersBottomToTop.some((layer) => layer.branchName === row.branchName) ? STACK_VIEW_COPY.layer(stackNodeDepth(stack, row.branchName) + 1) : undefined" :depth="stackNodeDepth(stack, row.branchName)"
@@ -504,8 +640,39 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 :merge-base-collapse="nodeMergeBaseCollapse(row.branchName)" :join="nodeJoin(row.branchName)" />
             </template>
             <template #details="{ row }">
-              <span v-if="row.parentBranch" class="block truncate text-tx3" :title="stack.edges.find((edge) => edge.primary && edge.childBranch === row.branchName)?.forkOid">{{ row.parentBranch }} · {{ stack.edges.find((edge) => edge.primary && edge.childBranch === row.branchName)?.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }}</span>
-              <span v-if="row.node?.providerBinding" class="sp-binding">{{ row.node.providerBinding.provider }} #{{ row.node.providerBinding.changeRequestNumber }} · {{ row.node.providerBinding.state }} → {{ row.node.providerBinding.targetBranch }}</span>
+              <div v-if="row.node !== null" class="sp-row-details" :data-stack-row-details="row.branchName">
+                <div class="sp-row-meta">
+                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} {{ rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? STACK_ROW_COPY.unavailable }}</span>
+                  <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="passed" :label="STACK_ROW_COPY.checkedOut" />
+                  <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-ahead-behind>{{ STACK_ROW_COPY.aheadBehind(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span>
+                  <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-change-size>{{ STACK_ROW_COPY.changeSize(rowSummary(row.branchName)!.filesChanged, rowSummary(row.branchName)!.additions, rowSummary(row.branchName)!.deletions) }}</span>
+                  <span v-if="row.node.providerBinding" data-stack-pr-state>{{ row.node.providerBinding.provider }} #{{ row.node.providerBinding.changeRequestNumber }} · {{ rowSummary(row.branchName)?.pullRequest?.state ?? row.node.providerBinding.state }}</span>
+                  <span v-if="rowSummary(row.branchName)?.pullRequest?.ciStatus" data-stack-pr-ci>{{ STACK_ROW_COPY.ci(rowSummary(row.branchName)!.pullRequest!.ciStatus!) }}</span>
+                  <span v-if="rowSummary(row.branchName)?.pullRequest?.reviewDecision" data-stack-pr-review>{{ STACK_ROW_COPY.review(rowSummary(row.branchName)!.pullRequest!.reviewDecision!) }}</span>
+                  <span v-if="rowSummary(row.branchName)?.pullRequest?.stale" data-stack-pr-stale>{{ STACK_ROW_COPY.prStale }}</span>
+                  <span v-if="row.node.providerBinding && rowSummary(row.branchName)?.pullRequest === null" data-stack-pr-unavailable>{{ STACK_ROW_COPY.prUnavailable }}</span>
+                </div>
+                <p v-if="stateExplanation(row.branchName)" class="sp-row-explanation" :data-stack-state-explanation="row.branchName">{{ stateExplanation(row.branchName) }}</p>
+                <div class="sp-row-actions">
+                  <GcButton :data-stack-checkout="row.branchName" size="row" variant="ghost" :disabled="mutationBusy || rowSummary(row.branchName)?.checkedOut" @click.stop="checkoutStackBranch(row.branchName)">{{ STACK_ROW_COPY.checkout }}</GcButton>
+                  <GcButton :data-stack-restack="row.branchName" size="row" variant="ghost" :disabled="mutationBusy || previewBusy" @click.stop="buildPreview(row.branchName)">{{ STACK_ROW_COPY.restack }}</GcButton>
+                  <GcButton v-if="nodeOutcome(row.branchName) === 'conflicted'" :data-stack-resolve="row.branchName" size="row" variant="ghost" @click.stop="resolveRowConflict(row.branchName)">{{ STACK_ROW_COPY.resolveConflict }}</GcButton>
+                  <GcButton v-if="nodeOutcome(row.branchName) === 'parentMerged'" :data-stack-review-merge="row.branchName" size="row" variant="ghost" @click.stop="continueUpstreamMergeScan">{{ STACK_ROW_COPY.reviewMerge }}</GcButton>
+                  <GcButton v-if="rowSummary(row.branchName)?.canAdoptTip && (rowOutcome(row.branchName) === 'tipMovedExternally' || rowOutcome(row.branchName) === 'parentMovedAndTipMovedExternally')" :data-stack-adopt="row.branchName" size="row" variant="ghost" :disabled="mutationBusy || state.branchActionBusy !== null" @click.stop="adoptTip(row.branchName)">{{ STACK_ROW_COPY.adoptTip }}</GcButton>
+                  <GcButton :data-stack-history="row.branchName" size="row" variant="ghost" :disabled="rowSummary(row.branchName)?.tipOid == null || rowSummary(row.branchName)?.unavailable !== null" @click.stop="openHistory(row.branchName)">{{ STACK_ROW_COPY.openHistory }}</GcButton>
+                  <GcButton :data-stack-diff="row.branchName" size="row" variant="ghost" :disabled="rowSummary(row.branchName)?.tipOid == null || rowSummary(row.branchName)?.baseOid == null || rowSummary(row.branchName)?.unavailable !== null" @click.stop="openDiff(row.branchName)">{{ STACK_ROW_COPY.openDiff }}</GcButton>
+                  <GcButton v-if="row.node.providerBinding" :data-stack-open-pr="row.branchName" size="row" variant="ghost" @click.stop="openPullRequest(row.branchName)">{{ STACK_ROW_COPY.openPullRequest }}</GcButton>
+                  <GcButton :data-stack-copy="row.branchName" size="row" variant="ghost" @click.stop="copyBranchName(row.branchName)">{{ STACK_ROW_COPY.copyName }}</GcButton>
+                  <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }} · {{ rowSummary(row.branchName)?.unavailable === null ? STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) : STACK_ROW_COPY.unavailable }}</GcButton>
+                </div>
+                <div v-if="expandedCommits.includes(row.branchName)" class="sp-row-commits" :data-stack-commits="row.branchName">
+                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><button type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</button></li></ol>
+                  <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
+                </div>
+                <p v-if="rowSummary(row.branchName)?.unavailable || state.branchActionErrors[row.branchName] || rowErrors[row.branchName] || state.reconciliationErrors[stack.id]" role="alert" :data-stack-row-error="row.branchName">{{ rowSummary(row.branchName)?.unavailable ? STACK_BRANCH_UNAVAILABLE_COPY[rowSummary(row.branchName)!.unavailable!] : errorMessage(state.branchActionErrors[row.branchName] ?? state.reconciliationErrors[stack.id] ?? null) ?? rowErrors[row.branchName] }}</p>
+                <p v-if="rowNotices[row.branchName]" role="status" :data-stack-row-notice="row.branchName">{{ rowNotices[row.branchName] }}</p>
+              </div>
+              <span v-else>{{ STACK_COPY.trunkBranch(stack.trunkBranch) }}</span>
             </template>
           </GcStackLaneGraph>
               <p v-if="state.joinNavigationError" role="alert" data-stack-join-error class="text-gc-12 text-red">
@@ -765,6 +932,19 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 .sp-inspector { grid-column: 3; grid-row: 1 / span 2; border-left: 1px solid var(--gc-bd); }
 .sp-import { grid-column: 1; grid-row: 2; max-height: 260px; overflow: auto; background: var(--gc-panel); }
 .sp-title { padding-bottom: 12px; }
+.sp-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); color: var(--gc-tx2); margin-top: var(--gc-size-8); }
+.sp-summary strong { color: var(--gc-tx); }
+.sp-summary-loading, .sp-summary-error { padding: var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); }
+.sp-skeleton { display: flex; gap: var(--gc-size-8); margin-top: var(--gc-size-6); }
+.sp-skeleton span { height: var(--gc-size-12); flex: 1; border-radius: var(--gc-size-4); background: var(--gc-elev2); }
+.sp-row-details { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; color: var(--gc-tx2); }
+.sp-row-meta, .sp-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
+.sp-row-meta { color: var(--gc-tx3); }
+.sp-row-explanation { color: var(--gc-tx2); }
+.sp-row-commits { overflow: auto; max-height: var(--gc-size-180); border-top: 1px solid var(--gc-bd); padding-top: var(--gc-size-6); }
+.sp-row-commits li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-row-commits button { color: var(--gc-tx2); text-align: left; }
+.sp-row-commits button:hover, .sp-row-commits button:focus-visible { color: var(--gc-ac2); }
 .sp-title h2 { font-size: 16px; font-weight: 600; }
 .sp-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .sp-detail { border-bottom: 1px solid var(--gc-bd); padding-bottom: 14px; margin-bottom: 14px; }

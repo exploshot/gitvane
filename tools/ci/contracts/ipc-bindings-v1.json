@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "9354e252fa6d6439b3f61447711af28b69f44d0c",
-  "commandCount": 256,
+  "baselineCommit": "04ca79c5f7adc68b3212933257232e90cd06e740",
+  "commandCount": 258,
   "commands": [
     "load_recent_repositories",
     "replace_recent_repositories",
@@ -218,6 +218,8 @@
     "mark_dropped_entity_change_reviewed",
     "get_stack",
     "reconcile_stack",
+    "read_stack_branch_summaries",
+    "update_stack",
     "preview_stack_restack",
     "apply_stack_restack",
     "preview_stack_submission",
@@ -260,6 +262,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 183442,
-  "sha256": "1b69a843d41b02ef538f55ebce7cff3a5f8f16e5a34fd22b52f6b6a702fbaf8c"
+  "byteLength": 185583,
+  "sha256": "c7b6d2cbbb8810c18c525ffdfba0be7e857181f0e36359ac47429e70475e56ad"
 }

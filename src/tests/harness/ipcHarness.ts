@@ -32,6 +32,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   stackRevision: notFixtured('stackRevision'),
   getStack: notFixtured('getStack'),
   reconcileStack: notFixtured('reconcileStack'),
+  readStackBranchSummaries: notFixtured('readStackBranchSummaries'),
+  updateStack: notFixtured('updateStack'),
   previewStackSubmission: notFixtured('previewStackSubmission'),
   confirmStackSubmission: notFixtured('confirmStackSubmission'),
   previewStackRestack: notFixtured('previewStackRestack'),

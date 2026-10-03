@@ -2268,6 +2268,21 @@ fn branch_integration_commands_reach_their_admitted_wrappers() {
 }
 
 #[test]
+fn stack_branch_view_commands_reach_their_admitted_wrappers() {
+    let universe = universe();
+    assert!(universe.commands.len() >= REGISTERED_COMMAND_FLOOR);
+    for (name, wrapper) in [
+        ("read_stack_branch_summaries", "run_repository_identity_operation"),
+        ("update_stack", "run_repository_stack_mutation"),
+    ] {
+        let (_, block) = universe.commands.get(name).expect("stack view command registered");
+        let calls = EngineScan::of_block(block);
+        assert!(calls.calls.contains(wrapper), "{name} must use {wrapper}");
+        assert!(calls.dispatches, "{name} must retain the repository grant chokepoint");
+    }
+}
+
+#[test]
 fn payload_carried_repository_paths_are_explicitly_classified() {
     let path_bearing = path_bearing_types();
     assert!(

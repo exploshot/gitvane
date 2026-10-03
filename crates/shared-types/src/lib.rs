@@ -210,6 +210,7 @@ pub mod stack;
 pub use stack::{
     ChangeRequestKey, ConfirmStackSubmissionRequest, ForeignStackTool, ObservedBranchTip,
     ProviderRepositoryKey, STACK_SCHEMA_VERSION, Stack, StackAffectedRef, StackBackupRestore,
+    StackBranchCommit, StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable,
     StackCheckoutRefresh, StackEdge, StackForeignSnapshot, StackId, StackImportBindingHint,
     StackImportOutcome, StackImportPreview, StackImportRecord, StackImportVerificationIssue,
     StackImportVerificationReason, StackMembershipChoice, StackMembershipKeep,

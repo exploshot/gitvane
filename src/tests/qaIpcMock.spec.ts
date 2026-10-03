@@ -16,6 +16,7 @@ const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const QA_MOCK_COMMAND_COUNT_FLOOR = 20
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
+const QA_STACK_REPO = '/qa/gitvane'
 const STASH_REPO = '/qa/stash-fixture'
 const STASH_JOB = { queryKey: 'qa-stash-list', sequence: 1 } satisfies JobId
 const STASH_SAVE = { message: 'Review fixture', includeUntracked: false, keepIndex: false }
@@ -52,6 +53,7 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
   if (name === 'list_stashes') args = { repoPath: STASH_REPO, job: STASH_JOB }
   if (name === 'canonicalize_repository_path') args = { path: STASH_REPO }
   if (name === 'save_stash') args = { repoPath: STASH_REPO, request: STASH_SAVE }
+  if (name === 'update_stack') args = { repoPath: QA_STACK_REPO, stack: await internals.invoke('get_stack') }
   if (name === 'set_review_nodes_expanded') args = { request: { nodeIds: [{ kind: 'file', fileId: 'qa-file' }], expanded: true } }
   if (name === 'apply_stash' || name === 'pop_stash' || name === 'drop_stash') {
     const entry = await saveStash()
@@ -75,17 +77,17 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
   it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {
     const stack = await internals.invoke('get_stack') as Stack
     expect(stack.nodes).toHaveLength(1)
-    await expect(internals.invoke('reconcile_stack', { repoPath: '/qa/gitvane', stack })).resolves.toEqual(
+    await expect(internals.invoke('reconcile_stack', { repoPath: QA_STACK_REPO, stack })).resolves.toEqual(
       stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'inSync' } })),
     )
     control.fail('reconcile_stack')
-    await expect(internals.invoke('reconcile_stack', { repoPath: '/qa/gitvane', stack })).rejects.toMatchObject({ code: 'ipc' })
+    await expect(internals.invoke('reconcile_stack', { repoPath: QA_STACK_REPO, stack })).rejects.toMatchObject({ code: 'ipc' })
   })
 
   it('opens the selected QA repository and returns a valid change token', async () => {
     const selected = await internals.invoke('open_repository')
-    expect(selected).toEqual({ kind: 'local', path: '/qa/gitvane' })
-    const token = await internals.invoke('get_repository_change_token', { repoPath: '/qa/gitvane' })
+    expect(selected).toEqual({ kind: 'local', path: QA_STACK_REPO })
+    const token = await internals.invoke('get_repository_change_token', { repoPath: QA_STACK_REPO })
     expect(isRepositoryChangeToken(token)).toBe(true)
 
     control.dialogPath = '/qa/another-repository'

@@ -30,6 +30,7 @@ import type {
 } from '@/composables/useStackPlan'
 import {
   STACK_OPERATION_HISTORY_LIMIT,
+  STACK_OID_PATTERN,
   STACK_COPY,
   STACK_JOB_RESTACK_PREFIX,
   STACK_JOB_RESTORE_PREFIX,
@@ -40,7 +41,7 @@ import {
   STACK_SUBMISSION_RECOVERY_TOAST_PREFIX,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
-import { STACK_VIEW_COPY } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS } from '@/constants/stackView'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
@@ -67,6 +68,7 @@ import type {
   StackPreview,
   StackRestorePoint,
   StackReconciliation,
+  StackBranchSummary,
 } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 
@@ -90,6 +92,12 @@ interface StackRepoState {
   loadError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
+  branchSummaryState: StackLoadState
+  branchSummaries: StackBranchSummary[]
+  branchSummaryError: IpcError | null
+  branchActionErrors: Record<string, IpcError>
+  branchActionBusy: string | null
+  lastRefreshedAt: number | null
   selectedStackId: string | null
 
   previewState: StackLoadState
@@ -161,6 +169,8 @@ function initialRepoState(): StackRepoState {
   return {
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {},
+    branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
+    branchActionErrors: {}, branchActionBusy: null, lastRefreshedAt: null,
     previewState: 'idle', preview: null, previewError: null,
     submissionPreviewState: 'idle', submissionPreview: null,
     submissionPreviewError: null, submissionBusy: false,
@@ -323,6 +333,7 @@ interface StackStoreState {
   reloading: Record<string, boolean>
   generations: Record<string, number>
   reconciliationGenerations: Record<string, number>
+  branchSummaryGenerations: Record<string, number>
   previewGenerations: Record<string, number>
   joinGenerations: Record<string, number>
   submissionGenerations: Record<string, number>
@@ -358,9 +369,40 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 
 const reloadFlights = new WeakMap<object, Map<string, Promise<void>>>()
 
+function isStackBranchSummary(value: unknown): value is StackBranchSummary {
+  return isRecord(value) && typeof value.branchName === 'string' &&
+    typeof value.parentBranch === 'string' &&
+    (value.parentTipOid === null || (typeof value.parentTipOid === 'string' && STACK_OID_PATTERN.test(value.parentTipOid))) &&
+    (value.baseOid === null || (typeof value.baseOid === 'string' && STACK_OID_PATTERN.test(value.baseOid))) &&
+    (value.tipOid === null || (typeof value.tipOid === 'string' && STACK_OID_PATTERN.test(value.tipOid))) &&
+    typeof value.ahead === 'number' && Number.isSafeInteger(value.ahead) && value.ahead >= 0 &&
+    typeof value.behind === 'number' && Number.isSafeInteger(value.behind) && value.behind >= 0 &&
+    typeof value.filesChanged === 'number' && Number.isSafeInteger(value.filesChanged) && value.filesChanged >= 0 &&
+    typeof value.additions === 'number' && Number.isSafeInteger(value.additions) && value.additions >= 0 &&
+    typeof value.deletions === 'number' && Number.isSafeInteger(value.deletions) && value.deletions >= 0 &&
+    Array.isArray(value.commits) && value.commits.every((commit) => isRecord(commit) &&
+      typeof commit.oid === 'string' && STACK_OID_PATTERN.test(commit.oid) && typeof commit.subject === 'string') &&
+    typeof value.commitsTruncated === 'boolean' && typeof value.checkedOut === 'boolean' &&
+    typeof value.canAdoptTip === 'boolean' &&
+    (value.unavailable !== null || (value.tipOid !== null && value.parentTipOid !== null && value.baseOid !== null)) &&
+    (value.unavailable === null || value.canAdoptTip === false) &&
+    (value.pullRequest === null || (isRecord(value.pullRequest) && typeof value.pullRequest.state === 'string' && STACK_ROW_PR_STATES.has(value.pullRequest.state) &&
+      (value.pullRequest.ciStatus === null || typeof value.pullRequest.ciStatus === 'string') &&
+      (value.pullRequest.reviewDecision === null || (typeof value.pullRequest.reviewDecision === 'string' && STACK_ROW_REVIEW_STATES.has(value.pullRequest.reviewDecision))) &&
+      typeof value.pullRequest.stale === 'boolean')) &&
+    (value.unavailable === null || (typeof value.unavailable === 'string' && STACK_BRANCH_UNAVAILABLE_REASONS.has(value.unavailable)))
+}
+
+function isStackBranchSummaryList(value: unknown, stack: Stack): value is StackBranchSummary[] {
+  if (!Array.isArray(value) || value.length !== stack.nodes.length || !value.every(isStackBranchSummary)) return false
+  const names = new Set(value.map((row) => row.branchName))
+  return names.size === stack.nodes.length && stack.nodes.every((node) => names.has(node.branchName)) &&
+    value.every((row) => stack.edges.some((edge) => edge.primary && edge.childBranch === row.branchName && edge.parentBranch === row.parentBranch))
+}
+
 export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
-    repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, previewGenerations: {}, joinGenerations: {},
+    repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, branchSummaryGenerations: {}, previewGenerations: {}, joinGenerations: {},
     submissionGenerations: {}, importDetectionGenerations: {}, restorePointGenerations: {},
   }),
   getters: {
@@ -383,6 +425,55 @@ export const useStacksStore = defineStore('stacks', {
   actions: {
     async getStackProviderProjection(repoPath: string, stack: Stack) {
       return commands.getStackProviderProjection(repoPath, stack)
+    },
+    async readBranchSummaries(repoPath: string, stack: Stack): Promise<void> {
+      const state = this.repoState(repoPath)
+      const key = JSON.stringify([repoPath, stack.id])
+      const generation = (this.branchSummaryGenerations[key] ?? 0) + 1
+      this.branchSummaryGenerations[key] = generation
+      state.branchSummaryState = 'loading'
+      state.branchSummaries = []
+      state.branchSummaryError = null
+      try {
+        const result = await commands.readStackBranchSummaries(repoPath, stack)
+        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id) return
+        if (result.status === 'error') throw result.error
+        if (!isStackBranchSummaryList(result.data, stack)) throw malformedPayloadError()
+        state.branchSummaries = result.data
+        state.branchSummaryState = 'ready'
+        state.lastRefreshedAt = Date.now()
+      } catch (reason: unknown) {
+        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id) return
+        state.branchSummaryError = toIpcError(reason, STACK_COPY.ipcFailed)
+        state.branchSummaryState = 'error'
+      }
+    },
+    async adoptBranchTip(repoPath: string, stack: Stack, branchName: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      const row = state.branchSummaries.find((candidate) => candidate.branchName === branchName)
+      const node = stack.nodes.find((candidate) => candidate.branchName === branchName)
+      const outcome = state.reconciliationByStack[stack.id]?.find((entry) => entry.branchName === branchName)?.outcome.kind
+      if (state.branchActionBusy !== null || state.selectedStackId !== stack.id || row?.canAdoptTip !== true ||
+        row.tipOid === null || node === undefined || (outcome !== 'tipMovedExternally' && outcome !== 'parentMovedAndTipMovedExternally')) return false
+      const observedTip = row.tipOid
+      state.branchActionBusy = branchName
+      delete state.branchActionErrors[branchName]
+      try {
+        const changed: Stack = { ...stack, nodes: stack.nodes.map((candidate) =>
+          candidate.branchName === branchName ? { ...candidate, tipOid: observedTip } : candidate) }
+        const result = await commands.updateStack(repoPath, changed)
+        if (result.status === 'error') throw result.error
+        if (!isStack(result.data) || result.data.id !== stack.id ||
+          result.data.nodes.find((candidate) => candidate.branchName === branchName)?.tipOid !== observedTip) throw malformedPayloadError()
+        await this.afterMutation(repoPath)
+        await this.reload(repoPath)
+        return true
+      } catch (reason: unknown) {
+        state.branchActionErrors[branchName] = toIpcError(reason, STACK_COPY.ipcFailed)
+        return false
+      } finally {
+        state.branchActionBusy = null
+      }
     },
     repoState(repoPath: string): StackRepoState {
       const existing = this.repos[repoPath]
@@ -408,6 +499,10 @@ export const useStacksStore = defineStore('stacks', {
     selectStack(repoPath: string, stackId: string | null): void {
       const state = this.repoState(repoPath)
       state.selectedStackId = stackId
+      state.branchSummaries = []
+      state.branchSummaryState = 'idle'
+      state.branchSummaryError = null
+      state.branchActionErrors = {}
       state.operation = stackId === null ? null : state.operationsByStack[stackId]?.[0] ?? null
       state.selectedPauseBranch = null
       state.operationError = null

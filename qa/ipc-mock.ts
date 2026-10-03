@@ -105,6 +105,7 @@ import type {
   StoreIdentity,
   Stack,
   StackBackupRestore,
+  StackBranchSummary,
   StackRestorePoint,
   StackCheckoutRefresh,
   StackEdge,
@@ -524,6 +525,7 @@ function subtreeEntry(): SubtreeEntry {
 }
 
 type InvokeArgs = Record<string, unknown> | undefined
+const UPDATE_STACK_REQUIRES_STACK = 'update_stack requires a stack'
 type Callback = (value: unknown) => void
 const log: { command: string; args: InvokeArgs }[] = []
 const failures = new Map<string, IpcError>()
@@ -687,6 +689,19 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   reconcile_stack: (): StackReconciliation[] => [
     { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },
   ],
+  read_stack_branch_summaries: (): StackBranchSummary[] => [{
+    branchName: STACK_BRANCH, parentBranch: MAIN_BRANCH, parentTipOid: ROOT_SHA, baseOid: ROOT_SHA, tipOid: HEAD_SHA,
+    ahead: 1, behind: 0, filesChanged: 1, additions: 3, deletions: 1,
+    commits: [{ oid: HEAD_SHA, subject: 'Build the QA stack' }], commitsTruncated: false,
+    checkedOut: false, canAdoptTip: false, pullRequest: null, unavailable: null,
+  }],
+  update_stack: (args?: InvokeArgs): Stack => {
+    const stack = args?.stack
+    if (typeof stack !== 'object' || stack === null) {
+      throw { code: 'validation', message: UPDATE_STACK_REQUIRES_STACK } satisfies IpcError
+    }
+    return stack as Stack
+  },
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
   recover_uncertain_stack_submission: recoveredStackSubmission,

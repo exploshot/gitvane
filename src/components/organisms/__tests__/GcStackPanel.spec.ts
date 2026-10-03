@@ -33,9 +33,10 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
-import { STACK_OUTCOME_LABELS, STACK_VIEW_COPY } from '@/constants/stackView'
+import { STACK_OUTCOME_LABELS, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
 import { UI_LOCALE } from '@/constants/locale'
 import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
 import { useStacksStore } from '@/stores/stacks'
 import { useToastStore } from '@/stores/toasts'
 import {
@@ -66,11 +67,14 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
+import type { IpcError, ProviderAccountView, Stack, StackBranchSummary, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
+  readStackBranchSummaries: vi.fn(),
+  updateStack: vi.fn(),
+  openChangeRequestInBrowser: vi.fn(),
   listStacksForRepository: vi.fn(),
   stackRevision: vi.fn(),
   previewStackRestack: vi.fn(),
@@ -101,6 +105,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.unstubAllGlobals() })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const RAW_IPC_MESSAGE = 'restack preview generation 41 is stale'
@@ -325,6 +330,19 @@ beforeEach(() => {
   mockCommands.reconcileStack.mockImplementation(async (_repoPath: string, stack: Stack) =>
     ok(stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'inSync' } }))),
   )
+  mockCommands.readStackBranchSummaries.mockImplementation(async (_repoPath: string, stack: Stack) =>
+    ok(stack.nodes.map((node) => ({
+      branchName: node.branchName,
+      parentBranch: stack.edges.find((edge) => edge.primary && edge.childBranch === node.branchName)?.parentBranch ?? stack.trunkBranch,
+      parentTipOid: TRUNK_SHA,
+      baseOid: TRUNK_SHA,
+      tipOid: node.tipOid,
+      ahead: 1, behind: 0, filesChanged: 1, additions: 3, deletions: 1,
+      commits: [{ oid: node.tipOid, subject: 'Branch commit' }], commitsTruncated: false,
+      checkedOut: false, canAdoptTip: false, pullRequest: null, unavailable: null,
+    } satisfies StackBranchSummary))),
+  )
+  mockCommands.updateStack.mockImplementation(async (_repoPath: string, stack: Stack) => ok(stack))
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
@@ -368,7 +386,7 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
   })
-  return { wrapper, store: stacks, toasts: useToastStore(pinia) }
+  return { wrapper, store: stacks, toasts: useToastStore(pinia), providers: useProvidersStore(pinia), repository: useRepositoryStore(pinia) }
 }
 
 function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
@@ -2047,7 +2065,7 @@ describe('stack QA regressions', () => {
     const rows = stackRows(wrapper)
     expect(rows.length).toBe(diamondStackFixture().nodes.length)
     expect(rows.length).toBeGreaterThan(0)
-    expect(wrapper.get('[data-stack-reconciliation-error]').text()).toBe(RAW_IPC_MESSAGE)
+    expect(wrapper.get('[data-stack-row-error]').text()).toBe(RAW_IPC_MESSAGE)
     for (const row of rows) expect(row.props('verdict')).toBeNull()
     expect(wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped')))
       .toEqual(['feature/b'])
@@ -2175,7 +2193,7 @@ describe('stack QA regressions', () => {
     const rows = stackRows(wrapper)
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(stack.nodes.length)
-    expect(wrapper.get('[data-stack-reconciliation-error]').text()).toBe(RAW_IPC_MESSAGE)
+    expect(wrapper.get('[data-stack-row-error]').text()).toBe(RAW_IPC_MESSAGE)
     for (const row of rows) {
       expect(row.props('verdict')).toBeNull()
       expect(row.get('[data-stack-current-state]').text()).toBe(STACK_COPY.nodeNotChecked)
@@ -2191,7 +2209,7 @@ describe('stack QA regressions', () => {
       const rows = stackRows(wrapper)
       expect(rows.length).toBeGreaterThan(0)
       expect(rows).toHaveLength(diamondStackFixture().nodes.length)
-      expect(wrapper.get('[data-stack-reconciliation-error]').text()).toBe(RAW_IPC_MESSAGE)
+      expect(wrapper.get('[data-stack-row-error]').text()).toBe(RAW_IPC_MESSAGE)
       for (const row of rows) {
         expect(row.props('verdict')).toBeNull()
         expect(row.get('[data-stack-current-state]').text()).toBe(kind === 'paused' && row.props('branchName') === 'feature/c' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
@@ -2276,6 +2294,207 @@ describe('stack QA regressions', () => {
     expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(false)
     await wrapper.get('[data-stack-cancel-restack]').trigger('click')
     expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+  })
+
+  it('shows branch commits, parent counts, change size, and cached PR facts in its row', async () => {
+    const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
+      ahead: 2, behind: 1, filesChanged: 3, additions: 10, deletions: 4,
+      commits: [{ oid: NODE_A_SHA, subject: 'Show branch details' }], commitsTruncated: false,
+      checkedOut: true, canAdoptTip: false,
+      pullRequest: { state: 'open', ciStatus: 'passed', reviewDecision: 'approved', stale: false }, unavailable: null,
+    } satisfies StackBranchSummary]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    const row = wrapper.get('[data-stack-row-details="feature/a"]')
+    expect(row.get('[data-stack-ahead-behind]').text()).toContain('2 ahead')
+    expect(row.get('[data-stack-change-size]').text()).toContain('3 files')
+    expect(row.get('[data-stack-pr-ci]').text()).toContain('passed')
+    expect(row.get('[data-stack-pr-review]').text()).toContain('approved')
+    expect(row.text()).toContain(STACK_ROW_COPY.checkedOut)
+    await row.get('[data-stack-toggle-commits]').trigger('click')
+    expect(row.get('[data-stack-commits]').text()).toContain('Show branch details')
+    expect(wrapper.get('[data-stack-summary]').text()).toContain('1 in sync')
+  })
+
+  it('explains parent movement and previews restack from the affected branch', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'parentMoved', movedParents: ['main'] } }]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(stackPreviewFixture(stack.id, [stackNodePreview('feature/a', 'unchanged')])))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(wrapper.get('[data-stack-state-explanation="feature/a"]').text()).toBe(STACK_ROW_COPY.parentMoved)
+    await wrapper.get('[data-stack-restack="feature/a"]').trigger('click')
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledWith(repoPath, stack, 'feature/a')
+  })
+
+  it('reviews an upstream merge from the affected branch', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockResolvedValue(ok([{
+      branchName: 'feature/a', outcome: { kind: 'parentMerged', mergedParents: [] },
+    }]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+    const scan = vi.spyOn(store, 'checkUpstreamMerges').mockResolvedValue()
+    expect(wrapper.get('[data-stack-state-explanation="feature/a"]').text()).toBe(STACK_ROW_COPY.parentMerged)
+    await wrapper.get('[data-stack-review-merge="feature/a"]').trigger('click')
+    expect(scan).toHaveBeenCalledWith(repoPath, expect.any(Map))
+  })
+
+  it('adopts only a fast-forwarded external tip through update_stack', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'tipMovedExternally' } }]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_B_SHA,
+      ahead: 2, behind: 0, filesChanged: 1, additions: 2, deletions: 0,
+      commits: [], commitsTruncated: false, checkedOut: false,
+      canAdoptTip: true, pullRequest: null, unavailable: null,
+    } satisfies StackBranchSummary]))
+    const { wrapper, store } = panel(liveTips([stack], { 'feature/a': NODE_B_SHA }))
+    await flushPromises()
+    vi.spyOn(store, 'afterMutation').mockResolvedValue()
+    vi.spyOn(store, 'reload').mockResolvedValue()
+    await wrapper.get('[data-stack-adopt="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.updateStack.mock.calls[0]?.[1].nodes[0].tipOid).toBe(NODE_B_SHA)
+  })
+
+  it('guides rewritten tips without offering adoption', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'tipMovedExternally' } }]))
+    const { wrapper } = panel(liveTips([stack], { 'feature/a': NODE_B_SHA }))
+    await flushPromises()
+    expect(wrapper.get('[data-stack-state-explanation="feature/a"]').text()).toBe(STACK_ROW_COPY.tipRewritten)
+    expect(wrapper.find('[data-stack-adopt]').exists()).toBe(false)
+  })
+
+  it('keeps branch read failures and action failures in the affected row', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: null, tipOid: null,
+      ahead: 0, behind: 0, filesChanged: 0, additions: 0, deletions: 0,
+      commits: [], commitsTruncated: false, checkedOut: false,
+      canAdoptTip: false, pullRequest: null, unavailable: 'missingBranch',
+    } satisfies StackBranchSummary]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(wrapper.get('[data-stack-row-partial]').text()).toBe(STACK_ROW_COPY.partial)
+    expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('Branch is missing')
+    expect(wrapper.find('[data-stack-reconciliation-error]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-row-details="feature/a"]').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('[data-stack-ahead-behind]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-change-size]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-history="feature/a"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-stack-diff="feature/a"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-stack-toggle-commits="feature/a"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('opens history and branch diff from its merge base', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: NODE_B_SHA, baseOid: TRUNK_SHA,
+      tipOid: NODE_A_SHA, ahead: 1, behind: 1, filesChanged: 1, additions: 1, deletions: 0,
+      commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
+      pullRequest: null, unavailable: null,
+    } satisfies StackBranchSummary]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    await wrapper.get('[data-stack-history="feature/a"]').trigger('click')
+    await wrapper.get('[data-stack-diff="feature/a"]').trigger('click')
+    expect(wrapper.emitted('openHistory')?.[0]).toEqual([NODE_A_SHA])
+    expect(wrapper.emitted('openDiff')?.[0]).toEqual([TRUNK_SHA, NODE_A_SHA])
+  })
+
+  it('routes checkout and copy actions from the selected row', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, repository } = panel(liveTips([stack]))
+    await flushPromises()
+    const checkout = vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(true)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const readsBeforeCheckout = mockCommands.readStackBranchSummaries.mock.calls.length
+    await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
+    await wrapper.get('[data-stack-copy="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(checkout).toHaveBeenCalledWith('feature/a')
+    expect(mockCommands.readStackBranchSummaries.mock.calls.length).toBeGreaterThan(readsBeforeCheckout)
+    expect(writeText).toHaveBeenCalledWith('feature/a')
+    expect(wrapper.get('[data-stack-row-notice="feature/a"]').text()).toBe(STACK_ROW_COPY.copied)
+  })
+
+  it('keeps checkout failure beside its branch controls', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, repository } = panel(liveTips([stack]))
+    await flushPromises()
+    vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(false)
+    await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toBe(STACK_ROW_COPY.checkoutFailed)
+  })
+
+  it('opens the conflict resolver from the conflicted branch row', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+    store.stateFor(repoPath).operation = stackOperationFixture({ stackId: stack.id, state: { kind: 'paused', pauses: [stackPause('feature/a')] } })
+    await flushPromises()
+    await wrapper.get('[data-stack-resolve="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-open-resolver]').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('opens a bound pull request through its matching provider account', async () => {
+    const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.openChangeRequestInBrowser.mockResolvedValue(ok(null))
+    const { wrapper, providers } = panel(liveTips([stack]))
+    providers.accounts = [{
+      connectionId: 'wrong-provider', kind: 'gitLab', deployment: 'cloud', accountId: 'remote-account',
+      login: 'reviewer', apiOrigin: 'https://api.example.test', webOrigin: 'https://example.test',
+      serverVersion: null, providerAccountId: 'account-1',
+    } satisfies ProviderAccountView, {
+      connectionId: 'connected-account', kind: 'gitHub', deployment: 'cloud', accountId: 'remote-account',
+      login: 'reviewer', apiOrigin: 'https://api.example.test', webOrigin: 'https://example.test',
+      serverVersion: null, providerAccountId: 'account-1',
+    } satisfies ProviderAccountView]
+    await flushPromises()
+    await wrapper.get('[data-stack-open-pr="feature/a"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.openChangeRequestInBrowser).toHaveBeenCalledWith('connected-account', 'gitvane/ngg', 17)
+  })
+
+  it('shows loading and a retry when branch detail IPC fails', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    let resolveRead!: (value: ReturnType<typeof ipcFailure>) => void
+    mockCommands.readStackBranchSummaries.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(wrapper.get('[data-stack-row-loading]').text()).toBe(STACK_ROW_COPY.branchDetailsLoading)
+    resolveRead(ipcFailure())
+    await flushPromises()
+    expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
+      ahead: 1, behind: 0, filesChanged: 1, additions: 1, deletions: 0,
+      commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
+      pullRequest: null, unavailable: null,
+    } satisfies StackBranchSummary]))
+    await wrapper.get('[data-stack-row-load-error] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
   })
 
 })

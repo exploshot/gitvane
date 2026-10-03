@@ -540,6 +540,15 @@ function selectRef(sha: string): void {
     void repository.selectCommit(sha)
   }
 }
+function openStackHistory(sha: string): void {
+  selectView('graph')
+  selectRef(sha)
+}
+async function openStackDiff(oldSha: string, newSha: string): Promise<void> {
+  repository.setDiffTarget({ kind: 'treeToTree', oldSha, newSha })
+  selectView('compare')
+  await repository.loadDiff()
+}
 function inspectSubmodule(path: string): void {
   acceptSelection()
   rightCollapsed.value = false
@@ -1141,7 +1150,7 @@ watch(tab, async value => {
       </div>
       <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
       <div v-else-if="surface === 'issues'" class="min-h-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcIssueIntake :repo-path="repoPath" /></div>
-      <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" />
+      <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" @open-history="openStackHistory" @open-diff="openStackDiff" />
       <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div v-if="branchIntegration.mergeRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
           <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.mergeResolution }}</span>

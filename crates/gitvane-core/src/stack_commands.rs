@@ -1,4 +1,5 @@
 // see NGG-374: typed IPC commands and background jobs for stack operations.
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -6,12 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
-    ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
-    StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
-    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPreview,
-    StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
-    StackRestorePointStatus, StackStepAction, StackStepState,
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchPullRequest, StackBranchSummary,
+    StackCheckoutRefresh, StackEdge, StackId, StackImportOutcome, StackImportPreview,
+    StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
+    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
 use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints};
@@ -66,6 +67,64 @@ pub static STACK_SERVICES: StackServices = StackServices {
     new_journal,
 };
 
+pub fn read_stack_branch_summaries_impl(
+    repo_path: &str,
+    stack: &Stack,
+) -> shared_errors::Result<Vec<StackBranchSummary>> {
+    git_engine::read_stack_branch_summaries(repo_path, stack)
+}
+
+pub async fn read_stack_pull_request_facts(
+    store: &store::SqlStore,
+    stack: &Stack,
+    summaries: &mut [StackBranchSummary],
+) -> shared_errors::Result<()> {
+    let mut groups: BTreeMap<(String, String), Vec<(usize, i32)>> = BTreeMap::new();
+    for (index, row) in summaries.iter().enumerate() {
+        let Some(binding) = stack
+            .nodes
+            .iter()
+            .find(|node| node.branch_name == row.branch_name)
+            .and_then(|node| node.provider_binding.as_ref())
+        else {
+            continue;
+        };
+        let number =
+            i32::try_from(binding.change_request_number).map_err(|_| Error::Validation {
+                reason: "pull request number exceeds the supported range".to_string(),
+            })?;
+        groups
+            .entry((binding.account_id.clone(), binding.remote_repository_id.clone()))
+            .or_default()
+            .push((index, number));
+    }
+    for ((account, remote), rows) in groups {
+        let account_id = store::RecordId::parse(&account)?;
+        let Some(repository) =
+            store.find_provider_repository_by_remote_id(account_id, remote).await?
+        else {
+            continue;
+        };
+        let records = store.list_pull_requests(repository.id).await?;
+        let by_number: BTreeMap<i32, store::PullRequestRecord> =
+            records.into_iter().map(|record| (record.number, record)).collect();
+        for (index, number) in rows {
+            let Some(record) = by_number.get(&number) else { continue };
+            let row = summaries.get_mut(index).ok_or_else(|| Error::Validation {
+                reason: "stack branch summary index is missing".to_string(),
+            })?;
+            row.pull_request = Some(StackBranchPullRequest {
+                state: crate::pull_requests::map_store_pr_state_to_filter(record.state),
+                ci_status: record.facts.ci_status.clone(),
+                review_decision: crate::pull_requests::normalize_pull_request(record.clone())
+                    .review_decision,
+                stale: row.tip_oid.as_deref() != Some(record.head_oid.as_str()),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn stack_import_record_for(
     services: &StackServices,
     stack: &Stack,
@@ -117,6 +176,9 @@ const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the l
 const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";
 const CREATE_STACK_COMMAND: &str = "create_stack";
 const UPDATE_STACK_COMMAND: &str = "update_stack";
+const STACK_TIP_MOVED_AGAIN: &str = "branch tip moved again; refresh the stack before adopting it";
+const STACK_TIP_REWRITTEN: &str =
+    "branch tip is not a fast-forward; review history before updating the stack";
 const REPARENT_STACK_COMMAND: &str = "reparent_stack_onto_merged_upstream";
 const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
@@ -1229,17 +1291,38 @@ pub fn update_stack_impl(
     verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
     validated_stack(&target, &stack)?;
     let stack_id = stack.id.as_str().to_string();
-    let existing = block_on(store.load_stack(stack_id.clone(), repository_identity.clone()))?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::STACK_TABLE,
-            detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
-        })?;
+    let existing =
+        block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.clone()))?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+            })?;
+    let created_at = existing.stack.created_at_unix_ms;
+    let recorded = stack_with_import_to_dto(services, existing)?;
+    let repository =
+        git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    for node in &stack.nodes {
+        let Some(previous) = recorded.nodes.iter().find(|old| old.branch_name == node.branch_name)
+        else {
+            continue;
+        };
+        if previous.tip_oid == node.tip_oid {
+            continue;
+        }
+        if repository.branch_tip(&node.branch_name)? != node.tip_oid {
+            return Err(Error::Validation { reason: STACK_TIP_MOVED_AGAIN.to_string() });
+        }
+        if !git_engine::CommitAncestry::is_ancestor(&repository, &previous.tip_oid, &node.tip_oid)?
+        {
+            return Err(Error::Validation { reason: STACK_TIP_REWRITTEN.to_string() });
+        }
+    }
     let mut siblings =
         stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
     siblings.push(stack.clone());
     git_engine::validate_stack_membership(&siblings)?;
     let updated_at = now_unix_ms()?;
-    let record = stack_to_stored(services, &stack, existing.created_at_unix_ms, updated_at)?;
+    let record = stack_to_stored(services, &stack, created_at, updated_at)?;
     match stack_import_record_for(services, &stack) {
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,

@@ -41,7 +41,7 @@ import {
   STACK_SUBMISSION_RECOVERY_TOAST_PREFIX,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
-import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS } from '@/constants/stackView'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
@@ -373,6 +373,7 @@ function isStackBranchSummary(value: unknown): value is StackBranchSummary {
   return isRecord(value) && typeof value.branchName === 'string' &&
     typeof value.parentBranch === 'string' &&
     (value.parentTipOid === null || (typeof value.parentTipOid === 'string' && STACK_OID_PATTERN.test(value.parentTipOid))) &&
+    (value.baseOid === null || (typeof value.baseOid === 'string' && STACK_OID_PATTERN.test(value.baseOid))) &&
     (value.tipOid === null || (typeof value.tipOid === 'string' && STACK_OID_PATTERN.test(value.tipOid))) &&
     typeof value.ahead === 'number' && Number.isSafeInteger(value.ahead) && value.ahead >= 0 &&
     typeof value.behind === 'number' && Number.isSafeInteger(value.behind) && value.behind >= 0 &&
@@ -383,11 +384,13 @@ function isStackBranchSummary(value: unknown): value is StackBranchSummary {
       typeof commit.oid === 'string' && STACK_OID_PATTERN.test(commit.oid) && typeof commit.subject === 'string') &&
     typeof value.commitsTruncated === 'boolean' && typeof value.checkedOut === 'boolean' &&
     typeof value.canAdoptTip === 'boolean' &&
+    (value.unavailable !== null || (value.tipOid !== null && value.parentTipOid !== null && value.baseOid !== null)) &&
+    (value.unavailable === null || value.canAdoptTip === false) &&
     (value.pullRequest === null || (isRecord(value.pullRequest) && typeof value.pullRequest.state === 'string' && STACK_ROW_PR_STATES.has(value.pullRequest.state) &&
       (value.pullRequest.ciStatus === null || typeof value.pullRequest.ciStatus === 'string') &&
       (value.pullRequest.reviewDecision === null || (typeof value.pullRequest.reviewDecision === 'string' && STACK_ROW_REVIEW_STATES.has(value.pullRequest.reviewDecision))) &&
       typeof value.pullRequest.stale === 'boolean')) &&
-    (value.error === null || typeof value.error === 'string')
+    (value.unavailable === null || (typeof value.unavailable === 'string' && STACK_BRANCH_UNAVAILABLE_REASONS.has(value.unavailable)))
 }
 
 function isStackBranchSummaryList(value: unknown, stack: Stack): value is StackBranchSummary[] {
@@ -429,6 +432,7 @@ export const useStacksStore = defineStore('stacks', {
       const generation = (this.branchSummaryGenerations[key] ?? 0) + 1
       this.branchSummaryGenerations[key] = generation
       state.branchSummaryState = 'loading'
+      state.branchSummaries = []
       state.branchSummaryError = null
       try {
         const result = await commands.readStackBranchSummaries(repoPath, stack)

@@ -489,6 +489,15 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
 }
 
 #[test]
+fn missing_stack_view_repository_has_a_typed_unavailable_code() {
+    let error = IpcError::from(Error::RepositoryPathUnavailable {
+        path: "/private/missing-stack-worktree".into(),
+    });
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+    assert_eq!(serde_json::to_value(error).unwrap()["code"], "repository_path_unavailable");
+}
+
+#[test]
 fn stack_submission_refusals_preserve_codes_and_serialize_only_discriminants() {
     use shared_errors::StackRejection as Reason;
     let cases = [

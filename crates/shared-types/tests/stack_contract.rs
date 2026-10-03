@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use shared_types::{
-    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackImportPreview, StackImportRecord,
-    StackProvenance,
+    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackBranchUnavailable, StackImportPreview,
+    StackImportRecord, StackProvenance,
 };
 
 const IMPORTED_AT_UNIX_MS: i64 = 1_700_000_000_000;
@@ -15,6 +15,22 @@ fn snapshot() -> Value {
         "detectedVersion": "1",
         "digest": "sha256:0f"
     })
+}
+
+#[test]
+fn stack_branch_unavailable_reasons_have_stable_wire_names() {
+    assert_eq!(
+        serde_json::to_value(StackBranchUnavailable::MissingBranch).unwrap(),
+        json!("missingBranch")
+    );
+    assert_eq!(
+        serde_json::to_value(StackBranchUnavailable::MissingParent).unwrap(),
+        json!("missingParent")
+    );
+    assert_eq!(
+        serde_json::to_value(StackBranchUnavailable::NoCommonAncestor).unwrap(),
+        json!("noCommonAncestor")
+    );
 }
 
 fn stack_with(provenance: Value, extra: Option<(&str, Value)>) -> Value {

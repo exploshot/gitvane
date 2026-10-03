@@ -3,7 +3,7 @@ use crate::common::{
     test_signature,
 };
 use git_engine::read_stack_branch_summaries;
-use shared_types::{Stack, StackEdge, StackId, StackNode, StackProvenance};
+use shared_types::{Stack, StackBranchUnavailable, StackEdge, StackId, StackNode, StackProvenance};
 
 const BRANCH: &str = "feature/stack-view";
 const REF: &str = "refs/heads/feature/stack-view";
@@ -56,6 +56,7 @@ fn stack_view_reads_own_commits_and_parent_diff_in_one_batch() {
     assert_eq!(rows.len(), stack.nodes.len());
     let row = &rows[0];
     assert_eq!(row.ahead, 1);
+    assert_eq!(row.base_oid.as_deref(), Some(stack.edges[0].fork_oid.as_str()));
     assert_eq!(row.behind, 0);
     assert_eq!(row.files_changed, 1);
     assert_eq!(row.additions, 1);
@@ -63,7 +64,7 @@ fn stack_view_reads_own_commits_and_parent_diff_in_one_batch() {
     assert_eq!(row.commits.len(), 1);
     assert_eq!(row.commits[0].subject, SUBJECT);
     assert!(!row.checked_out);
-    assert!(row.error.is_none());
+    assert!(row.unavailable.is_none());
     let repository = &fixture.local;
     let trunk = repository.find_commit(repository.refname_to_id(MAIN_REF).unwrap()).unwrap();
     let trunk_tree = trunk.tree().unwrap();
@@ -79,7 +80,11 @@ fn stack_view_reads_own_commits_and_parent_diff_in_one_batch() {
     assert!(!moved_parent_rows.is_empty());
     assert_eq!(moved_parent_rows.len(), stack.nodes.len());
     assert_eq!(moved_parent_rows[0].ahead, 1);
+    assert_eq!(moved_parent_rows[0].base_oid.as_deref(), Some(stack.edges[0].fork_oid.as_str()));
     assert_eq!(moved_parent_rows[0].behind, 1);
+    assert_eq!(moved_parent_rows[0].files_changed, 1);
+    assert_eq!(moved_parent_rows[0].additions, 1);
+    assert_eq!(moved_parent_rows[0].deletions, 0);
     assert_eq!(moved_parent_rows[0].commits.len(), 1);
     assert_eq!(moved_parent_rows[0].commits[0].subject, SUBJECT);
 }
@@ -102,8 +107,8 @@ fn stack_view_keeps_other_rows_when_one_branch_is_missing() {
     let rows = read_stack_branch_summaries(path, &stack).unwrap();
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), stack.nodes.len());
-    assert!(rows[0].error.is_none());
-    assert!(rows[1].error.is_some());
+    assert!(rows[0].unavailable.is_none());
+    assert_eq!(rows[1].unavailable, Some(StackBranchUnavailable::MissingBranch));
     assert!(rows[1].tip_oid.is_none());
 }
 
@@ -136,4 +141,61 @@ fn stack_view_adoption_requires_a_fast_forwarded_tip() {
     assert!(!rewritten_rows.is_empty());
     assert_eq!(rewritten_rows.len(), stack.nodes.len());
     assert!(!rewritten_rows[0].can_adopt_tip);
+}
+
+#[test]
+fn stack_view_keeps_a_commit_without_a_subject() {
+    let (fixture, stack) = fixture();
+    let repository = &fixture.local;
+    let recorded = repository.find_commit(repository.refname_to_id(REF).unwrap()).unwrap();
+    let tree = recorded.tree().unwrap();
+    let signature = test_signature();
+    repository.commit(Some(REF), &signature, &signature, "", &tree, &[&recorded]).unwrap();
+
+    let path = repository.workdir().unwrap().to_str().unwrap();
+    let rows = read_stack_branch_summaries(path, &stack).unwrap();
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), stack.nodes.len());
+    assert!(!rows[0].commits.is_empty());
+    assert_eq!(rows[0].commits[0].subject, "");
+    assert!(rows[0].unavailable.is_none());
+}
+
+#[test]
+fn stack_view_keeps_a_row_when_its_checked_out_parent_disappears() {
+    let (fixture, stack) = fixture();
+    let repository = &fixture.local;
+    repository.find_reference(MAIN_REF).unwrap().delete().unwrap();
+
+    let path = repository.workdir().unwrap().to_str().unwrap();
+    let rows = read_stack_branch_summaries(path, &stack).unwrap();
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), stack.nodes.len());
+    assert_eq!(rows[0].unavailable, Some(StackBranchUnavailable::MissingParent));
+    assert!(rows[0].base_oid.is_none());
+    assert!(rows[0].parent_tip_oid.is_none());
+    assert!(!rows[0].checked_out);
+}
+
+#[test]
+fn stack_view_keeps_a_row_when_parent_history_is_unrelated() {
+    let (fixture, stack) = fixture();
+    let repository = &fixture.local;
+    let tree = repository
+        .find_commit(repository.refname_to_id(MAIN_REF).unwrap())
+        .unwrap()
+        .tree()
+        .unwrap();
+    let signature = test_signature();
+    repository
+        .commit(Some(MAIN_REF), &signature, &signature, "Unrelated parent", &tree, &[])
+        .unwrap();
+
+    let path = repository.workdir().unwrap().to_str().unwrap();
+    let rows = read_stack_branch_summaries(path, &stack).unwrap();
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), stack.nodes.len());
+    assert_eq!(rows[0].unavailable, Some(StackBranchUnavailable::NoCommonAncestor));
+    assert!(rows[0].base_oid.is_none());
+    assert!(!rows[0].checked_out);
 }

@@ -129,12 +129,21 @@ pub struct StackBranchPullRequest {
     pub stale: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackBranchUnavailable {
+    MissingBranch,
+    MissingParent,
+    NoCommonAncestor,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackBranchSummary {
     pub branch_name: String,
     pub parent_branch: String,
     pub parent_tip_oid: Option<String>,
+    pub base_oid: Option<String>,
     pub tip_oid: Option<String>,
     pub ahead: u32,
     pub behind: u32,
@@ -146,7 +155,7 @@ pub struct StackBranchSummary {
     pub checked_out: bool,
     pub can_adopt_tip: bool,
     pub pull_request: Option<StackBranchPullRequest>,
-    pub error: Option<String>,
+    pub unavailable: Option<StackBranchUnavailable>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

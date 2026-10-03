@@ -17,15 +17,15 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1910))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1909)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1913))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1912)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 659))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '88ea72d599c75320f1f8a04ae9a2cbd7edcc63180fd8ad94c8baff74ccd4f6a4')
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 658))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 412))
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 417))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 695))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '3fbb35f024dc3a7abcdb5b46b1fb428b5bf03d0f3bb4657d820cefc47a493202')
 
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1910),
+            ('git-engine', 'git_engine_integration', 1913),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

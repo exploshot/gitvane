@@ -32,6 +32,7 @@ use crate::remote_connections::routing::RemoteRoute;
 use crate::remote_connections::service::RemoteConnectionService;
 
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
+const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading branch details";
 const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
@@ -214,16 +215,19 @@ pub async fn read_stack_branch_summaries_impl(
     stack: Stack,
     store: &store::SqlStore,
 ) -> Result<Vec<StackBranchSummary>, IpcError> {
-    let cache_stack = stack.clone();
-    let mut rows = dispatch::run_repository_identity_operation(
-        repo_path,
-        GitOperationKind::Read,
-        move |identity_path| {
-            let path = path_to_utf8_owned(&identity_path)?;
-            gitvane_core::stack_commands::read_stack_branch_summaries_impl(&path, &stack)
-        },
-    )
-    .await?;
+    let saved = get_stack_impl(store, repo_path.clone(), stack.id.as_str().to_string()).await?;
+    if saved != stack {
+        return Err(IpcError::from(Error::Validation {
+            reason: STACK_BRANCH_SUMMARY_STALE.to_string(),
+        }));
+    }
+    let cache_stack = saved.clone();
+    let target = repo_path.clone();
+    let mut rows =
+        dispatch::run_repository_identity_operation(repo_path, GitOperationKind::Read, move |_| {
+            gitvane_core::stack_commands::read_stack_branch_summaries_impl(&target, &saved)
+        })
+        .await?;
     gitvane_core::stack_commands::read_stack_pull_request_facts(store, &cache_stack, &mut rows)
         .await
         .map_err(IpcError::from)?;

@@ -1,4 +1,4 @@
-import type { StackNodeOutcome, StackOperation, StackOperationStep } from '@/types/generated/bindings'
+import type { StackBranchUnavailable, StackNodeOutcome, StackOperation, StackOperationStep } from '@/types/generated/bindings'
 
 export const STACK_VIEW_COPY = {
   overview: 'Overview',
@@ -85,6 +85,7 @@ export const STACK_ROW_COPY = {
   partial: 'Some branch details are unavailable.',
   branchDetailsLoading: 'Loading branch details…',
   branchDetailsError: 'Branch details could not be loaded.',
+  unavailable: 'Unavailable',
   commits: (count: number) => `${count} commits`,
   showCommits: 'Show commits',
   hideCommits: 'Hide commits',
@@ -112,6 +113,14 @@ export const STACK_ROW_COPY = {
   review: (value: string) => `Review: ${value}`,
   prStale: 'PR facts may be stale for this tip.',
 } as const
+
+export const STACK_BRANCH_UNAVAILABLE_COPY = {
+  missingBranch: 'Branch is missing. Refresh the stack.',
+  missingParent: 'Parent branch is missing. Restore it or reparent this branch.',
+  noCommonAncestor: 'The branch and parent have no shared commit. Review their history.',
+} as const satisfies Record<StackBranchUnavailable, string>
+
+export const STACK_BRANCH_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(Object.keys(STACK_BRANCH_UNAVAILABLE_COPY))
 
 export const STACK_ROW_PR_STATES: ReadonlySet<string> = new Set(['open', 'closed', 'merged', 'locked'])
 export const STACK_ROW_REVIEW_STATES: ReadonlySet<string> = new Set(['approved', 'changesRequested', 'reviewRequired'])

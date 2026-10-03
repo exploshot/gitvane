@@ -335,10 +335,11 @@ beforeEach(() => {
       branchName: node.branchName,
       parentBranch: stack.edges.find((edge) => edge.primary && edge.childBranch === node.branchName)?.parentBranch ?? stack.trunkBranch,
       parentTipOid: TRUNK_SHA,
+      baseOid: TRUNK_SHA,
       tipOid: node.tipOid,
       ahead: 1, behind: 0, filesChanged: 1, additions: 3, deletions: 1,
       commits: [{ oid: node.tipOid, subject: 'Branch commit' }], commitsTruncated: false,
-      checkedOut: false, canAdoptTip: false, pullRequest: null, error: null,
+      checkedOut: false, canAdoptTip: false, pullRequest: null, unavailable: null,
     } satisfies StackBranchSummary))),
   )
   mockCommands.updateStack.mockImplementation(async (_repoPath: string, stack: Stack) => ok(stack))
@@ -2299,11 +2300,11 @@ describe('stack QA regressions', () => {
     const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
-      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, tipOid: NODE_A_SHA,
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
       ahead: 2, behind: 1, filesChanged: 3, additions: 10, deletions: 4,
       commits: [{ oid: NODE_A_SHA, subject: 'Show branch details' }], commitsTruncated: false,
       checkedOut: true, canAdoptTip: false,
-      pullRequest: { state: 'open', ciStatus: 'passed', reviewDecision: 'approved', stale: false }, error: null,
+      pullRequest: { state: 'open', ciStatus: 'passed', reviewDecision: 'approved', stale: false }, unavailable: null,
     } satisfies StackBranchSummary]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
@@ -2349,10 +2350,10 @@ describe('stack QA regressions', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'tipMovedExternally' } }]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
-      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, tipOid: NODE_B_SHA,
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_B_SHA,
       ahead: 2, behind: 0, filesChanged: 1, additions: 2, deletions: 0,
       commits: [], commitsTruncated: false, checkedOut: false,
-      canAdoptTip: true, pullRequest: null, error: null,
+      canAdoptTip: true, pullRequest: null, unavailable: null,
     } satisfies StackBranchSummary]))
     const { wrapper, store } = panel(liveTips([stack], { 'feature/a': NODE_B_SHA }))
     await flushPromises()
@@ -2378,21 +2379,33 @@ describe('stack QA regressions', () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
-      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, tipOid: null,
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: null, tipOid: null,
       ahead: 0, behind: 0, filesChanged: 0, additions: 0, deletions: 0,
       commits: [], commitsTruncated: false, checkedOut: false,
-      canAdoptTip: false, pullRequest: null, error: 'Branch is missing. Refresh the stack.',
+      canAdoptTip: false, pullRequest: null, unavailable: 'missingBranch',
     } satisfies StackBranchSummary]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
     expect(wrapper.get('[data-stack-row-partial]').text()).toBe(STACK_ROW_COPY.partial)
     expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('Branch is missing')
     expect(wrapper.find('[data-stack-reconciliation-error]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-row-details="feature/a"]').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('[data-stack-ahead-behind]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-change-size]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-history="feature/a"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-stack-diff="feature/a"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-stack-toggle-commits="feature/a"]').attributes('disabled')).toBeDefined()
   })
 
-  it('opens history and parent diff from row actions', async () => {
+  it('opens history and branch diff from its merge base', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: NODE_B_SHA, baseOid: TRUNK_SHA,
+      tipOid: NODE_A_SHA, ahead: 1, behind: 1, filesChanged: 1, additions: 1, deletions: 0,
+      commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
+      pullRequest: null, unavailable: null,
+    } satisfies StackBranchSummary]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
     await wrapper.get('[data-stack-history="feature/a"]').trigger('click')
@@ -2409,10 +2422,12 @@ describe('stack QA regressions', () => {
     const checkout = vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(true)
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const readsBeforeCheckout = mockCommands.readStackBranchSummaries.mock.calls.length
     await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
     await wrapper.get('[data-stack-copy="feature/a"]').trigger('click')
     await flushPromises()
     expect(checkout).toHaveBeenCalledWith('feature/a')
+    expect(mockCommands.readStackBranchSummaries.mock.calls.length).toBeGreaterThan(readsBeforeCheckout)
     expect(writeText).toHaveBeenCalledWith('feature/a')
     expect(wrapper.get('[data-stack-row-notice="feature/a"]').text()).toBe(STACK_ROW_COPY.copied)
   })
@@ -2446,6 +2461,10 @@ describe('stack QA regressions', () => {
     mockCommands.openChangeRequestInBrowser.mockResolvedValue(ok(null))
     const { wrapper, providers } = panel(liveTips([stack]))
     providers.accounts = [{
+      connectionId: 'wrong-provider', kind: 'gitLab', deployment: 'cloud', accountId: 'remote-account',
+      login: 'reviewer', apiOrigin: 'https://api.example.test', webOrigin: 'https://example.test',
+      serverVersion: null, providerAccountId: 'account-1',
+    } satisfies ProviderAccountView, {
       connectionId: 'connected-account', kind: 'gitHub', deployment: 'cloud', accountId: 'remote-account',
       login: 'reviewer', apiOrigin: 'https://api.example.test', webOrigin: 'https://example.test',
       serverVersion: null, providerAccountId: 'account-1',
@@ -2468,10 +2487,10 @@ describe('stack QA regressions', () => {
     await flushPromises()
     expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
-      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, tipOid: NODE_A_SHA,
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
       ahead: 1, behind: 0, filesChanged: 1, additions: 1, deletions: 0,
       commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
-      pullRequest: null, error: null,
+      pullRequest: null, unavailable: null,
     } satisfies StackBranchSummary]))
     await wrapper.get('[data-stack-row-load-error] button').trigger('click')
     await flushPromises()

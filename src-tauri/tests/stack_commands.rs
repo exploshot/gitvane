@@ -1240,6 +1240,69 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
 }
 
 #[tokio::test]
+async fn stack_branch_summary_refuses_a_stale_stack_payload() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let rows = ngg::stack_commands::read_stack_branch_summaries_impl(
+        repo_path.clone(),
+        stack.clone(),
+        &store,
+    )
+    .await
+    .unwrap();
+    assert!(!stack.nodes.is_empty());
+    assert_eq!(rows.len(), stack.nodes.len());
+
+    let mut stale = stack;
+    stale.trunk_branch = "stale-trunk".to_string();
+    let error = ngg::stack_commands::read_stack_branch_summaries_impl(repo_path, stale, &store)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::Validation);
+}
+
+#[tokio::test]
+async fn stack_branch_summary_reports_a_removed_worktree_as_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let stack = build_linear_two_node_stack(directory.path());
+    enroll(directory.path());
+    let repo_path = directory.path().to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    drop(directory);
+
+    let error = ngg::stack_commands::read_stack_branch_summaries_impl(repo_path, stack, &store)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+}
+
+#[tokio::test]
+async fn stack_branch_summary_reports_unopenable_repository_metadata_as_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let stack = build_linear_two_node_stack(directory.path());
+    enroll(directory.path());
+    let repo_path = directory.path().to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    std::fs::remove_dir_all(directory.path().join(GIT_DIRECTORY)).unwrap();
+
+    let error = ngg::stack_commands::read_stack_branch_summaries_impl(repo_path, stack, &store)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+}
+
+#[tokio::test]
 async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

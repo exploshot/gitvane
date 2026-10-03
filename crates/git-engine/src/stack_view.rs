@@ -1,6 +1,6 @@
 use git2::{BranchType, ErrorCode, Oid, Repository, Sort};
 use shared_errors::Error;
-use shared_types::{Stack, StackBranchCommit, StackBranchSummary};
+use shared_types::{Stack, StackBranchCommit, StackBranchSummary, StackBranchUnavailable};
 
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::STACK_MAX_NODES;
@@ -10,9 +10,6 @@ const OPERATION: &str = "read_stack_branch_summaries";
 const INVALID_STACK: &str = "stack branch list exceeds the supported size";
 const INVALID_BRANCH: &str = "stack contains an invalid branch name";
 const INVALID_PARENT: &str = "stack branch has no primary parent";
-const MISSING_BRANCH: &str = "Branch is missing. Refresh the stack.";
-const NO_COMMON_ANCESTOR: &str =
-    "The branch and parent have no shared commit. Review their history.";
 const COUNT_OVERFLOW: &str = "stack branch counts exceed the supported range";
 pub const STACK_VIEW_COMMIT_LIMIT: usize = 40;
 
@@ -39,11 +36,11 @@ pub fn read_stack_branch_summaries(
         return Err(Error::Validation { reason: INVALID_STACK.to_string() });
     }
     let repository = open_repository(repo_path)?;
-    let checked_out = repository
-        .head()
-        .map_err(|error| git_err(OPERATION, error))?
-        .shorthand()
-        .map(str::to_string);
+    let checked_out = match repository.head() {
+        Ok(head) => head.shorthand().map(str::to_string),
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
     stack
         .nodes
         .iter()
@@ -59,6 +56,7 @@ pub fn read_stack_branch_summaries(
                 branch_name: node.branch_name.clone(),
                 parent_branch: parent.parent_branch.clone(),
                 parent_tip_oid: parent_tip.map(|oid| oid.to_string()),
+                base_oid: None,
                 tip_oid: tip.map(|oid| oid.to_string()),
                 ahead: 0,
                 behind: 0,
@@ -70,10 +68,14 @@ pub fn read_stack_branch_summaries(
                 checked_out: checked_out.as_deref() == Some(node.branch_name.as_str()),
                 can_adopt_tip: false,
                 pull_request: None,
-                error: None,
+                unavailable: None,
             };
-            let (Some(tip), Some(parent_tip)) = (tip, parent_tip) else {
-                row.error = Some(MISSING_BRANCH.to_string());
+            let Some(tip) = tip else {
+                row.unavailable = Some(StackBranchUnavailable::MissingBranch);
+                return Ok(row);
+            };
+            let Some(parent_tip) = parent_tip else {
+                row.unavailable = Some(StackBranchUnavailable::MissingParent);
                 return Ok(row);
             };
             let stored_tip =
@@ -95,8 +97,18 @@ pub fn read_stack_branch_summaries(
                 .map_err(|error| git_err(OPERATION, error))?;
             row.ahead = count(ahead)?;
             row.behind = count(behind)?;
-            let parent_tree = repository
-                .find_commit(parent_tip)
+            let base = match repository.merge_base(tip, parent_tip) {
+                Ok(base) => base,
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    row.can_adopt_tip = false;
+                    row.unavailable = Some(StackBranchUnavailable::NoCommonAncestor);
+                    return Ok(row);
+                }
+                Err(error) => return Err(git_err(OPERATION, error)),
+            };
+            row.base_oid = Some(base.to_string());
+            let base_tree = repository
+                .find_commit(base)
                 .map_err(|error| git_err(OPERATION, error))?
                 .tree()
                 .map_err(|error| git_err(OPERATION, error))?;
@@ -106,7 +118,7 @@ pub fn read_stack_branch_summaries(
                 .tree()
                 .map_err(|error| git_err(OPERATION, error))?;
             let diff = repository
-                .diff_tree_to_tree(Some(&parent_tree), Some(&tip_tree), None)
+                .diff_tree_to_tree(Some(&base_tree), Some(&tip_tree), None)
                 .map_err(|error| git_err(OPERATION, error))?;
             let stats = diff.stats().map_err(|error| git_err(OPERATION, error))?;
             row.files_changed = count(stats.files_changed())?;
@@ -115,14 +127,6 @@ pub fn read_stack_branch_summaries(
             row.deletions = u64::try_from(stats.deletions())
                 .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_string() })?;
             let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
-            let base = match repository.merge_base(tip, parent_tip) {
-                Ok(base) => base,
-                Err(error) if error.code() == ErrorCode::NotFound => {
-                    row.error = Some(NO_COMMON_ANCESTOR.to_string());
-                    return Ok(row);
-                }
-                Err(error) => return Err(git_err(OPERATION, error)),
-            };
             walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
                 .map_err(|error| git_err(OPERATION, error))?;
             walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
@@ -135,16 +139,12 @@ pub fn read_stack_branch_summaries(
                 let oid = oid.map_err(|error| git_err(OPERATION, error))?;
                 let commit =
                     repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
-                row.commits.push(StackBranchCommit {
-                    oid: oid.to_string(),
-                    subject: String::from_utf8_lossy(commit.message_bytes())
-                        .lines()
-                        .next()
-                        .ok_or_else(|| Error::Validation {
-                            reason: "commit message has no subject".to_string(),
-                        })?
-                        .to_string(),
-                });
+                let message = String::from_utf8_lossy(commit.message_bytes());
+                let subject = match message.lines().next() {
+                    Some(subject) => subject.to_string(),
+                    None => String::new(),
+                };
+                row.commits.push(StackBranchCommit { oid: oid.to_string(), subject });
             }
             Ok(row)
         })

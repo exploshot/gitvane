@@ -512,24 +512,33 @@ impl RepositoryScope {
         &self,
         path: &Path,
     ) -> shared_errors::Result<AuthorizedGrant> {
+        let registered = || -> shared_errors::Result<bool> {
+            Ok(self.list()?.iter().any(|(_, entry)| entry.canonical == path))
+        };
+        let unavailable =
+            || shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
         let metadata = path.metadata().map_err(|error| error.kind());
         let metadata = match metadata {
             Ok(metadata) => metadata,
             Err(std::io::ErrorKind::NotFound) => {
-                if self.list()?.iter().any(|(_, entry)| entry.canonical == path) {
-                    return Err(shared_errors::Error::RepositoryPathUnavailable {
-                        path: path.to_path_buf(),
-                    });
+                if registered()? {
+                    return Err(unavailable());
                 }
                 return Err(refuse_repository(path));
             }
-            Err(_) => return Err(refuse_repository(path)),
+            Err(_) => {
+                return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            }
         };
         if !metadata.is_dir() {
-            return Err(refuse_repository(path));
+            return Err(if registered()? { unavailable() } else { refuse_repository(path) });
         }
-        let identity =
-            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+        let identity = match RepositoryIdentity::from_directory(path) {
+            Ok(identity) => identity,
+            Err(_) => {
+                return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            }
+        };
         match self.authorization(&identity)? {
             Some(grant) => {
                 if grant.source == GrantSource::LinkedWorktree {

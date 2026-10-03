@@ -183,7 +183,13 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     assert!(enum_variants(source, "Error").iter().any(|variant| variant == "AgentRun"));
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
-    assert_eq!(ERROR_CODES.len(), error_variant_count - 1 + transport_cause_count);
+    let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
+    let agent_run_reason_count = enum_variants(agent_run_source, "AgentRunError").len();
+    assert!(agent_run_reason_count > 1, "AgentRunError splits the agent run code");
+    assert_eq!(
+        ERROR_CODES.len(),
+        error_variant_count - 2 + transport_cause_count + agent_run_reason_count
+    );
     assert!(!ERROR_CODES.is_empty());
     let mut seen = HashSet::new();
     for code in ERROR_CODES {

@@ -191,9 +191,9 @@ fn stack_view_keeps_a_row_when_parent_history_is_unrelated() {
         .tree()
         .unwrap();
     let signature = test_signature();
-    repository
-        .commit(Some(MAIN_REF), &signature, &signature, "Unrelated parent", &tree, &[])
-        .unwrap();
+    let unrelated =
+        repository.commit(None, &signature, &signature, "Unrelated parent", &tree, &[]).unwrap();
+    repository.find_reference(MAIN_REF).unwrap().set_target(unrelated, "Unrelated parent").unwrap();
 
     let path = repository.workdir().unwrap().to_str().unwrap();
     let rows = read_stack_branch_summaries(path, &stack).unwrap();

@@ -2809,7 +2809,13 @@ async fn restore_stack_backup_refuses_a_tip_that_diverged_after_the_restack() {
 async fn restore_stack_backup_refuses_a_stack_whose_membership_changed_since_the_restack() {
     let (_directory, _store_directory, store, repo_path, stack, operation) =
         completed_linear_restack(100).await;
-    let mut trimmed = stack.clone();
+    let mut trimmed = ngg::stack_commands::get_stack_impl(
+        &store,
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
     trimmed.nodes.retain(|node| node.branch_name != BRANCH_B);
     trimmed.edges.retain(|edge| edge.child_branch != BRANCH_B);
     stack_test_ops::update_stack_impl(store.clone(), repo_path.clone(), trimmed).await.unwrap();

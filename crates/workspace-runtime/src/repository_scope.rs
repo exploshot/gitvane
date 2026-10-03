@@ -755,7 +755,12 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata = git_engine::repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
+            shared_errors::Error::Repo { .. } => {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            }
+            other => other,
+        })?;
         Ok(RepositoryAdmission {
             local: path.to_path_buf(),
             canonical,
@@ -785,7 +790,12 @@ impl RepositoryScope {
                 path: Some(admission.local.clone()),
                 detail: error.to_string(),
             })?;
-        let metadata = git_engine::repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
+            shared_errors::Error::Repo { .. } => {
+                shared_errors::Error::RepositoryPathUnavailable { path: admission.local.clone() }
+            }
+            other => other,
+        })?;
         if current != admission.canonical || metadata != admission.metadata {
             return Err(shared_errors::Error::Validation {
                 reason: REPOSITORY_IDENTITY_CHANGED.to_owned(),

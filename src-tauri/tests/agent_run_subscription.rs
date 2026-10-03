@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::open_app_sql_store;
 use tauri::ipc::Channel;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -37,8 +37,16 @@ async fn idle_subscription_exits_at_its_lifetime() {
             .expect("lease service"),
     );
     let services = Arc::new(
-        RunServices::new(scope, store, GitScheduler::default(), leases, DEFAULT_RUN_CAPACITY)
-            .expect("run services"),
+        RunServices::new(
+            scope,
+            store,
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            scratch.path().join(RUN_WORKTREE_DIRECTORY),
+            workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
+        )
+        .expect("run services"),
     );
     services.reconcile().await.expect("reconciliation");
     let channel = Channel::<AgentRunEvent>::new(|_| Ok(()));

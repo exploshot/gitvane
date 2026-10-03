@@ -204,6 +204,25 @@ impl RepositoryLocalLeaseBackend {
             hook: None,
         })
     }
+
+    pub(crate) fn for_run_worktree(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        worktree_path: &Path,
+    ) -> shared_errors::Result<Self> {
+        if !worktree_path.is_absolute()
+            || !worktree_path.components().all(|component| {
+                matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+            })
+        {
+            return Err(shared_errors::Error::AgentRun {
+                reason: shared_errors::AgentRunError::InvalidRequest,
+            });
+        }
+        let mut backend = Self::new(scope, admission)?;
+        backend.canonical = worktree_path.to_path_buf();
+        Ok(backend)
+    }
     #[cfg(feature = "lease-test-support")]
     pub fn with_test_hook(mut self, hook: Arc<dyn RepositoryLeaseTestHook>) -> Self {
         self.hook = Some(hook);

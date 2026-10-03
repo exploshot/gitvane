@@ -1,26 +1,72 @@
+use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::LeaseMutationAdmission;
+use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::RepositoryScope;
-use agents::{LeaseService, RunTransition, apply_run_transition};
+use agents::{
+    AgentRunner, DirectProcessRunner, LeaseError, LeaseService, RepositoryLeasePermit,
+    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, WorktreeAuthority,
+    apply_run_transition,
+};
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, IsolationClass, RunAttempt,
-    RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition,
+    RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
     validate_agent_run_repository_path,
 };
+use shared_types::remote_workers::WorkerTaskInput;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::repository_leases::RepositoryLocalLeasePermit;
+use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 const FIRST_REVISION: u64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
+const RUN_OWNER_PREFIX: &str = "agent-run-";
+pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
+
+struct LiveRun {
+    handle: Arc<RunHandle>,
+    permit: Arc<RepositoryLocalLeasePermit>,
+}
+
+struct RunWorktreeAuthority {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    identity: AgentWorktreeIdentity,
+    repository_path: String,
+    root: PathBuf,
+}
+
+impl WorktreeAuthority for RunWorktreeAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.identity.canonical_path
+    }
+
+    fn common_repository_path(&self) -> &Path {
+        self.admission.common()
+    }
+
+    fn validate(&self) -> std::result::Result<(), LeaseError> {
+        self.scope
+            .validate_repository_admission(&self.admission)
+            .map_err(|_| LeaseError::AuthorityRefused)?;
+        inspect_agent_worktree(&self.repository_path, &self.root, &self.identity)
+            .map_err(|_| LeaseError::AuthorityRefused)?;
+        Ok(())
+    }
+}
 
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
@@ -30,6 +76,10 @@ pub struct RunServices {
     capacity: usize,
     admission: Arc<Mutex<()>>,
     reconciled: AtomicBool,
+    launch: RunLaunchConfig,
+    root: PathBuf,
+    lifecycle: Arc<RunLifecycle>,
+    live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
 }
 
 impl RunServices {
@@ -39,10 +89,17 @@ impl RunServices {
         scheduler: GitScheduler,
         leases: Arc<LeaseService>,
         capacity: usize,
+        root: PathBuf,
+        launch: RunLaunchConfig,
     ) -> Result<Self> {
         if capacity == 0 {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
+        if !root.is_absolute() {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
+        let runner: Arc<dyn AgentRunner> = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
+        let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
             store,
@@ -51,10 +108,42 @@ impl RunServices {
             capacity,
             admission: Arc::new(Mutex::new(())),
             reconciled: AtomicBool::new(false),
+            launch,
+            root,
+            lifecycle,
+            live: Arc::new(AsyncMutex::new(HashMap::new())),
         })
     }
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        let required = match request.kind {
+            RunKind::LocalTask => request.required_isolation,
+            RunKind::Author | RunKind::Reviewer | RunKind::Conflict => IsolationClass::MicroVm,
+        };
+        if required != IsolationClass::DirectProcess {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{required:?}"),
+            }));
+        }
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        let run = self.admit_queued(request).await?;
+        if run.state != RunState::Queued {
+            return Ok(run);
+        }
+        self.dispatch(run, launch).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        self.admit_queued(request).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn lose_handle_for_test(&self, run_id: AgentRunId) {
+        self.live.lock().await.remove(&run_id);
+    }
+
+    async fn admit_queued(&self, request: AgentRunRequest) -> Result<AgentRun> {
         if !self.reconciled.load(Ordering::Acquire) {
             return Err(persistence());
         }
@@ -156,6 +245,225 @@ impl RunServices {
             .await
     }
 
+    async fn dispatch(
+        &self,
+        run: AgentRun,
+        launch: agents::WorkerProcessLaunch,
+    ) -> Result<AgentRun> {
+        let run_id = run.run_id;
+        let path =
+            self.scope.admitted_worktree_for_common_directory(Path::new(&run.repository_id))?;
+        let admission = Arc::new(self.scope.admit(&path)?);
+        let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
+        let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
+        let record = self.store.get_agent_run(run_id).await?;
+        if record.run.revision != run.revision || record.run.state != RunState::Queued {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        let root = self.run_root()?;
+        let worktree_path = root.join(run_id.to_hex());
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let permit = Arc::new(
+            gate.acquire_run_lease(
+                Arc::clone(&admission),
+                &owner,
+                &record.task_ref,
+                &worktree_path,
+            )
+            .map_err(map_lease_conflict)?,
+        );
+        self.dispatch_with_permit(run, launch, permit, admission, repository_path, root, owner)
+            .await
+    }
+
+    async fn dispatch_with_permit(
+        &self,
+        run: AgentRun,
+        launch: agents::WorkerProcessLaunch,
+        permit: Arc<RepositoryLocalLeasePermit>,
+        admission: Arc<RepositoryAdmission>,
+        repository_path: String,
+        root: PathBuf,
+        owner: String,
+    ) -> Result<AgentRun> {
+        let run_id = run.run_id;
+        let prepared = self
+            .lifecycle
+            .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
+            .await?;
+        let started = self
+            .start_prepared(
+                prepared.clone(),
+                permit.clone(),
+                admission,
+                repository_path,
+                root,
+                owner,
+                launch,
+            )
+            .await;
+        match started {
+            Ok((running, handle)) => {
+                let handle = Arc::new(handle);
+                self.live
+                    .lock()
+                    .await
+                    .insert(run_id, LiveRun { handle: Arc::clone(&handle), permit });
+                let live = Arc::clone(&self.live);
+                let lifecycle = Arc::clone(&self.lifecycle);
+                let store = Arc::clone(&self.store);
+                let terminal = handle.terminal_waiter();
+                tokio::spawn(async move {
+                    if let Err(error) = terminal.await {
+                        eprintln!("agent run terminal observation failed: {error}");
+                        return;
+                    }
+                    let mut entries = live.lock().await;
+                    let Some(entry) = entries.get(&run_id) else {
+                        return;
+                    };
+                    let current = match store.get_agent_run(run_id).await {
+                        Ok(current) => current,
+                        Err(error) => {
+                            eprintln!("agent run settlement read failed: {error}");
+                            return;
+                        }
+                    };
+                    if current.run.state != RunState::Running {
+                        return;
+                    }
+                    let now = match now_ms() {
+                        Ok(now) => now.max(current.run.updated_at_ms),
+                        Err(error) => {
+                            eprintln!("agent run settlement clock failed: {error}");
+                            return;
+                        }
+                    };
+                    match lifecycle
+                        .settle(
+                            run_id,
+                            current.run.revision,
+                            entry.permit.as_ref(),
+                            entry.handle.as_ref(),
+                            now,
+                        )
+                        .await
+                    {
+                        Ok(settled)
+                            if matches!(
+                                settled.run.state,
+                                RunState::Completed | RunState::Failed | RunState::Cancelled
+                            ) =>
+                        {
+                            entries.remove(&run_id);
+                        }
+                        Ok(settled) => {
+                            eprintln!("agent run {run_id} retained in {:?}", settled.run.state)
+                        }
+                        Err(error) => eprintln!("agent run settlement failed: {error}"),
+                    }
+                });
+                Ok(running.run)
+            }
+            Err(error) => {
+                let current = self.store.get_agent_run(run_id).await?;
+                let transition = match &error {
+                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
+                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
+                    }
+                    Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
+                        RunTransition::Failed(RunFailure::WorktreeChanged)
+                    }
+                    _ => RunTransition::Failed(RunFailure::RunnerLost),
+                };
+                if current.run.state == RunState::Preparing {
+                    transition_record_async(self.store.as_ref(), &current, transition).await?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn start_prepared(
+        &self,
+        prepared: AgentRunRecord,
+        permit: Arc<RepositoryLocalLeasePermit>,
+        admission: Arc<RepositoryAdmission>,
+        repository_path: String,
+        root: PathBuf,
+        owner: String,
+        mut launch: agents::WorkerProcessLaunch,
+    ) -> Result<(AgentRunRecord, RunHandle)> {
+        let run_id = prepared.run.run_id;
+        let prepared = if prepared.run.worktree_id.is_some() {
+            if self.worktree_changed(&prepared) {
+                return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+            }
+            prepared
+        } else {
+            self.lifecycle
+                .create_worktree(
+                    run_id,
+                    prepared.run.revision,
+                    RepositoryLeaseScope {
+                        repository_path: &repository_path,
+                        leased_root: &root,
+                        permit: &permit,
+                    },
+                    WorktreeId::generate()?,
+                    now_ms()?.max(prepared.run.updated_at_ms),
+                )
+                .await?
+        };
+        let identity = AgentWorktreeIdentity {
+            repository_id: prepared.run.repository_id.clone(),
+            worktree_id: prepared.run.worktree_id.ok_or_else(persistence)?,
+            canonical_path: PathBuf::from(
+                prepared.run.worktree_path.as_deref().ok_or_else(persistence)?,
+            ),
+            admin_identity: prepared.worktree_admin_identity.clone().ok_or_else(persistence)?,
+        };
+        let directory = WorktreeDirectoryIdentity::capture(&identity.canonical_path)
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        launch.profile =
+            Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
+        launch.input = Some(WorkerTaskInput::try_from(prepared.task_ref.clone())?);
+        let authority = Arc::new(RunWorktreeAuthority {
+            scope: Arc::clone(&self.scope),
+            admission,
+            identity: identity.clone(),
+            repository_path: repository_path.clone(),
+            root: root.clone(),
+        });
+        let worktree_handle = self
+            .leases
+            .register_worktree(authority)
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let context = RunContext {
+            run_id,
+            attempt: prepared.run.attempt,
+            worktree: identity,
+            required_isolation: prepared.run.required_isolation,
+            lease_fence: permit.grant().record().fence(),
+            repository_path,
+            leased_root: root,
+            worktree_handle,
+            owner,
+            task: prepared.task_ref.clone(),
+            timing: self.launch.timing(),
+            launch,
+        };
+        self.lifecycle
+            .start(
+                run_id,
+                prepared.run.revision,
+                &permit,
+                context,
+                now_ms()?.max(prepared.run.updated_at_ms),
+            )
+            .await
+    }
+
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
@@ -181,6 +489,7 @@ impl RunServices {
     }
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         if record.run.revision != revision {
@@ -192,12 +501,49 @@ impl RunServices {
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        if record.owner_instance_id.is_some() {
+        if self.owner_live(&record)? {
             return Err(self.owner_conflict(&record)?);
         }
-        Err(run_error(AgentRunError::IsolationUnavailable {
-            required: format!("{:?}", record.run.required_isolation),
-        }))
+        let path = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let admission = Arc::new(self.scope.admit(&path)?);
+        let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
+        let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
+        let root = self.run_root()?;
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let permit = Arc::new(
+            gate.acquire_run_lease(
+                Arc::clone(&admission),
+                &owner,
+                &record.task_ref,
+                &root.join(run_id.to_hex()),
+            )
+            .map_err(map_lease_conflict)?,
+        );
+        let queued = self
+            .lifecycle
+            .resume(
+                run_id,
+                revision,
+                RepositoryLeaseScope {
+                    repository_path: &repository_path,
+                    leased_root: &root,
+                    permit: &permit,
+                },
+                now_ms()?.max(record.run.updated_at_ms),
+            )
+            .await?;
+        self.dispatch_with_permit(
+            queued.run,
+            launch,
+            permit,
+            admission,
+            repository_path,
+            root,
+            owner,
+        )
+        .await
     }
 
     pub async fn events_since(
@@ -286,6 +632,11 @@ impl RunServices {
                 }
             }
         }
+    }
+
+    fn run_root(&self) -> Result<PathBuf> {
+        std::fs::create_dir_all(&self.root).map_err(|_| persistence())?;
+        self.root.canonicalize().map_err(|_| persistence())
     }
 
     fn admit_path(&self, path: &str) -> Result<String> {
@@ -396,7 +747,45 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
         if !matches!(record.run.state, RunState::Queued | RunState::Paused) {
-            return Err(self.owner_conflict(&record)?);
+            let mut live = self.live.lock().await;
+            let Some(entry) = live.get(&run_id) else {
+                return Err(self.owner_conflict(&record)?);
+            };
+            let live_lease_id = entry.permit.grant().record().holder().lease_id().to_hex();
+            if !self.owner_live(&record)?
+                || record.lease_id.as_deref() != Some(live_lease_id.as_str())
+            {
+                return Err(self.owner_conflict(&record)?);
+            }
+            let now = now_ms()?.max(record.run.updated_at_ms);
+            let result = match action {
+                Control::Cancel => {
+                    self.lifecycle
+                        .cancel(
+                            run_id,
+                            revision,
+                            entry.permit.as_ref(),
+                            Some(entry.handle.as_ref()),
+                            now,
+                        )
+                        .await?
+                }
+                Control::Pause => {
+                    self.lifecycle
+                        .pause(
+                            run_id,
+                            revision,
+                            entry.permit.as_ref(),
+                            Some(entry.handle.as_ref()),
+                            now,
+                        )
+                        .await?
+                }
+            };
+            if matches!(result.run.state, RunState::Paused | RunState::Cancelled) {
+                live.remove(&run_id);
+            }
+            return Ok(result.run);
         }
         let path = self
             .scope

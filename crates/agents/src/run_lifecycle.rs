@@ -64,6 +64,19 @@ impl Drop for RunHandle {
     }
 }
 
+impl RunHandle {
+    pub fn terminal_waiter(&self) -> AgentRunFuture<()> {
+        let mut status = self.status.clone();
+        let run_id = self.run_id;
+        Box::pin(async move {
+            while *status.borrow_and_update() == ProcessStatus::Running {
+                status.changed().await.map_err(|_| runner_lost(run_id))?;
+            }
+            Ok(())
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcessStatus {
     Running,

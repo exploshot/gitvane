@@ -12,9 +12,11 @@ struct Case {
     name: &'static str,
 }
 
-const OK_CASES: [Case; 8] = [
+const OK_CASES: [Case; 10] = [
     Case { url: "git@github.com:owner/repo.git", host: "github.com", owner: "owner", name: "repo" },
     Case { url: "git@github.com:owner/repo", host: "github.com", owner: "owner", name: "repo" },
+    Case { url: "gitlab.com:owner/repo.git", host: "gitlab.com", owner: "owner", name: "repo" },
+    Case { url: "github.com:owner/repo.git", host: "github.com", owner: "owner", name: "repo" },
     Case {
         url: "https://github.com/owner/repo.git",
         host: "github.com",

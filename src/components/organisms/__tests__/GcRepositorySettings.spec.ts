@@ -1,0 +1,83 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
+import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
+import { useRepositoryStore } from '@/stores/repository'
+import type { ProviderAccountView, RemoteEntry } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const REMOTES: RemoteEntry[] = [
+  { name: 'origin', sanitizedUrl: 'https://github.com/exploshot/next-git-gui.git' },
+  { name: 'gitlab', sanitizedUrl: 'gitlab.com:exploshot/next-git-gui.git' },
+]
+const GITHUB_ACCOUNT: ProviderAccountView = {
+  connectionId: 'github|exploshot', kind: 'gitHub', deployment: 'cloud', accountId: '1',
+  login: 'exploshot', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com',
+  serverVersion: null, providerAccountId: 'provider_account:1',
+}
+
+function mountSettings() {
+  return mount(GcRepositorySettings, {
+    props: {
+      submodules: [], submoduleState: 'idle', submoduleError: null, submoduleIssues: [],
+      submoduleTruncation: null, selectedSubmodule: null, submoduleEntry: null,
+      submoduleInspection: null, submoduleInspectState: 'idle', submoduleInspectError: null,
+      submoduleIssuesFor: () => [], submoduleOpenable: false, submoduleActionPending: false,
+      submoduleActionError: null, subtrees: [], subtreeState: 'idle', subtreeError: null,
+      isSubtreePullPending: () => false, isAddSubtreePending: false,
+    },
+    global: { stubs: { GcIssueTrackerSettings: true } },
+  })
+}
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  resetProviderAccountsBootstrap()
+  setActivePinia(createPinia())
+  commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [GITHUB_ACCOUNT], unavailable: [] } })
+})
+
+describe('GcRepositorySettings integrations', () => {
+  it.each(['/repo/main', '/repo/linked'])('shows the connected GitHub account and unconnected GitLab from %s', async path => {
+    const repository = useRepositoryStore()
+    repository.repoPath = path
+    repository.remoteEntries = REMOTES
+    repository.remoteEntriesLoaded = true
+    const wrapper = mountSettings()
+    const integrations = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.integrations)
+    expect(integrations).toBeDefined()
+    await integrations!.trigger('click')
+    await flushPromises()
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledOnce()
+    const names = wrapper.findAll('[data-ui="repo.settings.integration.name"]').map(row => row.text())
+    const statuses = wrapper.findAll('[data-ui="repo.settings.integration.status"]').map(row => row.text())
+    expect(names.length).toBeGreaterThan(0)
+    expect(names).toEqual(REMOTES.map(remote => remote.name))
+    expect(statuses.length).toBe(names.length)
+    expect(statuses).toEqual([
+      `${WORKBENCH_COPY.providerGitHub} · ${WORKBENCH_COPY.providerConnected(GITHUB_ACCOUNT.login)}`,
+      `${WORKBENCH_COPY.providerGitLab} · ${WORKBENCH_COPY.providerNotConnected}`,
+    ])
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.providerUnknown)
+  })
+
+  it('lists configured remotes even without remote-tracking branches', () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    repository.branches = []
+    repository.remoteEntries = REMOTES
+    repository.remoteEntriesLoaded = true
+    const wrapper = mountSettings()
+    expect(repository.remoteEntries.length).toBeGreaterThan(0)
+    expect(repository.remoteNames).toEqual([])
+    expect(wrapper.text()).toContain(REMOTES.map(remote => remote.name).join(', '))
+  })
+})

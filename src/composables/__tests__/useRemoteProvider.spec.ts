@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyRemoteProvider, hostFromSanitizedRemoteUrl, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
+import {
+  classifyRemoteProvider, hostFromSanitizedRemoteUrl, remoteMatchesWebOrigin,
+  repositoryPathFromSanitizedRemoteUrl,
+} from '@/composables/useRemoteProvider'
+
+describe('remoteMatchesWebOrigin', () => {
+  it('does not match different explicit ports', () => {
+    expect(remoteMatchesWebOrigin('https://git.example.com:8443/team/repo.git', 'https://git.example.com')).toBe(false)
+    expect(remoteMatchesWebOrigin('https://git.example.com:8443/team/repo.git', 'https://git.example.com:8443')).toBe(true)
+  })
+
+  it('matches explicit and implicit default web ports', () => {
+    expect(remoteMatchesWebOrigin('https://git.example.com:443/team/repo.git', 'https://git.example.com')).toBe(true)
+    expect(remoteMatchesWebOrigin('http://git.example.com/team/repo.git', 'http://git.example.com:80')).toBe(true)
+  })
+
+  it('matches SSH remotes by host regardless of transport port', () => {
+    expect(remoteMatchesWebOrigin('ssh://git@git.example.com:2222/team/repo.git', 'https://git.example.com')).toBe(true)
+  })
+})
 
 describe('classifyRemoteProvider', () => {
   it('classifies a GitHub HTTPS origin with URL and host populated', () => {
@@ -30,6 +49,17 @@ describe('classifyRemoteProvider', () => {
   it('classifies a sanitized scp-like GitHub remote with no userinfo', () => {
     expect(classifyRemoteProvider('github.com:owner/repo.git'))
       .toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a GitLab scp-like remote without userinfo', () => {
+    expect(classifyRemoteProvider('gitlab.com:owner/repo.git'))
+      .toEqual({ kind: 'gitlab', host: 'gitlab.com' })
+  })
+
+  it('classifies GitLab HTTPS and ssh remote URLs', () => {
+    for (const url of ['https://gitlab.com/owner/repo.git', 'ssh://git@gitlab.com/owner/repo.git', 'git@gitlab.com:owner/repo.git']) {
+      expect(classifyRemoteProvider(url)).toEqual({ kind: 'gitlab', host: 'gitlab.com' })
+    }
   })
 
   it('classifies a sanitized scp-like self-hosted remote as unknown but still reports the host', () => {

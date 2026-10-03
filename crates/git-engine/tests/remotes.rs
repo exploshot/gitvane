@@ -22,7 +22,7 @@ use git_engine::{
     fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
     push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
-use git2::Oid;
+use git2::{Oid, WorktreeAddOptions};
 use shared_errors::{Error, Result};
 
 const DELETE_FIXTURE: &str = "remotes-delete";
@@ -38,6 +38,32 @@ const OVERLAPPING_REF: &str = "refs/heads/team/main";
 const FIXTURE_REFLOG: &str = "fixture remote branch";
 const UNREACHABLE_REMOTE_URL: &str = "https://127.0.0.1:1/invalid.git";
 const LIST_FIXTURE: &str = "remotes-list";
+const LINKED_REMOTE_WORKTREE: &str = "linked-remotes";
+const GITLAB_REMOTE: &str = "gitlab";
+const SSH_REMOTE: &str = "ssh";
+const SCP_REMOTE: &str = "scp";
+const PROVIDER_REMOTE_CASES: [(&str, &str, &str); 4] = [
+    (
+        ORIGIN,
+        "https://github.com/exploshot/next-git-gui.git",
+        "https://github.com/exploshot/next-git-gui.git",
+    ),
+    (
+        GITLAB_REMOTE,
+        "gitlab.com:exploshot/next-git-gui.git",
+        "gitlab.com:exploshot/next-git-gui.git",
+    ),
+    (
+        SSH_REMOTE,
+        "ssh://git@github.com/exploshot/next-git-gui.git",
+        "ssh://github.com/exploshot/next-git-gui.git",
+    ),
+    (
+        SCP_REMOTE,
+        "git@gitlab.com:exploshot/next-git-gui.git",
+        "gitlab.com:exploshot/next-git-gui.git",
+    ),
+];
 const FETCH_FIXTURE: &str = "remotes-fetch";
 const PUSH_FIXTURE: &str = "remotes-push";
 const REFUSAL_FIXTURE: &str = "remotes-refusal";
@@ -610,6 +636,27 @@ fn list_remotes_reports_the_configured_origin() {
         std::fs::canonicalize(&origin.sanitized_url).unwrap(),
         fixture.remote.path().canonicalize().unwrap()
     );
+
+    fixture.local.remote_set_url(ORIGIN, PROVIDER_REMOTE_CASES[0].1).unwrap();
+    for (name, url, _) in PROVIDER_REMOTE_CASES.iter().skip(1) {
+        fixture.local.remote(name, url).unwrap();
+    }
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    let branch = fixture.local.branch(LINKED_REMOTE_WORKTREE, &head, false).unwrap();
+    let linked_path = fixture.root().join(LINKED_REMOTE_WORKTREE);
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.local.worktree(LINKED_REMOTE_WORKTREE, &linked_path, Some(&options)).unwrap();
+
+    for path in [fixture.local.workdir().unwrap(), linked_path.as_path()] {
+        let entries = list_remotes(path.to_str().unwrap()).unwrap();
+        assert!(!entries.is_empty());
+        assert_eq!(entries.len(), PROVIDER_REMOTE_CASES.len());
+        for (name, _, sanitized_url) in PROVIDER_REMOTE_CASES {
+            let entry = entries.iter().find(|entry| entry.name == name).unwrap();
+            assert_eq!(entry.sanitized_url, sanitized_url);
+        }
+    }
 }
 
 #[test]

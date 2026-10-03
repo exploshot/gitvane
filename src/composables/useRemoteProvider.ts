@@ -1,4 +1,4 @@
-export type RemoteProviderKind = 'github' | 'unknown'
+export type RemoteProviderKind = 'github' | 'gitlab' | 'unknown'
 
 export interface RemoteProviderClassification {
   kind: RemoteProviderKind
@@ -9,6 +9,7 @@ const SCP_LIKE_REMOTE_URL_HOST_PATTERN = /^(?:[^@/]+@)?([^:/]+):(?!\/\/)(.+)$/
 const NETWORK_REMOTE_URL_PROTOCOLS = new Set(['ssh:', 'https:', 'http:', 'git:'])
 const KNOWN_REMOTE_URL_PROTOCOLS = new Set([...NETWORK_REMOTE_URL_PROTOCOLS, 'file:'])
 const GITHUB_HOST = 'github.com'
+const GITLAB_HOST = 'gitlab.com'
 const REMOTE_PATH_EDGE_SLASHES = /^\/+|\/+$/g
 const REMOTE_PATH_GIT_SUFFIX = /\.git$/
 
@@ -25,6 +26,27 @@ export function hostFromSanitizedRemoteUrl(sanitizedUrl: string): string | null 
     return host.length === 0 ? null : host
   } catch {
     return null
+  }
+}
+
+export function remoteMatchesWebOrigin(sanitizedUrl: string | null, webOrigin: string): boolean {
+  if (sanitizedUrl === null) return false
+  const scpMatch = SCP_LIKE_REMOTE_URL_HOST_PATTERN.exec(sanitizedUrl)
+  try {
+    const remote = scpMatch === null ? new URL(sanitizedUrl) : null
+    const origin = new URL(webOrigin)
+    const remoteHost = scpMatch === null ? remote?.hostname : scpMatch[1]
+    if (
+      remoteHost === undefined
+      || remoteHost === null
+      || remoteHost.toLocaleLowerCase() !== origin.hostname.toLocaleLowerCase()
+    ) return false
+    if (origin.protocol !== 'https:' && origin.protocol !== 'http:') return false
+    if (scpMatch !== null || remote?.protocol === 'ssh:') return true
+    if (remote === null || !NETWORK_REMOTE_URL_PROTOCOLS.has(remote.protocol)) return false
+    return remote.port === origin.port
+  } catch {
+    return false
   }
 }
 
@@ -53,5 +75,7 @@ export function classifyRemoteProvider(sanitizedUrl: string | null): RemoteProvi
   if (sanitizedUrl === null) return { kind: 'unknown', host: null }
   const host = hostFromSanitizedRemoteUrl(sanitizedUrl)
   if (host === null) return { kind: 'unknown', host: null }
-  return { kind: isGitHubHost(host) ? 'github' : 'unknown', host }
+  if (isGitHubHost(host)) return { kind: 'github', host }
+  if (host === GITLAB_HOST) return { kind: 'gitlab', host }
+  return { kind: 'unknown', host }
 }

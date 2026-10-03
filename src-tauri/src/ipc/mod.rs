@@ -2093,7 +2093,7 @@ pub fn seed_repository_scope(
     }
     for grant in load.grants {
         let canonical = std::path::PathBuf::from(&grant.canonical_path);
-        match dispatch::restore_repository_grant(&grant.identity, &canonical)? {
+        match dispatch::restore_recorded_repository_grant(&grant.identity, &canonical)? {
             dispatch::RestoredGrant::Granted => seed.restored += 1,
             dispatch::RestoredGrant::Unavailable(reason) => {
                 eprintln!("repository grant unavailable: {}: {reason:?}", grant.canonical_path);

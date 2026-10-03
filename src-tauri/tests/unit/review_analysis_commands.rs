@@ -625,7 +625,7 @@ async fn github_ceiling_with_linked_repository_returns_a_complete_manifest() {
     std::fs::remove_file(worktree.join(".git").join(HEAD_FILE)).unwrap();
     let unavailable =
         crate::review_repository::linked_repository(&store, &target.repository.id).await;
-    assert!(matches!(unavailable, Err(Error::Repo { .. } | Error::RepositoryNotFound { .. })));
+    assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
 }
 
 async fn link_admitted_repository(

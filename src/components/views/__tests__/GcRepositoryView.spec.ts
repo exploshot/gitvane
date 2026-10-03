@@ -180,6 +180,7 @@ describe('GcRepositoryView', () => {
     await wrapper.get('[data-ui="repo.locate"]').trigger('click')
     expect(commands.openRepository).toHaveBeenCalledOnce()
     await wrapper.get('[data-ui="repo.remove-unavailable"]').trigger('click')
+    await flushPromises()
     expect(recent.repositories).toHaveLength(0)
     expect(workspace.repositoryTabFor('/missing')).toBeNull()
   })

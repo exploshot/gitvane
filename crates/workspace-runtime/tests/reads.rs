@@ -63,7 +63,7 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
-    assert!(matches!(unavailable, Err(Error::Repo { .. } | Error::RepositoryNotFound { .. })));
+    assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
     cache.shutdown().unwrap();
 }
 

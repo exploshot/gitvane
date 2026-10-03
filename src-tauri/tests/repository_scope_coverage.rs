@@ -391,6 +391,8 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "resolve_review_pull_request_id",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
+const RECENT_REPOSITORY_DISCOVERY_COMMAND: &str = "load_recent_repositories";
+const RECENT_REPOSITORY_DISCOVERY_HELPER: &str = "classify_recent_repository_availability";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
 const START_PULL_REQUEST_IMPL: &str = "start_pull_request_url_impl";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT: &str = "snapshot_remote_branch_review";
@@ -2093,6 +2095,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let mut dispatched = BTreeSet::new();
     let mut engine_typed = BTreeSet::new();
     let mut escaping: Vec<String> = Vec::new();
+    let mut recent_repository_discovery = BTreeSet::new();
     let mut chokepoint_sites = 0;
 
     for (name, (signature, block)) in &universe.commands {
@@ -2113,7 +2116,11 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
             escaping.push(format!("{name} names {GIT_ENGINE} outside a chokepoint closure"));
         }
         for helper in scan.calls.intersection(&helpers) {
-            if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
+            if name.as_str() == RECENT_REPOSITORY_DISCOVERY_COMMAND
+                && helper.as_str() == RECENT_REPOSITORY_DISCOVERY_HELPER
+            {
+                recent_repository_discovery.insert((name.clone(), helper.clone()));
+            } else if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
                 name.as_str() == *command && helper.as_str() == *validator_helper
             }) {
                 escaping
@@ -2176,6 +2183,14 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
 
     assert!(escaping.is_empty(), "the repository-grant chokepoint is bypassed: {escaping:?}");
+    assert!(!recent_repository_discovery.is_empty());
+    assert_eq!(
+        recent_repository_discovery,
+        BTreeSet::from([(
+            RECENT_REPOSITORY_DISCOVERY_COMMAND.to_owned(),
+            RECENT_REPOSITORY_DISCOVERY_HELPER.to_owned(),
+        )]),
+    );
 }
 
 #[test]

@@ -51,7 +51,7 @@ async fn history_index_refuses_a_repository_that_no_longer_opens() {
         authority,
         false,
     );
-    assert!(matches!(result, Err(Error::Repo { .. } | Error::RepositoryNotFound { .. })));
+    assert!(matches!(result, Err(Error::RepositoryPathUnavailable { .. })));
 }
 
 fn git(path: &Path, arguments: &[&str]) {

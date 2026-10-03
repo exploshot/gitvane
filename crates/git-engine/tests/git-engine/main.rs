@@ -236,6 +236,8 @@ mod stack_restack;
 mod stack_restack_renames;
 #[path = "../stack_submission_plan.rs"]
 mod stack_submission_plan;
+#[path = "../stack_view.rs"]
+mod stack_view;
 #[path = "../staging.rs"]
 mod staging;
 #[path = "../staging_ignore.rs"]

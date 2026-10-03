@@ -15,10 +15,10 @@ use shared_errors::Error;
 use shared_types::DroppedEntityChange;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
-    StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview, StackMembershipChoice,
-    StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackOperation, StackPreview,
-    StackProviderProjection, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
-    StackSubmissionPreviewRequest, StackSubmissionReceipt,
+    StackBranchSummary, StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview,
+    StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
+    StackOperation, StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
+    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use tauri::State;
 
@@ -206,6 +206,47 @@ pub async fn reconcile_stack_impl(
             )
         },
     )
+    .await
+}
+
+pub async fn read_stack_branch_summaries_impl(
+    repo_path: String,
+    stack: Stack,
+    store: &store::SqlStore,
+) -> Result<Vec<StackBranchSummary>, IpcError> {
+    let cache_stack = stack.clone();
+    let mut rows = dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| {
+            let path = path_to_utf8_owned(&identity_path)?;
+            gitvane_core::stack_commands::read_stack_branch_summaries_impl(&path, &stack)
+        },
+    )
+    .await?;
+    gitvane_core::stack_commands::read_stack_pull_request_facts(store, &cache_stack, &mut rows)
+        .await
+        .map_err(IpcError::from)?;
+    Ok(rows)
+}
+
+pub async fn update_stack_impl(
+    route: Option<RemoteRoute<'_>>,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    stack: Stack,
+) -> Result<Stack, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_stack_mutation(route, repo_path, None, move |canonical, context| {
+        gitvane_core::stack_commands::update_stack_impl(
+            &STACK_SERVICES,
+            store,
+            target,
+            stack,
+            canonical,
+            &context,
+        )
+    })
     .await
 }
 
@@ -706,6 +747,35 @@ pub async fn reconcile_stack(
     stack: Stack,
 ) -> Result<Vec<StackReconciliation>, IpcError> {
     reconcile_stack_impl(repo_path, stack).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_stack_branch_summaries(
+    repo_path: String,
+    stack: Stack,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<StackBranchSummary>, IpcError> {
+    read_stack_branch_summaries_impl(repo_path, stack, store.inner()).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_stack(
+    repo_path: String,
+    stack: Stack,
+    store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Stack, IpcError> {
+    update_stack_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        Arc::clone(store.inner()),
+        repo_path,
+        stack,
+    )
+    .await
 }
 
 #[tauri::command]

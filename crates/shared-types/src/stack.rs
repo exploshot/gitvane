@@ -1,4 +1,6 @@
+use crate::pr_query::PrQueryState;
 use crate::provider::{ProviderKind, ProviderRequestState};
+use crate::pull_request_ipc::PrReviewDecision;
 
 pub const STACK_SCHEMA_VERSION: u32 = 2;
 
@@ -109,6 +111,42 @@ pub struct StackNode {
     pub branch_name: String,
     pub tip_oid: String,
     pub provider_binding: Option<StackProviderBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackBranchCommit {
+    pub oid: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackBranchPullRequest {
+    pub state: PrQueryState,
+    pub ci_status: Option<String>,
+    pub review_decision: Option<PrReviewDecision>,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackBranchSummary {
+    pub branch_name: String,
+    pub parent_branch: String,
+    pub parent_tip_oid: Option<String>,
+    pub tip_oid: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub files_changed: u32,
+    pub additions: u64,
+    pub deletions: u64,
+    pub commits: Vec<StackBranchCommit>,
+    pub commits_truncated: bool,
+    pub checked_out: bool,
+    pub can_adopt_tip: bool,
+    pub pull_request: Option<StackBranchPullRequest>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

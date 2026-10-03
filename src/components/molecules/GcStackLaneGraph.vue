@@ -12,7 +12,10 @@ const props = withDefaults(defineProps<{
   nodeColors?: Readonly<Record<string, string>>
   selectedBranch?: string | null
   unimportableItems?: readonly StackUnimportableItem[]
-}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [] })
+  expandedBranches?: readonly string[]
+  richRows?: boolean
+  detailsHeader?: string
+}>(), { canonicalStepOrder: () => [], nativeChildByBranch: () => ({}), compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [], expandedBranches: () => [], richRows: false, detailsHeader: STACK_GRAPH_COPY.details })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -71,16 +74,18 @@ function onKeydown(event: KeyboardEvent, row: StackLaneRow): void {
   void focusBranch(target ?? row.branchName)
 }
 const width = computed(() => STACK_GRAPH.inset * 2 + (layout.value.laneCount - 1) * STACK_GRAPH.laneWidth)
-const height = computed(() => layout.value.rows.length * STACK_GRAPH.rowHeight)
+const baseRowHeight = computed(() => props.richRows ? STACK_GRAPH.richRowHeight : STACK_GRAPH.rowHeight)
+const rowHeight = (branchName: string) => baseRowHeight.value + (props.expandedBranches.includes(branchName) ? STACK_GRAPH.expandedRowHeight : 0)
+const height = computed(() => layout.value.rows.reduce((total, row) => total + rowHeight(row.branchName), 0))
 const x = (lane: number) => STACK_GRAPH.inset + lane * STACK_GRAPH.laneWidth
-const y = (row: number) => row * STACK_GRAPH.rowHeight + STACK_GRAPH.rowHeight / 2
+const y = (row: number) => layout.value.rows.slice(0, row).reduce((total, item) => total + rowHeight(item.branchName), 0) + baseRowHeight.value / 2
 function path(edge: StackLaneEdge): string {
   const childX = x(edge.childLane)
   const childY = y(edge.childRow)
   const parentX = x(edge.parentLane)
   const parentY = y(edge.parentRow)
   return edge.primary
-    ? `M ${childX} ${childY} V ${parentY - STACK_GRAPH.rowHeight / 2} Q ${childX} ${parentY} ${parentX} ${parentY}`
+    ? `M ${childX} ${childY} V ${parentY - baseRowHeight.value / 2} Q ${childX} ${parentY} ${parentX} ${parentY}`
     : `M ${childX} ${childY} H ${x(edge.lane)} V ${parentY} H ${parentX}`
 }
 function toggle(branchName: string): void {
@@ -96,12 +101,12 @@ function toggle(branchName: string): void {
 </script>
 
 <template>
-  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact }" :aria-label="STACK_GRAPH_COPY.label">
+  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows }" :aria-label="STACK_GRAPH_COPY.label">
     <div v-if="!compact" role="row" class="stack-lane-graph__header" :style="{ '--lane-width': `${width}px` }">
       <span role="columnheader" class="stack-lane-graph__step">{{ STACK_GRAPH_COPY.step }}</span>
       <span role="columnheader" class="stack-lane-graph__branch">{{ STACK_GRAPH_COPY.branch }}</span>
       <span role="columnheader" class="stack-lane-graph__state">{{ STACK_GRAPH_COPY.state }}</span>
-      <span v-if="$slots.details" role="columnheader" class="stack-lane-graph__details">{{ STACK_GRAPH_COPY.details }}</span>
+      <span v-if="$slots.details" role="columnheader" class="stack-lane-graph__details">{{ detailsHeader }}</span>
     </div>
     <div role="rowgroup" class="stack-lane-graph__body" :style="{ '--lane-width': `${width}px`, '--row-height': `${STACK_GRAPH.rowHeight}px` }">
       <svg class="stack-lane-graph__lanes" :width="width" :height="height" aria-hidden="true">
@@ -114,7 +119,8 @@ function toggle(branchName: string): void {
           class="stack-lane-graph__node" :class="{ 'is-selected': selectedBranch === row.branchName, 'is-unimportable': isUnimportableBranch(row.branchName, stack, unimportableItems) }" />
       </svg>
       <div v-for="row in layout.rows" :key="row.branchName" class="stack-lane-graph__row"
-        :class="{ 'is-selected': selectedBranch === row.branchName, 'is-trunk': row.branchName === stack.trunkBranch }"
+        :class="{ 'is-expanded': expandedBranches.includes(row.branchName), 'is-rich': richRows, 'is-selected': selectedBranch === row.branchName, 'is-trunk': row.branchName === stack.trunkBranch }"
+        :style="{ '--row-height': `${rowHeight(row.branchName)}px` }"
         :data-branch="row.branchName" role="row" :aria-level="row.level"
         :aria-selected="selectedBranch === row.branchName"
         :aria-expanded="row.descendantCount > 0 ? !row.collapsed : undefined"
@@ -150,6 +156,11 @@ function toggle(branchName: string): void {
 .stack-lane-graph__row { display: flex; align-items: center; height: var(--row-height); border-bottom: 1px solid var(--gc-bd); gap: 8px; font-size: 11px; }
 .stack-lane-graph__row:focus-visible { outline: 2px solid var(--gc-ac2); outline-offset: -2px; }
 .stack-lane-graph__row.is-selected { background: var(--gc-acbg); }
+.stack-lane-graph__row.is-rich { align-items: flex-start; padding-top: var(--gc-size-8); }
+.stack-lane-graph__row.is-expanded .stack-lane-graph__details { overflow: visible; }
+.stack-lane-graph.is-rich .stack-lane-graph__branch { flex: 0 0 25%; }
+.stack-lane-graph.is-rich .stack-lane-graph__state { flex: 0 0 18%; }
+.stack-lane-graph.is-rich .stack-lane-graph__details { flex: 1; }
 .stack-lane-graph__step { width: 20px; flex-shrink: 0; text-align: center; opacity: .5; font-family: monospace; }
 .stack-lane-graph__branch { display: flex; align-items: center; gap: 5px; padding-left: var(--lane-width); flex: 1; min-width: 0; }
 .stack-lane-graph__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; text-align: left; }

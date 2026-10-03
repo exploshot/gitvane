@@ -105,6 +105,7 @@ import type {
   StoreIdentity,
   Stack,
   StackBackupRestore,
+  StackBranchSummary,
   StackRestorePoint,
   StackCheckoutRefresh,
   StackEdge,
@@ -687,6 +688,13 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   reconcile_stack: (): StackReconciliation[] => [
     { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },
   ],
+  read_stack_branch_summaries: (): StackBranchSummary[] => [{
+    branchName: STACK_BRANCH, parentBranch: MAIN_BRANCH, parentTipOid: ROOT_SHA, tipOid: HEAD_SHA,
+    ahead: 1, behind: 0, filesChanged: 1, additions: 3, deletions: 1,
+    commits: [{ oid: HEAD_SHA, subject: 'Build the QA stack' }], commitsTruncated: false,
+    checkedOut: false, canAdoptTip: false, pullRequest: null, error: null,
+  }],
+  update_stack: (_repoPath: string, stack: Stack): Stack => stack,
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
   recover_uncertain_stack_submission: recoveredStackSubmission,

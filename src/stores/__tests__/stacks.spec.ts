@@ -90,6 +90,8 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
+  readStackBranchSummaries: vi.fn(),
+  updateStack: vi.fn(),
   previewStackRestack: vi.fn(),
   applyStackRestack: vi.fn(),
   continueStackRestack: vi.fn(),
@@ -178,9 +180,27 @@ beforeEach(() => {
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
+  mockCommands.updateStack.mockImplementation(async (_repoPath: string, stack: Stack) => ok(stack))
 })
 
 describe('useStacksStore', () => {
+  it('rejects malformed branch summary OIDs before offering a tip mutation', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA,
+      tipOid: 'not-an-oid', ahead: 1, behind: 0, filesChanged: 1,
+      additions: 1, deletions: 0, commits: [], commitsTruncated: false,
+      checkedOut: false, canAdoptTip: true, pullRequest: null, error: null,
+    }]))
+    const store = useStacksStore()
+    await store.load(repoPath)
+    await store.readBranchSummaries(repoPath, stack)
+    expect(store.stateFor(repoPath).branchSummaryState).toBe('error')
+    expect(store.stateFor(repoPath).branchSummaries).toHaveLength(0)
+    expect(await store.adoptBranchTip(repoPath, stack, 'feature/a')).toBe(false)
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
+  })
   it('NGG-927 orders restore points newest first with unknown dates last and stable ties', async () => {
     const operation = stackOperationFixture()
     const point = {

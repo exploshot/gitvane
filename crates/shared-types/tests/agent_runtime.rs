@@ -75,6 +75,7 @@ fn run_id_round_trip_rejects_malformed() {
 #[test]
 fn run_request_validates_before_and_during_deserialization() {
     let request = AgentRunRequest::new(
+        run_id(),
         "/repo".to_owned(),
         RunKind::LocalTask,
         "NGG-1426".to_owned(),
@@ -82,10 +83,12 @@ fn run_request_validates_before_and_during_deserialization() {
     )
     .unwrap();
     let value = serde_json::to_value(&request).unwrap();
+    assert_eq!(value["runId"], json!(RUN_HEX));
     assert_eq!(value["requiredIsolation"], json!("directProcess"));
     assert_eq!(serde_json::from_value::<AgentRunRequest>(value.clone()).unwrap(), request);
     let mut invalid = Vec::new();
     for (field, replacement) in [
+        ("runId", json!("bad")),
         ("repositoryPath", json!("relative/repo")),
         ("repositoryPath", json!("/repo/../other")),
         ("repositoryPath", json!("/".repeat(4_097))),

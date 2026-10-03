@@ -73,6 +73,15 @@ pub fn inspect_repository_lease(
     Ok(record.as_ref().map(view))
 }
 
+pub fn inspect_live_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+) -> Result<Option<RepositoryLeaseView>, Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    let record = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
+    Ok(record.as_ref().map(view))
+}
+
 pub fn hold_repository_lease(
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,

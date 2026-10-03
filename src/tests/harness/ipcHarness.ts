@@ -24,6 +24,13 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  startAgentRun: notFixtured('startAgentRun'),
+  getAgentRun: notFixtured('getAgentRun'),
+  listAgentRuns: notFixtured('listAgentRuns'),
+  cancelAgentRun: notFixtured('cancelAgentRun'),
+  pauseAgentRun: notFixtured('pauseAgentRun'),
+  resumeAgentRun: notFixtured('resumeAgentRun'),
+  subscribeAgentRuns: notFixtured('subscribeAgentRuns'),
   loadRecentRepositories: notFixtured('loadRecentRepositories'),
   replaceRecentRepositories: notFixtured('replaceRecentRepositories'),
   listDroppedEntityChanges: notFixtured('listDroppedEntityChanges'),

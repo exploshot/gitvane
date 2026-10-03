@@ -9,10 +9,12 @@ use shared_types::agent_runtime::{
     AgentRunId, AgentRunRequest, IsolationClass, RunFailure, RunKind, RunState, WorktreeId,
 };
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 use store::open_app_sql_store;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
-use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -25,12 +27,17 @@ const TASK_REF: &str = "fixture-task";
 const OWNER: &str = "fixture-owner";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const FIRST_FENCE: u64 = 1;
+const STALE_LEASE_TEST: &str = "agent_runs::stale_active_frame_does_not_prove_owner_liveness";
+const STALE_LEASE_PATH_ENV: &str = "NGG_STALE_LEASE_PATH";
+const STALE_LEASE_MARKER_ENV: &str = "NGG_STALE_LEASE_MARKER";
+const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
 
 struct Fixture {
     _scratch: tempfile::TempDir,
     path: PathBuf,
     scope: Arc<RepositoryScope>,
     services: RunServices,
+    scheduler: GitScheduler,
     store: Arc<store::SqlStore>,
 }
 
@@ -52,26 +59,222 @@ async fn fixture() -> Fixture {
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("lease service"),
     );
+    let scheduler = GitScheduler::default();
     let services = RunServices::new(
         Arc::clone(&scope),
         Arc::clone(&store),
-        GitScheduler::default(),
+        scheduler.clone(),
         leases,
         DEFAULT_RUN_CAPACITY,
     )
     .expect("run services");
     services.reconcile().await.expect("startup reconciliation");
-    Fixture { _scratch: scratch, path, scope, services, store }
+    Fixture { _scratch: scratch, path, scope, services, scheduler, store }
 }
 
 fn request(path: &std::path::Path) -> AgentRunRequest {
     AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
         path.to_str().expect("UTF-8 repository").to_owned(),
         RunKind::LocalTask,
         TASK_REF.to_owned(),
         IsolationClass::DirectProcess,
     )
     .expect("valid run request")
+}
+
+#[tokio::test]
+async fn retry_with_same_admission_id_returns_existing_run() {
+    let fixture = fixture().await;
+    let request = request(&fixture.path);
+    let first = fixture.services.submit(request.clone()).await.expect("first admission");
+    let retry = fixture.services.submit(request.clone()).await.expect("retry admission");
+    assert_eq!(retry, first);
+    let rows = fixture
+        .services
+        .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
+        .await
+        .expect("runs");
+    assert_eq!(rows.rows.len(), 1);
+    let mut changed = request;
+    changed.task_ref.push_str("-different");
+    assert!(matches!(
+        fixture.services.submit(changed).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+}
+
+#[tokio::test]
+async fn queued_idempotent_retry_checks_revoked_grant_before_returning() {
+    let fixture = fixture().await;
+    let request = request(&fixture.path);
+    fixture.services.submit(request.clone()).await.expect("first admission");
+    let common = fixture.scope.admit(&fixture.path).expect("admission").common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let scheduler = fixture.scheduler.clone();
+    let blocker = tokio::spawn(async move {
+        scheduler
+            .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |_| {
+                entered.send(()).expect("blocker started");
+                released.blocking_recv().expect("blocker released");
+                Ok(())
+            })
+            .await
+    });
+    started.await.expect("blocker entered");
+    let retry = fixture.services.submit(request);
+    tokio::pin!(retry);
+    assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, &mut retry).await.is_err());
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).expect("revoke grant"));
+    release.send(()).expect("release blocker");
+    blocker.await.expect("blocker task").expect("blocker mutation");
+    assert!(retry.await.is_err());
+}
+
+#[tokio::test]
+async fn stale_active_frame_does_not_prove_owner_liveness() {
+    if let Some(path) = std::env::var_os(STALE_LEASE_PATH_ENV) {
+        let path = PathBuf::from(path);
+        let marker = PathBuf::from(std::env::var_os(STALE_LEASE_MARKER_ENV).expect("marker path"));
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&path).expect("identity"),
+                &path,
+                GrantSource::UserDialog,
+            )
+            .expect("grant");
+        let admission = Arc::new(scope.admit(&path).expect("admission"));
+        let hold = hold_repository_lease(scope, admission, OWNER, TASK_REF).expect("lease");
+        let view = hold.view();
+        std::fs::write(&marker, format!("{}\n{}\n{}", view.lease_id, view.fence, view.owner))
+            .expect("write lease identity");
+        std::process::exit(0);
+    }
+    let fixture = fixture().await;
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("run");
+    let marker = fixture._scratch.path().join("stale-lease-identity");
+    let result = Command::new(std::env::current_exe().expect("test binary"))
+        .arg("--exact")
+        .arg(STALE_LEASE_TEST)
+        .env(STALE_LEASE_PATH_ENV, &fixture.path)
+        .env(STALE_LEASE_MARKER_ENV, &marker)
+        .output()
+        .expect("child process");
+    assert!(result.status.success());
+    let identity = std::fs::read_to_string(marker).expect("lease identity");
+    let parts: Vec<_> = identity.lines().collect();
+    assert_eq!(parts.len(), 3);
+    let current = fixture.store.get_agent_run(run.run_id).await.expect("run row");
+    let (prepared, step) = apply_run_transition(
+        &current,
+        &RunTransition::Prepare {
+            lease_id: parts[0].to_owned(),
+            fence: RepositoryLeaseFence::new(parts[1].parse().expect("fence number"))
+                .expect("fence"),
+            owner_instance_id: parts[2].to_owned(),
+        },
+        run.updated_at_ms,
+    )
+    .expect("prepare transition");
+    fixture
+        .store
+        .transition_agent_run(run.run_id, run.revision, prepared, step)
+        .await
+        .expect("persist prepare");
+    let report = fixture.services.reconcile().await.expect("reconcile stale frame");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 1);
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("reconciled row").run.state,
+        RunState::RecoveryBlocked
+    );
+}
+
+#[tokio::test]
+async fn live_owner_survives_reconciliation_and_excludes_new_admission() {
+    let fixture = fixture().await;
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("run");
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+        .expect("owner lease");
+    let view = hold.view();
+    let current = fixture.store.get_agent_run(run.run_id).await.expect("run row");
+    let (prepared, step) = apply_run_transition(
+        &current,
+        &RunTransition::Prepare {
+            lease_id: view.lease_id.clone(),
+            fence: RepositoryLeaseFence::new(view.fence).expect("fence"),
+            owner_instance_id: view.owner.clone(),
+        },
+        run.updated_at_ms,
+    )
+    .expect("prepare transition");
+    fixture
+        .store
+        .transition_agent_run(run.run_id, run.revision, prepared.clone(), step)
+        .await
+        .expect("persist prepare");
+    let report = fixture.services.reconcile().await.expect("reconcile live owner");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 0);
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("retained owner").run.state,
+        RunState::Preparing
+    );
+    assert!(matches!(
+        fixture.services.submit(request(&fixture.path)).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+            | Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    assert!(matches!(
+        fixture.services.cancel(run.run_id, prepared.run.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+    ));
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("unchanged owner").run.revision,
+        prepared.run.revision
+    );
+    hold.release().expect("release lease");
+    let report = fixture.services.reconcile().await.expect("reconcile lost owner");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 1);
+    assert!(matches!(
+        fixture.services.submit(request(&fixture.path)).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn active_control_refuses_unverified_owner_fence_without_mutation() {
+    let fixture = fixture().await;
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("run");
+    let current = fixture.store.get_agent_run(run.run_id).await.expect("run row");
+    let (prepared, step) = apply_run_transition(
+        &current,
+        &RunTransition::Prepare {
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
+        run.updated_at_ms,
+    )
+    .expect("prepare transition");
+    fixture
+        .store
+        .transition_agent_run(run.run_id, run.revision, prepared.clone(), step)
+        .await
+        .expect("persist prepare");
+    assert!(matches!(
+        fixture.services.cancel(run.run_id, prepared.run.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("unchanged row").run,
+        prepared.run
+    );
 }
 
 #[tokio::test]

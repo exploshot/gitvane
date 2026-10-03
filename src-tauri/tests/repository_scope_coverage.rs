@@ -21,6 +21,13 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
+const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
+const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
+const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 3] = [
+    ("start_agent_run", "submit", "admit"),
+    ("list_agent_runs", "list", "admit_path"),
+    ("subscribe_agent_runs", "events_since", "admit_path"),
+];
 const CHOKEPOINTS: [&str; 13] = [
     "run_repository_operation",
     "run_repository_identity_operation",
@@ -328,7 +335,8 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 29] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
+    "start_agent_run",
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -1654,11 +1662,61 @@ fn universe() -> Universe {
 fn takes_repository_path(signature: &Signature) -> bool {
     signature.inputs.iter().any(|input| match input {
         syn::FnArg::Typed(typed) => match typed.pat.as_ref() {
-            syn::Pat::Ident(pattern) => pattern.ident == REPOSITORY_PATH_PARAMETER,
+            syn::Pat::Ident(pattern) => {
+                pattern.ident == REPOSITORY_PATH_PARAMETER
+                    || pattern.ident == AGENT_RUN_REPOSITORY_PATH_PARAMETER
+            }
             _ => false,
         },
         syn::FnArg::Receiver(_) => false,
     })
+}
+
+fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
+    let source = parse(AGENT_RUN_RUNTIME_MODULE);
+    let methods: BTreeMap<String, &syn::ImplItemFn> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(block) => Some(block),
+            _ => None,
+        })
+        .flat_map(|block| block.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) => Some((method.sig.ident.to_string(), method)),
+            _ => None,
+        })
+        .collect();
+    assert!(!methods.is_empty());
+    let admit_path = methods.get("admit_path").expect("run path admission helper");
+    assert!(EngineScan::of_block(&admit_path.block).calls.contains("admit"));
+    let mut verified = BTreeSet::new();
+    for (command, method, admission) in AGENT_RUN_SCOPED_COMMANDS {
+        let (signature, block) = universe.commands.get(command).expect("registered run command");
+        let scan = EngineScan::of_block(block);
+        assert!(
+            takes_repository_path(signature) || command == "start_agent_run",
+            "{command} must be repository scoped"
+        );
+        assert!(scan.calls.contains(method), "{command} must call {method}");
+        let method = methods.get(method).expect("run service method");
+        assert!(
+            EngineScan::of_block(&method.block).calls.contains(admission),
+            "{command} must reach {admission}"
+        );
+        assert!(verified.insert(command.to_owned()));
+    }
+    verified
+}
+
+#[test]
+fn agent_run_commands_retain_repository_admission() {
+    let universe = universe();
+    assert!(universe.commands.len() >= REGISTERED_COMMAND_FLOOR);
+    let verified = verified_agent_run_scoped_commands(&universe);
+    assert!(verified.contains("start_agent_run"));
+    assert!(verified.contains("list_agent_runs"));
+    assert!(verified.contains("subscribe_agent_runs"));
 }
 
 fn engine_helper_names() -> BTreeSet<String> {
@@ -2167,6 +2225,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
          signatures, not from the literal it guards"
     );
     dispatched.extend(delegated);
+    dispatched.extend(verified_agent_run_scoped_commands(&universe));
 
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(
@@ -2388,7 +2447,8 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
          LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS"
     );
 
-    let dispatched = dispatched_commands(&universe);
+    let mut dispatched = dispatched_commands(&universe);
+    dispatched.extend(verified_agent_run_scoped_commands(&universe));
     let repository_provider_link_source = parse("src/repository_provider_link_commands.rs");
     let helpers = free_functions(&repository_provider_link_source);
     for name in &scoped_target {

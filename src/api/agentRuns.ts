@@ -5,7 +5,10 @@ import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest
 
 export class AgentRunApiError extends IpcApiError {}
 
-export async function startAgentRun(request: AgentRunRequest): Promise<AgentRun> {
+export const AGENT_RUN_SUBSCRIPTION_RENEW_MS = 25_000
+const AGENT_RUN_SUBSCRIPTION_ERROR = 'Agent run subscription renewal failed'
+
+export async function startAgentRun(request: AgentRunRequest & { runId: AgentRunId }): Promise<AgentRun> {
   return unwrapIpc(await commands.startAgentRun(request), AgentRunApiError)
 }
 
@@ -37,9 +40,37 @@ export async function subscribeAgentRuns(
   repositoryPath: string,
   sinceSequence: number,
   onEvent: (event: AgentRunEvent) => void,
-): Promise<Channel<AgentRunEvent>> {
-  const channel = new Channel<AgentRunEvent>()
-  channel.onmessage = onEvent
-  unwrapIpc(await commands.subscribeAgentRuns(repositoryPath, sinceSequence, channel), AgentRunApiError)
-  return channel
+  onError: (error: AgentRunApiError) => void,
+): Promise<() => void> {
+  let active = true
+  let sequence = sinceSequence
+  let renewal: ReturnType<typeof setTimeout> | undefined
+  const open = async (): Promise<void> => {
+    if (!active) return
+    const channel = new Channel<AgentRunEvent>()
+    channel.onmessage = (event) => {
+      if (!active || event.sequence <= sequence) return
+      sequence = event.sequence
+      onEvent(event)
+    }
+    unwrapIpc(await commands.subscribeAgentRuns(repositoryPath, sequence, channel), AgentRunApiError)
+  }
+  await open()
+  const renew = async (): Promise<void> => {
+    try {
+      await open()
+    } catch (error) {
+      const ipcError = error instanceof IpcApiError
+        ? error.ipcError
+        : { code: 'ipc' as const, message: AGENT_RUN_SUBSCRIPTION_ERROR }
+      onError(new AgentRunApiError(ipcError))
+    } finally {
+      if (active) renewal = setTimeout(() => { void renew() }, AGENT_RUN_SUBSCRIPTION_RENEW_MS)
+    }
+  }
+  renewal = setTimeout(() => { void renew() }, AGENT_RUN_SUBSCRIPTION_RENEW_MS)
+  return () => {
+    active = false
+    if (renewal !== undefined) clearTimeout(renewal)
+  }
 }

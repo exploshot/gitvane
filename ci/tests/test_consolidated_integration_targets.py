@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/git-engine': ('git-engine', 144),
     'crates/store': ('store', 91),
-    'src-tauri': ('ngg', 70),
+    'src-tauri': ('ngg', 71),
     'crates/providers': ('providers', 45),
     'crates/shared-types': ('shared-types', 47),
     'crates/workspace-runtime': ('workspace-runtime', 41),

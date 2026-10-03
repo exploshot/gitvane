@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use git_engine::CommitAncestry;
 use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,

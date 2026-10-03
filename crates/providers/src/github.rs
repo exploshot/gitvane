@@ -565,6 +565,30 @@ impl GithubAdapter {
         }
     }
 
+    pub async fn create_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        source_branch: &str,
+        target_branch: &str,
+        title: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let source_branch = pre_send(wire::ref_name(source_branch, "source_branch"))?;
+        let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
+        let title = pre_send(wire::outgoing_prose(title, "title"))?;
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.push("pulls".into());
+        let outcome = self
+            .client
+            .post(
+                &borrow_path(&path),
+                json!({"title": title, "head": source_branch, "base": target_branch}),
+            )
+            .await?;
+        map_write(outcome, |value| {
+            parse_change_request(value, self.scope().instance(), repository.remote_id())
+        })
+    }
+
     // see NGG-378: PATCH body; re-read the PR and compare rather than retry.
     pub async fn update_description(
         &self,

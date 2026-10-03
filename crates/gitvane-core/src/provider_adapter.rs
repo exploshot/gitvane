@@ -128,6 +128,23 @@ impl Adapter {
         }
     }
 
+    pub async fn create_change_request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        source_branch: &str,
+        target_branch: &str,
+        title: &str,
+    ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.create_change_request(repository, source_branch, target_branch, title).await
+            }
+            Self::GitLab(adapter) => {
+                adapter.create_change_request(repository, source_branch, target_branch, title).await
+            }
+        }
+    }
+
     pub async fn list_all_native_stacks(
         &self,
         repository: &identity::RepositoryIdentity,

@@ -59,6 +59,18 @@ pub trait SubmissionProvider: Send + Sync {
     fn accounts(&self) -> ProviderFuture<'_, ProviderAccountListing>;
     fn connection<'a>(&'a self, id: &'a str) -> ProviderFuture<'a, Arc<dyn SubmissionConnection>>;
     fn report_credential_warning(&self, warning: String);
+    fn creation_target(&self) -> Option<(String, ProviderRepositoryKey)> {
+        None
+    }
+}
+
+fn creation_target(
+    provider: &dyn SubmissionProvider,
+) -> Option<git_engine::SubmissionCreateTarget> {
+    provider.creation_target().map(|(account_id, repository)| git_engine::SubmissionCreateTarget {
+        account_id,
+        repository,
+    })
 }
 
 fn rejected(reason: StackRejection) -> Error {
@@ -90,7 +102,7 @@ fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_e
     Ok(())
 }
 
-async fn load_stack(
+pub(crate) async fn load_stack(
     store: &store::SqlStore,
     repository_identity: &str,
     stack_id: &str,
@@ -129,7 +141,11 @@ pub async fn bound_repositories(
 ) -> shared_errors::Result<BoundRepositories> {
     let accounts = provider.accounts().await?;
     let mut repositories = BTreeMap::new();
-    for (account_id, key) in binding_keys(stack) {
+    let mut keys = binding_keys(stack);
+    if let Some(target) = provider.creation_target() {
+        keys.insert(target);
+    }
+    for (account_id, key) in keys {
         let account = accounts
             .accounts
             .iter()
@@ -355,13 +371,15 @@ pub fn preview_stack_submission_impl(
         provider.report_credential_warning(warning);
     }
     let tips = settlement.result?;
-    git_engine::plan_stack_subtree_submission(
+    let creation = creation_target(provider);
+    git_engine::plan_stack_subtree_submission_for_creation(
         &validated,
         &projection,
         &sync,
         &remote,
         &tips,
         request.root_branch.as_deref(),
+        creation.as_ref(),
     )
 }
 
@@ -371,6 +389,17 @@ fn action_step(action: &StackSubmissionAction, remote_name: &str) -> StackStepAc
             remote_name: remote_name.to_string(),
             layer: layer.clone(),
             lease_fence: lease_fence.clone(),
+        },
+        StackSubmissionAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        } => StackStepAction::CreateChangeRequest {
+            branch_name: branch_name.clone(),
+            target_branch: target_branch.clone(),
+            account_id: account_id.clone(),
+            repository: repository.clone(),
         },
         StackSubmissionAction::RetargetBase { branch_name, binding, projected_base } => {
             StackStepAction::SubmissionRetargetBase {
@@ -406,6 +435,7 @@ fn action_branch(action: &StackSubmissionAction) -> shared_errors::Result<String
     Ok(match action {
         StackSubmissionAction::LeasePush { layer, .. } => layer.branch_name.clone(),
         StackSubmissionAction::RetargetBase { branch_name, .. }
+        | StackSubmissionAction::CreateChangeRequest { branch_name, .. }
         | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
         | StackSubmissionAction::AddToNativeStack { branch_name, .. } => branch_name.clone(),
         StackSubmissionAction::CreateNativeStack { projected_chain, .. } => {
@@ -508,6 +538,7 @@ fn action_bindings(action: &StackSubmissionAction) -> Vec<StackProviderBinding> 
         StackSubmissionAction::LeasePush { layer, .. } => {
             layer.provider_binding.iter().cloned().collect()
         }
+        StackSubmissionAction::CreateChangeRequest { .. } => Vec::new(),
         StackSubmissionAction::RetargetBase { binding, .. }
         | StackSubmissionAction::UnstackPullRequest { binding, .. }
         | StackSubmissionAction::AddToNativeStack { binding, .. } => vec![binding.clone()],
@@ -621,6 +652,38 @@ pub fn record_pushed_binding(
     }
 }
 
+pub(crate) fn record_created_binding(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    stack: &Stack,
+    branch_name: &str,
+    binding: &StackProviderBinding,
+) -> shared_errors::Result<()> {
+    let mut stored = block_on(
+        store
+            .load_stack_with_import(stack.id.as_str().to_string(), repository_identity.to_string()),
+    )?
+    .ok_or_else(|| Error::RecordNotFound {
+        table: store::STACK_TABLE,
+        detail: format!("{STACK_NOT_FOUND}: {}", stack.id.as_str()),
+    })?;
+    let node = stored
+        .stack
+        .nodes
+        .iter_mut()
+        .find(|node| node.branch_name == branch_name)
+        .ok_or_else(|| stale(stack))?;
+    if node.provider_binding.is_some() {
+        return Err(stale(stack));
+    }
+    node.provider_binding = Some(crate::stack_convert::provider_binding_to_stored(binding)?);
+    stored.stack.updated_at_unix_ms = now_unix_ms()?;
+    match stored.import {
+        Some(import) => block_on(store.import_stack(stored.stack, import)),
+        None => block_on(store.write_stack(stored.stack)),
+    }
+}
+
 fn record_pushed_bindings(
     store: &store::SqlStore,
     repository_identity: &str,
@@ -640,6 +703,8 @@ pub struct ActionExecutionContext<'a> {
     pub repositories: &'a BoundRepositories,
     pub credentials: &'a dyn git_engine::CredentialSource,
     pub report_warning: &'a dyn Fn(String),
+    pub record_created_binding:
+        &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
 }
 
 pub fn submission_run_action(
@@ -685,6 +750,61 @@ pub fn submission_run_action(
                     }))
                 }
             })
+        }
+        StackSubmissionAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        } => {
+            let bound = context
+                .repositories
+                .get(&(account_id.clone(), repository.clone()))
+                .ok_or_else(step_mismatch)?;
+            let layer = context
+                .preview
+                .layers_bottom_to_top
+                .iter()
+                .find(|layer| layer.branch_name == *branch_name)
+                .ok_or_else(step_mismatch)?;
+            let outcome = block_on(bound.connection.adapter().create_change_request(
+                &bound.identity,
+                branch_name,
+                target_branch,
+                branch_name,
+            ));
+            match outcome {
+                Ok(
+                    WriteOutcome::Confirmed(request)
+                    | WriteOutcome::ConfirmedWithFault { value: request, .. },
+                ) => {
+                    if request.number == 0
+                        || request.source.ref_name != *branch_name
+                        || request.source.repository_id.as_ref() != Some(bound.identity.remote_id())
+                        || request.target.ref_name != *target_branch
+                        || request.head_oid != layer.tip_oid
+                        || request.state != ChangeRequestState::Open
+                    {
+                        return Ok(ActionResult::Uncertain);
+                    }
+                    let binding = StackProviderBinding {
+                        provider: repository.provider,
+                        account_id: account_id.clone(),
+                        remote_repository_id: repository.remote_repository_id.clone(),
+                        source_repository_id: None,
+                        change_request_number: request.number,
+                        last_seen_head_oid: request.head_oid,
+                        target_branch: target_branch.clone(),
+                        state: ProviderRequestState::Open,
+                    };
+                    if (context.record_created_binding)(branch_name, &binding).is_err() {
+                        return Ok(ActionResult::Uncertain);
+                    }
+                    Ok(ActionResult::Applied)
+                }
+                Ok(WriteOutcome::Uncertain { .. }) => Ok(ActionResult::Uncertain),
+                Err(error) => Ok(classify_action_error(error, action)),
+            }
         }
         StackSubmissionAction::RetargetBase { branch_name, binding, projected_base } => {
             let bound = bound_for(context.repositories, binding)?;
@@ -818,13 +938,15 @@ pub fn confirm_stack_submission_impl(
     let validated = git_engine::validate_stack(&enriched, &repository)?;
     let projection = git_engine::project_for_providers(&validated);
     let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
-    git_engine::verify_submission_preview_is_current(
+    let creation = creation_target(provider.as_ref());
+    git_engine::verify_submission_preview_is_current_for_creation(
         &repo_path,
         &validated,
         &projection,
         &sync,
         &preview,
         &expected_remote,
+        creation.as_ref(),
     )?;
     block_on(crate::stack_submission_sources::persist_observed_sources(
         &store,
@@ -858,7 +980,11 @@ pub fn confirm_stack_submission_impl(
             });
         }
         let ordinal = u32::try_from(index).map_err(|_| step_mismatch())?;
-        let sync_step = if matches!(action, StackSubmissionAction::LeasePush { .. }) {
+        let sync_step = if matches!(
+            action,
+            StackSubmissionAction::LeasePush { .. }
+                | StackSubmissionAction::CreateChangeRequest { .. }
+        ) {
             None
         } else {
             let step = preview.provider_sync_steps.get(provider_index);
@@ -866,6 +992,9 @@ pub fn confirm_stack_submission_impl(
             step
         };
         let report_warning = |warning| provider.report_credential_warning(warning);
+        let record_creation = |branch_name: &str, binding: &StackProviderBinding| {
+            record_created_binding(&store, &identity, &stack, branch_name, binding)
+        };
         let result = execute_submission_action(
             &mut journal,
             &id,
@@ -879,6 +1008,7 @@ pub fn confirm_stack_submission_impl(
                 repositories: &repositories,
                 credentials: repository_credentials.as_ref(),
                 report_warning: &report_warning,
+                record_created_binding: &record_creation,
             },
         )?;
         match result {

@@ -446,6 +446,15 @@ pub enum StackStepAction {
         #[serde(rename = "leaseFence")]
         lease_fence: StackSubmissionRemoteTip,
     },
+    CreateChangeRequest {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+        #[serde(rename = "targetBranch")]
+        target_branch: String,
+        #[serde(rename = "accountId")]
+        account_id: String,
+        repository: ProviderRepositoryKey,
+    },
     SubmissionRetargetBase {
         #[serde(rename = "branchName")]
         branch_name: String,
@@ -676,6 +685,15 @@ pub enum StackSubmissionAction {
         layer: StackSubmissionLayer,
         #[serde(rename = "leaseFence")]
         lease_fence: StackSubmissionRemoteTip,
+    },
+    CreateChangeRequest {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+        #[serde(rename = "targetBranch")]
+        target_branch: String,
+        #[serde(rename = "accountId")]
+        account_id: String,
+        repository: ProviderRepositoryKey,
     },
     RetargetBase {
         #[serde(rename = "branchName")]

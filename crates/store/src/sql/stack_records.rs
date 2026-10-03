@@ -331,6 +331,7 @@ impl StackRecord {
 
 pub const LEGACY_STACK_STEP_ACTION_VERSION: i32 = 1;
 pub const SUBMISSION_STACK_STEP_ACTION_VERSION: i32 = 2;
+pub const CHANGE_REQUEST_STACK_STEP_ACTION_VERSION: i32 = 3;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -357,6 +358,12 @@ pub enum StoredStackStepAction {
         remote_name: String,
         layer: StackSubmissionLayer,
         lease_fence: StackSubmissionRemoteTip,
+    },
+    CreateChangeRequest {
+        branch_name: String,
+        target_branch: String,
+        account_id: String,
+        repository: shared_types::ProviderRepositoryKey,
     },
     SubmissionRetargetBase {
         branch_name: String,
@@ -391,6 +398,7 @@ impl StoredStackStepAction {
             | Self::UnstackPullRequest { .. }
             | Self::AddToNativeStack { .. }
             | Self::CreateNativeStack { .. } => SUBMISSION_STACK_STEP_ACTION_VERSION,
+            Self::CreateChangeRequest { .. } => CHANGE_REQUEST_STACK_STEP_ACTION_VERSION,
         }
     }
 
@@ -411,6 +419,7 @@ impl StoredStackStepAction {
                         | Self::UnstackPullRequest { .. }
                         | Self::AddToNativeStack { .. }
                         | Self::CreateNativeStack { .. }
+                        | Self::CreateChangeRequest { .. }
                 )
         );
         if !kind_matches {
@@ -418,6 +427,7 @@ impl StoredStackStepAction {
         }
         let branch_matches = match self {
             Self::LeasePush { layer, .. } => step_branch == layer.branch_name.as_str(),
+            Self::CreateChangeRequest { branch_name, .. } => step_branch == branch_name.as_str(),
             Self::SubmissionRetargetBase { branch_name, projected_base, .. } => {
                 step_branch == branch_name.as_str() && branch_name == &projected_base.branch_name
             }
@@ -468,6 +478,7 @@ pub(crate) fn deserialize_step_action(
     }
     if action_version != LEGACY_STACK_STEP_ACTION_VERSION
         && action_version != SUBMISSION_STACK_STEP_ACTION_VERSION
+        && action_version != CHANGE_REQUEST_STACK_STEP_ACTION_VERSION
     {
         return Err(Error::Validation {
             reason: format!("{UNKNOWN_STEP_ACTION_VERSION}: {action_version}"),

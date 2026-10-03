@@ -1,13 +1,20 @@
+use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
+use gitvane_core::cli_provider::HeadlessConnection;
+use gitvane_core::provider_commands::ProviderFuture;
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
+use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use shared_errors::Error;
 use shared_types::{
-    JobId, Stack, StackBackupRestore, StackOperation, StackOperationState, StackPauseReason,
-    StackPreview, StackRestorePoint,
+    JobId, ProviderRepositoryKey, Stack, StackBackupRestore, StackId, StackOperation,
+    StackOperationKind, StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
+    StackStepAction, StackStepState, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +38,10 @@ const SKIP_ABOUT: &str = "Skip a paused restack node";
 const ABORT_ABOUT: &str = "Abort an in-progress restack";
 const RESTORE_POINTS_ABOUT: &str = "List restore points recorded for a stack";
 const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
+const SUBMIT_PREVIEW_ABOUT: &str = "Preview provider pull requests for a stack";
+const SUBMIT_ABOUT: &str = "Submit a stack using a preview confirmation token";
+const SUBMIT_RECOVER_ABOUT: &str = "Recover an uncertain stack submission";
+const CONFIRM_HELP: &str = "Confirmation token from stack submit-preview";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
@@ -53,12 +64,56 @@ const SKIP_COMMAND: &str = "stack.skip";
 const ABORT_COMMAND: &str = "stack.abort";
 const RESTORE_POINTS_COMMAND: &str = "stack.restore-points";
 const RESTORE_COMMAND: &str = "stack.restore";
+const SUBMIT_PREVIEW_COMMAND: &str = "stack.submit-preview";
+const SUBMIT_COMMAND: &str = "stack.submit";
+const SUBMIT_RECOVER_COMMAND: &str = "stack.submit-recover";
 
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
 const STACK_ID_MISMATCH: &str = "stack payload id does not match requested id";
 const INVALID_PROVIDER_LINKS_JSON: &str = "invalid provider links JSON payload";
 const BLOCKING_TASK_FAILED: &str = "background stack task did not complete";
+const SUBMIT_TOKEN_INVALID: &str = "stack submission confirmation token is invalid";
+const SUBMIT_TOKEN_MISMATCH: &str = "stack submission confirmation token names another stack";
+const SUBMIT_REJECTED: &str = "stack submission stopped on a rejected write";
+const SUBMIT_UNCERTAIN: &str = "stack submission stopped on an uncertain write";
+const SUBMIT_OPERATION_MISSING: &str = "no uncertain submission exists for this stack";
+const SUBMIT_TOKEN_MAX_BYTES: usize = 262_144;
+
+struct CliSubmissionProvider {
+    account: shared_types::provider::ProviderAccountView,
+    connection: Arc<HeadlessConnection>,
+    repository: ProviderRepositoryKey,
+}
+
+impl SubmissionProvider for CliSubmissionProvider {
+    fn accounts(&self) -> ProviderFuture<'_, shared_types::provider::ProviderAccountListing> {
+        Box::pin(async {
+            Ok(shared_types::provider::ProviderAccountListing {
+                accounts: vec![self.account.clone()],
+                unavailable: Vec::new(),
+            })
+        })
+    }
+
+    fn connection<'a>(&'a self, id: &'a str) -> ProviderFuture<'a, Arc<dyn SubmissionConnection>> {
+        Box::pin(async move {
+            if id != self.account.connection_id {
+                return Err(Error::Validation { reason: SUBMIT_TOKEN_MISMATCH.to_owned() });
+            }
+            let connection: Arc<dyn SubmissionConnection> = self.connection.clone();
+            Ok(connection)
+        })
+    }
+
+    fn report_credential_warning(&self, warning: String) {
+        eprintln!("warning: {warning}");
+    }
+
+    fn creation_target(&self) -> Option<(String, ProviderRepositoryKey)> {
+        Some((self.account.provider_account_id.clone(), self.repository.clone()))
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StackCommand {
@@ -151,6 +206,29 @@ pub enum StackCommand {
         #[arg(help = "Restack operation to restore", value_parser = crate::parse_text)]
         operation_id: String,
     },
+    #[command(about = SUBMIT_PREVIEW_ABOUT)]
+    SubmitPreview {
+        #[arg(help = "Stack to submit", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = SUBMIT_ABOUT)]
+    Submit {
+        #[arg(help = "Stack to submit", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = SUBMIT_RECOVER_ABOUT)]
+    SubmitRecover {
+        #[arg(help = "Stack with an uncertain submission", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -171,7 +249,18 @@ enum StackResult {
     Abort(StackOperation),
     RestorePoints(Vec<StackRestorePoint>),
     Restore(StackBackupRestore),
+    SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
+    Submit(StackSubmissionReceipt),
+    SubmitRecover(StackOperation),
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SubmissionConfirmation {
+    version: u32,
+    preview: StackSubmissionPreview,
+}
+
+const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +301,15 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::Abort { operation_id } => abort(local, operation_id).await,
         StackCommand::RestorePoints { stack_id } => restore_points(local, stack_id).await,
         StackCommand::Restore { operation_id } => restore(local, operation_id).await,
+        StackCommand::SubmitPreview { stack_id, token } => {
+            submit_preview(local, stack_id, token).await
+        }
+        StackCommand::Submit { stack_id, confirm, token } => {
+            submit(local, stack_id, confirm, token).await
+        }
+        StackCommand::SubmitRecover { stack_id, token } => {
+            submit_recover(local, stack_id, token).await
+        }
     }
 }
 
@@ -579,4 +677,254 @@ async fn restore(local: &Local, operation_id: String) -> Result<Output, Failure>
     let text = views::stack::restore(&restored);
     let result = StackResult::Restore(restored);
     Output::new(RESTORE_COMMAND, &result, text)
+}
+
+struct CliRepositoryCredentials(Arc<dyn git_engine::CredentialSource>);
+
+impl git_engine::RepositoryCredentials for CliRepositoryCredentials {
+    fn for_repository(
+        &self,
+        _repository: &std::path::Path,
+    ) -> Arc<dyn git_engine::CredentialSource> {
+        Arc::clone(&self.0)
+    }
+}
+
+fn submission_credentials(
+    local: &Local,
+    token: &TokenArgs,
+    remote_name: &str,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+    let source: Arc<dyn git_engine::CredentialSource> = if token.selected() {
+        let path = repo_path_string(local)?;
+        match git_engine::configured_remote_credential_identity(
+            &path,
+            remote_name,
+            git_engine::RemoteIntent::Push,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )? {
+            Some(remote) => Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?),
+            None => Arc::new(
+                providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
+                    local.path().to_path_buf(),
+                    false,
+                ),
+            ),
+        }
+    } else {
+        Arc::new(providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
+            local.path().to_path_buf(),
+            false,
+        ))
+    };
+    Ok(Arc::new(CliRepositoryCredentials(source)))
+}
+
+async fn submission_provider(
+    local: &Local,
+    store: &store::SqlStore,
+    token: &TokenArgs,
+) -> Result<Arc<dyn SubmissionProvider>, Failure> {
+    let linked = crate::commands::pr::linked_account(store, local).await?;
+    let provider_token = token.provider_token(&linked.profile)?;
+    let connection = Arc::new(linked.connect(provider_token)?);
+    let repository = linked.cached_repository(store).await?;
+    let key = ProviderRepositoryKey {
+        provider: linked.profile.account.kind,
+        remote_repository_id: repository.remote_repository_id,
+    };
+    let account = shared_types::provider::ProviderAccountView::new(
+        linked.profile.account,
+        linked.account.id.as_str().to_owned(),
+    );
+    Ok(Arc::new(CliSubmissionProvider { account, connection, repository: key }))
+}
+
+fn encode_submission_confirmation(preview: &StackSubmissionPreview) -> Result<String, Failure> {
+    let bytes = serde_json::to_vec(&SubmissionConfirmation {
+        version: SUBMISSION_CONFIRMATION_VERSION,
+        preview: preview.clone(),
+    })
+    .map_err(|error| Error::Validation { reason: format!("{SUBMIT_TOKEN_INVALID}: {error}") })?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn decode_submission_confirmation(token: &str) -> Result<StackSubmissionPreview, Failure> {
+    if token.len() > SUBMIT_TOKEN_MAX_BYTES {
+        return Err(Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() }.into());
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token)
+        .map_err(|_| Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() })?;
+    let confirmation: SubmissionConfirmation = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() })?;
+    if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
+        return Err(Error::Validation { reason: SUBMIT_TOKEN_INVALID.to_owned() }.into());
+    }
+    Ok(confirmation.preview)
+}
+
+async fn submit_preview(
+    local: &Local,
+    stack_id: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let canonical = identity_path(repo_path.clone()).await?;
+    let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
+    let stack = stack_commands::get_stack_impl(
+        &STACK_SERVICES,
+        &store,
+        canonical.clone(),
+        stack_id.clone(),
+    )
+    .await?;
+    let repositories =
+        gitvane_core::stack_submission::bound_repositories(&store, provider.as_ref(), &stack)
+            .await?;
+    let remote =
+        gitvane_core::stack_submission::submission_push_remote(&repo_path, &stack, &repositories)?;
+    let credentials = submission_credentials(local, &token, &remote)?;
+    let preview = blocking(move || {
+        gitvane_core::stack_submission::preview_stack_submission_impl(
+            &store,
+            provider.as_ref(),
+            credentials.as_ref(),
+            &canonical,
+            StackSubmissionPreviewRequest {
+                root_branch: None,
+                repo_path,
+                stack_id: StackId::new(stack_id),
+            },
+        )
+    })
+    .await?;
+    let confirmation_token = encode_submission_confirmation(&preview)?;
+    let text = views::stack::submission_preview(&preview, &confirmation_token);
+    Output::new(
+        SUBMIT_PREVIEW_COMMAND,
+        &StackResult::SubmitPreview { preview, confirmation_token },
+        text,
+    )
+}
+
+async fn submit(
+    local: &Local,
+    stack_id: String,
+    confirm: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let preview = decode_submission_confirmation(&confirm)?;
+    if preview.stack_id.as_str() != stack_id {
+        return Err(Error::Validation { reason: SUBMIT_TOKEN_MISMATCH.to_owned() }.into());
+    }
+    let credentials = submission_credentials(local, &token, &preview.remote_name)?;
+    let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
+    let job = stack_job_id();
+    let receipt = local
+        .stack_mutation(MutationInterruption::ResumableAtSafePoint, move |canonical, context| {
+            gitvane_core::stack_submission::confirm_stack_submission_impl(
+                &canonical,
+                store,
+                provider,
+                credentials,
+                preview,
+                job,
+                &context,
+            )
+        })
+        .await?;
+    match &receipt.outcome {
+        StackSubmissionOutcome::Completed => {}
+        StackSubmissionOutcome::Rejected { .. } => {
+            return Err(Error::Provider {
+                provider: SUBMIT_COMMAND.to_owned(),
+                detail: format!("{SUBMIT_REJECTED}: {}", receipt.operation_id.as_str()),
+            }
+            .into());
+        }
+        StackSubmissionOutcome::Uncertain { .. } => {
+            return Err(Error::Provider {
+                provider: SUBMIT_COMMAND.to_owned(),
+                detail: format!("{SUBMIT_UNCERTAIN}: {}", receipt.operation_id.as_str()),
+            }
+            .into());
+        }
+    }
+    let text = views::stack::submission_receipt(&receipt);
+    Output::new(SUBMIT_COMMAND, &StackResult::Submit(receipt), text)
+}
+
+async fn submit_recover(
+    local: &Local,
+    stack_id: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let canonical = identity_path(repo_path).await?;
+    let store = open_store().await?;
+    let candidates = stack_commands::list_recoverable_stack_operation_candidates_impl(
+        &STACK_SERVICES,
+        &store,
+        canonical,
+    )
+    .await?;
+    let mut matching = candidates.into_iter().filter(|candidate| {
+        candidate.operation.stack_id.as_str() == stack_id
+            && candidate.operation.kind == StackOperationKind::Submit
+            && candidate.operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+    });
+    let candidate = matching
+        .next()
+        .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
+    if matching.next().is_some() {
+        return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into());
+    }
+    let uncertain_action = candidate
+        .operation
+        .steps
+        .iter()
+        .find(|step| step.state == StackStepState::Uncertain)
+        .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
+    let (credentials, provider) = match &uncertain_action.action {
+        StackStepAction::LeasePush { remote_name, .. } => {
+            (submission_credentials(local, &token, remote_name)?, None)
+        }
+        StackStepAction::CreateChangeRequest { .. }
+        | StackStepAction::SubmissionRetargetBase { .. } => {
+            let source: Arc<dyn git_engine::CredentialSource> = Arc::new(
+                providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
+                    local.path().to_path_buf(),
+                    false,
+                ),
+            );
+            (
+                Arc::new(CliRepositoryCredentials(source))
+                    as Arc<dyn git_engine::RepositoryCredentials>,
+                Some(submission_provider(local, &store, &token).await?),
+            )
+        }
+        _ => return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into()),
+    };
+    let operation_id = candidate.operation.id.as_str().to_owned();
+    let operation = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            let source = credentials.for_repository(&canonical);
+            match provider {
+                Some(provider) => {
+                    gitvane_core::stack_submission_recovery::recover_uncertain_submission_with_provider(
+                        &store, &canonical, &operation_id, source.as_ref(), provider.as_ref(),
+                    )
+                }
+                None => gitvane_core::stack_submission_recovery::recover_uncertain_submission(
+                    &store, &canonical, &operation_id, source.as_ref(),
+                ),
+            }
+        })
+        .await?;
+    let text = views::stack::operation(&operation);
+    Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover(operation), text)
 }

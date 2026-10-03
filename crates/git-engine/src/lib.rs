@@ -217,7 +217,9 @@ pub use stack_push::{
     observe_remote_branch_tips,
 };
 pub use stack_submission::{
-    plan_stack_submission, plan_stack_subtree_submission, verify_submission_preview_is_current,
+    SubmissionCreateTarget, plan_stack_submission, plan_stack_subtree_submission,
+    plan_stack_subtree_submission_for_creation, verify_submission_preview_is_current,
+    verify_submission_preview_is_current_for_creation,
 };
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use stash::{

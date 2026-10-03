@@ -1,0 +1,31 @@
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AgentRunError {
+    #[error("agent run request is invalid")]
+    InvalidRequest,
+    #[error("agent run {run_id} was not found")]
+    NotFound { run_id: String },
+    #[error("agent run cannot transition from {from} to {to}")]
+    InvalidTransition { from: String, to: String },
+    #[error("agent run {run_id} has a different revision")]
+    RevisionConflict { run_id: String },
+    #[error("agent run {run_id} step conflicts with a recorded step")]
+    StepConflict { run_id: String },
+    #[error("agent run capacity is exhausted")]
+    Capacity,
+    #[error("required agent run isolation {required} is unavailable")]
+    IsolationUnavailable { required: String },
+    #[error("repository lease is occupied by {owner} on task {task_id}")]
+    LeaseOccupied { owner: String, task_id: String },
+    #[error("agent run {run_id} attempt {attempt} was fenced")]
+    LeaseFenced { run_id: String, attempt: u64 },
+    #[error("agent run {run_id} worktree identity changed")]
+    WorktreeChanged { run_id: String },
+    #[error("agent run {run_id} runner was lost")]
+    RunnerLost { run_id: String },
+    #[error("agent run {run_id} runner stop is unconfirmed")]
+    StopUnconfirmed { run_id: String },
+    #[error("agent run persistence failed")]
+    Persistence,
+    #[error("secure agent run identifier generation failed")]
+    RandomUnavailable,
+}

@@ -4,6 +4,9 @@ use specta::Type;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    AgentRun {
+        reason: IpcAgentRunRefusal,
+    },
     Stash {
         reason: IpcStashRefusal,
     },
@@ -67,6 +70,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::AgentRun { reason } => code == reason.code(),
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -92,6 +96,67 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcAgentRunRefusal {
+    InvalidRequest,
+    NotFound,
+    InvalidTransition,
+    RevisionConflict,
+    StepConflict,
+    Capacity,
+    IsolationUnavailable,
+    LeaseOccupied,
+    LeaseFenced,
+    WorktreeChanged,
+    RunnerLost,
+    StopUnconfirmed,
+    Persistence,
+    RandomUnavailable,
+}
+
+impl IpcAgentRunRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "agent_run_invalid_request",
+            Self::NotFound => "agent_run_not_found",
+            Self::InvalidTransition => "agent_run_invalid_transition",
+            Self::RevisionConflict => "agent_run_revision_conflict",
+            Self::StepConflict => "agent_run_step_conflict",
+            Self::Capacity => "agent_run_capacity",
+            Self::IsolationUnavailable => "agent_run_isolation_unavailable",
+            Self::LeaseOccupied => "agent_run_lease_occupied",
+            Self::LeaseFenced => "agent_run_lease_fenced",
+            Self::WorktreeChanged => "agent_run_worktree_changed",
+            Self::RunnerLost => "agent_run_runner_lost",
+            Self::StopUnconfirmed => "agent_run_stop_unconfirmed",
+            Self::Persistence => "agent_run_persistence",
+            Self::RandomUnavailable => "agent_run_random_unavailable",
+        }
+    }
+}
+
+impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
+    fn from(reason: &shared_errors::AgentRunError) -> Self {
+        match reason {
+            shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
+            shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,
+            shared_errors::AgentRunError::InvalidTransition { .. } => Self::InvalidTransition,
+            shared_errors::AgentRunError::RevisionConflict { .. } => Self::RevisionConflict,
+            shared_errors::AgentRunError::StepConflict { .. } => Self::StepConflict,
+            shared_errors::AgentRunError::Capacity => Self::Capacity,
+            shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
+            shared_errors::AgentRunError::LeaseOccupied { .. } => Self::LeaseOccupied,
+            shared_errors::AgentRunError::LeaseFenced { .. } => Self::LeaseFenced,
+            shared_errors::AgentRunError::WorktreeChanged { .. } => Self::WorktreeChanged,
+            shared_errors::AgentRunError::RunnerLost { .. } => Self::RunnerLost,
+            shared_errors::AgentRunError::StopUnconfirmed { .. } => Self::StopUnconfirmed,
+            shared_errors::AgentRunError::Persistence => Self::Persistence,
+            shared_errors::AgentRunError::RandomUnavailable => Self::RandomUnavailable,
         }
     }
 }
@@ -1038,6 +1103,9 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
 
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::AgentRun { reason } => {
+            Some(IpcRefusal::AgentRun { reason: reason.into() })
+        }
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {

@@ -3,6 +3,8 @@ mod branch_upstream;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
+mod agent_run;
+pub use agent_run::AgentRunError;
 pub mod branch_hygiene;
 pub mod branch_removal;
 pub mod dependency_insights_rules;
@@ -107,6 +109,8 @@ pub enum DispatchPhase {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("agent run refused: {reason}")]
+    AgentRun { reason: AgentRunError },
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]

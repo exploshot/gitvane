@@ -1,0 +1,75 @@
+use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
+
+const EXPECTED_RUN_ERRORS: usize = 14;
+
+#[test]
+fn agent_run_errors_have_distinct_codes_and_classes() {
+    let cases = [
+        (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),
+        (
+            AgentRunError::NotFound { run_id: "run".into() },
+            "agent_run_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            AgentRunError::InvalidTransition { from: "queued".into(), to: "completed".into() },
+            "agent_run_invalid_transition",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::RevisionConflict { run_id: "run".into() },
+            "agent_run_revision_conflict",
+            ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::StepConflict { run_id: "run".into() },
+            "agent_run_step_conflict",
+            ErrorClass::Conflict,
+        ),
+        (AgentRunError::Capacity, "agent_run_capacity", ErrorClass::Busy),
+        (
+            AgentRunError::IsolationUnavailable { required: "microVm".into() },
+            "agent_run_isolation_unavailable",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
+            "agent_run_lease_occupied",
+            ErrorClass::Busy,
+        ),
+        (
+            AgentRunError::LeaseFenced { run_id: "run".into(), attempt: 1 },
+            "agent_run_lease_fenced",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::WorktreeChanged { run_id: "run".into() },
+            "agent_run_worktree_changed",
+            ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::RunnerLost { run_id: "run".into() },
+            "agent_run_runner_lost",
+            ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::StopUnconfirmed { run_id: "run".into() },
+            "agent_run_stop_unconfirmed",
+            ErrorClass::Conflict,
+        ),
+        (AgentRunError::Persistence, "agent_run_persistence", ErrorClass::Internal),
+        (AgentRunError::RandomUnavailable, "agent_run_random_unavailable", ErrorClass::Internal),
+    ];
+    let mapped_code_count =
+        ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    assert!(mapped_code_count >= EXPECTED_RUN_ERRORS);
+    assert_eq!(cases.len(), mapped_code_count);
+    let mut codes = std::collections::HashSet::new();
+    for (reason, code, class) in cases {
+        let error = Error::AgentRun { reason };
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+        assert!(codes.insert(error.code()));
+    }
+    assert_eq!(codes.len(), EXPECTED_RUN_ERRORS);
+}

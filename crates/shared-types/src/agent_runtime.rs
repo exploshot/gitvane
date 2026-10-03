@@ -1,0 +1,336 @@
+use serde::{Deserialize, Serialize};
+use shared_errors::{AgentRunError, Error, Result};
+use specta::Type;
+use std::fmt;
+
+const ID_BYTES: usize = 16;
+const ID_HEX_BYTES: usize = ID_BYTES * 2;
+const MAX_RUN_GROUP_ID_BYTES: usize = 128;
+const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
+const MAX_TASK_REF_BYTES: usize = 4096;
+
+fn invalid_request() -> Error {
+    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+}
+
+fn decode_id(value: &str) -> Result<[u8; ID_BYTES]> {
+    if value.len() != ID_HEX_BYTES
+        || !value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(invalid_request());
+    }
+    let mut decoded = [0u8; ID_BYTES];
+    for (index, byte) in decoded.iter_mut().enumerate() {
+        let pair = value.get(index * 2..index * 2 + 2).ok_or_else(invalid_request)?;
+        *byte = u8::from_str_radix(pair, 16).map_err(|_| invalid_request())?;
+    }
+    Ok(decoded)
+}
+
+fn encode_id(bytes: &[u8; ID_BYTES]) -> String {
+    let mut encoded = String::with_capacity(ID_HEX_BYTES);
+    for byte in bytes {
+        encoded.push_str(&format!("{byte:02x}"));
+    }
+    encoded
+}
+
+macro_rules! run_id {
+    ($name:ident) => {
+        #[derive(
+            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+        )]
+        #[serde(try_from = "String", into = "String")]
+        #[specta(transparent)]
+        pub struct $name(#[specta(type = String)] [u8; ID_BYTES]);
+
+        impl $name {
+            pub fn generate() -> Result<Self> {
+                let mut bytes = [0u8; ID_BYTES];
+                getrandom::fill(&mut bytes)
+                    .map_err(|_| Error::AgentRun { reason: AgentRunError::RandomUnavailable })?;
+                Ok(Self(bytes))
+            }
+
+            pub fn from_bytes(bytes: [u8; ID_BYTES]) -> Self {
+                Self(bytes)
+            }
+
+            pub fn bytes(self) -> [u8; ID_BYTES] {
+                self.0
+            }
+
+            pub fn to_hex(self) -> String {
+                encode_id(&self.0)
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = Error;
+
+            fn try_from(value: String) -> Result<Self> {
+                Ok(Self(decode_id(&value)?))
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.to_hex()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&encode_id(&self.0))
+            }
+        }
+    };
+}
+
+run_id!(AgentRunId);
+run_id!(WorktreeId);
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+#[specta(transparent)]
+pub struct RunAttempt(u64);
+
+impl RunAttempt {
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub fn value(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct RunGroupId(String);
+
+impl RunGroupId {
+    pub fn new(value: String) -> Result<Self> {
+        Self::try_from(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for RunGroupId {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if value.is_empty()
+            || value.len() > MAX_RUN_GROUP_ID_BYTES
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(invalid_request());
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<RunGroupId> for String {
+    fn from(value: RunGroupId) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IsolationClass {
+    DirectProcess,
+    MicroVm,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunKind {
+    LocalTask,
+    Author,
+    Reviewer,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunState {
+    Queued,
+    Preparing,
+    Running,
+    Pausing,
+    Paused,
+    Cancelling,
+    Completed,
+    Failed,
+    Cancelled,
+    RecoveryBlocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunStepKind {
+    Admission,
+    WorktreeCreate,
+    RunnerStart,
+    Execution,
+    EgressDenied,
+    GuestExit,
+    OutputArtifact,
+    Pause,
+    Stop,
+    Reconcile,
+    WorktreeCleanup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunStepState {
+    Started,
+    Succeeded,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeDisposition {
+    None,
+    Active,
+    RetainedDirty,
+    RetainedUnknown,
+    CleanRemovable,
+    Removed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunFailure {
+    Admission,
+    IsolationUnavailable,
+    LeaseOccupied,
+    LeaseFenced,
+    WorktreeChanged,
+    RunnerLost,
+    RunnerFailed,
+    StopUnconfirmed,
+    Persistence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireAgentRunRequest")]
+pub struct AgentRunRequest {
+    pub repository_path: String,
+    pub kind: RunKind,
+    pub task_ref: String,
+    pub required_isolation: IsolationClass,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAgentRunRequest {
+    repository_path: String,
+    kind: RunKind,
+    task_ref: String,
+    required_isolation: IsolationClass,
+}
+
+impl AgentRunRequest {
+    pub fn new(
+        repository_path: String,
+        kind: RunKind,
+        task_ref: String,
+        required_isolation: IsolationClass,
+    ) -> Result<Self> {
+        let path = std::path::Path::new(&repository_path);
+        if repository_path.is_empty()
+            || repository_path.len() > MAX_REPOSITORY_PATH_BYTES
+            || repository_path.chars().any(char::is_control)
+            || !path.is_absolute()
+            || repository_path.split('/').any(|component| matches!(component, "." | ".."))
+            || task_ref.trim().is_empty()
+            || task_ref.len() > MAX_TASK_REF_BYTES
+            || task_ref.chars().any(char::is_control)
+        {
+            return Err(invalid_request());
+        }
+        Ok(Self { repository_path, kind, task_ref, required_isolation })
+    }
+}
+
+impl TryFrom<WireAgentRunRequest> for AgentRunRequest {
+    type Error = Error;
+
+    fn try_from(wire: WireAgentRunRequest) -> Result<Self> {
+        Self::new(wire.repository_path, wire.kind, wire.task_ref, wire.required_isolation)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentRun {
+    pub run_id: AgentRunId,
+    pub run_group_id: RunGroupId,
+    pub repository_id: String,
+    pub worktree_id: Option<WorktreeId>,
+    pub worktree_path: Option<String>,
+    pub kind: RunKind,
+    pub state: RunState,
+    pub required_isolation: IsolationClass,
+    pub actual_isolation: Option<IsolationClass>,
+    pub attempt: RunAttempt,
+    pub revision: u64,
+    pub disposition: WorktreeDisposition,
+    pub failure: Option<RunFailure>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentRunStep {
+    pub run_id: AgentRunId,
+    pub sequence: u64,
+    pub event_sequence: u64,
+    pub attempt: RunAttempt,
+    pub revision: u64,
+    pub run_state: RunState,
+    pub kind: RunStepKind,
+    pub state: RunStepState,
+    pub started_at_ms: i64,
+    pub finished_at_ms: Option<i64>,
+    pub failure: Option<RunFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentRunPage {
+    pub rows: Vec<AgentRun>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentRunEvent {
+    pub run_id: AgentRunId,
+    pub state: RunState,
+    pub revision: u64,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentWorktreeOwner {
+    pub repository_id: String,
+    pub worktree_id: WorktreeId,
+    pub worktree_path: String,
+    pub run_id: AgentRunId,
+    pub state: RunState,
+}

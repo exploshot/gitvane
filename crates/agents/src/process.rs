@@ -178,7 +178,8 @@ impl OwnedProcess {
     pub async fn wait_started(&self) -> WorkerResult<()> {
         let mut readiness = self.readiness.clone();
         loop {
-            match *readiness.borrow_and_update() {
+            let status = *readiness.borrow_and_update();
+            match status {
                 LaunchStatus::Ready => return Ok(()),
                 LaunchStatus::Failed => return Err(WorkerError::JoinFailed),
                 LaunchStatus::Pending => {

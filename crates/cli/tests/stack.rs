@@ -995,7 +995,7 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
     let mut stack: Stack = serde_json::from_str(&stacked.payload).unwrap();
     let parent_oid = git2::Oid::from_str(&stack.nodes[0].tip_oid).unwrap();
     let parent = stacked.fixture.repo.find_commit(parent_oid).unwrap();
-    let child_branch = "feature/child";
+    let child_branch = "feature-child";
     stacked.fixture.repo.branch(child_branch, &parent, false).unwrap();
     let child_oid = commit_on_branch(&stacked.fixture, child_branch, parent_oid, "child work");
     stack.nodes.push(StackNode {
@@ -1066,7 +1066,7 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
         matches!(&preview.planned_actions[3], StackSubmissionAction::CreateChangeRequest { branch_name, target_branch, .. } if branch_name == child_branch && target_branch == &stacked.node_branch)
     );
     let text = gitvane_cli::views::stack::submission_preview(&preview, "confirmation");
-    assert!(text.contains("feature/child"));
+    assert!(text.contains(child_branch));
     assert!(text.contains("Confirmation token: confirmation"));
     stacked.fixture.repo.remote("origin", stacked.fixture.path.to_str().unwrap()).unwrap();
     git_engine::verify_submission_preview_is_current_for_creation(
@@ -1589,6 +1589,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
     let operation = operation_for(&preview, operation_id.clone()).unwrap();
     let mut journal =
         SqlStackOperationJournal::new(Arc::clone(&sql), stack.repository_identity.clone());
+    let runtime_guard = runtime.enter();
     git_engine::StackOperationJournal::begin(&mut journal, &operation).unwrap();
     git_engine::StackOperationJournal::set_step_state(
         &mut journal,
@@ -1615,6 +1616,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         gitvane_core::stack_submission::now_unix_ms().unwrap(),
     )
     .unwrap();
+    drop(runtime_guard);
     let operation_id = operation_id.as_str().to_owned();
     let path = stacked.fixture.path.clone();
     let recovery_store = Arc::clone(&sql);
@@ -1692,6 +1694,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         let base_operation = operation_for(&base_preview, base_operation_id.clone()).unwrap();
         let mut base_journal =
             SqlStackOperationJournal::new(Arc::clone(&sql), stack.repository_identity.clone());
+        let runtime_guard = runtime.enter();
         git_engine::StackOperationJournal::begin(&mut base_journal, &base_operation).unwrap();
         git_engine::StackOperationJournal::set_step_state(
             &mut base_journal,
@@ -1718,6 +1721,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
             gitvane_core::stack_submission::now_unix_ms().unwrap(),
         )
         .unwrap();
+        drop(runtime_guard);
         let recovery_store = Arc::clone(&sql);
         let path = stacked.fixture.path.clone();
         let base_operation_id = base_operation_id.as_str().to_owned();

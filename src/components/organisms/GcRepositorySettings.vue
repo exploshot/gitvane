@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
+import { classifyRemoteProvider } from '@/composables/useRemoteProvider'
+import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
 import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
@@ -48,8 +51,36 @@ const emit = defineEmits<{
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   reloadSubmodules: []
 }>()
-const { repoPath, displayRepositoryPath, repositoryName, currentBranch, remoteNames } = storeToRefs(useRepositoryStore())
+const { repoPath, displayRepositoryPath, repositoryName, currentBranch, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
+const { accounts, accountsLoading, accountLoadDetails } = storeToRefs(useProvidersStore())
 const tab = ref<RepoSettingsTab>('general')
+const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
+  const provider = classifyRemoteProvider(remote.sanitizedUrl)
+  const kind = provider.kind
+  const matchingAccounts = provider.host === null ? [] : accounts.value.filter(account => {
+    if (kind === 'github' && account.kind !== 'gitHub') return false
+    if (kind === 'gitlab' && account.kind !== 'gitLab') return false
+    try {
+      const origin = new URL(account.webOrigin)
+      return (origin.protocol === 'https:' || origin.protocol === 'http:') && origin.hostname.toLowerCase() === provider.host
+    } catch {
+      return false
+    }
+  })
+  const accountKind = matchingAccounts[0]?.kind
+  const label = kind === 'github' || accountKind === 'gitHub' ? copy.providerGitHub
+    : kind === 'gitlab' || accountKind === 'gitLab' ? copy.providerGitLab : null
+  if (label === null) return { name: remote.name, status: copy.providerUnknown }
+  let accountStatus: string
+  if (accountsLoading.value) accountStatus = copy.providerLoading
+  else if (accountLoadDetails.value !== null) accountStatus = copy.providerLoadFailed
+  else if (matchingAccounts.length === 0) accountStatus = copy.providerNotConnected
+  else accountStatus = copy.providerConnected(matchingAccounts.map(account => account.login).join(', '))
+  return { name: remote.name, status: `${label} · ${accountStatus}` }
+}))
+watch(tab, selected => {
+  if (selected === 'integrations') void bootstrapProviderAccounts()
+})
 </script>
 
 <template>
@@ -66,10 +97,13 @@ const tab = ref<RepoSettingsTab>('general')
       <dl v-else-if="tab === 'general'">
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ currentBranch?.name ?? copy.detached }}</dd>
-        <dt>{{ copy.remotes }}</dt><dd>{{ remoteNames.length ? remoteNames.join(', ') : copy.noRemotes }}</dd>
+        <dt>{{ copy.remotes }}</dt><dd>{{ remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
-        <dl v-if="remoteNames.length"><template v-for="remote in remoteNames" :key="remote"><dt>{{ remote }}</dt><dd>{{ copy.providerUnknown }}</dd></template></dl>
+        <p v-if="remoteEntriesError" role="alert">{{ remoteEntriesError.message }}</p>
+        <p v-else-if="!remoteEntriesLoaded" role="status">{{ copy.remoteLoading }}</p>
+        <p v-else-if="remoteIntegrations.length === 0">{{ copy.noRemotes }}</p>
+        <dl v-else><template v-for="remote in remoteIntegrations" :key="remote.name"><dt data-ui="repo.settings.integration.name">{{ remote.name }}</dt><dd data-ui="repo.settings.integration.status">{{ remote.status }}</dd></template></dl>
         <GcIssueTrackerSettings />
       </template>
       <p v-else-if="tab === 'agents'">{{ copy.agentUnavailable }}</p>

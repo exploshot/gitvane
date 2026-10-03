@@ -32,6 +32,17 @@ describe('classifyRemoteProvider', () => {
       .toEqual({ kind: 'github', host: 'github.com' })
   })
 
+  it('classifies a GitLab scp-like remote without userinfo', () => {
+    expect(classifyRemoteProvider('gitlab.com:owner/repo.git'))
+      .toEqual({ kind: 'gitlab', host: 'gitlab.com' })
+  })
+
+  it('classifies GitLab HTTPS and ssh remote URLs', () => {
+    for (const url of ['https://gitlab.com/owner/repo.git', 'ssh://git@gitlab.com/owner/repo.git', 'git@gitlab.com:owner/repo.git']) {
+      expect(classifyRemoteProvider(url)).toEqual({ kind: 'gitlab', host: 'gitlab.com' })
+    }
+  })
+
   it('classifies a sanitized scp-like self-hosted remote as unknown but still reports the host', () => {
     expect(classifyRemoteProvider('gitlab.example.com:group/sub/repo.git'))
       .toEqual({ kind: 'unknown', host: 'gitlab.example.com' })

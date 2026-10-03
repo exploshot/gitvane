@@ -623,7 +623,7 @@ impl RunLifecycle {
             })
             .await?;
         if identity.repository_id != current.run.repository_id
-            || permit.grant().record().worktree_path() != identity.canonical_path.as_path()
+            || scope.permit.grant().record().worktree_path() != identity.canonical_path.as_path()
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
@@ -632,9 +632,9 @@ impl RunLifecycle {
             revision,
             RunTransition::WorktreeRecovered {
                 identity,
-                lease_id: permit.grant().record().holder().lease_id().to_hex(),
-                fence: permit.grant().record().fence(),
-                owner_instance_id: permit.grant().record().holder().owner().to_owned(),
+                lease_id: scope.permit.grant().record().holder().lease_id().to_hex(),
+                fence: scope.permit.grant().record().fence(),
+                owner_instance_id: scope.permit.grant().record().holder().owner().to_owned(),
             },
             now_ms,
         )

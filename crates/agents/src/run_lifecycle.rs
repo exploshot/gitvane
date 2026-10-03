@@ -482,6 +482,12 @@ pub struct ReconcileReport {
     pub settled: u64,
 }
 
+pub struct RepositoryLeaseScope<'a, P> {
+    pub repository_path: &'a str,
+    pub leased_root: &'a Path,
+    pub permit: &'a Arc<P>,
+}
+
 pub struct RunLifecycle {
     store: Arc<SqlStore>,
     runner: Arc<dyn AgentRunner>,
@@ -545,10 +551,8 @@ impl RunLifecycle {
         &self,
         run_id: AgentRunId,
         revision: u64,
-        repository_path: &str,
-        leased_root: &Path,
+        scope: RepositoryLeaseScope<'_, P>,
         worktree_id: shared_types::WorktreeId,
-        permit: &Arc<P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
@@ -569,8 +573,8 @@ impl RunLifecycle {
                 }),
             ));
         }
-        self.check_permit(&current, permit.as_ref())?;
-        let repository_path_owned = repository_path.to_owned();
+        self.check_permit(&current, scope.permit.as_ref())?;
+        let repository_path_owned = scope.repository_path.to_owned();
         let repository =
             tokio::task::spawn_blocking(move || repository_identity(&repository_path_owned))
                 .await
@@ -581,13 +585,15 @@ impl RunLifecycle {
         if repository != Path::new(&current.run.repository_id) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        if permit.grant().record().worktree_path() != leased_root.join(run_id.to_hex()).as_path() {
+        if scope.permit.grant().record().worktree_path()
+            != scope.leased_root.join(run_id.to_hex()).as_path()
+        {
             return Err(fenced(&current.run));
         }
-        let repository_path = repository_path.to_owned();
-        let leased_root = leased_root.to_path_buf();
+        let repository_path = scope.repository_path.to_owned();
+        let leased_root = scope.leased_root.to_path_buf();
         let identity = self
-            .with_publication(&current, permit, move || {
+            .with_publication(&current, scope.permit, move || {
                 create_agent_worktree(&repository_path, &leased_root, run_id, worktree_id)
             })
             .await?;
@@ -598,9 +604,7 @@ impl RunLifecycle {
         &self,
         run_id: AgentRunId,
         revision: u64,
-        repository_path: &str,
-        leased_root: &Path,
-        permit: &Arc<P>,
+        scope: RepositoryLeaseScope<'_, P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
@@ -610,11 +614,11 @@ impl RunLifecycle {
         if current.run.state != RunState::Preparing || current.run.worktree_id.is_some() {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
-        self.check_reconcile_permit(&current, permit.as_ref())?;
-        let repository_path = repository_path.to_owned();
-        let leased_root = leased_root.to_path_buf();
+        self.check_reconcile_permit(&current, scope.permit.as_ref())?;
+        let repository_path = scope.repository_path.to_owned();
+        let leased_root = scope.leased_root.to_path_buf();
         let identity = self
-            .with_publication(&current, permit, move || {
+            .with_publication(&current, scope.permit, move || {
                 identify_agent_worktree(&repository_path, &leased_root, run_id)
             })
             .await?;
@@ -677,8 +681,15 @@ impl RunLifecycle {
         if context.worktree.repository_id != current.run.repository_id {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        self.inspect_worktree(&current, &context.repository_path, &context.leased_root, permit)
-            .await?;
+        self.inspect_worktree(
+            &current,
+            &RepositoryLeaseScope {
+                repository_path: &context.repository_path,
+                leased_root: &context.leased_root,
+                permit,
+            },
+        )
+        .await?;
         let handle = self.start_with_fence(&current, permit, context).await?;
         match self
             .transition(run_id, revision, RunTransition::Started(self.runner.isolation()), now_ms)
@@ -852,9 +863,7 @@ impl RunLifecycle {
         &self,
         run_id: AgentRunId,
         revision: u64,
-        repository_path: &str,
-        leased_root: &Path,
-        permit: &Arc<P>,
+        scope: RepositoryLeaseScope<'_, P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
@@ -866,20 +875,20 @@ impl RunLifecycle {
                 current.run.state,
                 &RunTransition::Resume {
                     lease_id: String::new(),
-                    fence: permit.grant().record().fence(),
+                    fence: scope.permit.grant().record().fence(),
                     owner_instance_id: String::new(),
                 },
             ));
         }
-        self.check_reconcile_permit(&current, permit.as_ref())?;
-        self.inspect_worktree(&current, repository_path, leased_root, permit).await?;
+        self.check_reconcile_permit(&current, scope.permit.as_ref())?;
+        self.inspect_worktree(&current, &scope).await?;
         self.transition(
             run_id,
             revision,
             RunTransition::Resume {
-                lease_id: permit.grant().record().holder().lease_id().to_hex(),
-                fence: permit.grant().record().fence(),
-                owner_instance_id: permit.grant().record().holder().owner().to_owned(),
+                lease_id: scope.permit.grant().record().holder().lease_id().to_hex(),
+                fence: scope.permit.grant().record().fence(),
+                owner_instance_id: scope.permit.grant().record().holder().owner().to_owned(),
             },
             now_ms,
         )
@@ -889,9 +898,7 @@ impl RunLifecycle {
     pub async fn reconcile_one<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         current: AgentRunRecord,
-        repository_path: &str,
-        leased_root: &Path,
-        permit: &Arc<P>,
+        scope: RepositoryLeaseScope<'_, P>,
         observation: ReconcileObservation,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
@@ -906,10 +913,10 @@ impl RunLifecycle {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
         if observation == ReconcileObservation::LiveOwner {
-            self.check_permit(&current, permit.as_ref())?;
+            self.check_permit(&current, scope.permit.as_ref())?;
             return Ok(current);
         }
-        self.check_reconcile_permit(&current, permit.as_ref())?;
+        self.check_reconcile_permit(&current, scope.permit.as_ref())?;
         if observation == ReconcileObservation::Unknown {
             if current.run.state == RunState::RecoveryBlocked {
                 return Ok(current);
@@ -923,33 +930,28 @@ impl RunLifecycle {
                 )
                 .await;
         }
-        if current.run.worktree_id.is_some() {
-            if let Err(error) =
-                self.inspect_worktree(&current, repository_path, leased_root, permit).await
-            {
-                if matches!(
-                    error,
-                    Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }
-                ) {
-                    let failed = self
-                        .transition(
-                            current.run.run_id,
-                            current.run.revision,
-                            RunTransition::Failed(RunFailure::WorktreeChanged),
-                            now_ms,
-                        )
-                        .await?;
-                    return self
-                        .transition(
-                            failed.run.run_id,
-                            failed.run.revision,
-                            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                            now_ms,
-                        )
-                        .await;
-                }
-                return Err(error);
+        if current.run.worktree_id.is_some()
+            && let Err(error) = self.inspect_worktree(&current, &scope).await
+        {
+            if matches!(error, Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) {
+                let failed = self
+                    .transition(
+                        current.run.run_id,
+                        current.run.revision,
+                        RunTransition::Failed(RunFailure::WorktreeChanged),
+                        now_ms,
+                    )
+                    .await?;
+                return self
+                    .transition(
+                        failed.run.run_id,
+                        failed.run.revision,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                        now_ms,
+                    )
+                    .await;
             }
+            return Err(error);
         }
         let transition = match current.run.state {
             RunState::Cancelling => RunTransition::Cancelled,
@@ -992,15 +994,12 @@ impl RunLifecycle {
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let settled = match authority(&record)? {
                     Some((repository_path, leased_root, permit, observation)) => {
-                        self.reconcile_one(
-                            record.clone(),
-                            &repository_path,
-                            &leased_root,
-                            &permit,
-                            observation,
-                            now_ms,
-                        )
-                        .await?
+                        let scope = RepositoryLeaseScope {
+                            repository_path: &repository_path,
+                            leased_root: &leased_root,
+                            permit: &permit,
+                        };
+                        self.reconcile_one(record.clone(), scope, observation, now_ms).await?
                     }
                     None => {
                         if record.run.state == RunState::RecoveryBlocked
@@ -1049,9 +1048,7 @@ impl RunLifecycle {
         &self,
         run_id: AgentRunId,
         revision: u64,
-        repository_path: &str,
-        leased_root: &Path,
-        permit: &Arc<P>,
+        scope: RepositoryLeaseScope<'_, P>,
         stop: RunnerStopReport,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
@@ -1079,15 +1076,15 @@ impl RunLifecycle {
         if !stop.confirmed || !stop.publication_settled {
             return Err(stop_unconfirmed(run_id));
         }
-        self.check_terminal_permit(&current, permit.as_ref())?;
+        self.check_terminal_permit(&current, scope.permit.as_ref())?;
         if now_ms < current.run.updated_at_ms {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
         let identity = self.worktree_identity(&current)?;
         let inspection = self
-            .with_publication(&current, permit, {
-                let repository_path = repository_path.to_owned();
-                let leased_root = leased_root.to_path_buf();
+            .with_publication(&current, scope.permit, {
+                let repository_path = scope.repository_path.to_owned();
+                let leased_root = scope.leased_root.to_path_buf();
                 let identity = identity.clone();
                 move || {
                     inspect_agent_worktree(&repository_path, &leased_root, &identity).map_err(
@@ -1124,9 +1121,9 @@ impl RunLifecycle {
                         now_ms,
                     )
                     .await?;
-                let repository_path = repository_path.to_owned();
-                let leased_root = leased_root.to_path_buf();
-                self.with_publication(&pending, permit, move || {
+                let repository_path = scope.repository_path.to_owned();
+                let leased_root = scope.leased_root.to_path_buf();
+                self.with_publication(&pending, scope.permit, move || {
                     remove_clean_agent_worktree(&repository_path, &leased_root, &identity)
                 })
                 .await?;
@@ -1547,16 +1544,14 @@ impl RunLifecycle {
     async fn inspect_worktree<P: RepositoryLeasePermit + Sync + 'static>(
         &self,
         record: &AgentRunRecord,
-        repository_path: &str,
-        leased_root: &Path,
-        permit: &Arc<P>,
+        scope: &RepositoryLeaseScope<'_, P>,
     ) -> Result<()> {
         let identity = self.worktree_identity(record)?;
-        let repository_path = repository_path.to_owned();
-        let leased_root = leased_root.to_path_buf();
+        let repository_path = scope.repository_path.to_owned();
+        let leased_root = scope.leased_root.to_path_buf();
         let run_id = record.run.run_id;
         let inspection = self
-            .with_publication(record, permit, move || {
+            .with_publication(record, scope.permit, move || {
                 inspect_agent_worktree(&repository_path, &leased_root, &identity).map_err(|_| {
                     run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
                 })

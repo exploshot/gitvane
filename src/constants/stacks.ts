@@ -371,6 +371,7 @@ export const STACK_COPY = {
   submissionCheckProvider: 'Check the provider state before retrying.',
   submissionUnconfirmed: 'Unconfirmed action:',
   submissionActionLeasePush: (branchName: string) => `Push ${branchName}`,
+  submissionActionCreateChangeRequest: (branchName: string, targetBranch: string) => `Create PR for ${branchName} targeting ${targetBranch}`,
   submissionActionRetarget: (branchName: string) => `Retarget ${branchName}`,
   submissionActionUnstack: (branchName: string) => `Remove ${branchName} from its native stack`,
   submissionActionAdd: (branchName: string) => `Add ${branchName} to its native stack`,

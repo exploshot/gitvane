@@ -142,7 +142,7 @@ export const STACK_STEP_LABELS = {
 
 export const STACK_ACTION_LABELS = {
   refUpdate: 'Update ref', push: 'Push', retargetBase: 'Retarget base', recordImport: 'Record import',
-  leasePush: 'Lease push', submissionRetargetBase: 'Retarget PR base', unstackPullRequest: 'Unstack PR',
+  leasePush: 'Lease push', createChangeRequest: 'Create PR', submissionRetargetBase: 'Retarget PR base', unstackPullRequest: 'Unstack PR',
   addToNativeStack: 'Add to native stack', createNativeStack: 'Create native stack',
 } as const satisfies Record<StackOperationStep['action']['kind'], string>
 

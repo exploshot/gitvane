@@ -213,6 +213,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   cycleDetected: 'The stack parent relationships form a loop. Choose parents that lead back to the trunk.',
   edgeForkNotAncestor: 'A recorded fork commit is no longer in the child branch history. Refresh the stack and review its parent relationship.',
   observedTipMissing: 'GitVane has no current commit for a stack branch. Refresh the repository before trying again.',
+  branchTipMissing: 'A stack branch no longer exists. Restore the branch or remove it from the stack before trying again.',
   expectedTipMismatch: 'A branch moved since GitVane read it. Refresh the repository and review the updated stack.',
   forkNotAncestorOfParentTip: 'The recorded fork commit is no longer in the parent branch history. Refresh the stack and review its base.',
   observedProviderItemsExceeded: 'The provider snapshot is larger than GitVane can process in one operation. Reduce the requested set of change requests.',

@@ -964,6 +964,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::CheckedOutBranchMissing { .. } => 87,
         StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
         StackRejection::StackSubmissionBaseUnavailable { .. } => 89,
+        StackRejection::BranchTipMissing { .. } => 90,
     }
 }
 

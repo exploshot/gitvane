@@ -1,0 +1,201 @@
+#![cfg(unix)]
+
+use agents::{
+    LeaseService, RepositoryLeaseFence, RunTransition, SystemLeaseClock, apply_run_transition,
+};
+use git_engine::AgentWorktreeIdentity;
+use shared_errors::{AgentRunError, Error};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunRequest, IsolationClass, RunFailure, RunKind, RunState, WorktreeId,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use store::open_app_sql_store;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const AGENT_WORKERS: usize = 4;
+const FIRST_EVENT_SEQUENCE: u64 = 0;
+const PAGE_LIMIT: u32 = 10;
+const TASK_REF: &str = "fixture-task";
+const OWNER: &str = "fixture-owner";
+const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const FIRST_FENCE: u64 = 1;
+
+struct Fixture {
+    _scratch: tempfile::TempDir,
+    path: PathBuf,
+    scope: Arc<RepositoryScope>,
+    services: RunServices,
+    store: Arc<store::SqlStore>,
+}
+
+async fn fixture() -> Fixture {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let path = scratch.path().join("repository");
+    git2::Repository::init(&path).expect("repository");
+    let path = path.canonicalize().expect("canonical repository");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let services = RunServices::new(
+        Arc::clone(&scope),
+        Arc::clone(&store),
+        GitScheduler::default(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+    )
+    .expect("run services");
+    services.reconcile().await.expect("startup reconciliation");
+    Fixture { _scratch: scratch, path, scope, services, store }
+}
+
+fn request(path: &std::path::Path) -> AgentRunRequest {
+    AgentRunRequest::new(
+        path.to_str().expect("UTF-8 repository").to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+    )
+    .expect("valid run request")
+}
+
+#[tokio::test]
+async fn admitted_run_start_get_list_cancel_and_revision_conflict() {
+    let fixture = fixture().await;
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("admitted run");
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(fixture.services.get(run.run_id).await.expect("get run"), run);
+    let page = fixture
+        .services
+        .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
+        .await
+        .expect("list runs");
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].run_id, run.run_id);
+    assert!(matches!(
+        fixture.services.cancel(run.run_id, run.revision + 1).await,
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    let cancelled =
+        fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued run");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert!(cancelled.revision > run.revision);
+    assert_eq!(
+        fixture.services.cancel(run.run_id, cancelled.revision).await.expect("idempotent cancel"),
+        cancelled
+    );
+    let events = fixture
+        .services
+        .events_since(fixture.path.to_str().expect("UTF-8 path").to_owned(), FIRST_EVENT_SEQUENCE)
+        .await
+        .expect("events");
+    assert_eq!(events.len(), 3);
+    assert!(events.windows(2).all(|pair| pair[0].sequence < pair[1].sequence));
+}
+
+#[tokio::test]
+async fn invalid_ids_paths_and_pause_refuse() {
+    let fixture = fixture().await;
+    assert!(AgentRunId::try_from("bad".to_owned()).is_err());
+    assert!(matches!(
+        fixture.services.list("relative".to_owned(), None, PAGE_LIMIT).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("admitted run");
+    assert!(matches!(
+        fixture.services.pause(run.run_id, run.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
+    ));
+    assert!(matches!(
+        fixture.services.resume(run.run_id, run.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn occupied_repository_lease_refuses_admission() {
+    let fixture = fixture().await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+        .expect("incumbent lease");
+    assert!(matches!(
+        fixture.services.submit(request(&fixture.path)).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+    ));
+    hold.release().expect("release lease");
+}
+
+#[tokio::test]
+async fn startup_reconciliation_keeps_queued_run_and_does_not_abort() {
+    let fixture = fixture().await;
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("admitted run");
+    let report = fixture.services.reconcile().await.expect("startup reconciliation");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 0);
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("run row").run.state,
+        RunState::Queued
+    );
+}
+
+#[tokio::test]
+async fn startup_reconciliation_retains_vanished_worktree_as_typed_unavailable() {
+    let fixture = fixture().await;
+    let run = fixture.services.submit(request(&fixture.path)).await.expect("admitted run");
+    let current = fixture.store.get_agent_run(run.run_id).await.expect("run row");
+    let (prepared, step) = apply_run_transition(
+        &current,
+        &RunTransition::Prepare {
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
+        run.updated_at_ms,
+    )
+    .expect("prepare transition");
+    fixture
+        .store
+        .transition_agent_run(run.run_id, run.revision, prepared.clone(), step)
+        .await
+        .expect("persist prepare");
+    let worktree_id = WorktreeId::generate().expect("worktree ID");
+    let vanished =
+        fixture.path.parent().expect("repository parent").join("runs").join(run.run_id.to_hex());
+    let (created, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(AgentWorktreeIdentity {
+            repository_id: run.repository_id.clone(),
+            worktree_id,
+            canonical_path: vanished,
+            admin_identity: format!("gitvane-agent-{}-{worktree_id}", run.run_id),
+        }),
+        run.updated_at_ms,
+    )
+    .expect("worktree transition");
+    fixture
+        .store
+        .transition_agent_run(run.run_id, prepared.run.revision, created, step)
+        .await
+        .expect("persist worktree identity");
+    let report = fixture.services.reconcile().await.expect("reconcile unavailable worktree");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 1);
+    let retained = fixture.store.get_agent_run(run.run_id).await.expect("retained row");
+    assert_eq!(retained.run.state, RunState::RecoveryBlocked);
+    assert_eq!(retained.run.failure, Some(RunFailure::WorktreeChanged));
+}

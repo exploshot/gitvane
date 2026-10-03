@@ -24,7 +24,7 @@ const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
 const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
 const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 3] = [
-    ("start_agent_run", "submit", "admit"),
+    ("start_agent_run", "submit", "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
     ("subscribe_agent_runs", "events_since", "admit_path"),
 ];
@@ -1682,21 +1682,27 @@ fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
         .collect();
     assert!(!methods.is_empty());
     let admit_path = methods.get("admit_path").expect("run path admission helper");
-    assert!(EngineScan::of_block(&admit_path.block).calls.contains("admit"));
+    let path_calls = EngineScan::of_block(&admit_path.block).calls;
+    assert!(!path_calls.is_empty());
+    assert!(path_calls.contains("admit"));
+    let admit_queued = methods.get("admit_queued").expect("run admission helper");
+    let queued_calls = EngineScan::of_block(&admit_queued.block).calls;
+    assert!(!queued_calls.is_empty());
+    assert!(queued_calls.contains("admit"));
     let mut verified = BTreeSet::new();
     for (command, method, admission) in AGENT_RUN_SCOPED_COMMANDS {
         let (signature, block) = universe.commands.get(command).expect("registered run command");
         let scan = EngineScan::of_block(block);
+        assert!(!scan.calls.is_empty());
         assert!(
             takes_repository_path(signature) || command == "start_agent_run",
             "{command} must be repository scoped"
         );
         assert!(scan.calls.contains(method), "{command} must call {method}");
         let method = methods.get(method).expect("run service method");
-        assert!(
-            EngineScan::of_block(&method.block).calls.contains(admission),
-            "{command} must reach {admission}"
-        );
+        let method_calls = EngineScan::of_block(&method.block).calls;
+        assert!(!method_calls.is_empty());
+        assert!(method_calls.contains(admission), "{command} must reach {admission}");
         assert!(verified.insert(command.to_owned()));
     }
     verified

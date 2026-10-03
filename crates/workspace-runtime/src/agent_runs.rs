@@ -507,7 +507,6 @@ impl RunServices {
     }
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.kind != RunKind::LocalTask
             || record.run.required_isolation != IsolationClass::DirectProcess
@@ -522,6 +521,7 @@ impl RunServices {
         if record.run.state != RunState::Paused {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }

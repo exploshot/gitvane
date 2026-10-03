@@ -379,8 +379,18 @@ impl RepositoryScope {
     ) -> shared_errors::Result<RestoredGrant> {
         match RepositoryIdentity::from_directory(canonical) {
             Ok(identity) if identity.as_str() == recorded_identity => {
-                self.grant_repository_identity(identity, canonical, GrantSource::RestoredGrant)?;
-                Ok(RestoredGrant::Granted)
+                match self.grant_repository_identity(
+                    identity,
+                    canonical,
+                    GrantSource::RestoredGrant,
+                ) {
+                    Ok(()) => Ok(RestoredGrant::Granted),
+                    Err(
+                        shared_errors::Error::Repo { .. }
+                        | shared_errors::Error::RepositoryNotFound { .. },
+                    ) => Ok(RestoredGrant::Unavailable),
+                    Err(error) => Err(error),
+                }
             }
             Ok(_) => Ok(RestoredGrant::IdentityMismatch),
             Err(RepositoryIdentityError::Metadata { .. }) => Ok(RestoredGrant::Unavailable),

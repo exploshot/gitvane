@@ -322,6 +322,22 @@ fn admissions_are_bound_to_the_issuing_scope_not_just_inode_and_generation() {
 }
 
 #[test]
+fn restoration_reports_a_repository_that_can_no_longer_be_opened_as_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let broken = root.path().join("broken");
+    git2::Repository::init(&broken).unwrap();
+    let recorded = repository_identity_from_directory(&broken).unwrap();
+    std::fs::remove_file(broken.join(".git").join("HEAD")).unwrap();
+    assert!(git2::Repository::open(&broken).is_err());
+    let scope = RepositoryScope::default();
+    assert_eq!(
+        scope.restore_repository_grant(recorded.as_str(), &broken).unwrap(),
+        RestoredGrant::Unavailable
+    );
+    assert_eq!(scope.list().unwrap().len(), 0);
+}
+
+#[test]
 fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance() {
     let root = tempfile::tempdir().unwrap();
     let original = root.path().join("original");

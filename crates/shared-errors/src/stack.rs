@@ -266,6 +266,8 @@ pub enum StackRejection {
     StackSubmissionNothingToSubmit { stack_id: String },
     #[error("stack '{stack_id}' changed since the submission preview was built")]
     StackSubmissionPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since sync loaded it")]
+    StackSyncStale { stack_id: String },
     #[error(
         "submission operation '{operation_id}' was interrupted; review its journal before retrying"
     )]

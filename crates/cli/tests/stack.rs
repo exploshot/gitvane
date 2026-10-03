@@ -2,9 +2,13 @@ use crate::common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
+use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, sync_stack_impl};
 use serde_json::Value;
+use shared_errors::{Error, StackRejection};
+use shared_types::Stack;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
@@ -14,6 +18,18 @@ const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
 const BUSY_EXIT: i32 = 6;
+
+struct NoCancellation;
+
+impl StackJobContext for NoCancellation {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
+        Ok(false)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
 
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
     if !store::sql_database_path(data_dir).exists() {
@@ -274,6 +290,56 @@ fn sync_adopts_fast_forwarded_stack_branch_tips() {
     let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1, "expected one synchronized node: {reply}");
     assert_eq!(nodes[0]["tipOid"], new_tip.to_string());
+}
+
+#[tokio::test]
+async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
+    let stacked = stacked_fixture();
+    let (exit, show_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{show_reply}");
+    let stale: Stack = serde_json::from_value(show_reply["result"]["data"].clone()).unwrap();
+    let mut updated_payload: Value = serde_json::from_str(&stacked.payload).unwrap();
+    updated_payload["frozenBranches"] = serde_json::json!([stacked.node_branch.clone()]);
+    let updated_payload = updated_payload.to_string();
+    let (exit, update_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "update", stacked.stack_id.as_str(), "--payload", &updated_payload],
+    );
+    assert_eq!(exit, 0, "{update_reply}");
+    let node_ref = format!("refs/heads/{}", stacked.node_branch);
+    let original_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
+    commit_on_branch(&stacked.fixture, &stacked.node_branch, original_tip, "advance feature");
+    let store = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
+    let repo_path = stacked.fixture.path.to_str().unwrap().to_owned();
+    let canonical = git_engine::repository_identity(&repo_path).unwrap();
+    let error = tokio::task::spawn_blocking(move || {
+        sync_stack_impl(&STACK_SERVICES, store, repo_path, stale, canonical, &NoCancellation)
+    })
+    .await
+    .unwrap()
+    .expect_err("stale stack must be rejected");
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSyncStale { stack_id } }
+            if stack_id == stacked.stack_id
+    ));
+    let (exit, persisted) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{persisted}");
+    let nodes = persisted["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "expected one stored node: {persisted}");
+    assert_eq!(nodes[0]["tipOid"], original_tip.to_string());
+    let frozen = persisted["result"]["data"]["frozenBranches"].as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "expected one retained frozen branch: {persisted}");
+    assert_eq!(frozen[0], stacked.node_branch);
 }
 
 #[test]

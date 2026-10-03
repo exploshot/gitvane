@@ -552,6 +552,7 @@ pub enum IpcStackRefusal {
     StackCheckoutRefreshNothingStale,
     StackSubmissionNothingToSubmit,
     StackSubmissionPreviewStale,
+    StackSyncStale,
     StackSubmissionInterrupted,
     StackSubmissionProviderAccountUnavailable,
     StackSubmissionUnboundChangeRequest,
@@ -774,6 +775,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::StackSubmissionPreviewStale { .. } => {
                 Self::StackSubmissionPreviewStale
             }
+            shared_errors::StackRejection::StackSyncStale { .. } => Self::StackSyncStale,
             shared_errors::StackRejection::StackSubmissionInterrupted { .. } => {
                 Self::StackSubmissionInterrupted
             }

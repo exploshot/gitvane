@@ -249,6 +249,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   stackSubmissionBaseUnavailable: 'An ancestor outside this subtree has no current published branch or open pull request to use as its base. Publish the ancestor before submitting this subtree.',
   stackSubmissionNothingToSubmit: 'This stack has no changes to submit.',
   stackSubmissionPreviewStale: 'This stack changed since the submission preview. Preview it again before submitting.',
+  stackSyncStale: 'This stack changed while it was being synced. Sync it again.',
   stackSubmissionInterrupted: 'A previous submission stopped while sending a change. Review its operation before retrying.',
   stackSubmissionProviderAccountUnavailable: 'The provider account for this stack is unavailable. Reconnect it before submitting.',
   stackSubmissionUnboundChangeRequest: 'A change request in this stack has no provider binding. Refresh the stack before submitting.',

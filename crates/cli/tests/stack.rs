@@ -12,8 +12,15 @@ use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 6] =
-    ["list", "show", "preview", "restore-points", "discover-local", "discover-provider"];
+const STACK_READS: [&str; 7] = [
+    "list",
+    "show",
+    "preview",
+    "restore-points",
+    "discover-local",
+    "discover-provider",
+    "reconcile",
+];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
@@ -95,10 +102,10 @@ fn commit_on_branch(
     let tree = parent.tree().unwrap();
     let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
     let branch_ref = format!("refs/heads/{branch_name}");
-    fixture
-        .repo
-        .commit(Some(&branch_ref), &signature, &signature, message, &tree, &[&parent])
-        .unwrap()
+    let tip =
+        fixture.repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap();
+    fixture.repo.find_reference(&branch_ref).unwrap().set_target(tip, message).unwrap();
+    tip
 }
 
 fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
@@ -357,7 +364,7 @@ fn sync_refuses_a_rewritten_stack_branch_tip() {
         &["stack", "sync", stacked.stack_id.as_str()],
     );
     assert_eq!(exit, 4, "{reply}");
-    assert_failure(&reply, "stack", "refusal");
+    assert_failure(&reply, "stack", "refused");
     assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
     assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), rewritten_tip);
 }
@@ -378,7 +385,7 @@ fn sync_refuses_a_missing_stack_branch_tip() {
         &["stack", "sync", stacked.stack_id.as_str()],
     );
     assert_eq!(exit, 4, "{reply}");
-    assert_failure(&reply, "stack", "refusal");
+    assert_failure(&reply, "stack", "refused");
     assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
 }
 
@@ -882,7 +889,9 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     let node = stacked.node_branch.as_str();
     let mutations: Vec<Vec<&str>> = vec![
         vec!["create", "--payload", stacked.payload.as_str()],
+        vec!["update", stack_id, "--payload", stacked.payload.as_str()],
         vec!["delete", stack_id],
+        vec!["sync", stack_id],
         vec!["restack", stack_id],
         vec!["continue", UNKNOWN_OPERATION, node],
         vec!["skip", UNKNOWN_OPERATION, node],

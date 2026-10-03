@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use git_engine::CommitAncestry;
 use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
@@ -1341,7 +1340,7 @@ pub fn sync_stack_impl(
             }
             Err(error) => return Err(error),
         };
-        if !repository.is_ancestor(&node.tip_oid, &current_tip_oid)? {
+        if !git_engine::CommitAncestry::is_ancestor(&repository, &node.tip_oid, &current_tip_oid)? {
             return Err(Error::Stack {
                 reason: shared_errors::StackRejection::ExpectedTipMismatch {
                     branch_name: node.branch_name.clone(),

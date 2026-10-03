@@ -4,7 +4,7 @@ use shared_errors::{BranchIntegrationRejection, Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 90;
+const STACK_REFUSAL_VARIANTS: usize = 91;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {

@@ -985,6 +985,10 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         ),
         (StackRejection::StackSyncStale { stack_id: STACK_ONE.to_string() }, STACK_ONE.to_string()),
         (
+            StackRejection::BranchTipMissing { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
+        (
             StackRejection::ExpectedTipMismatch {
                 branch_name: BRANCH_A.to_string(),
                 expected_oid: oid(A_SEED),

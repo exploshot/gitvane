@@ -110,20 +110,20 @@ pub fn plan_stack_subtree_submission_for_creation(
                 lease_fence: (*lease_fence).clone(),
             });
         }
-        if layer.provider_binding.is_none() {
-            if let Some(target) = creation {
-                let parent = stack
-                    .edges
-                    .iter()
-                    .find(|edge| edge.primary && edge.child_branch == layer.branch_name)
-                    .ok_or_else(|| stale(validated))?;
-                planned_actions.push(StackSubmissionAction::CreateChangeRequest {
-                    branch_name: layer.branch_name.clone(),
-                    target_branch: parent.parent_branch.clone(),
-                    account_id: target.account_id.clone(),
-                    repository: target.repository.clone(),
-                });
-            }
+        if layer.provider_binding.is_none()
+            && let Some(target) = creation
+        {
+            let parent = stack
+                .edges
+                .iter()
+                .find(|edge| edge.primary && edge.child_branch == layer.branch_name)
+                .ok_or_else(|| stale(validated))?;
+            planned_actions.push(StackSubmissionAction::CreateChangeRequest {
+                branch_name: layer.branch_name.clone(),
+                target_branch: parent.parent_branch.clone(),
+                account_id: target.account_id.clone(),
+                repository: target.repository.clone(),
+            });
         }
     }
     validate_existing_chain_bases(validated, projection, &selected, &tips)?;

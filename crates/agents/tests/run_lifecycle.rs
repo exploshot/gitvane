@@ -151,9 +151,9 @@ fn transition_matrix_covers_every_state_and_event() {
     let mut illegal = 0;
     for state in states {
         for (index, event) in events.iter().enumerate() {
-            let worktree_path = if state == RunState::Preparing && matches!(index, 1 | 13) {
-                None
-            } else if state == RunState::Queued {
+            let worktree_path = if state == RunState::Queued
+                || (state == RunState::Preparing && matches!(index, 1 | 13))
+            {
                 None
             } else {
                 Some(WORKTREE_PATH)

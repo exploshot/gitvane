@@ -18,6 +18,8 @@ use crate::sql::worker::SqlStore;
 const INSERT_OPERATION: &str = "microvm_insert";
 const TRANSITION_OPERATION: &str = "microvm_transition";
 const RESIDUE_OPERATION: &str = "microvm_residue";
+const IDENTITY_OPERATION: &str = "microvm_identity";
+const OAUTH_REVOKE_OPERATION: &str = "microvm_oauth_revoke";
 const LIST_OPERATION: &str = "microvm_list_unsettled";
 const MAX_IDENTITY_BYTES: usize = 4096;
 const MAX_RESIDUE_ITEMS: usize = 256;
@@ -43,6 +45,7 @@ pub struct MicroVmRecord {
     pub worktree_identity: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    pub oauth_revoked_at_ms: Option<i64>,
     pub residue: Vec<TeardownResidue>,
 }
 
@@ -62,6 +65,7 @@ struct DbMicroVmSession {
     worktree_identity: String,
     created_at_ms: i64,
     updated_at_ms: i64,
+    oauth_revoked_at_ms: Option<i64>,
 }
 
 #[derive(Queryable, Insertable)]
@@ -163,6 +167,7 @@ impl DbMicroVmSession {
             worktree_identity: record.worktree_identity.clone(),
             created_at_ms: now,
             updated_at_ms: now,
+            oauth_revoked_at_ms: None,
         })
     }
 
@@ -185,6 +190,7 @@ impl DbMicroVmSession {
             worktree_identity: self.worktree_identity,
             created_at_ms: self.created_at_ms,
             updated_at_ms: self.updated_at_ms,
+            oauth_revoked_at_ms: self.oauth_revoked_at_ms,
             residue,
         };
         if record.sidecar_digest.as_deref().is_some_and(|digest| !valid_digest(digest))
@@ -192,6 +198,7 @@ impl DbMicroVmSession {
             || !valid_identity(&record.scratch_path)
             || !valid_identity(&record.worktree_identity)
             || record.updated_at_ms < record.created_at_ms
+            || record.oauth_revoked_at_ms.is_some_and(|when| when < record.created_at_ms)
         {
             return Err(persistence());
         }
@@ -286,6 +293,68 @@ impl MicroVmRepository {
         })
     }
 
+    pub fn record_microvm_process_identity(
+        connection: &mut SqliteConnection,
+        id: &MicroVmSessionId,
+        identity: &str,
+    ) -> Result<()> {
+        if !valid_identity(identity) {
+            return Err(invalid_input());
+        }
+        write_transaction(connection, IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
+            let current: Option<(String, i64)> = microvm_sessions::table
+                .find(id.as_str())
+                .select((microvm_sessions::state, microvm_sessions::updated_at_ms))
+                .first(connection)
+                .optional()
+                .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            let (state, updated) = current.ok_or_else(|| missing(id))?;
+            if decode::<MicroVmState>(state)? != MicroVmState::Booting {
+                return Err(stale_state());
+            }
+            diesel::update(microvm_sessions::table.find(id.as_str()))
+                .set((
+                    microvm_sessions::process_identity.eq(identity),
+                    microvm_sessions::updated_at_ms.eq(current_time_ms()?.max(updated)),
+                ))
+                .execute(connection)
+                .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            Ok(())
+        })
+    }
+
+    pub fn record_microvm_profile_revoked(
+        connection: &mut SqliteConnection,
+        id: &MicroVmSessionId,
+    ) -> Result<()> {
+        write_transaction(
+            connection,
+            OAUTH_REVOKE_OPERATION,
+            MICROVM_SESSIONS_TABLE,
+            |connection| {
+                let current: Option<(String, i64)> = microvm_sessions::table
+                    .find(id.as_str())
+                    .select((microvm_sessions::state, microvm_sessions::updated_at_ms))
+                    .first(connection)
+                    .optional()
+                    .map_err(sql_err(OAUTH_REVOKE_OPERATION, MICROVM_SESSIONS_TABLE))?;
+                let (state, updated) = current.ok_or_else(|| missing(id))?;
+                if decode::<MicroVmState>(state)? == MicroVmState::Stopped {
+                    return Err(stale_state());
+                }
+                let now = current_time_ms()?.max(updated);
+                diesel::update(microvm_sessions::table.find(id.as_str()))
+                    .set((
+                        microvm_sessions::oauth_revoked_at_ms.eq(Some(now)),
+                        microvm_sessions::updated_at_ms.eq(now),
+                    ))
+                    .execute(connection)
+                    .map_err(sql_err(OAUTH_REVOKE_OPERATION, MICROVM_SESSIONS_TABLE))?;
+                Ok(())
+            },
+        )
+    }
+
     pub fn record_microvm_residue(
         connection: &mut SqliteConnection,
         id: &MicroVmSessionId,
@@ -369,6 +438,24 @@ impl SqlStore {
     ) -> Result<()> {
         self.call(move |connection| {
             MicroVmRepository::transition_microvm_state(connection, &id, expected, next)
+        })
+        .await
+    }
+
+    pub async fn record_microvm_process_identity(
+        &self,
+        id: MicroVmSessionId,
+        identity: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            MicroVmRepository::record_microvm_process_identity(connection, &id, &identity)
+        })
+        .await
+    }
+
+    pub async fn record_microvm_profile_revoked(&self, id: MicroVmSessionId) -> Result<()> {
+        self.call(move |connection| {
+            MicroVmRepository::record_microvm_profile_revoked(connection, &id)
         })
         .await
     }

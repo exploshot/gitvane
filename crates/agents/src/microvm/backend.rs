@@ -276,6 +276,9 @@ pub trait BackendDriver: Send + Sync {
     fn stop(&self, grace: Duration) -> Result<GuestExit>;
     fn wait(&self) -> GuestExitFuture<'_>;
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>>;
+    fn recovery_identity(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 pub struct BackendHandle {
@@ -294,6 +297,9 @@ impl BackendHandle {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         self.inner.connect_vsock(port)
+    }
+    pub fn recovery_identity(&self) -> Result<Option<String>> {
+        self.inner.recovery_identity()
     }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {
         Self { inner }

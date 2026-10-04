@@ -102,7 +102,7 @@ impl ScratchLayer {
         &self.session
     }
 
-    pub(crate) fn scratch_path(&self) -> PathBuf {
+    pub fn scratch_path(&self) -> PathBuf {
         self.root.path.join(self.session.as_str()).join(SCRATCH_NAME)
     }
 
@@ -189,6 +189,23 @@ impl ScratchLayer {
             residue.extend(discard_directory(root, &session, None)?);
         }
         Ok(residue)
+    }
+
+    pub(crate) fn reclaim_recorded(
+        session: &MicroVmSessionId,
+        recorded_path: &Path,
+    ) -> Result<Vec<TeardownResidue>> {
+        let parent = recorded_path
+            .parent()
+            .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+        let root_path = parent
+            .parent()
+            .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+        let root = ScratchRoot::new(root_path.to_path_buf())?;
+        if recorded_path != root.path.join(session.as_str()).join(SCRATCH_NAME) {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        discard_directory(&root, session, None)
     }
 }
 

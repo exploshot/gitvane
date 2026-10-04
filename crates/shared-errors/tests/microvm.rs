@@ -57,3 +57,18 @@ fn microvm_display_redacts_residue_and_invalid_input() {
     let refusal = MicroVmSessionId::try_from("/private/secret".to_owned()).unwrap_err();
     assert!(!refusal.to_string().contains("/private/secret"));
 }
+
+#[test]
+fn missing_virtualization_entitlement_is_a_typed_redacted_refusal() {
+    let refusal = Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::MissingEntitlement,
+    };
+    assert_eq!(refusal.code(), "microvm_refused");
+    assert_eq!(refusal.class(), ErrorClass::Refused);
+    assert_eq!(
+        refusal.to_string(),
+        "microVM refused at preflight: virtualization entitlement unavailable"
+    );
+    assert!(!refusal.to_string().contains("/private/"));
+}

@@ -37,8 +37,8 @@ if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
 	codesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$sidecar"
 	codesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$app"
 else
-	codesign --force --sign - "$sidecar"
-	codesign --force --sign - "$app"
+	codesign --force --entitlements "$entitlements" --sign - "$sidecar"
+	codesign --force --entitlements "$entitlements" --sign - "$app"
 fi
 codesign --verify --deep --strict --verbose=2 "$app"
 

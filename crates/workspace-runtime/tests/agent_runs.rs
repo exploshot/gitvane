@@ -1355,8 +1355,30 @@ async fn ownership_reports_vanished_worktree_and_repository() {
         .expect("vanished row");
     assert_eq!(vanished.availability, AgentWorktreeAvailability::Unavailable);
     assert!(vanished.owner.is_none());
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    std::fs::remove_dir_all(repository.path().join("worktrees").join(&identity.admin_identity))
+        .expect("remove vanished worktree administration");
+    let listed = git_engine::list_worktrees(&repository_path).expect("Git worktrees");
+    assert_eq!(listed.len(), 1);
+    let snapshot = fixture
+        .services
+        .list_worktree_ownership(repository_path.clone())
+        .await
+        .expect("pruned worktree snapshot");
+    let AgentWorktreeOwnershipSnapshot::Available { rows } = snapshot else {
+        panic!("repository must be available");
+    };
+    assert_eq!(rows.len(), 2);
+    let vanished = rows
+        .iter()
+        .find(|row| row.worktree.path == identity.canonical_path.to_str().expect("path"))
+        .expect("pruned row");
+    assert_eq!(vanished.availability, AgentWorktreeAvailability::Unavailable);
+    assert!(vanished.owner.is_none());
     let displaced_repository = fixture._scratch.path().join("displaced-repository");
     std::fs::rename(&fixture.path, &displaced_repository).expect("displace repository");
+    std::os::unix::fs::symlink(fixture._scratch.path().join("missing-repository"), &fixture.path)
+        .expect("dangling repository link");
     let snapshot = fixture
         .services
         .list_worktree_ownership(repository_path.clone())

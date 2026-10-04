@@ -29,6 +29,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   listAgentRuns: notFixtured('listAgentRuns'),
   getAgentRunReplay: notFixtured('getAgentRunReplay'),
   listAgentWorktreeOwners: notFixtured('listAgentWorktreeOwners'),
+  getAgentSessionDescription: notFixtured('getAgentSessionDescription'),
   cancelAgentRun: notFixtured('cancelAgentRun'),
   pauseAgentRun: notFixtured('pauseAgentRun'),
   resumeAgentRun: notFixtured('resumeAgentRun'),

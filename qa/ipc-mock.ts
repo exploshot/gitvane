@@ -105,6 +105,7 @@ import type {
   ReviewNodeId,
   ReviewTabRepositoryResolution,
   RunLocalChecksOutcome,
+  SessionDescription,
   SshConfigHosts,
   StoreIdentity,
   Stack,
@@ -170,6 +171,15 @@ const AGENT_RUN: AgentRun = {
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
+const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
+const AGENT_SESSION_DESCRIPTION: SessionDescription = {
+  sessionId: AGENT_RUN_ID,
+  runId: AGENT_RUN_ID,
+  isolation: 'microVm',
+  architecture: 'aarch64',
+  state: 'ready',
+  guestManifestSha256: AGENT_GUEST_MANIFEST_SHA256,
+}
 const CANONICALIZE_PATH_REQUIRED = 'canonicalize_repository_path requires a string path'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -656,6 +666,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
   get_agent_run_replay: (): AgentRunReplay => AGENT_RUN_REPLAY,
   list_agent_worktree_owners: (): AgentWorktreeOwnershipSnapshot => AGENT_WORKTREE_OWNERS,
+  get_agent_session_description: (): SessionDescription => AGENT_SESSION_DESCRIPTION,
   cancel_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'cancelled', revision: 1 }),
   pause_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'paused', revision: 1 }),
   resume_agent_run: (): AgentRun => AGENT_RUN,

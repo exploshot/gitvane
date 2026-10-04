@@ -4,7 +4,7 @@ Generated from Cargo.lock and pnpm-lock.yaml.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 731
+Cargo packages: 732
 npm packages: 379
 
 Cargo:
@@ -372,6 +372,7 @@ objc2-ui-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2-uniform-type-identifiers@0.2.2 | MIT
 objc2-user-notifications@0.2.2 | MIT
 objc2-user-notifications@0.3.2 | Zlib OR Apache-2.0 OR MIT
+objc2-virtualization@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2-web-kit@0.2.2 | MIT
 objc2-web-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2@0.5.2 | MIT

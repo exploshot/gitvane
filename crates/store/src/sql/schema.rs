@@ -15,6 +15,7 @@ diesel::table! {
         worktree_identity -> Text,
         created_at_ms -> BigInt,
         updated_at_ms -> BigInt,
+        oauth_revoked_at_ms -> Nullable<BigInt>,
     }
 }
 

@@ -18,8 +18,9 @@ use crate::sql_support::{open_in, scratch, user_table_names};
 const GUEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SIDECAR_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const EXPECTED_UNSETTLED: usize = 2;
-const EXPECTED_COLUMNS: usize = 13;
+const EXPECTED_COLUMNS: usize = 14;
 const MICROVM_MIGRATION_VERSION: &str = "00000000000062";
+const OAUTH_MIGRATION_VERSION: &str = "00000000000063";
 const SESSION_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_sessions') ORDER BY cid";
 const RESIDUE_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_residue') ORDER BY cid";
 const MICROVM_TABLES: [&str; 2] = ["microvm_sessions", "microvm_residue"];
@@ -113,6 +114,9 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
             .count(),
         MICROVM_TABLES.len()
     );
+    let reverted_oauth =
+        connection.revert_last_migration(MIGRATIONS).expect("revert oauth migration");
+    assert_eq!(reverted_oauth.to_string(), OAUTH_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert microvm migration");
     assert_eq!(reverted.to_string(), MICROVM_MIGRATION_VERSION);
     let after_tables = user_table_names(&mut connection);
@@ -131,6 +135,8 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     );
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply microvm migration");
     assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
+    let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
+    assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
     assert!(
         MicroVmRepository::list_unsettled_microvms(&mut connection)
@@ -360,9 +366,57 @@ fn schema_has_only_resource_columns_and_no_secret_column() {
             "worktree_identity",
             "created_at_ms",
             "updated_at_ms",
+            "oauth_revoked_at_ms",
         ]
     );
     let residue_names: Vec<&str> =
         residue_columns.iter().map(|column| column.name.as_str()).collect();
     assert_eq!(residue_names, vec!["session_id", "kind", "identifier", "observed_at_ms"]);
+}
+
+#[test]
+fn profile_revocation_is_durable_without_persisting_payload() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 9);
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    MicroVmRepository::record_microvm_profile_revoked(&mut connection, &new.session.session_id)
+        .expect("revoked");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("list");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].oauth_revoked_at_ms.is_some());
+    assert_eq!(rows[0].process_identity, new.process_identity);
+}
+
+#[test]
+fn process_identity_is_persisted_only_while_booting() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 10);
+    let id = &new.session.session_id;
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Preparing,
+        MicroVmState::Booting,
+    )
+    .expect("booting");
+    let identity = r#"{"vm":{"pid":42,"start_ticks":100},"runtime_directory":"/private/runtime"}"#;
+    MicroVmRepository::record_microvm_process_identity(&mut connection, id, identity)
+        .expect("identity");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].process_identity, identity);
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Booting,
+        MicroVmState::Ready,
+    )
+    .expect("ready");
+    assert!(matches!(
+        MicroVmRepository::record_microvm_process_identity(&mut connection, id, "replacement"),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    ));
 }

@@ -36,6 +36,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const VSOCK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
 const KERNEL_NAME: &str = "kernel";
 const BASE_DISK_NAME: &str = "base-disk";
@@ -234,6 +235,20 @@ impl BackendDriver for VzActor {
         let file = rx
             .recv_timeout(VSOCK_CONNECT_TIMEOUT)
             .map_err(|_| failure(MicroVmStage::Stream, &self.session_id))??;
+        let timeout =
+            libc::timeval { tv_sec: VSOCK_READ_TIMEOUT.as_secs() as libc::time_t, tv_usec: 0 };
+        let configured = unsafe {
+            libc::setsockopt(
+                file.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVTIMEO,
+                (&timeout as *const libc::timeval).cast(),
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            )
+        };
+        if configured != 0 {
+            return Err(failure(MicroVmStage::Stream, &self.session_id));
+        }
         Ok(Box::new(file))
     }
 }

@@ -16,6 +16,7 @@ use std::{
 };
 
 use rustix::fs::{Mode, OFlags, open, openat};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
@@ -49,6 +50,9 @@ const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
 const MAX_API_STATUS_BYTES: usize = 128;
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
+const PROC_START_FIELD_INDEX: usize = 19;
+const MIN_SIGNALABLE_PID: i32 = 2;
+const PIDFD_FLAGS: libc::c_uint = 0;
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
@@ -305,6 +309,25 @@ impl SocketPaths {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProcessProof {
+    pid: u32,
+    start_ticks: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryProof {
+    boot_id: String,
+    vm: ProcessProof,
+    virtiofsd: ProcessProof,
+    runtime_directory: PathBuf,
+    api_socket: PathBuf,
+    vsock_socket: PathBuf,
+    virtiofs_socket: PathBuf,
+}
+
 struct Children {
     vm: Option<Child>,
     virtiofsd: Option<Child>,
@@ -520,6 +543,24 @@ fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
 }
 
 impl BackendDriver for LinuxDriver {
+    fn recovery_identity(&self) -> Result<Option<String>> {
+        let state = self.lock()?;
+        let vm = state.vm.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        let virtiofsd =
+            state.virtiofsd.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        let proof = RecoveryProof {
+            boot_id: read_boot_id(&self.session_id)?,
+            vm: process_proof(vm.id(), &self.session_id)?,
+            virtiofsd: process_proof(virtiofsd.id(), &self.session_id)?,
+            runtime_directory: self.directory.clone(),
+            api_socket: self.paths.api.clone(),
+            vsock_socket: self.paths.vsock.clone(),
+            virtiofs_socket: self.paths.virtiofs.clone(),
+        };
+        serde_json::to_string(&proof)
+            .map(Some)
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))
+    }
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         self.cleanup(grace, true)
     }
@@ -761,6 +802,145 @@ fn reap(
             *child = None;
         }
     }
+}
+
+fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
+    let start_ticks =
+        read_start_ticks(pid, session)?.ok_or_else(|| failed(MicroVmStage::Boot, session))?;
+    Ok(ProcessProof { pid, start_ticks })
+}
+
+const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
+
+fn read_boot_id(session: &MicroVmSessionId) -> Result<String> {
+    let boot_id = std::fs::read_to_string(BOOT_ID_PATH)
+        .map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    let boot_id = boot_id.trim();
+    if boot_id.is_empty() {
+        return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    Ok(boot_id.to_owned())
+}
+
+fn read_start_ticks(pid: u32, session: &MicroVmSessionId) -> Result<Option<u64>> {
+    let path = PathBuf::from(format!("/proc/{pid}/stat"));
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(failed(MicroVmStage::Reconcile, session)),
+    };
+    let fields = data.rsplit_once(')').ok_or_else(|| failed(MicroVmStage::Reconcile, session))?.1;
+    let start = fields
+        .split_whitespace()
+        .nth(PROC_START_FIELD_INDEX)
+        .ok_or_else(|| failed(MicroVmStage::Reconcile, session))?
+        .parse::<u64>()
+        .map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    Ok(Some(start))
+}
+
+fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
+    let pid = i32::try_from(proof.pid).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    if pid < MIN_SIGNALABLE_PID || proof.start_ticks == 0 {
+        return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, PIDFD_FLAGS) };
+    if descriptor < 0 {
+        if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+            && read_start_ticks(proof.pid, session)?.is_none()
+        {
+            return Ok(());
+        }
+        return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    let fd = unsafe { File::from_raw_fd(descriptor as i32) };
+    if read_start_ticks(proof.pid, session)? != Some(proof.start_ticks) {
+        return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    let signaled = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            libc::SIGKILL,
+            std::ptr::null::<libc::siginfo_t>(),
+            PIDFD_FLAGS,
+        )
+    };
+    if signaled != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
+        return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    let mut status = 0;
+    let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
+    loop {
+        let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if waited == pid || read_start_ticks(proof.pid, session)? != Some(proof.start_ticks) {
+            return Ok(());
+        }
+        if waited < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ECHILD) {
+            return Err(failed(MicroVmStage::Reconcile, session));
+        }
+        if Instant::now() >= deadline {
+            return Err(failed(MicroVmStage::Reconcile, session));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec<TeardownResidue>> {
+    let proof: RecoveryProof =
+        serde_json::from_str(identity).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    let path = &proof.runtime_directory;
+    if !path.is_absolute()
+        || proof.vm.pid == proof.virtiofsd.pid
+        || path.file_name().and_then(|name| name.to_str()) != Some(session.as_str())
+        || proof.api_socket != path.join(API_SOCKET)
+        || proof.vsock_socket != path.join(VSOCK_SOCKET)
+        || proof.virtiofs_socket != path.join(VIRTIO_SOCKET)
+    {
+        return Err(failed(MicroVmStage::Reconcile, session));
+    }
+    let same_boot = proof.boot_id == read_boot_id(session)?;
+    let mut residue = Vec::new();
+    if same_boot {
+        for (process, kind) in
+            [(&proof.vm, ResidueKind::VmProcess), (&proof.virtiofsd, ResidueKind::VirtioFsProcess)]
+        {
+            if recover_process(process, session).is_err() {
+                residue.push(TeardownResidue { kind, identifier: process.pid.to_string() });
+            }
+        }
+    }
+    if !residue.is_empty() {
+        return Ok(residue);
+    }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(residue),
+        Err(_) => return Ok(vec![socket_residue(path)]),
+    };
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != RUNTIME_MODE
+    {
+        return Ok(vec![socket_residue(path)]);
+    }
+    for socket in [&proof.api_socket, &proof.vsock_socket, &proof.virtiofs_socket] {
+        match std::fs::symlink_metadata(socket) {
+            Ok(metadata) if metadata.file_type().is_socket() => {
+                if std::fs::remove_file(socket).is_err() {
+                    residue.push(socket_residue(socket));
+                }
+            }
+            Ok(_) => residue.push(socket_residue(socket)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => residue.push(socket_residue(socket)),
+        }
+    }
+    if residue.is_empty() && std::fs::remove_dir(path).is_err() {
+        residue.push(socket_residue(path));
+    }
+    Ok(residue)
 }
 
 fn map_exit(status: ExitStatus) -> GuestExit {

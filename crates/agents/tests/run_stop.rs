@@ -340,6 +340,14 @@ impl MicroVmBackendHandle for FakeMicroVmBackend {
         self.status.subscribe()
     }
 
+    fn take_events(
+        &self,
+    ) -> shared_errors::Result<tokio::sync::mpsc::Receiver<shared_types::microvm::SessionEvent>>
+    {
+        let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+        Ok(receiver)
+    }
+
     fn cancel(&self) {}
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {

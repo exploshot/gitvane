@@ -11,7 +11,9 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
     RunStepKind, RunStepState, WorktreeDisposition,
 };
-use shared_types::microvm::{GuestExit, MicroVmSessionId, TeardownReport, TeardownResidue};
+use shared_types::microvm::{
+    GuestExit, MicroVmSessionId, SessionEvent, TeardownReport, TeardownResidue,
+};
 use shared_types::remote_workers::WorkerOutcome;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -105,6 +107,7 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn session_id(&self) -> MicroVmSessionId;
     fn isolation(&self) -> IsolationClass;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
+    fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
 }
@@ -160,6 +163,17 @@ impl RunHandle {
 
     pub fn isolation(&self) -> IsolationClass {
         self.runner.isolation()
+    }
+
+    pub fn take_micro_vm_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => backend.take_events(),
+            RunHandleKind::DirectProcess(_) => {
+                Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", IsolationClass::MicroVm),
+                }))
+            }
+        }
     }
 
     pub fn inspect_micro_vm(&self) -> AgentRunFuture<RunnerLiveness> {

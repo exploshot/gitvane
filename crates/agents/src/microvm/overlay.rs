@@ -102,7 +102,7 @@ impl ScratchLayer {
         &self.session
     }
 
-    pub(crate) fn scratch_path(&self) -> PathBuf {
+    pub fn scratch_path(&self) -> PathBuf {
         self.root.path.join(self.session.as_str()).join(SCRATCH_NAME)
     }
 

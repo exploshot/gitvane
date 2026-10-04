@@ -31,7 +31,20 @@ const FENCE_CHECKPOINT_QUEUE_CAPACITY: usize = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerLiveness {
     Alive,
-    Exited,
+    Exited(RunnerExitEvidence),
+    Fenced,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerExitEvidence {
+    Process(WorkerOutcome),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerStopVerdict {
+    Exited(RunnerExitEvidence),
+    Fenced,
     Unknown,
 }
 
@@ -39,13 +52,17 @@ pub enum RunnerLiveness {
 pub struct RunnerStopReport {
     run_id: AgentRunId,
     attempt: RunAttempt,
-    confirmed: bool,
+    verdict: RunnerStopVerdict,
     publication_settled: bool,
 }
 
 impl RunnerStopReport {
     pub fn confirmed(self) -> bool {
-        self.confirmed
+        matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced)
+    }
+
+    pub fn verdict(self) -> RunnerStopVerdict {
+        self.verdict
     }
 }
 
@@ -80,8 +97,7 @@ impl RunHandle {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcessStatus {
     Running,
-    ExitedSuccess,
-    ExitedFailure,
+    Exited(WorkerOutcome),
     Unconfirmed,
 }
 
@@ -112,6 +128,11 @@ pub trait AgentRunner: Send + Sync {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle>;
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness>;
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport>;
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict>;
 }
 
 pub struct DirectProcessRunner {
@@ -180,16 +201,7 @@ impl AgentRunner for DirectProcessRunner {
             let monitored = Arc::clone(&process);
             tokio::spawn(async move {
                 let settled = match monitored.wait().await {
-                    Ok(WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE }) => {
-                        ProcessStatus::ExitedSuccess
-                    }
-                    Ok(_) => ProcessStatus::ExitedFailure,
-                    Err(error)
-                        if matches!(error.error, WorkerError::Cancelled)
-                            && error.outcome.is_some() =>
-                    {
-                        ProcessStatus::ExitedFailure
-                    }
+                    Ok(outcome) => ProcessStatus::Exited(outcome),
                     Err(_) => ProcessStatus::Unconfirmed,
                 };
                 status.send_replace(settled);
@@ -207,12 +219,13 @@ impl AgentRunner for DirectProcessRunner {
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
         let status = *handle.status.borrow();
-        let run_id = handle.run_id;
         Box::pin(async move {
             match status {
                 ProcessStatus::Running => Ok(RunnerLiveness::Alive),
-                ProcessStatus::ExitedSuccess => Ok(RunnerLiveness::Exited),
-                ProcessStatus::ExitedFailure => Err(runner_lost(run_id)),
+                ProcessStatus::Exited(WorkerOutcome::Fenced {}) => Ok(RunnerLiveness::Fenced),
+                ProcessStatus::Exited(outcome) => {
+                    Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)))
+                }
                 ProcessStatus::Unconfirmed => Ok(RunnerLiveness::Unknown),
             }
         })
@@ -226,18 +239,32 @@ impl AgentRunner for DirectProcessRunner {
         Box::pin(async move {
             process.cancel();
             while *status.borrow_and_update() == ProcessStatus::Running {
-                status.changed().await.map_err(|_| stop_unconfirmed(run_id))?;
+                if status.changed().await.is_err() {
+                    return Ok(RunnerStopReport {
+                        run_id,
+                        attempt,
+                        verdict: RunnerStopVerdict::Unknown,
+                        publication_settled: false,
+                    });
+                }
             }
-            Ok(RunnerStopReport {
-                run_id,
-                attempt,
-                confirmed: matches!(
-                    *status.borrow(),
-                    ProcessStatus::ExitedSuccess | ProcessStatus::ExitedFailure
-                ),
-                publication_settled: false,
-            })
+            let verdict = match *status.borrow() {
+                ProcessStatus::Exited(WorkerOutcome::Fenced {}) => RunnerStopVerdict::Fenced,
+                ProcessStatus::Exited(outcome) => {
+                    RunnerStopVerdict::Exited(RunnerExitEvidence::Process(outcome))
+                }
+                ProcessStatus::Running | ProcessStatus::Unconfirmed => RunnerStopVerdict::Unknown,
+            };
+            Ok(RunnerStopReport { run_id, attempt, verdict, publication_settled: false })
         })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
     }
 }
 
@@ -490,8 +517,7 @@ fn fenced(run: &AgentRun) -> Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReconcileObservation {
     LiveOwner,
-    StoppedAndFenced,
-    Unknown,
+    LostHandle,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -717,7 +743,7 @@ impl RunLifecycle {
             Ok(record) => Ok((record, handle)),
             Err(error) => {
                 let report = self.runner.stop(&handle).await?;
-                if !report.confirmed {
+                if !report.confirmed() {
                     return Err(stop_unconfirmed(run_id));
                 }
                 Err(error)
@@ -780,7 +806,7 @@ impl RunLifecycle {
                 }
                 Err(error) => return Err(error),
             };
-            if !report.confirmed {
+            if !report.confirmed() {
                 return self
                     .transition(
                         run_id,
@@ -865,7 +891,7 @@ impl RunLifecycle {
             }
             Err(error) => return Err(error),
         };
-        if !report.confirmed {
+        if !report.confirmed() {
             return self
                 .transition(
                     run_id,
@@ -931,12 +957,24 @@ impl RunLifecycle {
         {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
-        if observation == ReconcileObservation::LiveOwner {
-            self.check_permit(&current, scope.permit.as_ref())?;
-            return Ok(current);
-        }
-        self.check_reconcile_permit(&current, scope.permit.as_ref())?;
-        if observation == ReconcileObservation::Unknown {
+        let verdict = match observation {
+            ReconcileObservation::LiveOwner => {
+                self.check_permit(&current, scope.permit.as_ref())?;
+                return Ok(current);
+            }
+            ReconcileObservation::LostHandle => {
+                self.check_reconcile_permit(&current, scope.permit.as_ref())?;
+                match self.runner.recover_lost(current.run.run_id, current.run.attempt).await {
+                    Ok(verdict) => verdict,
+                    Err(Error::AgentRun {
+                        reason:
+                            AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
+                    }) => RunnerStopVerdict::Unknown,
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        if verdict == RunnerStopVerdict::Unknown {
             if current.run.state == RunState::RecoveryBlocked {
                 return Ok(current);
             }
@@ -1092,7 +1130,7 @@ impl RunLifecycle {
         if stop.run_id != run_id || stop.attempt != current.run.attempt {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
-        if !stop.confirmed || !stop.publication_settled {
+        if !stop.confirmed() || !stop.publication_settled {
             return Err(stop_unconfirmed(run_id));
         }
         self.check_terminal_permit(&current, scope.permit.as_ref())?;
@@ -1230,9 +1268,6 @@ impl RunLifecycle {
                 Ok(current)
             }
             Ok(RunnerLiveness::Unknown) => {
-                if *handle.publication.borrow() == PublicationState::Fenced {
-                    return Err(fenced(&current.run));
-                }
                 self.transition(
                     run_id,
                     revision,
@@ -1241,12 +1276,14 @@ impl RunLifecycle {
                 )
                 .await
             }
-            Ok(RunnerLiveness::Exited) => {
+            Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
+                code: SUCCESS_EXIT_CODE,
+            }))) => {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 self.transition(run_id, revision, RunTransition::Completed, now_ms).await
             }
-            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }) => {
+            Ok(RunnerLiveness::Exited(_)) | Ok(RunnerLiveness::Fenced) => {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
@@ -1269,6 +1306,15 @@ impl RunLifecycle {
                     Ok(failed)
                 }
             }
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }) => {
+                self.transition(
+                    run_id,
+                    revision,
+                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    now_ms,
+                )
+                .await
+            }
             Err(error) => Err(error),
         }
     }
@@ -1285,7 +1331,7 @@ impl RunLifecycle {
         }
         if publication_state == PublicationState::Active {
             let mut report = self.runner.stop(handle).await?;
-            if report.confirmed {
+            if report.confirmed() {
                 self.wait_publication(record, handle).await?;
                 report.publication_settled = true;
             }
@@ -1370,7 +1416,7 @@ impl RunLifecycle {
             if publication.checkpoint().is_err() {
                 let stopped = runner.stop(&handle).await;
                 let error = match stopped {
-                    Ok(report) if report.confirmed => fenced(&run),
+                    Ok(report) if report.confirmed() => fenced(&run),
                     Ok(_) | Err(_) => stop_unconfirmed(run.run_id),
                 };
                 let unconfirmed = matches!(

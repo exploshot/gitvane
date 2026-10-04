@@ -11,6 +11,23 @@ use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 const NONCE_BYTES: usize = 32;
 const HTTPS_PORT: u16 = 443;
 const MAX_DNS_LABEL_BYTES: usize = 63;
+const IPV6_GLOBAL_UNICAST_MASK: u16 = 0xe000;
+const IPV6_GLOBAL_UNICAST_PREFIX: u16 = 0x2000;
+const IPV6_TRANSITION_PREFIX: u16 = 0x2002;
+const IPV6_SPECIAL_PREFIX: u16 = 0x2001;
+const IPV6_TEREDO_SUFFIX: u16 = 0;
+const IPV6_DOCUMENTATION_SUFFIX: u16 = 0x0db8;
+const NON_GLOBAL_V4_NETWORKS: &[(Ipv4Addr, u8)] = &[
+    (Ipv4Addr::new(0, 0, 0, 0), 8),
+    (Ipv4Addr::new(100, 64, 0, 0), 10),
+    (Ipv4Addr::new(192, 0, 0, 0), 24),
+    (Ipv4Addr::new(192, 0, 2, 0), 24),
+    (Ipv4Addr::new(192, 88, 99, 0), 24),
+    (Ipv4Addr::new(198, 18, 0, 0), 15),
+    (Ipv4Addr::new(198, 51, 100, 0), 24),
+    (Ipv4Addr::new(203, 0, 113, 0), 24),
+    (Ipv4Addr::new(240, 0, 0, 0), 4),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EgressMethod {
@@ -61,6 +78,14 @@ impl AllowedHost {
         }
         Ok(Self { host: host.to_owned(), methods })
     }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn methods(&self) -> &[EgressMethod] {
+        &self.methods
+    }
 }
 
 pub struct EgressPolicy {
@@ -70,6 +95,10 @@ pub struct EgressPolicy {
 impl EgressPolicy {
     pub fn new(hosts: Vec<AllowedHost>) -> Self {
         Self { hosts }
+    }
+
+    pub fn hosts(&self) -> &[AllowedHost] {
+        &self.hosts
     }
 }
 
@@ -183,6 +212,16 @@ impl EgressProxy {
             Some(host) if valid_host(host) && host.parse::<IpAddr>().is_err() => host,
             _ => return Err(EgressRefusal::InvalidRequest),
         };
+        let authority = request
+            .url
+            .strip_prefix("https://")
+            .ok_or(EgressRefusal::InvalidRequest)?
+            .split(['/', '?', '#'])
+            .next()
+            .ok_or(EgressRefusal::InvalidRequest)?;
+        if authority != host {
+            return Err(EgressRefusal::InvalidRequest);
+        }
         if !self
             .policy
             .hosts
@@ -271,11 +310,8 @@ impl Channel {
         &self.session
     }
 
-    pub fn require_active(&self) -> Result<()> {
-        if !self.active.load(Ordering::Acquire) {
-            return Err(refused());
-        }
-        Ok(())
+    pub fn require_active(&self, gateway: &mut Gateway) -> Result<()> {
+        gateway.check_channel(self)
     }
 }
 
@@ -323,12 +359,27 @@ impl Gateway {
         result.map_err(|_| refused())
     }
 
-    pub fn revoke(&mut self) {
-        self.active.store(false, Ordering::Release);
+    fn check_channel(&mut self, channel: &Channel) -> Result<()> {
+        let result =
+            if !Arc::ptr_eq(&self.active, &channel.active) || channel.session != self.session {
+                Err(EgressRefusal::WrongSession)
+            } else if !self.active.load(Ordering::Acquire) {
+                Err(EgressRefusal::Revoked)
+            } else {
+                Ok(())
+            };
         self.events.push(EgressEvent {
             session: self.session.clone(),
-            decision: EgressDecision::Refused(EgressRefusal::Revoked),
+            decision: match &result {
+                Ok(_) => EgressDecision::Allowed,
+                Err(reason) => EgressDecision::Refused(reason.clone()),
+            },
         });
+        result.map_err(|_| refused())
+    }
+
+    pub fn revoke(&mut self) {
+        self.active.store(false, Ordering::Release);
     }
 }
 
@@ -354,27 +405,27 @@ fn forbidden(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(ip) => forbidden_v4(ip),
         IpAddr::V6(ip) => {
-            if let Some(mapped) = ip.to_ipv4_mapped() {
+            if let Some(mapped) = ip.to_ipv4() {
                 return forbidden_v4(mapped);
             }
-            let first = ip.segments()[0];
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || first & 0xfe00 == 0xfc00
-                || first & 0xffc0 == 0xfe80
+            let segments = ip.segments();
+            segments[0] & IPV6_GLOBAL_UNICAST_MASK != IPV6_GLOBAL_UNICAST_PREFIX
+                || segments[0] == IPV6_TRANSITION_PREFIX
+                || (segments[0] == IPV6_SPECIAL_PREFIX
+                    && (segments[1] == IPV6_TEREDO_SUFFIX
+                        || segments[1] == IPV6_DOCUMENTATION_SUFFIX))
         }
     }
 }
 
 fn forbidden_v4(ip: Ipv4Addr) -> bool {
-    let octets = ip.octets();
     ip.is_private()
         || ip.is_loopback()
         || ip.is_link_local()
         || ip.is_multicast()
         || ip.is_unspecified()
-        || (octets[0] == 100 && octets[1] & 0xc0 == 0x40)
-        || octets[0] == 0
-        || ip == Ipv4Addr::BROADCAST
+        || NON_GLOBAL_V4_NETWORKS.iter().any(|(network, prefix)| {
+            let mask = u32::MAX << (u32::BITS - u32::from(*prefix));
+            u32::from(ip) & mask == u32::from(*network) & mask
+        })
 }

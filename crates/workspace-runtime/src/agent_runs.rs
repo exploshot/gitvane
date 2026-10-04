@@ -350,10 +350,7 @@ impl RunServices {
                 let queue_notify = Arc::clone(&self.queue_notify);
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
-                    if let Err(error) = terminal.await {
-                        eprintln!("agent run terminal observation failed: {error}");
-                        return;
-                    }
+                    let terminal_result = terminal.await;
                     let mut entries = live.lock().await;
                     let Some(entry) = entries.get(&run_id) else {
                         return;
@@ -375,16 +372,32 @@ impl RunServices {
                             return;
                         }
                     };
-                    match lifecycle
-                        .settle(
-                            run_id,
-                            current.run.revision,
-                            entry.permit.as_ref(),
-                            entry.handle.as_ref(),
-                            now,
-                        )
-                        .await
-                    {
+                    let settled = match terminal_result {
+                        Ok(()) => {
+                            lifecycle
+                                .settle(
+                                    run_id,
+                                    current.run.revision,
+                                    entry.permit.as_ref(),
+                                    entry.handle.as_ref(),
+                                    now,
+                                )
+                                .await
+                        }
+                        Err(error) => {
+                            eprintln!("agent run terminal observation failed: {error}");
+                            lifecycle
+                                .block_terminal_observation(
+                                    run_id,
+                                    current.run.revision,
+                                    entry.permit.as_ref(),
+                                    entry.handle.as_ref(),
+                                    now,
+                                )
+                                .await
+                        }
+                    };
+                    match settled {
                         Ok(settled)
                             if matches!(
                                 settled.run.state,

@@ -6,12 +6,12 @@ use git_engine::{
     AgentWorktreeIdentity, create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
     remove_clean_agent_worktree, repository_identity,
 };
-use shared_errors::{AgentRunError, Error, LeaseError, Result, WorkerError};
+use shared_errors::{AgentRunError, Error, LeaseError, MicroVmStage, Result, WorkerError};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
     RunStepKind, RunStepState, WorktreeDisposition,
 };
-use shared_types::microvm::{GuestExit, TeardownReport, TeardownResidue};
+use shared_types::microvm::{GuestExit, MicroVmSessionId, TeardownReport, TeardownResidue};
 use shared_types::remote_workers::WorkerOutcome;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -88,8 +88,8 @@ impl RunnerStopReport {
 }
 
 pub struct RunHandle {
-    pub run_id: AgentRunId,
-    pub attempt: RunAttempt,
+    run_id: AgentRunId,
+    attempt: RunAttempt,
     runner: Arc<RunHandleKind>,
     status: watch::Receiver<RunnerLiveness>,
     publication: watch::Receiver<PublicationState>,
@@ -102,6 +102,7 @@ enum RunHandleKind {
 }
 
 pub trait MicroVmBackendHandle: Send + Sync {
+    fn session_id(&self) -> MicroVmSessionId;
     fn isolation(&self) -> IsolationClass;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
     fn cancel(&self);
@@ -131,6 +132,10 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
+    pub fn run_id(&self) -> AgentRunId {
+        self.run_id
+    }
+
     pub fn micro_vm(
         run_id: AgentRunId,
         attempt: RunAttempt,
@@ -177,7 +182,8 @@ impl RunHandle {
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => {
                 let stop = backend.stop();
-                let status = observed_liveness(self.isolation(), *self.status.borrow());
+                let session_id = backend.session_id();
+                let status = self.status.clone();
                 Box::pin(async move {
                     let teardown = match stop.await {
                         Ok(teardown) => teardown,
@@ -193,13 +199,16 @@ impl RunHandle {
                         }
                         Err(error) => return Err(error),
                     };
+                    if teardown.session_id != session_id {
+                        return Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id });
+                    }
                     let verdict = if teardown.guest_stopped
                         && teardown.sidecars_reaped
                         && teardown.mounts_released
                         && teardown.overlay_removed
                         && teardown.residue.is_empty()
                     {
-                        match status {
+                        match observed_liveness(IsolationClass::MicroVm, *status.borrow()) {
                             RunnerLiveness::Exited(exit) => RunnerStopVerdict::Exited(exit),
                             RunnerLiveness::Alive
                             | RunnerLiveness::Fenced
@@ -232,7 +241,8 @@ impl RunHandle {
         let isolation = self.isolation();
         Box::pin(async move {
             loop {
-                match observed_liveness(isolation, *status.borrow_and_update()) {
+                let current = *status.borrow_and_update();
+                match observed_liveness(isolation, current) {
                     RunnerLiveness::Exited(_) | RunnerLiveness::Fenced => return Ok(()),
                     RunnerLiveness::Unknown => return Err(stop_unconfirmed(run_id)),
                     RunnerLiveness::Alive => {
@@ -241,6 +251,13 @@ impl RunHandle {
                 }
             }
         })
+    }
+
+    fn stop_for_mismatch(&self) -> AgentRunFuture<RunnerStopReport> {
+        match self.runner.as_ref() {
+            RunHandleKind::DirectProcess(_) => stop_direct_process(self),
+            RunHandleKind::MicroVmSession(_) => self.stop_micro_vm(),
+        }
     }
 }
 
@@ -388,47 +405,14 @@ impl AgentRunner for DirectProcessRunner {
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        let process = match handle.runner.as_ref() {
-            RunHandleKind::DirectProcess(process) => Arc::clone(process),
-            RunHandleKind::MicroVmSession(_) => {
-                return Box::pin(async {
-                    Err(run_error(AgentRunError::IsolationUnavailable {
-                        required: format!("{:?}", IsolationClass::DirectProcess),
-                    }))
-                });
-            }
-        };
-        let mut status = handle.status.clone();
-        let run_id = handle.run_id;
-        let attempt = handle.attempt;
-        Box::pin(async move {
-            process.cancel();
-            while *status.borrow_and_update() == RunnerLiveness::Alive {
-                if status.changed().await.is_err() {
-                    return Ok(RunnerStopReport {
-                        run_id,
-                        attempt,
-                        verdict: RunnerStopVerdict::Unknown,
-                        publication_settled: false,
-                        teardown: None,
-                        unconfirmed_residue: Vec::new(),
-                    });
-                }
-            }
-            let verdict = match *status.borrow() {
-                RunnerLiveness::Exited(outcome) => RunnerStopVerdict::Exited(outcome),
-                RunnerLiveness::Fenced => RunnerStopVerdict::Fenced,
-                RunnerLiveness::Alive | RunnerLiveness::Unknown => RunnerStopVerdict::Unknown,
-            };
-            Ok(RunnerStopReport {
-                run_id,
-                attempt,
-                verdict,
-                publication_settled: false,
-                teardown: None,
-                unconfirmed_residue: Vec::new(),
-            })
-        })
+        if handle.isolation() != self.isolation() {
+            return Box::pin(async {
+                Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", IsolationClass::DirectProcess),
+                }))
+            });
+        }
+        stop_direct_process(handle)
     }
 
     fn recover_lost(
@@ -438,6 +422,50 @@ impl AgentRunner for DirectProcessRunner {
     ) -> AgentRunFuture<RunnerStopVerdict> {
         Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
     }
+}
+
+fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+    let process = match handle.runner.as_ref() {
+        RunHandleKind::DirectProcess(process) => Arc::clone(process),
+        RunHandleKind::MicroVmSession(_) => {
+            return Box::pin(async {
+                Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", IsolationClass::DirectProcess),
+                }))
+            });
+        }
+    };
+    let mut status = handle.status.clone();
+    let run_id = handle.run_id;
+    let attempt = handle.attempt;
+    Box::pin(async move {
+        process.cancel();
+        while *status.borrow_and_update() == RunnerLiveness::Alive {
+            if status.changed().await.is_err() {
+                return Ok(RunnerStopReport {
+                    run_id,
+                    attempt,
+                    verdict: RunnerStopVerdict::Unknown,
+                    publication_settled: false,
+                    teardown: None,
+                    unconfirmed_residue: Vec::new(),
+                });
+            }
+        }
+        let verdict = match *status.borrow() {
+            RunnerLiveness::Exited(outcome) => RunnerStopVerdict::Exited(outcome),
+            RunnerLiveness::Fenced => RunnerStopVerdict::Fenced,
+            RunnerLiveness::Alive | RunnerLiveness::Unknown => RunnerStopVerdict::Unknown,
+        };
+        Ok(RunnerStopReport {
+            run_id,
+            attempt,
+            verdict,
+            publication_settled: false,
+            teardown: None,
+            unconfirmed_residue: Vec::new(),
+        })
+    })
 }
 
 async fn drain_output(mut output: WorkerOutputReceiver) {
@@ -972,7 +1000,12 @@ impl RunLifecycle {
                 Ok(report) => report,
                 Err(Error::AgentRun {
                     reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
-                }) => {
+                })
+                | Err(
+                    Error::MicroVmFailed { .. }
+                    | Error::MicroVmRefused { .. }
+                    | Error::MicroVmTeardown { .. },
+                ) => {
                     return self
                         .transition(
                             run_id,
@@ -1057,7 +1090,12 @@ impl RunLifecycle {
             Ok(report) => report,
             Err(Error::AgentRun {
                 reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
-            }) => {
+            })
+            | Err(
+                Error::MicroVmFailed { .. }
+                | Error::MicroVmRefused { .. }
+                | Error::MicroVmTeardown { .. },
+            ) => {
                 return self
                     .transition(
                         run_id,
@@ -1537,6 +1575,35 @@ impl RunLifecycle {
         }
     }
 
+    pub async fn block_terminal_observation<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        handle: &RunHandle,
+        now_ms: i64,
+    ) -> Result<AgentRunRecord> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        if current.run.state != RunState::Running {
+            return Err(invalid_transition(
+                current.run.state,
+                &RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+            ));
+        }
+        self.check_permit(&current, permit)?;
+        self.check_handle(&current, handle)?;
+        self.transition(
+            run_id,
+            revision,
+            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+            now_ms,
+        )
+        .await
+    }
+
     async fn stop_with_fence<P: RepositoryLeasePermit>(
         &self,
         record: &AgentRunRecord,
@@ -1631,12 +1698,22 @@ impl RunLifecycle {
                     return;
                 }
             };
-            if handle.isolation() != runner.isolation() {
-                let stopped = runner.stop(&handle).await;
+            if handle.isolation() != runner.isolation()
+                || handle.run_id != run.run_id
+                || handle.attempt != run.attempt
+            {
+                let stopped = handle.stop_for_mismatch().await;
                 let confirmed = matches!(stopped, Ok(report) if report.confirmed());
-                let _sent = sender.send(Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: format!("{:?}", runner.isolation()),
-                })));
+                let error = if !confirmed {
+                    stop_unconfirmed(run.run_id)
+                } else if handle.isolation() != runner.isolation() {
+                    run_error(AgentRunError::IsolationUnavailable {
+                        required: format!("{:?}", runner.isolation()),
+                    })
+                } else {
+                    run_error(AgentRunError::InvalidRequest)
+                };
+                let _sent = sender.send(Err(error));
                 if !confirmed {
                     std::future::pending::<()>().await;
                 }

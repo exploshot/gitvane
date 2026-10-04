@@ -174,14 +174,14 @@ impl AgentRunner for ProviderRunner {
     }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        let run_id = handle.run_id;
+        let run_id = handle.run_id();
         Box::pin(async move {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        let run_id = handle.run_id;
+        let run_id = handle.run_id();
         Box::pin(async move {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })
@@ -328,6 +328,10 @@ struct FakeMicroVmBackend {
 }
 
 impl MicroVmBackendHandle for FakeMicroVmBackend {
+    fn session_id(&self) -> MicroVmSessionId {
+        MicroVmSessionId::try_from(run_id().to_hex()).expect("session ID")
+    }
+
     fn isolation(&self) -> IsolationClass {
         self.isolation
     }
@@ -466,9 +470,26 @@ async fn vm_stop_requires_complete_teardown_proof() {
 }
 
 #[tokio::test]
-async fn vm_exit_with_residue_cannot_complete_run() {
+async fn wrong_vm_teardown_session_keeps_cancellation_blocked() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let current = prepared(&store, true).await;
+    let mut wrong = teardown(Vec::new());
+    wrong.session_id = MicroVmSessionId::try_from(AgentRunId::from_bytes([3; 16]).to_hex())
+        .expect("other session ID");
+    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, wrong);
+    let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let blocked = lifecycle
+        .cancel(run_id(), current.run.revision, grant.as_ref(), Some(&handle), NEXT_TIME)
+        .await
+        .expect("blocked run");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+async fn running_micro_vm(store: &SqlStore) -> AgentRunRecord {
     let mut initial = queued();
     initial.run.required_isolation = IsolationClass::MicroVm;
     store.insert_agent_run(initial.clone()).await.expect("insert");
@@ -505,7 +526,14 @@ async fn vm_exit_with_residue_cannot_complete_run() {
         .transition_agent_run(run_id(), worktree.run.revision, running.clone(), step)
         .await
         .expect("persist running");
+    running
+}
 
+#[tokio::test]
+async fn vm_exit_with_residue_cannot_complete_run() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let running = running_micro_vm(&store).await;
     let residue = TeardownResidue { kind: ResidueKind::Mount, identifier: WORKTREE.to_owned() };
     let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue]));
     let handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
@@ -520,6 +548,32 @@ async fn vm_exit_with_residue_cannot_complete_run() {
         .expect("blocked run");
     assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
     assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+#[tokio::test]
+async fn lost_vm_terminal_observation_blocks_running_record() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let running = running_micro_vm(&store).await;
+    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
+    status.send_replace(RunnerLiveness::Unknown);
+    assert!(handle.terminal_waiter().await.is_err());
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let blocked = lifecycle
+        .block_terminal_observation(
+            run_id(),
+            running.run.revision,
+            grant.as_ref(),
+            &handle,
+            NEXT_TIME,
+        )
+        .await
+        .expect("blocked run");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+    assert_eq!(blocked.ended_at_ms, None);
 }
 
 #[tokio::test]

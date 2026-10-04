@@ -256,14 +256,14 @@ impl AgentRunner for FencedRunner {
     }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        let run_id = handle.run_id;
+        let run_id = handle.run_id();
         Box::pin(async move {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        let run_id = handle.run_id;
+        let run_id = handle.run_id();
         Box::pin(async move {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })

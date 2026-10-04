@@ -59,7 +59,7 @@ describe('GcAgentsView', () => {
   })
 
   it('renders the backend repository-unavailable outcome without loading runs', async () => {
-    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'repositoryUnavailable', value: { repository_path: AGENT_TEST_REPOSITORY } })
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY } })
     const { wrapper } = mountView()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)

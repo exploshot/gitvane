@@ -2,6 +2,10 @@
 mod backend;
 #[cfg(target_os = "linux")]
 mod linux_backend;
+#[path = "measurement.rs"]
+mod measurement;
+#[path = "../../../../tools/benchmarks/microvm/harness.rs"]
+mod measurement_harness;
 #[path = "overlay.rs"]
 mod overlay;
 #[path = "protocol.rs"]

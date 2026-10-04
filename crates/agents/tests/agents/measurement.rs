@@ -1,0 +1,229 @@
+use super::measurement_harness as harness;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use harness::{
+    ArtifactDigests, HostFacts, HostProbe, MeasurementClock, MeasurementError, MeasurementFuture,
+    MeasurementResult, MeasurementSpec, SessionCycle, measure_microvm,
+};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, TeardownResidue, microvm::ResidueKind};
+
+const CYCLES: usize = 3;
+const TICK_NANOS: u64 = 7;
+const SHA256_HEX_BYTES: usize = 64;
+const SECRET: &str = "private-token";
+const HOST_PATH: &str = "/private/agent/checkout";
+
+struct FakeClock {
+    start: Instant,
+    ticks: AtomicUsize,
+}
+
+impl FakeClock {
+    fn new() -> Self {
+        Self { start: Instant::now(), ticks: AtomicUsize::new(0) }
+    }
+}
+
+impl MeasurementClock for FakeClock {
+    fn now(&self) -> Instant {
+        let tick = self.ticks.fetch_add(1, Ordering::SeqCst) as u64;
+        self.start + Duration::from_nanos(tick * TICK_NANOS)
+    }
+}
+
+struct FakeHost {
+    refusal: Option<MicroVmRefusal>,
+}
+
+impl HostProbe for FakeHost {
+    fn inspect(&self) -> MeasurementResult<HostFacts> {
+        if let Some(reason) = self.refusal {
+            return Err(MeasurementError::Refused(reason));
+        }
+        Ok(HostFacts {
+            os: "Linux".to_owned(),
+            architecture: "x86_64".to_owned(),
+            cpu_model: "fixture cpu".to_owned(),
+            kernel_version: "fixture kernel".to_owned(),
+        })
+    }
+}
+
+struct FakeSessionServices {
+    clock: Arc<dyn MeasurementClock>,
+    residue: bool,
+}
+
+impl SessionCycle for FakeSessionServices {
+    fn run(&mut self) -> MeasurementFuture<'_, harness::CycleTimings> {
+        Box::pin(async {
+            let start = self.clock.now();
+            let preflight = self.clock.now();
+            let handshake = self.clock.now();
+            let output = self.clock.now();
+            let stopped = self.clock.now();
+            let teardown = self.clock.now();
+            if self.residue {
+                return Err(MeasurementError::Residue(vec![TeardownResidue {
+                    kind: ResidueKind::Mount,
+                    identifier: HOST_PATH.to_owned(),
+                }]));
+            }
+            Ok(harness::CycleTimings {
+                preflight_ns: nanos(start, preflight),
+                boot_to_handshake_ns: nanos(preflight, handshake),
+                first_output_ns: nanos(handshake, output),
+                stop_ns: nanos(output, stopped),
+                teardown_ns: nanos(stopped, teardown),
+            })
+        })
+    }
+}
+
+fn nanos(start: Instant, end: Instant) -> u64 {
+    end.duration_since(start).as_nanos() as u64
+}
+
+fn digests() -> ArtifactDigests {
+    ArtifactDigests {
+        kernel_sha256: "a".repeat(SHA256_HEX_BYTES),
+        rootfs_sha256: "b".repeat(SHA256_HEX_BYTES),
+        sidecar_sha256: Some("c".repeat(SHA256_HEX_BYTES)),
+    }
+}
+
+#[tokio::test]
+async fn positive_cycles_are_recorded_with_injected_clock() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+        };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("measurement");
+    assert!(!record.cycles.is_empty());
+    assert_eq!(record.cycles.len(), CYCLES);
+    assert_eq!(record.first_cycle_start_ns, TICK_NANOS * 2);
+    let warm = record.subsequent_start.as_ref().expect("warm summary");
+    assert!(warm.samples > 0);
+    assert_eq!(warm.samples, CYCLES - 1);
+    assert_eq!(warm.p50_ns, TICK_NANOS * 2);
+    assert_eq!(warm.p95_ns, TICK_NANOS * 2);
+    assert_eq!(warm.p99_ns, TICK_NANOS * 2);
+    for cycle in record.cycles {
+        assert_eq!(cycle.preflight_ns, TICK_NANOS);
+        assert_eq!(cycle.boot_to_handshake_ns, TICK_NANOS);
+        assert_eq!(cycle.first_output_ns, TICK_NANOS);
+        assert_eq!(cycle.stop_ns, TICK_NANOS);
+        assert_eq!(cycle.teardown_ns, TICK_NANOS);
+    }
+}
+
+#[tokio::test]
+async fn residue_rejects_the_entire_measurement() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: true }))
+        };
+    let result = measure_microvm(MeasurementSpec {
+        cycles: CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        cycle_factory: &factory,
+    })
+    .await;
+    assert!(matches!(result, Err(MeasurementError::Residue(items)) if items.len() == 1));
+}
+
+#[tokio::test]
+async fn missing_hypervisor_refuses_before_cycle_factory() {
+    let host = FakeHost { refusal: Some(MicroVmRefusal::MissingKvm) };
+    let calls = AtomicUsize::new(0);
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+        };
+    let result = measure_microvm(MeasurementSpec {
+        cycles: CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        cycle_factory: &factory,
+    })
+    .await;
+    assert!(matches!(result, Err(MeasurementError::Refused(MicroVmRefusal::MissingKvm))));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn serialized_record_contains_digests_without_secret_or_host_path() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+        };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: 1,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("measurement");
+    assert!(!record.cycles.is_empty());
+    let json = serde_json::to_string(&record).expect("serialize");
+    assert!(json.contains(&"a".repeat(SHA256_HEX_BYTES)));
+    assert!(!json.contains(SECRET));
+    assert!(!json.contains(HOST_PATH));
+    assert!(!json.contains("/"));
+}
+
+#[tokio::test]
+async fn zero_cycles_are_refused() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+        };
+    let result = measure_microvm(MeasurementSpec {
+        cycles: 0,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        cycle_factory: &factory,
+    })
+    .await;
+    assert!(matches!(result, Err(MeasurementError::Invalid(_))));
+}
+
+#[test]
+fn measurement_error_reports_payloads() {
+    let refused = MeasurementError::Refused(MicroVmRefusal::MissingKvm);
+    assert!(refused.to_string().contains("KVM unavailable"));
+    let session = MeasurementError::Session(Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::MissingKvm,
+    });
+    assert!(session.to_string().contains("KVM unavailable"));
+    let invalid = MeasurementError::Invalid("invalid fixture");
+    assert!(invalid.to_string().contains("invalid fixture"));
+    let residue = MeasurementError::Residue(vec![TeardownResidue {
+        kind: ResidueKind::Mount,
+        identifier: HOST_PATH.to_owned(),
+    }]);
+    assert!(residue.to_string().contains(HOST_PATH));
+}

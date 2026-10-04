@@ -502,7 +502,7 @@ async fn preflight_order_and_refusal_population() {
             matches!(&result, Err(Error::MicroVmRefused { stage: actual, .. }) if *actual == stage)
                 || matches!(&result, Err(Error::MicroVmFailed { stage: actual, .. }) if *actual == stage)
         );
-        assert_eq!(fixture.log.lock().expect("log").len() >= calls, true);
+        assert!(fixture.log.lock().expect("log").len() >= calls);
     }
     let fixture = Fixture::new(None);
     let (session, _events) =

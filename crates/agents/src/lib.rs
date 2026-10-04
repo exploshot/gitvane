@@ -30,6 +30,7 @@ pub use process::{
 };
 
 mod advisory;
+pub mod microvm;
 mod run_lifecycle;
 pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, ReconcileObservation, ReconcileReport,

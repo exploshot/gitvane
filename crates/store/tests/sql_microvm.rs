@@ -109,7 +109,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     assert_eq!(
         MICROVM_TABLES
             .iter()
-            .filter(|table| before_tables.iter().any(|name| name.as_str() == *table))
+            .filter(|table| before_tables.iter().any(|name| name.as_str() == **table))
             .count(),
         MICROVM_TABLES.len()
     );
@@ -121,7 +121,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     assert_eq!(
         MICROVM_TABLES
             .iter()
-            .filter(|table| after_tables.iter().any(|name| name.as_str() == *table))
+            .filter(|table| after_tables.iter().any(|name| name.as_str() == **table))
             .count(),
         0
     );

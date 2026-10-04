@@ -19,7 +19,22 @@ pub const MAX_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const GUEST_CID: u32 = 3;
 pub const RELAY_PORT: u32 = 1024;
 pub const SHARE_TAG: &str = "gitvane-worktree";
-const SHA256_BYTES: usize = 32;
+pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub(crate) const SHA256_BYTES: usize = 32;
+
+pub struct GuestArtifacts {
+    pub kernel: PathBuf,
+    pub kernel_sha256: [u8; SHA256_BYTES],
+    pub base_disk: PathBuf,
+    pub base_disk_sha256: [u8; SHA256_BYTES],
+    pub scratch_disk: PathBuf,
+}
+
+pub struct GuestResources {
+    pub vcpus: u8,
+    pub memory_bytes: u64,
+    pub scratch_bytes: u64,
+}
 
 pub struct BackendSpec {
     session_id: MicroVmSessionId,
@@ -27,10 +42,12 @@ pub struct BackendSpec {
     kernel: PathBuf,
     kernel_sha256: [u8; SHA256_BYTES],
     base_disk: PathBuf,
+    base_disk_sha256: [u8; SHA256_BYTES],
     scratch_disk: PathBuf,
     share: PathBuf,
     vcpus: u8,
     memory_bytes: u64,
+    scratch_bytes: u64,
 }
 
 impl BackendSpec {
@@ -40,16 +57,16 @@ impl BackendSpec {
     pub fn new(
         session_id: MicroVmSessionId,
         architecture: GuestArchitecture,
-        kernel: PathBuf,
-        kernel_sha256: [u8; SHA256_BYTES],
-        base_disk: PathBuf,
-        scratch_disk: PathBuf,
+        artifacts: GuestArtifacts,
         share: PathBuf,
-        vcpus: u8,
-        memory_bytes: u64,
+        resources: GuestResources,
     ) -> Result<Self> {
+        let GuestArtifacts { kernel, kernel_sha256, base_disk, base_disk_sha256, scratch_disk } =
+            artifacts;
+        let GuestResources { vcpus, memory_bytes, scratch_bytes } = resources;
         if !(MIN_VCPUS..=MAX_VCPUS).contains(&vcpus)
             || !(MIN_MEMORY_BYTES..=MAX_MEMORY_BYTES).contains(&memory_bytes)
+            || !(1..=MAX_SCRATCH_BYTES).contains(&scratch_bytes)
         {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit));
         }
@@ -69,10 +86,12 @@ impl BackendSpec {
             kernel,
             kernel_sha256,
             base_disk,
+            base_disk_sha256,
             scratch_disk,
             share,
             vcpus,
             memory_bytes,
+            scratch_bytes,
         })
     }
 }
@@ -95,6 +114,12 @@ pub struct DevicePlan {
     kernel_file: File,
     base_file: File,
     scratch_file: File,
+    #[cfg(target_os = "macos")]
+    kernel_sha256: [u8; SHA256_BYTES],
+    #[cfg(target_os = "macos")]
+    base_disk_sha256: [u8; SHA256_BYTES],
+    #[cfg(target_os = "macos")]
+    scratch_bytes: u64,
 }
 
 impl DevicePlan {
@@ -108,41 +133,32 @@ impl DevicePlan {
             MicroVmStage::Artifact,
             MicroVmRefusal::InvalidGuestDigest,
         )?;
-        let mut digest = Sha256::new();
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let count = kernel_file
-                .read(&mut buffer)
-                .map_err(|_| refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&buffer[..count]);
-        }
-        let actual_digest: [u8; SHA256_BYTES] = digest.finalize().into();
-        if actual_digest != spec.kernel_sha256 {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-        }
-        let base_file = open_regular(
+        verify_digest(&mut kernel_file, spec.kernel_sha256)?;
+        let mut base_file = open_regular(
             &spec.base_disk,
             false,
             MicroVmStage::Artifact,
             MicroVmRefusal::InvalidGuestDigest,
         )?;
+        verify_digest(&mut base_file, spec.base_disk_sha256)?;
         let scratch_file =
             open_regular(&spec.scratch_disk, true, MicroVmStage::Mount, MicroVmRefusal::DiskLimit)?;
-        let metadata = std::fs::symlink_metadata(&spec.share)
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        if scratch_file
+            .metadata()
+            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit))?
+            .len()
+            != spec.scratch_bytes
+        {
+            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit));
         }
+        let share_path = validate_share_path(&spec.share)?;
         Ok(Self {
             session_id: spec.session_id.clone(),
             devices: vec![
                 Device::Kernel { path: spec.kernel.clone() },
                 Device::BaseDisk { path: spec.base_disk.clone(), read_only: true },
                 Device::ScratchDisk { path: spec.scratch_disk.clone(), read_only: false },
-                Device::Share { host_path: spec.share.clone(), guest_tag: SHARE_TAG },
+                Device::Share { host_path: share_path, guest_tag: SHARE_TAG },
                 Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
                 Device::Console,
             ],
@@ -151,6 +167,12 @@ impl DevicePlan {
             kernel_file,
             base_file,
             scratch_file,
+            #[cfg(target_os = "macos")]
+            kernel_sha256: spec.kernel_sha256,
+            #[cfg(target_os = "macos")]
+            base_disk_sha256: spec.base_disk_sha256,
+            #[cfg(target_os = "macos")]
+            scratch_bytes: spec.scratch_bytes,
         })
     }
 
@@ -169,6 +191,44 @@ impl DevicePlan {
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
+        (self.kernel_sha256, self.base_disk_sha256)
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn scratch_bytes(&self) -> u64 {
+        self.scratch_bytes
+    }
+}
+
+fn validate_share_path(path: &Path) -> Result<PathBuf> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    Ok(canonical)
+}
+
+pub(crate) fn verify_digest(file: &mut File, expected: [u8; SHA256_BYTES]) -> Result<()> {
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    let actual: [u8; SHA256_BYTES] = digest.finalize().into();
+    if actual != expected {
+        return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+    }
+    Ok(())
 }
 
 fn open_regular(
@@ -230,6 +290,9 @@ impl BackendHandle {
         self.inner.wait().await
     }
     pub fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
+        if port != RELAY_PORT {
+            return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+        }
         self.inner.connect_vsock(port)
     }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {

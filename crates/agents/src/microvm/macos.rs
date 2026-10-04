@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::Read,
+    io::{Read, Seek, SeekFrom, Write},
     os::fd::AsRawFd,
     os::unix::net::UnixStream,
     path::Path,
@@ -23,8 +23,12 @@ use objc2_virtualization::{
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestExit;
+use tempfile::TempDir;
 
-use super::backend::{BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, VmStream};
+use super::backend::{
+    BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, RELAY_PORT, SHA256_BYTES,
+    VmStream, verify_digest,
+};
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
@@ -32,18 +36,23 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const VSOCK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
+const KERNEL_NAME: &str = "kernel";
+const BASE_DISK_NAME: &str = "base-disk";
+const SCRATCH_DISK_NAME: &str = "scratch-disk";
 
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
     machine: usize,
     session_id: MicroVmSessionId,
     console_output: UnixStream,
+    staged_artifacts: Option<TempDir>,
 }
 
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
         let queue = DispatchQueue::new(QUEUE_LABEL, None);
-        let devices = plan.devices().to_vec();
+        let (staged_artifacts, devices) = stage_artifacts(plan)?;
         let vcpus = plan.vcpus();
         let memory_bytes = plan.memory_bytes();
         let session_id = plan.session_id().clone();
@@ -79,16 +88,24 @@ impl VzActor {
         });
         let (pointer, mut console_input, console_output) =
             build_rx.recv().map_err(|_| failure(MicroVmStage::Boot, &session_id))??;
-        let _ = std::thread::spawn(move || {
-            let mut bytes = [0_u8; 4096];
-            while let Ok(count) = console_input.read(&mut bytes) {
-                if count == 0 {
-                    break;
+        let actor = Self {
+            queue,
+            machine: pointer,
+            session_id: session_id.clone(),
+            console_output,
+            staged_artifacts: Some(staged_artifacts),
+        };
+        let _ = std::thread::Builder::new()
+            .name(CONSOLE_READER_NAME.to_owned())
+            .spawn(move || {
+                let mut bytes = [0_u8; 4096];
+                while let Ok(count) = console_input.read(&mut bytes) {
+                    if count == 0 {
+                        break;
+                    }
                 }
-            }
-        });
-        let actor =
-            Self { queue, machine: pointer, session_id: session_id.clone(), console_output };
+            })
+            .map_err(|_| failure(MicroVmStage::Boot, &session_id))?;
         let start_result = start_rx
             .recv_timeout(BOOT_TIMEOUT)
             .map_err(|_| failure(MicroVmStage::Boot, &session_id))?;
@@ -136,6 +153,11 @@ impl BackendDriver for VzActor {
                 std::thread::sleep(POLL_INTERVAL);
             }
         }
+        match self.state()? {
+            VZVirtualMachineState::Stopped => return Ok(GuestExit::Lost),
+            VZVirtualMachineState::Running | VZVirtualMachineState::Paused => {}
+            _ => return Err(failure(MicroVmStage::Stop, &self.session_id)),
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
         self.queue.exec_async(move || {
@@ -146,8 +168,8 @@ impl BackendDriver for VzActor {
             unsafe { vm.stopWithCompletionHandler(&block) };
         });
         match rx.recv_timeout(FORCED_STOP_TIMEOUT) {
-            Ok(true) => Ok(GuestExit::Lost),
-            Ok(false) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
+            Ok(true) if self.state()? == VZVirtualMachineState::Stopped => Ok(GuestExit::Lost),
+            Ok(_) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
         }
     }
 
@@ -166,6 +188,9 @@ impl BackendDriver for VzActor {
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
+        if port != RELAY_PORT {
+            return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
         let session_id = self.session_id.clone();
@@ -186,18 +211,23 @@ impl BackendDriver for VzActor {
                                 Err(failure(MicroVmStage::Stream, &callback_id))
                             } else {
                                 let fd = unsafe { (&*connection).fileDescriptor() };
-                                let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-                                rustix::io::dup(borrowed)
-                                    .map(File::from)
-                                    .map_err(|_| failure(MicroVmStage::Stream, &callback_id))
+                                if fd < 0 {
+                                    Err(failure(MicroVmStage::Stream, &callback_id))
+                                } else {
+                                    let borrowed =
+                                        unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+                                    rustix::io::dup(borrowed)
+                                        .map(File::from)
+                                        .map_err(|_| failure(MicroVmStage::Stream, &callback_id))
+                                }
                             };
                             let _ = callback_tx.send(result);
                         },
                     );
                     unsafe { socket.connectToPort_completionHandler(port, &block) };
                 }
-                Err(error) => {
-                    let _ = tx.send(Err(error));
+                None => {
+                    let _ = tx.send(Err(failure(MicroVmStage::Stream, &session_id)));
                 }
             }
         });
@@ -210,12 +240,79 @@ impl BackendDriver for VzActor {
 
 impl Drop for VzActor {
     fn drop(&mut self) {
+        if self.state().ok() != Some(VZVirtualMachineState::Stopped) {
+            let _ = self.stop(Duration::ZERO);
+        }
         let pointer = self.machine;
         let _ = self.console_output.shutdown(std::net::Shutdown::Both);
+        if self.state().ok() != Some(VZVirtualMachineState::Stopped) {
+            std::mem::forget(self.queue.clone());
+            if let Some(artifacts) = self.staged_artifacts.take() {
+                std::mem::forget(artifacts);
+            }
+            return;
+        }
         self.queue.exec_sync(move || {
             drop(unsafe { Box::from_raw(pointer as *mut Retained<VZVirtualMachine>) });
         });
     }
+}
+
+fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
+    let stage = MicroVmStage::Artifact;
+    let session_id = plan.session_id();
+    let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
+    let (kernel, base, scratch) = plan.artifact_files();
+    let (kernel_digest, base_digest) = plan.artifact_digests();
+    let kernel_path = directory.path().join(KERNEL_NAME);
+    let base_path = directory.path().join(BASE_DISK_NAME);
+    let scratch_path = directory.path().join(SCRATCH_DISK_NAME);
+    stage_file(kernel, &kernel_path, Some(kernel_digest), None, session_id)?;
+    stage_file(base, &base_path, Some(base_digest), None, session_id)?;
+    stage_file(scratch, &scratch_path, None, Some(plan.scratch_bytes()), session_id)?;
+    let mut devices = plan.devices().to_vec();
+    for device in &mut devices {
+        match device {
+            Device::Kernel { path } => *path = kernel_path.clone(),
+            Device::BaseDisk { path, .. } => *path = base_path.clone(),
+            Device::ScratchDisk { path, .. } => *path = scratch_path.clone(),
+            _ => {}
+        }
+    }
+    Ok((directory, devices))
+}
+
+fn stage_file(
+    original: &File,
+    target: &Path,
+    digest: Option<[u8; SHA256_BYTES]>,
+    expected_size: Option<u64>,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    let stage = if digest.is_some() { MicroVmStage::Artifact } else { MicroVmStage::Mount };
+    let mut source = original.try_clone().map_err(|_| failure(stage, session_id))?;
+    source.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
+    let size = match expected_size {
+        Some(size) => size,
+        None => source.metadata().map_err(|_| failure(stage, session_id))?.len(),
+    };
+    let mut output = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|_| failure(stage, session_id))?;
+    let copied = std::io::copy(&mut source.take(size.saturating_add(1)), &mut output)
+        .map_err(|_| failure(stage, session_id))?;
+    if copied != size {
+        return Err(failure(stage, session_id));
+    }
+    if let Some(expected) = digest {
+        output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
+        verify_digest(&mut output, expected)?;
+    }
+    output.flush().map_err(|_| failure(stage, session_id))?;
+    Ok(())
 }
 
 fn configure(

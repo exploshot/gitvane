@@ -446,6 +446,14 @@ pub struct AgentRunEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunReplay {
+    pub events: Vec<AgentRunEvent>,
+    pub next_sequence: u64,
+    pub gap_after_sequence: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentWorktreeOwner")]
 pub struct AgentWorktreeOwner {
     pub repository_id: String,

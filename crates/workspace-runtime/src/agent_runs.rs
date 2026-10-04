@@ -13,10 +13,10 @@ use agents::{
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, list_worktrees};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentWorktreeAvailability,
-    AgentWorktreeOwner, AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, IsolationClass,
-    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
-    validate_agent_run_repository_path,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
+    RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
 };
 use shared_types::remote_workers::WorkerTaskInput;
 use std::collections::{HashMap, HashSet};
@@ -40,6 +40,7 @@ const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
+pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
 struct LiveRun {
     handle: Arc<RunHandle>,
@@ -730,6 +731,19 @@ impl RunServices {
     ) -> Result<Vec<AgentRunEvent>> {
         let repository_id = self.admit_path(&repository_path)?;
         self.store.agent_run_events_since(repository_id, sequence, AGENT_RUN_PAGE_LIMIT).await
+    }
+
+    pub async fn replay_events_since(
+        &self,
+        repository_path: String,
+        sequence: u64,
+    ) -> Result<AgentRunReplay> {
+        let repository_id = self.admit_path(&repository_path)?;
+        let events = self
+            .store
+            .agent_run_events_since(repository_id, sequence, AGENT_RUN_REPLAY_CAPACITY)
+            .await?;
+        Ok(classify_run_replay(sequence, events))
     }
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
@@ -1424,6 +1438,21 @@ fn existing_run(
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub fn classify_run_replay(sequence: u64, events: Vec<AgentRunEvent>) -> AgentRunReplay {
+    let mut next_sequence = sequence;
+    let mut gap_after_sequence = None;
+    for event in &events {
+        if next_sequence != 0
+            && event.sequence != next_sequence.saturating_add(1)
+            && gap_after_sequence.is_none()
+        {
+            gap_after_sequence = Some(next_sequence);
+        }
+        next_sequence = event.sequence;
+    }
+    AgentRunReplay { events, next_sequence, gap_after_sequence }
 }
 
 fn repository_id(path: &Path) -> Result<String> {

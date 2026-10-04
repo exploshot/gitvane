@@ -19,7 +19,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::open_app_sql_store;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
+use workspace_runtime::agent_runs::{
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices,
+    classify_run_replay,
+};
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
 use workspace_runtime::repository_scope::{
@@ -636,6 +639,49 @@ async fn admitted_run_start_get_list_cancel_and_revision_conflict() {
         .expect("events");
     assert_eq!(events.len(), 3);
     assert!(events.windows(2).all(|pair| pair[0].sequence < pair[1].sequence));
+}
+
+#[tokio::test]
+async fn replay_after_reconnect_returns_later_transitions() {
+    let fixture = fixture().await;
+    let path = fixture.path.to_str().expect("UTF-8 path").to_owned();
+    let run = fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    let initial = fixture
+        .services
+        .replay_events_since(path.clone(), FIRST_EVENT_SEQUENCE)
+        .await
+        .expect("initial replay");
+    assert!(!initial.events.is_empty());
+    assert!(initial.events.len() <= AGENT_RUN_REPLAY_CAPACITY as usize);
+    assert!(initial.gap_after_sequence.is_none());
+    let cancelled = fixture.services.cancel(run.run_id, run.revision).await.expect("cancel");
+    let later = fixture
+        .services
+        .replay_events_since(path, initial.next_sequence)
+        .await
+        .expect("reconnect replay");
+    assert!(!later.events.is_empty());
+    assert!(later.events.iter().all(|event| event.sequence > initial.next_sequence));
+    assert_eq!(later.events.last().expect("last event").state, cancelled.state);
+    assert!(later.gap_after_sequence.is_none());
+}
+
+#[tokio::test]
+async fn replay_reports_a_sequence_gap() {
+    let fixture = fixture().await;
+    fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    let mut events = fixture
+        .services
+        .events_since(fixture.path.to_str().expect("UTF-8 path").to_owned(), FIRST_EVENT_SEQUENCE)
+        .await
+        .expect("stored events");
+    assert!(events.len() >= 2);
+    events.truncate(2);
+    events[0].sequence = 4;
+    events[1].sequence = 6;
+    let replay = classify_run_replay(3, events);
+    assert_eq!(replay.gap_after_sequence, Some(4));
+    assert_eq!(replay.next_sequence, 6);
 }
 
 #[tokio::test]

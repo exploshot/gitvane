@@ -646,7 +646,10 @@ fn main() {
         .manage(runtime)
         .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
             as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
-        .setup(register_services);
+        .setup(move |app| {
+            specta_builder.mount_events(app);
+            register_services(app)
+        });
 
     #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());

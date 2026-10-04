@@ -3,18 +3,28 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentWorktreeOwnershipSnapshot,
 };
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
+use tauri_specta::Event;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
+const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunLifecycleEvent {
+    pub repository_path: String,
+    pub event: AgentRunEvent,
+}
 
 pub fn initialize(
     store: Arc<store::SqlStore>,
@@ -63,6 +73,32 @@ pub async fn list_agent_runs(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_agent_run_replay(
+    repository_path: String,
+    since_sequence: u64,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<AgentRunReplay, IpcError> {
+    services.replay_events_since(repository_path, since_sequence).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_worktree_owners(
+    repository_path: String,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<AgentWorktreeOwnershipSnapshot, IpcError> {
+    list_agent_worktree_owners_impl(services.inner(), repository_path).await
+}
+
+pub async fn list_agent_worktree_owners_impl(
+    services: &RunServices,
+    repository_path: String,
+) -> std::result::Result<AgentWorktreeOwnershipSnapshot, IpcError> {
+    services.list_worktree_ownership(repository_path).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn cancel_agent_run(
     run_id: AgentRunId,
     expected_revision: u64,
@@ -98,6 +134,7 @@ pub async fn subscribe_agent_runs(
     since_sequence: u64,
     channel: Channel<AgentRunEvent>,
     services: State<'_, Arc<RunServices>>,
+    app: AppHandle,
 ) -> std::result::Result<(), IpcError> {
     let services = Arc::clone(services.inner());
     let initial = services.events_since(repository_path.clone(), since_sequence).await?;
@@ -109,6 +146,7 @@ pub async fn subscribe_agent_runs(
             initial,
             channel,
             AGENT_RUN_SUBSCRIPTION_LIFETIME,
+            Some(app),
         )
         .await
         {
@@ -125,10 +163,11 @@ pub async fn stream_events(
     events: Vec<AgentRunEvent>,
     channel: Channel<AgentRunEvent>,
     lifetime: Duration,
+    app: Option<AppHandle>,
 ) -> Result<()> {
     match tokio::time::timeout(
         lifetime,
-        poll_events(services, repository_path, sequence, events, channel),
+        poll_events(services, repository_path, sequence, events, channel, app),
     )
     .await
     {
@@ -143,6 +182,7 @@ async fn poll_events(
     mut sequence: u64,
     mut events: Vec<AgentRunEvent>,
     channel: Channel<AgentRunEvent>,
+    app: Option<AppHandle>,
 ) -> Result<()> {
     let mut interval = tokio::time::interval(AGENT_RUN_POLL_INTERVAL);
     loop {
@@ -151,6 +191,14 @@ async fn poll_events(
         }
         for event in events {
             sequence = event.sequence;
+            if let Some(app) = &app {
+                AgentRunLifecycleEvent {
+                    repository_path: repository_path.clone(),
+                    event: event.clone(),
+                }
+                .emit(app)
+                .map_err(|_| Error::Ipc { detail: AGENT_RUN_EVENT_UNAVAILABLE.to_owned() })?;
+            }
             channel
                 .send(event)
                 .map_err(|_| Error::Ipc { detail: AGENT_RUN_CHANNEL_UNAVAILABLE.to_owned() })?;

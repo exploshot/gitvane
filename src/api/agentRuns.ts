@@ -48,7 +48,7 @@ export async function subscribeAgentRuns(
   repositoryPath: string,
   sinceSequence: number,
   onEvent: (event: AgentRunEvent) => void,
-  onGap: (afterSequence: number) => void,
+  onGap: (afterSequence: number, nextSequence: number) => void,
   onError: (error: AgentRunApiError) => void,
   onReconnect?: () => Promise<number>,
 ): Promise<() => void> {
@@ -60,9 +60,20 @@ export async function subscribeAgentRuns(
     const channel = new Channel<AgentRunReplay>()
     channel.onmessage = (replay) => {
       if (!active || replay.nextSequence <= sequence) return
+      if (replay.gapAfterSequence !== null) {
+        const afterSequence = replay.gapAfterSequence
+        sequence = replay.nextSequence
+        onGap(afterSequence, sequence)
+        return
+      }
       for (const event of replay.events) {
         if (event.sequence <= sequence) continue
-        if (event.sequence > sequence + 1) onGap(sequence)
+        if (event.sequence !== sequence + 1) {
+          const afterSequence = sequence
+          sequence = replay.nextSequence
+          onGap(afterSequence, sequence)
+          return
+        }
         sequence = event.sequence
         onEvent(event)
       }

@@ -1,6 +1,6 @@
 import type { AgentRun } from '@/types/generated/bindings'
 
-export const AGENT_RUN_PAGE_LIMIT = 1000
+export const AGENT_RUN_PAGE_LIMIT = 100
 
 export const AGENT_RUN_GROUPS = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]

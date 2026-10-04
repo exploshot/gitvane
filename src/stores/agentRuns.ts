@@ -27,6 +27,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     return groups
   })
   let generation = 0
+  let ownerRequest = 0
   let unsubscribe: (() => void) | null = null
   let queue: Promise<void> = Promise.resolve()
 
@@ -36,6 +37,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
 
   function stop(): void {
     generation += 1
+    ownerRequest += 1
     unsubscribe?.()
     unsubscribe = null
     repositoryPath.value = null
@@ -49,7 +51,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   function fail(reason: unknown, path: string, epoch: number): void {
-    if (!current(path, epoch)) return
+    if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
     if (reason instanceof AgentRunApiError &&
       ['repository_not_found', 'repository_path_unavailable', 'repository_not_in_session'].includes(reason.ipcError.code)) {
       phase.value = 'repositoryUnavailable'
@@ -77,8 +79,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   async function loadOwners(path: string, epoch: number): Promise<void> {
+    const request = ++ownerRequest
     const snapshot = await listAgentWorktreeOwners(path)
-    if (!current(path, epoch)) return
+    if (!current(path, epoch) || request !== ownerRequest) return
     if (snapshot.state === 'repositoryUnavailable') {
       phase.value = 'repositoryUnavailable'
       owners.value = []
@@ -94,16 +97,15 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     if (current(path, epoch) && phase.value !== 'repositoryUnavailable') await loadRows(path, epoch)
   }
 
-  async function applyEvent(event: AgentRunEvent, path: string, epoch: number): Promise<void> {
-    if (!current(path, epoch) || event.sequence <= lastSequence.value) return
-    if (lastSequence.value !== 0 && event.sequence !== lastSequence.value + 1) {
-      await replay(path, epoch)
-      if (!current(path, epoch) || event.sequence <= lastSequence.value) return
-      if (event.sequence !== lastSequence.value + 1) {
-        await refetch(path, epoch)
-        if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
-      }
+  async function recoverGap(path: string, epoch: number, nextSequence: number): Promise<void> {
+    if (!current(path, epoch) || nextSequence <= lastSequence.value) return
+    await refetch(path, epoch)
+    if (current(path, epoch) && phase.value !== 'repositoryUnavailable') {
+      lastSequence.value = Math.max(lastSequence.value, nextSequence)
     }
+  }
+
+  async function applyRunEvent(event: AgentRunEvent, path: string, epoch: number): Promise<void> {
     const known = runs.value[event.runId]
     if (known === undefined) {
       const run = await getAgentRun(event.runId)
@@ -113,6 +115,16 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     } else if (event.revision >= known.revision) {
       runs.value[event.runId] = { ...known, state: event.state, revision: event.revision }
     }
+  }
+
+  async function applyEvent(event: AgentRunEvent, path: string, epoch: number): Promise<void> {
+    if (!current(path, epoch) || event.sequence <= lastSequence.value) return
+    if (event.sequence !== lastSequence.value + 1) {
+      await recoverGap(path, epoch, event.sequence)
+      return
+    }
+    await applyRunEvent(event, path, epoch)
+    if (!current(path, epoch)) return
     lastSequence.value = event.sequence
     await loadOwners(path, epoch)
   }
@@ -121,21 +133,18 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const response = await getAgentRunReplay(path, lastSequence.value)
     if (!current(path, epoch)) return
     if (response.gapAfterSequence !== null) {
-      await refetch(path, epoch)
-      if (current(path, epoch) && phase.value !== 'repositoryUnavailable') lastSequence.value = response.nextSequence
+      await recoverGap(path, epoch, response.nextSequence)
       return
     }
     for (const event of response.events) {
       if (!current(path, epoch)) return
-      const known = runs.value[event.runId]
-      if (known === undefined) {
-        const run = await getAgentRun(event.runId)
-        if (!current(path, epoch)) return
-        if (run.runId !== event.runId) throw new Error(AGENT_RUN_COPY.failed)
-        runs.value[event.runId] = run
-      } else if (event.revision >= known.revision) {
-        runs.value[event.runId] = { ...known, state: event.state, revision: event.revision }
+      if (event.sequence <= lastSequence.value) continue
+      if (event.sequence !== lastSequence.value + 1) {
+        await recoverGap(path, epoch, response.nextSequence)
+        return
       }
+      await applyRunEvent(event, path, epoch)
+      if (!current(path, epoch)) return
       lastSequence.value = event.sequence
     }
     if (response.events.length > 0) await loadOwners(path, epoch)
@@ -165,6 +174,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       const stopSubscription = await subscribeAgentRuns(
         path, lastSequence.value,
         event => { void enqueue(() => applyEvent(event, path, epoch), path, epoch).catch(() => undefined) },
+        (_afterSequence, nextSequence) => { void enqueue(() => recoverGap(path, epoch, nextSequence), path, epoch).catch(() => undefined) },
         reason => { fail(reason, path, epoch) },
         async () => {
           await enqueue(() => replay(path, epoch), path, epoch)
@@ -172,7 +182,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           return lastSequence.value
         },
       )
-      if (!current(path, epoch)) { stopSubscription(); return }
+      if (!current(path, epoch) || phase.value === 'repositoryUnavailable' || phase.value === 'error') {
+        stopSubscription()
+        return
+      }
       unsubscribe = stopSubscription
       phase.value = 'ready'
     } catch (reason) { fail(reason, path, epoch) }
@@ -181,15 +194,18 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   async function act(run: AgentRun, action: AgentRunAction): Promise<void> {
     const path = repositoryPath.value
     if (path === null || phase.value !== 'ready' || pending.value[run.runId]) return
+    const selected = runs.value[run.runId]
+    if (selected === undefined) return
     const epoch = generation
     pending.value[run.runId] = true
     try {
-      const updated = action === 'pause' ? await pauseAgentRun(run.runId, run.revision)
-        : action === 'resume' ? await resumeAgentRun(run.runId, run.revision)
-          : await cancelAgentRun(run.runId, run.revision)
+      const updated = action === 'pause' ? await pauseAgentRun(run.runId, selected.revision)
+        : action === 'resume' ? await resumeAgentRun(run.runId, selected.revision)
+          : await cancelAgentRun(run.runId, selected.revision)
       if (!current(path, epoch)) return
       if (updated.runId !== run.runId) throw new Error(AGENT_RUN_COPY.failed)
-      runs.value[updated.runId] = updated
+      const currentRun = runs.value[updated.runId]
+      if (currentRun === undefined || updated.revision >= currentRun.revision) runs.value[updated.runId] = updated
       await loadOwners(path, epoch)
     } catch (reason) { fail(reason, path, epoch) }
     finally { if (current(path, epoch)) delete pending.value[run.runId] }

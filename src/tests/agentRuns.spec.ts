@@ -40,7 +40,7 @@ describe('agent run subscription renewal', () => {
 })
 
 describe('agent run gap delivery', () => {
-  it('reports a gap before delivering later lifecycle events', async () => {
+  it('reports a replay gap once and leaves the whole page for authoritative refetch', async () => {
     const subscribe = vi.mocked(commands.subscribeAgentRuns)
     subscribe.mockResolvedValue({ status: 'ok', data: null })
     const order: string[] = []
@@ -63,10 +63,10 @@ describe('agent run gap delivery', () => {
       nextSequence: 6,
       gapAfterSequence: 4,
     })
-    expect(onGap).toHaveBeenCalledWith(4)
+    expect(onGap).toHaveBeenCalledWith(4, 6)
     expect(onGap).toHaveBeenCalledOnce()
-    expect(onEvent).toHaveBeenCalledTimes(2)
-    expect(order).toEqual(['event', 'gap', 'event'])
+    expect(onEvent).not.toHaveBeenCalled()
+    expect(order).toEqual(['gap'])
     dispose()
   })
 
@@ -95,8 +95,8 @@ describe('agent run gap delivery', () => {
       gapAfterSequence: null,
     })
     expect(onGap).toHaveBeenCalledOnce()
-    expect(onGap).toHaveBeenCalledWith(4)
-    expect(onEvent).toHaveBeenCalledTimes(2)
+    expect(onGap).toHaveBeenCalledWith(4, 6)
+    expect(onEvent).toHaveBeenCalledTimes(1)
     dispose()
   })
 })

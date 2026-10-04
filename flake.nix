@@ -106,6 +106,13 @@
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
         {
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            agent-guest-image = import ./nix/agent-guest-image.nix {
+              inherit pkgs pkgsUnstable system;
+              nixpkgsRevision = nixpkgs.rev;
+            };
+          };
+
           devShells.default = pkgs.mkShell {
             buildInputs = [
               rustToolchain

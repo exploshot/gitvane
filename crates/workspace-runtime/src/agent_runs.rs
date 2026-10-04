@@ -8,7 +8,7 @@ use crate::repository_scope::RepositoryScope;
 use agents::{
     AgentRunner, DirectProcessRunner, LeaseError, LeaseService, RepositoryLeasePermit,
     RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport,
-    WorktreeAuthority, apply_run_transition,
+    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
 use shared_errors::{AgentRunError, Error, Result};
@@ -19,6 +19,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::remote_workers::WorkerTaskInput;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -96,6 +97,7 @@ pub struct RunServices {
     launch: RunLaunchConfig,
     root: PathBuf,
     lifecycle: Arc<RunLifecycle>,
+    runner: Arc<dyn AgentRunner>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
 }
@@ -110,13 +112,37 @@ impl RunServices {
         root: PathBuf,
         launch: RunLaunchConfig,
     ) -> Result<Self> {
-        if capacity == 0 {
-            return Err(run_error(AgentRunError::InvalidRequest));
-        }
-        if !root.is_absolute() {
-            return Err(run_error(AgentRunError::InvalidRequest));
-        }
         let runner: Arc<dyn AgentRunner> = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
+        Self::with_runner(scope, store, scheduler, leases, capacity, root, launch, runner)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn new_with_runner_for_test(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        scheduler: GitScheduler,
+        leases: Arc<LeaseService>,
+        capacity: usize,
+        root: PathBuf,
+        launch: RunLaunchConfig,
+        runner: Arc<dyn AgentRunner>,
+    ) -> Result<Self> {
+        Self::with_runner(scope, store, scheduler, leases, capacity, root, launch, runner)
+    }
+
+    fn with_runner(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        scheduler: GitScheduler,
+        leases: Arc<LeaseService>,
+        capacity: usize,
+        root: PathBuf,
+        launch: RunLaunchConfig,
+        runner: Arc<dyn AgentRunner>,
+    ) -> Result<Self> {
+        if capacity == 0 || !root.is_absolute() {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
@@ -133,6 +159,7 @@ impl RunServices {
             launch,
             root,
             lifecycle,
+            runner,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
         })
@@ -594,18 +621,54 @@ impl RunServices {
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-            for record in page.rows {
+            for mut record in page.rows {
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
-                let unavailable =
+                let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
                 let owner_live = if unavailable
-                    || matches!(
-                        record.run.state,
-                        RunState::Queued | RunState::Paused | RunState::RecoveryBlocked
-                    ) {
+                    || matches!(record.run.state, RunState::Queued | RunState::Paused)
+                {
                     false
                 } else {
                     self.owner_live(&record)?
+                };
+                let mut recovery_refused = false;
+                if !unavailable
+                    && !owner_live
+                    && record.run.state == RunState::Preparing
+                    && record.run.worktree_id.is_none()
+                {
+                    match self.recover_orphan(&record).await {
+                        Ok(Some(recovered)) => {
+                            record = recovered;
+                            report.settled =
+                                report.settled.checked_add(1).ok_or_else(persistence)?;
+                        }
+                        Ok(None) => {}
+                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                            unavailable = true
+                        }
+                        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+                            recovery_refused = true
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                let stop = if unavailable
+                    || owner_live
+                    || recovery_refused
+                    || matches!(record.run.state, RunState::Queued | RunState::Paused)
+                {
+                    RunnerStopVerdict::Unknown
+                } else {
+                    match self.runner.recover_lost(record.run.run_id, record.run.attempt).await {
+                        Ok(verdict) => verdict,
+                        Err(Error::AgentRun {
+                            reason:
+                                AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
+                        }) => RunnerStopVerdict::Unknown,
+                        Err(error) => return Err(error),
+                    }
                 };
                 let transition = if unavailable {
                     match record.run.state {
@@ -627,8 +690,31 @@ impl RunServices {
                     }
                 } else {
                     match record.run.state {
-                        RunState::Queued | RunState::Paused | RunState::RecoveryBlocked => None,
+                        RunState::Queued | RunState::Paused => None,
                         _ if owner_live => None,
+                        RunState::RecoveryBlocked
+                            if record.run.failure == Some(RunFailure::WorktreeChanged) =>
+                        {
+                            None
+                        }
+                        RunState::RecoveryBlocked
+                        | RunState::Preparing
+                        | RunState::Running
+                        | RunState::Pausing
+                        | RunState::Cancelling
+                            if stop != RunnerStopVerdict::Unknown =>
+                        {
+                            Some(if record.run.state == RunState::Cancelling {
+                                RunTransition::Cancelled
+                            } else {
+                                RunTransition::Failed(RunFailure::RunnerLost)
+                            })
+                        }
+                        RunState::RecoveryBlocked
+                            if record.run.failure == Some(RunFailure::StopUnconfirmed) =>
+                        {
+                            None
+                        }
                         _ => Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)),
                     }
                 };
@@ -642,7 +728,9 @@ impl RunServices {
                     }
                     None => record.run,
                 };
-                if unavailable && settled.state == RunState::Failed && settled.worktree_id.is_some()
+                if matches!(settled.state, RunState::Failed | RunState::Cancelled)
+                    && settled.worktree_id.is_some()
+                    && settled.disposition == WorktreeDisposition::Active
                 {
                     let current = self.store.get_agent_run(settled.run_id).await?;
                     settled = transition_record_async(
@@ -760,6 +848,52 @@ impl RunServices {
     fn run_root(&self) -> Result<PathBuf> {
         std::fs::create_dir_all(&self.root).map_err(|_| persistence())?;
         self.root.canonicalize().map_err(|_| persistence())
+    }
+
+    async fn recover_orphan(&self, record: &AgentRunRecord) -> Result<Option<AgentRunRecord>> {
+        let root = self.run_root().map_err(|_| {
+            run_error(AgentRunError::WorktreeChanged { run_id: record.run.run_id.to_hex() })
+        })?;
+        let path = root.join(record.run.run_id.to_hex());
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Err(run_error(AgentRunError::WorktreeChanged {
+                    run_id: record.run.run_id.to_hex(),
+                }));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => {
+                return Err(run_error(AgentRunError::WorktreeChanged {
+                    run_id: record.run.run_id.to_hex(),
+                }));
+            }
+        }
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let admission = Arc::new(self.scope.admit(&repository)?);
+        let repository_path = repository.to_str().ok_or_else(persistence)?.to_owned();
+        let owner = format!("{RUN_OWNER_PREFIX}{}", record.run.run_id);
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let permit = Arc::new(
+            gate.acquire_run_lease(admission, &owner, &record.task_ref, &path)
+                .map_err(map_lease_conflict)?,
+        );
+        let recovered = self
+            .lifecycle
+            .recover_orphan(
+                record.run.run_id,
+                record.run.revision,
+                RepositoryLeaseScope {
+                    repository_path: &repository_path,
+                    leased_root: &root,
+                    permit: &permit,
+                },
+                now_ms()?.max(record.run.updated_at_ms),
+            )
+            .await?;
+        Ok(Some(recovered))
     }
 
     fn admit_path(&self, path: &str) -> Result<String> {

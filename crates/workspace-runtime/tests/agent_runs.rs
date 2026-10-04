@@ -1,17 +1,20 @@
 #![cfg(unix)]
 
 use agents::{
-    LeaseService, RepositoryLeaseFence, RunTransition, SystemLeaseClock, apply_run_transition,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, RepositoryLeaseFence,
+    RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
+    RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
 };
-use git_engine::AgentWorktreeIdentity;
+use git_engine::{AgentWorktreeIdentity, create_agent_worktree, remove_clean_agent_worktree};
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunRequest, IsolationClass, RunFailure, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
 };
+use shared_types::remote_workers::WorkerOutcome;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use store::open_app_sql_store;
@@ -34,6 +37,9 @@ const FIRST_FENCE: u64 = 1;
 const STALE_LEASE_TEST: &str = "agent_runs::stale_active_frame_does_not_prove_owner_liveness";
 const STALE_LEASE_PATH_ENV: &str = "NGG_STALE_LEASE_PATH";
 const STALE_LEASE_MARKER_ENV: &str = "NGG_STALE_LEASE_MARKER";
+const CRASH_RESTART_TEST: &str = "agent_runs::killed_runner_host_settles_after_restart";
+const CRASH_RESTART_PATH_ENV: &str = "NGG_CRASH_RESTART_PATH";
+const CRASH_RESTART_MARKER_ENV: &str = "NGG_CRASH_RESTART_MARKER";
 const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
 const PROCESS_PROGRAM: &str = "/bin/sh";
 const PROCESS_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
@@ -44,6 +50,50 @@ const DIRTY_ARTIFACT: &str = "dirty-artifact";
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 const TEST_RUN_CAPACITY: usize = 2;
+const FAILED_EXIT_CODE: u8 = 1;
+const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
+const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
+
+struct ProvenDeadRunner {
+    direct: DirectProcessRunner,
+    run_id: AgentRunId,
+    attempt: shared_types::agent_runtime::RunAttempt,
+}
+
+impl AgentRunner for ProvenDeadRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.direct.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        let proven = run_id == self.run_id && attempt == self.attempt;
+        Box::pin(async move {
+            if proven {
+                Ok(RunnerStopVerdict::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
+                    code: FAILED_EXIT_CODE,
+                })))
+            } else {
+                Ok(RunnerStopVerdict::Unknown)
+            }
+        })
+    }
+}
 
 struct Fixture {
     _scratch: tempfile::TempDir,
@@ -167,6 +217,63 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
         IsolationClass::DirectProcess,
     )
     .expect("valid run request")
+}
+
+async fn prepare_for_restart(fixture: &Fixture) -> store::AgentRunRecord {
+    let queued = fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    let current = fixture.store.get_agent_run(queued.run_id).await.expect("queued row");
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+        .expect("old owner lease");
+    let view = hold.view();
+    hold.release().expect("old owner release");
+    let (prepared, step) = apply_run_transition(
+        &current,
+        &RunTransition::Prepare {
+            lease_id: view.lease_id,
+            fence: RepositoryLeaseFence::new(view.fence).expect("fence"),
+            owner_instance_id: view.owner,
+        },
+        queued.updated_at_ms,
+    )
+    .expect("prepare transition");
+    fixture
+        .store
+        .transition_agent_run(queued.run_id, queued.revision, prepared.clone(), step)
+        .await
+        .expect("persist prepare");
+    prepared
+}
+
+fn restart_with_proof(
+    fixture: Fixture,
+    run: &store::AgentRunRecord,
+) -> (tempfile::TempDir, PathBuf, RunServices, Arc<store::SqlStore>) {
+    let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
+    drop(services);
+    drop(store);
+    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart lease service"),
+    );
+    let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
+        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        run_id: run.run.run_id,
+        attempt: run.run.attempt,
+    });
+    let restarted = RunServices::new_with_runner_for_test(
+        scope,
+        Arc::clone(&reopened),
+        scheduler,
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        scratch.path().join(RUN_WORKTREE_DIRECTORY),
+        process_config(SHORT_PROCESS_ARGUMENT),
+        runner,
+    )
+    .expect("restarted services");
+    (scratch, path, restarted, reopened)
 }
 
 #[tokio::test]
@@ -811,4 +918,215 @@ async fn startup_reconciliation_retains_vanished_worktree_as_typed_unavailable()
     let retained = fixture.store.get_agent_run(run.run_id).await.expect("retained row");
     assert_eq!(retained.run.state, RunState::RecoveryBlocked);
     assert_eq!(retained.run.failure, Some(RunFailure::WorktreeChanged));
+}
+
+#[tokio::test]
+async fn killed_runner_host_settles_after_restart() {
+    if let Some(path) = std::env::var_os(CRASH_RESTART_PATH_ENV) {
+        let path = PathBuf::from(path);
+        let scratch = path.parent().expect("scratch parent");
+        let marker =
+            PathBuf::from(std::env::var_os(CRASH_RESTART_MARKER_ENV).expect("crash marker path"));
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&path).expect("repository identity"),
+                &path,
+                GrantSource::UserDialog,
+            )
+            .expect("repository grant");
+        let store = Arc::new(open_app_sql_store(scratch).expect("child SQL store"));
+        let leases = Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("child lease service"),
+        );
+        let services = RunServices::new(
+            scope,
+            store,
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            scratch.join(RUN_WORKTREE_DIRECTORY),
+            process_config(CRASH_PROCESS_ARGUMENT),
+        )
+        .expect("child services");
+        services.reconcile().await.expect("child startup");
+        let started = services.submit(request(&path)).await.expect("child run");
+        assert_eq!(started.state, RunState::Running);
+        std::fs::write(marker, started.run_id.to_hex()).expect("write running run ID");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        return;
+    }
+    let fixture = fixture().await;
+    let marker = fixture._scratch.path().join("running-run-id");
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .arg("--exact")
+        .arg(CRASH_RESTART_TEST)
+        .env(CRASH_RESTART_PATH_ENV, &fixture.path)
+        .env(CRASH_RESTART_MARKER_ENV, &marker)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("runner host child");
+    let run_id = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            match std::fs::read_to_string(&marker) {
+                Ok(value) => break AgentRunId::try_from(value).expect("running run ID"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(child.try_wait().expect("child status").is_none());
+                    tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+                }
+                Err(error) => panic!("marker read failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("running marker deadline");
+    let running = fixture.store.get_agent_run(run_id).await.expect("running row");
+    assert_eq!(running.run.state, RunState::Running);
+    child.kill().expect("kill runner host");
+    child.wait().expect("reap runner host");
+    tokio::time::sleep(CRASH_PROCESS_EXIT_WAIT).await;
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &running);
+    let report = restarted.reconcile().await.expect("crash restart reconciliation");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 2);
+    let settled = store.get_agent_run(run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+}
+
+#[tokio::test]
+async fn proven_dead_attempt_settles_after_restart() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &prepared);
+    let report = restarted.reconcile().await.expect("restart reconciliation");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 1);
+    let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[tokio::test]
+async fn missing_repository_blocks_recovery_with_typed_unavailable_state() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    std::fs::remove_dir_all(&fixture.path).expect("remove repository");
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &prepared);
+    let report = restarted.reconcile().await.expect("missing repository reconciliation");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 1);
+    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
+}
+
+#[tokio::test]
+async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    std::fs::create_dir_all(&root).expect("worktree root");
+    let identity = create_agent_worktree(
+        fixture.path.to_str().expect("repository path"),
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("orphan worktree");
+    let artifact = identity.canonical_path.join(DIRTY_ARTIFACT);
+    std::fs::write(&artifact, b"dirty").expect("dirty artifact");
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &prepared);
+    let report = restarted.reconcile().await.expect("recover orphan");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 3);
+    let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.run.worktree_id, Some(identity.worktree_id));
+    assert_eq!(settled.worktree_admin_identity.as_deref(), Some(identity.admin_identity.as_str()));
+    assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert!(artifact.exists());
+}
+
+#[tokio::test]
+async fn ambiguous_orphan_administrative_identity_is_refused() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let first_root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    let second_root = fixture._scratch.path().join("other-agent-runs");
+    std::fs::create_dir_all(&first_root).expect("first root");
+    std::fs::create_dir_all(&second_root).expect("second root");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    create_agent_worktree(
+        repository_path,
+        &first_root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("first worktree ID"),
+    )
+    .expect("first orphan");
+    create_agent_worktree(
+        repository_path,
+        &second_root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("second worktree ID"),
+    )
+    .expect("second orphan");
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &prepared);
+    let report = restarted.reconcile().await.expect("refuse ambiguous orphan");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 1);
+    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
+    assert!(blocked.run.worktree_id.is_none());
+}
+
+#[tokio::test]
+async fn reused_worktree_path_never_reattaches_old_run() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    std::fs::create_dir_all(&root).expect("worktree root");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    let old = create_agent_worktree(
+        repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("old worktree ID"),
+    )
+    .expect("old worktree");
+    let (recorded, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(old.clone()),
+        prepared.run.updated_at_ms,
+    )
+    .expect("record old identity");
+    fixture
+        .store
+        .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
+        .await
+        .expect("persist old identity");
+    remove_clean_agent_worktree(repository_path, &root, &old).expect("remove old worktree");
+    let replacement = create_agent_worktree(
+        repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("replacement worktree ID"),
+    )
+    .expect("replacement worktree");
+    assert_eq!(replacement.canonical_path, old.canonical_path);
+    assert_ne!(replacement.worktree_id, old.worktree_id);
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &recorded);
+    let report = restarted.reconcile().await.expect("refuse reused path");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 1);
+    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
+    assert_eq!(blocked.run.worktree_id, Some(old.worktree_id));
+    assert!(replacement.canonical_path.exists());
 }

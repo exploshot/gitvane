@@ -8,6 +8,8 @@ mod contract_time;
 mod credential_owner;
 #[path = "../credentials.rs"]
 mod credentials;
+#[path = "../egress.rs"]
+mod egress;
 #[path = "../feedback.rs"]
 mod feedback;
 #[path = "../git_config_credentials.rs"]

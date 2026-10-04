@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MAX_EGRESS_HOST_BYTES,
-    MAX_SESSION_EVENT_BYTES, MicroVmState, SessionDescription, SessionEvent, TeardownReport,
+    MAX_SESSION_EVENT_BYTES, MicroVmState, ResidueKind, SessionDescription, SessionEvent,
+    TeardownReport, TeardownResidue,
 };
 use shared_types::{AgentRunId, IsolationClass};
 
@@ -35,9 +36,11 @@ fn session_description_rejects_direct_process_and_invalid_digest() {
         "G123",
         "/private/secret/image",
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
     ];
     assert!(invalid.iter().any(|digest| digest.is_empty()));
     assert!(invalid.iter().any(|digest| digest.starts_with('/')));
+    assert!(invalid.iter().any(|digest| digest.len() == DIGEST.len() && digest.starts_with('g')));
     for digest in invalid {
         let error = SessionDescription::new(
             run_id(),
@@ -73,13 +76,16 @@ fn session_description_round_trip_validates_wire_fields() {
     assert_eq!(session.guest_manifest_sha256(), DIGEST);
     let wire = serde_json::to_value(&session).unwrap();
     assert_eq!(serde_json::from_value::<SessionDescription>(wire.clone()).unwrap(), session);
-    for (field, value) in [
+    let malformed_fields = [
         ("isolation", json!("directProcess")),
         ("architecture", json!("arm64")),
         ("guestManifestSha256", json!("not-a-digest")),
         ("sessionId", json!("/private/secret")),
         ("runId", json!("")),
-    ] {
+    ];
+    assert!(malformed_fields.iter().any(|(field, _)| *field == "isolation"));
+    assert!(malformed_fields.iter().any(|(field, _)| *field == "guestManifestSha256"));
+    for (field, value) in malformed_fields {
         let mut malformed = wire.clone();
         malformed[field] = value;
         assert!(serde_json::from_value::<SessionDescription>(malformed).is_err());
@@ -118,9 +124,14 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
         sidecars_reaped: true,
         mounts_released: true,
         overlay_removed: true,
-        residue: Vec::new(),
+        residue: vec![TeardownResidue {
+            kind: ResidueKind::Mount,
+            identifier: "mount-1".to_owned(),
+        }],
     };
     let wire = serde_json::to_value(&report).unwrap();
+    assert_eq!(wire["residue"][0]["kind"], "mount");
+    assert_eq!(wire["residue"][0]["identifier"], "mount-1");
     assert_eq!(serde_json::from_value::<TeardownReport>(wire).unwrap(), report);
 }
 

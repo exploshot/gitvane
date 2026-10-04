@@ -1,6 +1,9 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use serde_json::json;
-use shared_errors::{BranchIntegrationRejection, Error, StashMutationRefusal};
+use shared_errors::{
+    BranchIntegrationRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+    StashMutationRefusal,
+};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
@@ -19,6 +22,35 @@ fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) 
             "refusal": { "kind": family, "reason": reason },
         })
     );
+}
+
+#[test]
+fn microvm_errors_have_distinct_ipc_codes_and_redacted_messages() {
+    let session_id =
+        MicroVmSessionId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap();
+    let refused = IpcError::from(Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::InsufficientIsolation,
+    });
+    assert_eq!(refused.code, IpcErrorCode::MicroVmRefused);
+    assert_eq!(serde_json::to_value(&refused).unwrap()["code"], "microvm_refused");
+    let failed = IpcError::from(Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id.clone(),
+    });
+    assert_eq!(failed.code, IpcErrorCode::MicroVmFailed);
+    assert_eq!(serde_json::to_value(&failed).unwrap()["code"], "microvm_failed");
+    let teardown = IpcError::from(Error::MicroVmTeardown {
+        session_id,
+        residue: vec![shared_errors::TeardownResidue {
+            kind: shared_errors::microvm::ResidueKind::Mount,
+            identifier: "/private/secret/mount".to_owned(),
+        }],
+    });
+    assert_eq!(teardown.code, IpcErrorCode::MicroVmTeardown);
+    let wire = serde_json::to_string(&teardown).unwrap();
+    assert!(wire.contains("microvm_teardown"));
+    assert!(!wire.contains("/private/secret"));
 }
 
 #[test]

@@ -12,8 +12,11 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    #[serde(rename = "microvm_refused")]
     MicroVmRefused,
+    #[serde(rename = "microvm_failed")]
     MicroVmFailed,
+    #[serde(rename = "microvm_teardown")]
     MicroVmTeardown,
     AgentRunInvalidRequest,
     AgentRunNotFound,

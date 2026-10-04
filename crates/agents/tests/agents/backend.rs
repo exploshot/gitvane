@@ -190,7 +190,7 @@ fn cpu_and_memory_bounds_are_refused() {
                 scratch_disk: root.path().join("scratch"),
             },
             root.path().join("share"),
-            GuestResources { vcpus: vcpus, memory_bytes: memory },
+            GuestResources { vcpus, memory_bytes: memory },
         );
         refusal(result.err().expect("bounds"), MicroVmStage::Preflight, MicroVmRefusal::DiskLimit);
     }
@@ -213,7 +213,7 @@ impl BackendDriver for FakeDriver {
         Box::pin(async move {
             let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned())?;
             let outcome = *self.outcome.lock().expect("lock");
-            outcome.ok_or_else(|| Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id })
+            outcome.ok_or(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id })
         })
     }
 

@@ -262,7 +262,7 @@ fn restart_with_proof(
         run_id: run.run.run_id,
         attempt: run.run.attempt,
     });
-    let restarted = RunServices::new_with_runner_for_test(
+    let restarted = RunServices::new(
         scope,
         Arc::clone(&reopened),
         scheduler,
@@ -270,9 +270,9 @@ fn restart_with_proof(
         DEFAULT_RUN_CAPACITY,
         scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
-        runner,
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_runner_for_test(runner);
     (scratch, path, restarted, reopened)
 }
 

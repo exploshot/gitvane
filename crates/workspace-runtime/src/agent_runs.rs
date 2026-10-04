@@ -113,33 +113,6 @@ impl RunServices {
         launch: RunLaunchConfig,
     ) -> Result<Self> {
         let runner: Arc<dyn AgentRunner> = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
-        Self::with_runner(scope, store, scheduler, leases, capacity, root, launch, runner)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn new_with_runner_for_test(
-        scope: Arc<RepositoryScope>,
-        store: Arc<SqlStore>,
-        scheduler: GitScheduler,
-        leases: Arc<LeaseService>,
-        capacity: usize,
-        root: PathBuf,
-        launch: RunLaunchConfig,
-        runner: Arc<dyn AgentRunner>,
-    ) -> Result<Self> {
-        Self::with_runner(scope, store, scheduler, leases, capacity, root, launch, runner)
-    }
-
-    fn with_runner(
-        scope: Arc<RepositoryScope>,
-        store: Arc<SqlStore>,
-        scheduler: GitScheduler,
-        leases: Arc<LeaseService>,
-        capacity: usize,
-        root: PathBuf,
-        launch: RunLaunchConfig,
-        runner: Arc<dyn AgentRunner>,
-    ) -> Result<Self> {
         if capacity == 0 || !root.is_absolute() {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
@@ -163,6 +136,13 @@ impl RunServices {
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_runner_for_test(mut self, runner: Arc<dyn AgentRunner>) -> Self {
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self
     }
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {

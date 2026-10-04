@@ -1,0 +1,23 @@
+abi <abi/4.0>,
+
+profile gitvane /usr/bin/ngg {
+  userns,
+  file,
+  network,
+  /usr/bin/** ix,
+}
+
+profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor {
+  userns,
+  file,
+  network,
+  /usr/bin/** ix,
+}
+
+profile gitvane-virtiofsd /usr/bin/virtiofsd {
+  userns,
+  file,
+  network,
+  capability sys_admin,
+  /usr/bin/** ix,
+}

@@ -1,6 +1,7 @@
 import { Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
+import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
@@ -41,6 +42,10 @@ const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
 const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64/x86_64 apple-darwin targets'
 const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
+const TAURI_LINUX_SIDECAR_ARCH: Record<string, string | undefined> = {
+  'aarch64-unknown-linux-gnu': 'aarch64-linux',
+  'x86_64-unknown-linux-gnu': 'x86_64-linux',
+}
 const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable'
 const TAURI_LINUX_BUNDLES = 'deb,appimage'
 const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
@@ -110,7 +115,7 @@ const DOC_TESTS = 'docs/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/check_desktop_binaries.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'tools/ci/license_inventory.py', 'tools/ci/npm_license_gate.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/check_desktop_binaries.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'tools/ci/license_inventory.py', 'tools/ci/npm_license_gate.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -184,6 +189,11 @@ export class Ci {
   @func()
   async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
     return guestImage(source, arch)
+  }
+
+  @func()
+  async sidecarBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
+    return sidecarBundle(source, arch)
   }
 
   private e2eDockerContainer(source: Directory): Container {
@@ -897,7 +907,7 @@ export class Ci {
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
       .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
@@ -1203,9 +1213,12 @@ export class Ci {
   async tauriLinuxBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, sourceRevision: string): Promise<Directory> {
     this.requireLinuxTauriTarget(target)
     this.requireSourceRevision(sourceRevision)
+    const sidecarArch = TAURI_LINUX_SIDECAR_ARCH[target]
+    if (sidecarArch === undefined) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
+    const sidecars = await sidecarBundle(source, sidecarArch)
     const cargoJobs = await this.probedCargoJobs(source)
     const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
-    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [])
+    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars)
       .withExec(['sh', '-ec', [
         `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
         `set -- ${bundles}/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
@@ -1259,7 +1272,7 @@ export class Ci {
     if (!SOURCE_REVISION_PATTERN.test(sourceRevision)) throw new Error(SOURCE_REVISION_INVALID)
   }
 
-  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[]): Container {
+  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory): Container {
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
@@ -1272,7 +1285,7 @@ export class Ci {
       '--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml']
     const cacheProfile = profile === 'debug' ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE
     const cacheVolume = `${CARGO_NATIVE_BUILD_VOLUME_PREFIX}-${target}-${cacheProfile}`
-    return this.rustToolchainContainer(source, cargoJobs, cacheVolume)
+    const builder = this.rustToolchainContainer(source, cargoJobs, cacheVolume)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils'])
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
@@ -1285,7 +1298,11 @@ export class Ci {
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
       .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
       .withExec(['rm', '-rf', `${CARGO_TARGET_PATH}/${target}/${profile}/bundle`])
-      .withExec(args)
+    const packaged = sidecars === undefined ? builder : builder
+      .withFile(`/src/src-tauri/binaries/cloud-hypervisor-${target}`, sidecars.file('cloud-hypervisor'))
+      .withFile(`/src/src-tauri/binaries/virtiofsd-${target}`, sidecars.file('virtiofsd'))
+      .withFile('/src/src-tauri/resources/sidecar-manifest.json', sidecars.file('manifest.json'))
+    return packaged.withExec(args)
   }
 
   @func()

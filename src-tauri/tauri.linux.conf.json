@@ -4,5 +4,23 @@
       "label": "main", "title": "GitVane", "width": 1280, "height": 800,
       "minWidth": 960, "minHeight": 600, "decorations": false
     }]
+  },
+  "bundle": {
+    "externalBin": [
+      "binaries/gitvane-structural-helper",
+      "binaries/cloud-hypervisor",
+      "binaries/virtiofsd"
+    ],
+    "resources": {
+      "resources/sidecar-manifest.json": "sidecar-manifest.json"
+    },
+    "linux": {
+      "deb": {
+        "files": {
+          "/etc/apparmor.d/gitvane": "linux/apparmor/gitvane"
+        },
+        "postInstallScript": "linux/apparmor/postinst"
+      }
+    }
   }
 }

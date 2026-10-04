@@ -111,6 +111,16 @@
               inherit pkgs pkgsUnstable system;
               nixpkgsRevision = nixpkgs.rev;
             };
+            cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
+              inherit pkgs;
+              name = "cloud-hypervisor";
+              package = pkgs.pkgsStatic.cloud-hypervisor;
+            };
+            virtiofsd-sidecar = import ./nix/agent-sidecars.nix {
+              inherit pkgs;
+              name = "virtiofsd";
+              package = pkgs.pkgsStatic.virtiofsd;
+            };
           };
 
           devShells.default = pkgs.mkShell {

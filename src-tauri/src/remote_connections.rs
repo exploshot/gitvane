@@ -1331,6 +1331,9 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
 
 fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
     match code {
+        "microvm_refused" => Ok(IpcErrorCode::MicroVmRefused),
+        "microvm_failed" => Ok(IpcErrorCode::MicroVmFailed),
+        "microvm_teardown" => Ok(IpcErrorCode::MicroVmTeardown),
         "agent_run_invalid_request" => Ok(IpcErrorCode::AgentRunInvalidRequest),
         "agent_run_not_found" => Ok(IpcErrorCode::AgentRunNotFound),
         "agent_run_invalid_transition" => Ok(IpcErrorCode::AgentRunInvalidTransition),

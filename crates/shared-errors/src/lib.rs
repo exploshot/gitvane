@@ -5,6 +5,8 @@ pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
 mod agent_run;
 pub use agent_run::AgentRunError;
+pub mod microvm;
+pub use microvm::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue};
 pub mod branch_hygiene;
 pub mod branch_removal;
 pub mod dependency_insights_rules;
@@ -109,6 +111,12 @@ pub enum DispatchPhase {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("microVM refused at {stage}: {reason}")]
+    MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
+    #[error("microVM failed at {stage} for session {session_id}")]
+    MicroVmFailed { stage: MicroVmStage, session_id: MicroVmSessionId },
+    #[error("microVM teardown failed for session {session_id}")]
+    MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
     #[error("history purge refused: {reason}")]

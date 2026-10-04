@@ -355,14 +355,13 @@ impl LinuxDriver {
             }
             let mut state = self.lock()?;
             let child = if vm { &mut state.vm } else { &mut state.virtiofsd };
-            if let Some(child) = child {
-                if child
+            if let Some(child) = child
+                && child
                     .try_wait()
                     .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
                     .is_some()
-                {
-                    return Err(failed(MicroVmStage::Boot, &self.session_id));
-                }
+            {
+                return Err(failed(MicroVmStage::Boot, &self.session_id));
             }
             drop(state);
             if Instant::now() >= deadline {
@@ -374,29 +373,26 @@ impl LinuxDriver {
 
     fn cleanup(&self, grace: Duration, request_guest_stop: bool) -> Result<GuestExit> {
         let mut state = self.lock()?;
-        if let Some(result) = &state.stopped {
-            if !matches!(result, Err(Error::MicroVmTeardown { .. })) {
-                return result.clone();
-            }
+        if let Some(result) = &state.stopped
+            && !matches!(result, Err(Error::MicroVmTeardown { .. }))
+        {
+            return result.clone();
         }
         let mut residue = Vec::new();
-        if state.exit.is_none() {
-            if let Some(vm) = &mut state.vm {
-                match vm.try_wait() {
-                    Ok(Some(status)) => state.exit = Some(map_exit(status)),
-                    Ok(None) => {}
-                    Err(_) => residue.push(TeardownResidue {
-                        kind: ResidueKind::VmProcess,
-                        identifier: vm.id().to_string(),
-                    }),
-                }
+        if state.exit.is_none()
+            && let Some(vm) = &mut state.vm
+        {
+            match vm.try_wait() {
+                Ok(Some(status)) => state.exit = Some(map_exit(status)),
+                Ok(None) => {}
+                Err(_) => residue.push(TeardownResidue {
+                    kind: ResidueKind::VmProcess,
+                    identifier: vm.id().to_string(),
+                }),
             }
         }
         let power_error = if state.vm.is_some() && state.exit.is_none() && request_guest_stop {
-            match request_power_button(&self.paths.api, &self.session_id) {
-                Ok(()) => None,
-                Err(error) => Some(error),
-            }
+            request_power_button(&self.paths.api, &self.session_id).err()
         } else {
             None
         };
@@ -479,15 +475,14 @@ impl BackendDriver for LinuxDriver {
                     if let Some(exit) = state.exit {
                         return Ok(exit);
                     }
-                    if let Some(vm) = &mut state.vm {
-                        if let Some(status) = vm
+                    if let Some(vm) = &mut state.vm
+                        && let Some(status) = vm
                             .try_wait()
                             .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
-                        {
-                            let exit = map_exit(status);
-                            state.exit = Some(exit);
-                            return Ok(exit);
-                        }
+                    {
+                        let exit = map_exit(status);
+                        state.exit = Some(exit);
+                        return Ok(exit);
                     }
                 }
                 tokio::time::sleep(POLL_INTERVAL).await;

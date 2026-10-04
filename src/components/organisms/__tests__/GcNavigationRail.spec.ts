@@ -8,6 +8,7 @@ import { nextTick } from 'vue'
 
 import App from '@/App.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
+import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import GcRailItem from '@/components/molecules/GcRailItem.vue'
@@ -178,7 +179,7 @@ describe('GcNavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView }
+    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
     const header = wrapper.getComponent(GcTopBar).element
     const footer = wrapper.getComponent(GcStatusBar).element
     const rail = wrapper.getComponent(GcNavigationRail).element
@@ -203,7 +204,7 @@ describe('GcNavigationRail', () => {
         expect(pullRequests.find('.provider-content').exists()).toBe(true)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       } else {
-        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'home' ? 0 : 1)
+        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'repository' ? 1 : 0)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       }
       const inactiveViews = Object.entries(views).filter(([name]) => name !== destination.view)

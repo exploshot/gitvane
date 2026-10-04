@@ -21,7 +21,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   const lastSequence = ref(0)
   const pending = ref<Record<string, boolean>>({})
   const groupedRuns = computed<Record<AgentRunGroup, AgentRun[]>>(() => {
-    const groups = Object.fromEntries(AGENT_RUN_GROUPS.map(group => [group, []])) as Record<AgentRunGroup, AgentRun[]>
+    const groups: Record<AgentRunGroup, AgentRun[]> = {
+      queued: [], running: [], paused: [], completed: [], failed: [], cancelled: [], blocked: [],
+    }
     for (const run of Object.values(runs.value)) groups[agentRunGroup(run.state)].push(run)
     for (const group of AGENT_RUN_GROUPS) groups[group].sort((a, b) => b.createdAtMs - a.createdAtMs)
     return groups
@@ -30,6 +32,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   let ownerRequest = 0
   let unsubscribe: (() => void) | null = null
   let queue: Promise<void> = Promise.resolve()
+
+  function currentPhase(): AgentRunsPhase {
+    return phase.value
+  }
 
   function current(path: string, epoch: number): boolean {
     return repositoryPath.value === path && generation === epoch
@@ -168,9 +174,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const epoch = generation
     try {
       await refetch(path, epoch)
-      if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
+      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable') return
       await replay(path, epoch)
-      if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
+      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable') return
       const stopSubscription = await subscribeAgentRuns(
         path, lastSequence.value,
         event => { void enqueue(() => applyEvent(event, path, epoch), path, epoch).catch(() => undefined) },
@@ -178,11 +184,11 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         reason => { fail(reason, path, epoch) },
         async () => {
           await enqueue(() => replay(path, epoch), path, epoch)
-          if (current(path, epoch) && phase.value !== 'repositoryUnavailable') phase.value = 'ready'
+          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable') phase.value = 'ready'
           return lastSequence.value
         },
       )
-      if (!current(path, epoch) || phase.value === 'repositoryUnavailable' || phase.value === 'error') {
+      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable' || currentPhase() === 'error') {
         stopSubscription()
         return
       }

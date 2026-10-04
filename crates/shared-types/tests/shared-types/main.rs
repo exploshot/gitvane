@@ -26,6 +26,8 @@ mod issue_tracker_contract;
 mod local_review;
 #[path = "../local_review_threads.rs"]
 mod local_review_threads;
+#[path = "../microvm.rs"]
+mod microvm;
 #[path = "../ngg_109_contract.rs"]
 mod ngg_109_contract;
 #[path = "../phase_two_contract.rs"]

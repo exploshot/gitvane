@@ -75,6 +75,9 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::MicroVmRefused { .. } => "microvm_refused", Refused,
+    Error::MicroVmFailed { .. } => "microvm_failed", Internal,
+    Error::MicroVmTeardown { .. } => "microvm_teardown", Internal,
     Error::AgentRun { reason: AgentRunError::InvalidRequest } => "agent_run_invalid_request", InvalidInput,
     Error::AgentRun { reason: AgentRunError::NotFound { .. } } => "agent_run_not_found", NotFound,
     Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } } => "agent_run_invalid_transition", Refused,

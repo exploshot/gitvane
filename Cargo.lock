@@ -5184,6 +5184,8 @@ dependencies = [
 name = "shared-errors"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "specta",
  "thiserror 1.0.69",
 ]
 

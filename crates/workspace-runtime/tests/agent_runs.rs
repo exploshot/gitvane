@@ -667,6 +667,25 @@ async fn replay_after_reconnect_returns_later_transitions() {
 }
 
 #[tokio::test]
+async fn replay_pages_events_beyond_the_capacity() {
+    let fixture = fixture().await;
+    let path = fixture.path.to_str().expect("UTF-8 path").to_owned();
+    for _ in 0..=AGENT_RUN_REPLAY_CAPACITY {
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    }
+    let first = fixture
+        .services
+        .replay_events_since(path.clone(), FIRST_EVENT_SEQUENCE)
+        .await
+        .expect("first page");
+    assert_eq!(first.events.len(), AGENT_RUN_REPLAY_CAPACITY as usize);
+    let second =
+        fixture.services.replay_events_since(path, first.next_sequence).await.expect("second page");
+    assert!(!second.events.is_empty());
+    assert!(second.events.iter().all(|event| event.sequence > first.next_sequence));
+}
+
+#[tokio::test]
 async fn replay_reports_a_sequence_gap() {
     let fixture = fixture().await;
     fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
@@ -682,6 +701,23 @@ async fn replay_reports_a_sequence_gap() {
     let replay = classify_run_replay(3, events);
     assert_eq!(replay.gap_after_sequence, Some(4));
     assert_eq!(replay.next_sequence, 6);
+}
+
+#[tokio::test]
+async fn replay_reports_a_gap_before_the_first_visible_event() {
+    let fixture = fixture().await;
+    fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    let mut events = fixture
+        .services
+        .events_since(fixture.path.to_str().expect("UTF-8 path").to_owned(), FIRST_EVENT_SEQUENCE)
+        .await
+        .expect("stored events");
+    assert!(!events.is_empty());
+    events.truncate(1);
+    events[0].sequence = 4;
+    let replay = classify_run_replay(FIRST_EVENT_SEQUENCE, events);
+    assert_eq!(replay.gap_after_sequence, Some(FIRST_EVENT_SEQUENCE));
+    assert_eq!(replay.next_sequence, 4);
 }
 
 #[tokio::test]

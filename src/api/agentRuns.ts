@@ -1,7 +1,7 @@
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest } from '@/types/generated/bindings'
 
 export class AgentRunApiError extends IpcApiError {}
 
@@ -40,6 +40,7 @@ export async function subscribeAgentRuns(
   repositoryPath: string,
   sinceSequence: number,
   onEvent: (event: AgentRunEvent) => void,
+  onGap: (afterSequence: number) => void,
   onError: (error: AgentRunApiError) => void,
 ): Promise<() => void> {
   let active = true
@@ -47,11 +48,15 @@ export async function subscribeAgentRuns(
   let renewal: ReturnType<typeof setTimeout> | undefined
   const open = async (): Promise<void> => {
     if (!active) return
-    const channel = new Channel<AgentRunEvent>()
-    channel.onmessage = (event) => {
-      if (!active || event.sequence <= sequence) return
-      sequence = event.sequence
-      onEvent(event)
+    const channel = new Channel<AgentRunReplay>()
+    channel.onmessage = (replay) => {
+      if (!active || replay.nextSequence <= sequence) return
+      for (const event of replay.events) {
+        if (event.sequence <= sequence) continue
+        if (event.sequence > sequence + 1) onGap(sequence)
+        sequence = event.sequence
+        onEvent(event)
+      }
     }
     unwrapIpc(await commands.subscribeAgentRuns(repositoryPath, sequence, channel), AgentRunApiError)
   }

@@ -225,7 +225,7 @@ async fn prepare_for_restart(fixture: &Fixture) -> store::AgentRunRecord {
     let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
     let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
         .expect("old owner lease");
-    let view = hold.view();
+    let view = hold.view().clone();
     hold.release().expect("old owner release");
     let (prepared, step) = apply_run_transition(
         &current,
@@ -262,7 +262,7 @@ fn restart_with_proof(
         run_id: run.run.run_id,
         attempt: run.run.attempt,
     });
-    let restarted = RunServices::new_with_runner_for_test(
+    let restarted = RunServices::new(
         scope,
         Arc::clone(&reopened),
         scheduler,
@@ -270,9 +270,9 @@ fn restart_with_proof(
         DEFAULT_RUN_CAPACITY,
         scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
-        runner,
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_runner_for_test(runner);
     (scratch, path, restarted, reopened)
 }
 

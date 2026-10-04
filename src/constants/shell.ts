@@ -54,6 +54,7 @@ export const RAIL_DESTINATIONS = [
   { view: 'home', icon: 'home' },
   { view: 'repository', icon: 'repository' },
   { view: 'pullRequests', icon: 'pullRequests' },
+  { view: 'agents', icon: 'agents' },
 ] as const satisfies readonly RailDestination[]
 
 export const NAVIGATION_HISTORY_LIMIT = 50

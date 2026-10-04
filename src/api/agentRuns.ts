@@ -1,7 +1,7 @@
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot } from '@/types/generated/bindings'
 
 export class AgentRunApiError extends IpcApiError {}
 
@@ -24,6 +24,14 @@ export async function listAgentRuns(
   return unwrapIpc(await commands.listAgentRuns(repositoryPath, cursor, limit), AgentRunApiError)
 }
 
+export async function getAgentRunReplay(repositoryPath: string, sinceSequence: number): Promise<AgentRunReplay> {
+  return unwrapIpc(await commands.getAgentRunReplay(repositoryPath, sinceSequence), AgentRunApiError)
+}
+
+export async function listAgentWorktreeOwners(repositoryPath: string): Promise<AgentWorktreeOwnershipSnapshot> {
+  return unwrapIpc(await commands.listAgentWorktreeOwners(repositoryPath), AgentRunApiError)
+}
+
 export async function cancelAgentRun(runId: AgentRunId, expectedRevision: number): Promise<AgentRun> {
   return unwrapIpc(await commands.cancelAgentRun(runId, expectedRevision), AgentRunApiError)
 }
@@ -40,8 +48,9 @@ export async function subscribeAgentRuns(
   repositoryPath: string,
   sinceSequence: number,
   onEvent: (event: AgentRunEvent) => void,
-  onGap: (afterSequence: number) => void,
+  onGap: (afterSequence: number, nextSequence: number) => void,
   onError: (error: AgentRunApiError) => void,
+  onReconnect?: () => Promise<number>,
 ): Promise<() => void> {
   let active = true
   let sequence = sinceSequence
@@ -51,9 +60,20 @@ export async function subscribeAgentRuns(
     const channel = new Channel<AgentRunReplay>()
     channel.onmessage = (replay) => {
       if (!active || replay.nextSequence <= sequence) return
+      if (replay.gapAfterSequence !== null) {
+        const afterSequence = replay.gapAfterSequence
+        sequence = replay.nextSequence
+        onGap(afterSequence, sequence)
+        return
+      }
       for (const event of replay.events) {
         if (event.sequence <= sequence) continue
-        if (event.sequence > sequence + 1) onGap(sequence)
+        if (event.sequence !== sequence + 1) {
+          const afterSequence = sequence
+          sequence = replay.nextSequence
+          onGap(afterSequence, sequence)
+          return
+        }
         sequence = event.sequence
         onEvent(event)
       }
@@ -63,6 +83,7 @@ export async function subscribeAgentRuns(
   await open()
   const renew = async (): Promise<void> => {
     try {
+      if (onReconnect !== undefined) sequence = await onReconnect()
       await open()
     } catch (error) {
       const ipcError = error instanceof IpcApiError

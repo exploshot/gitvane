@@ -258,10 +258,10 @@ fn discard_directory(
         }
         Err(_) => return Ok(vec![overlay_residue(&path)]),
     };
-    if let Some(expected) = expected {
-        if !same_file(&directory, expected) {
-            return Ok(vec![overlay_residue(&path)]);
-        }
+    if let Some(expected) = expected
+        && !same_file(&directory, expected)
+    {
+        return Ok(vec![overlay_residue(&path)]);
     }
     if !owned_directory(&directory, session) {
         return Ok(vec![overlay_residue(&path)]);
@@ -467,7 +467,7 @@ fn owned_directory(directory: &File, session: &MicroVmSessionId) -> bool {
     ) else {
         return false;
     };
-    let mut marker = File::from(fd);
+    let marker = File::from(fd);
     let Ok(metadata) = marker.metadata() else {
         return false;
     };

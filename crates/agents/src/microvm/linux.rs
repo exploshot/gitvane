@@ -2,7 +2,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, FromRawFd},
         unix::{
             fs::{FileTypeExt, MetadataExt},
             net::UnixStream,
@@ -47,10 +47,12 @@ const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
+const MAX_API_STATUS_BYTES: usize = 128;
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
+const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
 const POWER_BUTTON_REQUEST: &[u8] =
     b"PUT /api/v1/vm.power-button HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
 
@@ -117,21 +119,44 @@ fn verify_sidecar(
     if length != expected.byte_length() {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-    loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-    if format!("{:x}", hasher.finalize()) != expected.sha256() {
+    let descriptor = unsafe {
+        libc::memfd_create(c"gitvane-sidecar".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING)
+    };
+    if descriptor < 0 {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
-    Ok(file)
+    let mut sealed = unsafe { File::from_raw_fd(descriptor) };
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut copied = 0_u64;
+    while copied < length {
+        let remaining = (length - copied).min(HASH_BUFFER_BYTES as u64) as usize;
+        let count = file
+            .read(&mut buffer[..remaining])
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        if count == 0 {
+            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+        }
+        hasher.update(&buffer[..count]);
+        sealed
+            .write_all(&buffer[..count])
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        copied += count as u64;
+    }
+    let mut extra = [0_u8; 1];
+    if file
+        .read(&mut extra)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?
+        != 0
+        || format!("{:x}", hasher.finalize()) != expected.sha256()
+    {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    if unsafe { libc::fcntl(sealed.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    Ok(sealed)
 }
 
 pub trait LinuxHost: Send + Sync {
@@ -195,7 +220,7 @@ impl LinuxBackend {
         runtime_dir: &Path,
         host: &dyn LinuxHost,
     ) -> Result<BackendHandle> {
-        if sidecars.architecture != host_sidecar_architecture() {
+        if sidecars.architecture != host_sidecar_architecture()? {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
         host.check_architecture(plan)?;
@@ -220,14 +245,18 @@ impl LinuxBackend {
     }
 }
 
-fn host_sidecar_architecture() -> SidecarArchitecture {
+fn host_sidecar_architecture() -> Result<SidecarArchitecture> {
     #[cfg(target_arch = "aarch64")]
     {
-        SidecarArchitecture::Aarch64Linux
+        Ok(SidecarArchitecture::Aarch64Linux)
     }
     #[cfg(target_arch = "x86_64")]
     {
-        SidecarArchitecture::X86_64Linux
+        Ok(SidecarArchitecture::X86_64Linux)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))
     }
 }
 
@@ -347,23 +376,24 @@ impl LinuxDriver {
     fn await_socket(&self, path: &Path, vm: bool) -> Result<()> {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
-            match std::fs::symlink_metadata(path) {
-                Ok(metadata) if metadata.file_type().is_socket() => return Ok(()),
+            let ready = match std::fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.file_type().is_socket() => true,
                 Ok(_) => return Err(failed(MicroVmStage::Boot, &self.session_id)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
                 Err(_) => return Err(failed(MicroVmStage::Boot, &self.session_id)),
-            }
+            };
             let mut state = self.lock()?;
             let child = if vm { &mut state.vm } else { &mut state.virtiofsd };
-            if let Some(child) = child
-                && child
-                    .try_wait()
-                    .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
-                    .is_some()
+            let child =
+                child.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+            if child.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.is_some()
             {
                 return Err(failed(MicroVmStage::Boot, &self.session_id));
             }
             drop(state);
+            if ready {
+                return Ok(());
+            }
             if Instant::now() >= deadline {
                 return Err(failed(MicroVmStage::Boot, &self.session_id));
             }
@@ -373,12 +403,21 @@ impl LinuxDriver {
 
     fn cleanup(&self, grace: Duration, request_guest_stop: bool) -> Result<GuestExit> {
         let mut state = self.lock()?;
-        if let Some(result) = &state.stopped
-            && !matches!(result, Err(Error::MicroVmTeardown { .. }))
-        {
-            return result.clone();
-        }
-        let mut residue = Vec::new();
+        let mut residue = match &state.stopped {
+            Some(Err(Error::MicroVmTeardown { residue, .. }))
+                if state.vm.is_none() && state.virtiofsd.is_none() =>
+            {
+                residue
+                    .iter()
+                    .filter(|item| {
+                        matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess)
+                    })
+                    .cloned()
+                    .collect()
+            }
+            Some(Err(Error::MicroVmTeardown { .. })) | None => Vec::new(),
+            Some(result) => return result.clone(),
+        };
         if state.exit.is_none()
             && let Some(vm) = &mut state.vm
         {
@@ -459,7 +498,25 @@ impl LinuxDriver {
 fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
     let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Stop, session))?;
     api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Stop, session))?;
-    api.write_all(POWER_BUTTON_REQUEST).map_err(|_| failed(MicroVmStage::Stop, session))
+    api.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Stop, session))?;
+    api.write_all(POWER_BUTTON_REQUEST).map_err(|_| failed(MicroVmStage::Stop, session))?;
+    let mut status = [0_u8; MAX_API_STATUS_BYTES];
+    let mut count = 0;
+    loop {
+        if count == status.len() {
+            return Err(failed(MicroVmStage::Stop, session));
+        }
+        api.read_exact(&mut status[count..count + 1])
+            .map_err(|_| failed(MicroVmStage::Stop, session))?;
+        if status[count] == b'\n' {
+            break;
+        }
+        count += 1;
+    }
+    if !status[..count].starts_with(POWER_BUTTON_SUCCESS) || !status[..count].ends_with(b"\r") {
+        return Err(failed(MicroVmStage::Stop, session));
+    }
+    Ok(())
 }
 
 impl BackendDriver for LinuxDriver {
@@ -519,6 +576,13 @@ impl BackendDriver for LinuxDriver {
         {
             return Err(failed(MicroVmStage::Stream, &self.session_id));
         }
+        let assigned = std::str::from_utf8(&reply[VSOCK_OK_PREFIX.len()..count])
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
+            .parse::<u32>()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        if assigned == 0 {
+            return Err(failed(MicroVmStage::Stream, &self.session_id));
+        }
         Ok(Box::new(stream))
     }
 }
@@ -526,6 +590,16 @@ impl BackendDriver for LinuxDriver {
 impl Drop for LinuxDriver {
     fn drop(&mut self) {
         let _ = self.cleanup(Duration::ZERO, false);
+        let state = match self.state.get_mut() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for mut child in [state.vm.take(), state.virtiofsd.take()].into_iter().flatten() {
+            let pid = child.id() as i32;
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -661,7 +735,11 @@ fn reap(
 ) {
     if let Some(process) = child.as_mut() {
         let pid = process.id() as i32;
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0
+            && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        {
+            residue.push(TeardownResidue { kind, identifier: pid.to_string() });
+        }
         let _ = process.kill();
         let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
         let reaped = loop {

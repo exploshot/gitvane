@@ -12,6 +12,7 @@ const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub struct WorktreeShare {
     identity: AgentWorktreeIdentity,
@@ -63,7 +64,7 @@ impl WorktreeShare {
 
     pub fn revalidate(&self) -> Result<()> {
         check_directory_identity(
-            self.host_path(),
+            &self.identity.canonical_path,
             self.device,
             self.inode,
             self.owner,
@@ -80,20 +81,23 @@ impl WorktreeShare {
         self.fence
     }
 
-    pub(crate) fn host_path(&self) -> &Path {
-        &self.identity.canonical_path
+    pub(crate) fn directory(&self) -> Result<&File> {
+        self.revalidate()?;
+        Ok(&self.directory)
     }
 }
 
 impl AnchoredReader<'_> {
     pub fn read(&self, relative: &Path) -> Result<AnchoredFile> {
-        self.share.revalidate()?;
         let mut components = relative.components().peekable();
         if relative.is_absolute() || components.peek().is_none() {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
-        let mut parent =
-            self.share.directory.try_clone().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        let mut parent = self
+            .share
+            .directory()?
+            .try_clone()
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         while let Some(component) = components.next() {
             let Component::Normal(name) = component else {
                 return Err(unsafe_worktree(MicroVmStage::Mount));
@@ -112,8 +116,28 @@ impl AnchoredReader<'_> {
                 if !metadata.is_file() {
                     return Err(unsafe_worktree(MicroVmStage::Mount));
                 }
+                if metadata.len() > MAX_ANCHORED_FILE_BYTES {
+                    return Err(unsafe_worktree(MicroVmStage::Mount));
+                }
                 let mut bytes = Vec::new();
-                file.read_to_end(&mut bytes).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+                file.by_ref()
+                    .take(MAX_ANCHORED_FILE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+                if bytes.len() as u64 != metadata.len() {
+                    return Err(unsafe_worktree(MicroVmStage::Mount));
+                }
+                let after = file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+                if after.dev() != metadata.dev()
+                    || after.ino() != metadata.ino()
+                    || after.len() != metadata.len()
+                    || after.mode() != metadata.mode()
+                    || after.modified().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?
+                        != metadata.modified().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?
+                {
+                    return Err(unsafe_worktree(MicroVmStage::Mount));
+                }
+                self.share.revalidate()?;
                 return Ok(AnchoredFile {
                     bytes,
                     mode: metadata.mode(),

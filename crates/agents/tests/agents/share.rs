@@ -1,5 +1,5 @@
 use agents::RepositoryLeaseFence;
-use agents::microvm::share::WorktreeShare;
+use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
@@ -106,13 +106,15 @@ fn overlapping_active_checkout_is_refused() {
         worktree.join("inside"),
     ];
     fs::create_dir(worktree.join("inside")).expect("descendant");
-    assert!(cases.len() > 0);
+    let mut tested = 0;
     for active in cases {
+        tested += 1;
         assert_unsafe(
             WorktreeShare::prepare(&fixture.identity, &active, fence()),
             MicroVmStage::Preflight,
         );
     }
+    assert!(tested > 0);
 }
 
 #[test]
@@ -141,8 +143,9 @@ fn symlinked_root_and_intermediate_component_are_refused() {
 #[test]
 fn changed_or_removed_worktree_is_refused_on_revalidation() {
     let cases = [false, true];
-    assert!(cases.len() > 0);
+    let mut tested = 0;
     for remove in cases {
+        tested += 1;
         let fixture = Fixture::new();
         let share = fixture.share();
         let original = &fixture.identity.canonical_path;
@@ -152,7 +155,9 @@ fn changed_or_removed_worktree_is_refused_on_revalidation() {
             fs::create_dir(original).expect("replacement inode");
         }
         assert_unsafe(share.revalidate(), MicroVmStage::Mount);
+        assert_unsafe(share.reader().read(Path::new(INITIAL_FILE)), MicroVmStage::Mount);
     }
+    assert!(tested > 0);
 }
 
 #[test]
@@ -189,8 +194,22 @@ fn anchored_reader_refuses_escape_paths_and_symlinks() {
         PathBuf::from("escape"),
         PathBuf::from("outside/README.md"),
     ];
-    assert!(cases.len() > 0);
+    let mut tested = 0;
     for path in cases {
+        tested += 1;
         assert_unsafe(share.reader().read(&path), MicroVmStage::Mount);
     }
+    assert!(tested > 0);
+}
+
+#[test]
+fn anchored_reader_refuses_oversized_guest_file() {
+    let fixture = Fixture::new();
+    let share = fixture.share();
+    let path = fixture.identity.canonical_path.join("oversized");
+    File::create(&path)
+        .expect("create guest file")
+        .set_len(MAX_ANCHORED_FILE_BYTES + 1)
+        .expect("grow guest file");
+    assert_unsafe(share.reader().read(Path::new("oversized")), MicroVmStage::Mount);
 }

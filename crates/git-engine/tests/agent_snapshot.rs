@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository, Signature};
@@ -239,6 +241,83 @@ fn harvest_replaces_guest_alternates_and_config_before_opening() {
     assert!(!config.contains("include"));
 }
 
+#[cfg(unix)]
+#[test]
+fn harvest_refuses_a_guest_symlink_to_host_config() {
+    let fixture = Fixture::new();
+    let snapshot = fixture.snapshot();
+    let namespace = fixture.namespace();
+    fixture.guest(&snapshot, &namespace);
+    let alternate = snapshot.guest_gitdir_path().join("objects/info/alternates");
+    let host_config = fixture.repo.path().join("config");
+    let before = fs::read(&host_config).expect("host config");
+    fs::remove_file(&alternate).expect("remove guest alternate");
+    symlink(&host_config, &alternate).expect("guest alternate symlink");
+    let error =
+        harvest_microvm_ref(&snapshot, FENCE, &namespace).expect_err("guest symlink refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::HarvestRefused, .. }));
+    assert_eq!(fs::read(host_config).expect("host config after harvest"), before);
+    assert!(fixture.repo.find_reference(&namespace).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn harvest_refuses_a_symlink_in_snapshot_objects() {
+    let fixture = Fixture::new();
+    let snapshot = fixture.snapshot();
+    let namespace = fixture.namespace();
+    fixture.guest(&snapshot, &namespace);
+    let snapshot_objects = snapshot.objects_path();
+    let host_objects = fixture.repo.path().join("objects");
+    let before = directory_digest(fixture.repo.path());
+    fs::rename(&snapshot_objects, snapshot_objects.with_file_name("objects-hidden"))
+        .expect("move snapshot objects");
+    symlink(&host_objects, &snapshot_objects).expect("snapshot objects symlink");
+    let error =
+        harvest_microvm_ref(&snapshot, FENCE, &namespace).expect_err("snapshot symlink refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::HarvestRefused, .. }));
+    assert_eq!(directory_digest(fixture.repo.path()), before);
+    assert!(fixture.repo.find_reference(&namespace).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn harvest_refuses_a_replaced_host_gitdir() {
+    let fixture = Fixture::new();
+    let snapshot = fixture.snapshot();
+    let namespace = fixture.namespace();
+    fixture.guest(&snapshot, &namespace);
+    let decoy = Repository::init(fixture._root.path().join("decoy")).expect("decoy repository");
+    let host_gitdir = fixture.repo.path().to_path_buf();
+    fs::rename(&host_gitdir, fixture._root.path().join("original-gitdir"))
+        .expect("move original gitdir");
+    symlink(decoy.path(), &host_gitdir).expect("replace host gitdir");
+    let error =
+        harvest_microvm_ref(&snapshot, FENCE, &namespace).expect_err("replaced gitdir refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::HarvestRefused, .. }));
+    assert!(decoy.find_reference(&namespace).is_err());
+}
+
+#[test]
+fn harvest_refuses_a_guest_common_directory_redirect() {
+    let fixture = Fixture::new();
+    let snapshot = fixture.snapshot();
+    let namespace = fixture.namespace();
+    fixture.guest(&snapshot, &namespace);
+    let host_gitdir = fixture.repo.path();
+    fs::write(
+        snapshot.guest_gitdir_path().join("commondir"),
+        format!("{}\n", host_gitdir.display()),
+    )
+    .expect("guest common directory redirect");
+    let before = directory_digest(host_gitdir);
+    let error = harvest_microvm_ref(&snapshot, FENCE, &namespace)
+        .expect_err("common directory redirect refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::HarvestRefused, .. }));
+    assert_eq!(directory_digest(host_gitdir), before);
+    assert!(fixture.repo.find_reference(&namespace).is_err());
+}
+
 #[test]
 fn harvest_refuses_a_stale_fence() {
     let fixture = Fixture::new();
@@ -268,7 +347,6 @@ fn harvest_refuses_a_missing_parent_object() {
     let (guest, _) = fixture.guest(&snapshot, &namespace);
     let missing_parent =
         Oid::from_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").expect("missing parent oid");
-    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
     let tree = guest.find_tree(fixture.tree).expect("tree");
     let commit = format!(
         "tree {}\nparent {}\nauthor {} <{}> 0 +0000\ncommitter {} <{}> 0 +0000\n\nbroken\n",

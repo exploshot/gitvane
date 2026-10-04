@@ -4,7 +4,9 @@ use std::io::ErrorKind;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use git2::{Config, ObjectType, Oid, Reference, Repository, RepositoryInitOptions};
+use git2::{
+    Config, ObjectType, Oid, Reference, Repository, RepositoryInitOptions, RepositoryOpenFlags,
+};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentRunId;
 
@@ -13,6 +15,8 @@ const GUEST_DIRECTORY: &str = "guest.git";
 const OBJECTS_DIRECTORY: &str = "objects";
 const ALTERNATES_FILE: &str = "objects/info/alternates";
 const CONFIG_FILE: &str = "config";
+const COMMONDIR_FILE: &str = "commondir";
+const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
 const AGENT_REF_PREFIX: &str = "refs/gitvane/agents/";
 const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
@@ -128,9 +132,19 @@ pub fn harvest_microvm_ref(
     }
     let guest_path = root.join(GUEST_DIRECTORY);
     inspect_guest_tree(&guest_path)?;
+    reject_guest_repository_redirects(&guest_path)?;
+    let snapshot_path = root.join(SNAPSHOT_DIRECTORY);
+    inspect_guest_tree(&snapshot_path)?;
     neutralize_guest_gitdir(&guest_path, &session.objects_path())?;
     let guest = Repository::open_bare(&guest_path)
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    let guest_commondir = guest
+        .commondir()
+        .canonicalize()
+        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    if guest_commondir != guest_path {
+        return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
+    }
     neutralize(&guest)?;
     let reference = guest
         .find_reference(namespace)
@@ -143,11 +157,25 @@ pub fn harvest_microvm_ref(
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
     let quarantine = tempfile::tempdir_in(&root)
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
-    let staged = Repository::init_bare(quarantine.path())
+    let mut options = RepositoryInitOptions::new();
+    options.bare(true).no_reinit(true).external_template(false);
+    let staged = Repository::init_opts(quarantine.path(), &options)
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    neutralize(&staged)?;
     let object_count = copy_graph(&guest, &staged, target, MicroVmStage::Reconcile)?;
-    let host = Repository::open(&session.host_gitdir)
+    let host = Repository::open_ext(
+        &session.host_gitdir,
+        RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
+        &[] as &[&std::ffi::OsStr],
+    )
+    .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    let host_gitdir = host
+        .commondir()
+        .canonicalize()
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    if host_gitdir != session.host_gitdir {
+        return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
+    }
     neutralize(&host)?;
     let copied = copy_graph(&staged, &host, target, MicroVmStage::Reconcile)?;
     if copied != object_count {
@@ -284,6 +312,17 @@ fn neutralize_guest_gitdir(guest_gitdir: &Path, snapshot_objects: &Path) -> Resu
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
     replace_guest_file(&alternate_path, format!("{}\n", expected.display()).as_bytes())?;
     replace_guest_file(&guest_gitdir.join(CONFIG_FILE), NEUTRAL_CONFIG.as_bytes())?;
+    Ok(())
+}
+
+fn reject_guest_repository_redirects(guest_gitdir: &Path) -> Result<()> {
+    for file in [COMMONDIR_FILE, GITDIR_FILE] {
+        match fs::symlink_metadata(guest_gitdir.join(file)) {
+            Ok(_) => return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused)),
+        }
+    }
     Ok(())
 }
 

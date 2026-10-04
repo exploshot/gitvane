@@ -175,8 +175,7 @@ fn saturated_stdout_does_not_block_control_or_other_stdio() {
 
 #[test]
 fn zero_or_excessive_queue_limits_are_refused() {
-    let mut limits = QueueLimits::default();
-    limits.control_frames = 0;
+    let mut limits = QueueLimits { control_frames: 0, ..QueueLimits::default() };
     assert!(matches!(
         ChannelQueues::new(limits),
         Err(Error::MicroVmRefused {

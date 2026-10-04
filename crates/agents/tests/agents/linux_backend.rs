@@ -264,9 +264,34 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     assert!(!lines.is_empty());
     assert_eq!(lines.iter().filter(|line| **line == "--vsock").count(), 1);
     assert_eq!(lines.iter().filter(|line| **line == "--fs").count(), 1);
-    assert_eq!(lines.iter().filter(|line| **line == "--net").count(), 0);
+    assert_eq!(lines.iter().filter(|line| line.starts_with("--net")).count(), 0);
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=on")).count(), 1);
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=off")).count(), 1);
+    assert!(lines.windows(2).any(|pair| pair == ["--seccomp", "true"]));
+    let virtio_args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
+    let virtio_lines: Vec<_> = virtio_args.lines().collect();
+    assert!(virtio_lines.windows(2).any(|pair| pair == ["--sandbox", "namespace"]));
+    assert_eq!(
+        fs::metadata(fixture.runtime.join(SESSION_ID)).expect("runtime").permissions().mode()
+            & 0o777,
+        0o700
+    );
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn resolved_sidecars_execute_verified_bytes_after_in_place_replacement() {
+    let fixture = fixture();
+    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    for name in ["cloud-hypervisor", "virtiofsd"] {
+        fs::write(fixture.sidecars.join(name), b"#!/bin/sh\nexit 99\n").expect("replace bytes");
+    }
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("verified sidecars start");
+    assert!(fixture.root.path().join("cloud-hypervisor.args").exists());
+    assert!(fixture.root.path().join("virtiofsd.args").exists());
     handle.stop(Duration::from_secs(1)).expect("stop");
 }
 
@@ -289,6 +314,58 @@ fn stop_reaps_children_removes_runtime_and_handshake_works() {
     handle.stop(Duration::from_secs(1)).expect("stop");
     assert!(gone(vm));
     assert!(gone(virtio));
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn malformed_vsock_acknowledgements_are_refused() {
+    let mut executed = 0;
+    for reply in [
+        "OK 4294967296\\n",
+        "OK 0\\n",
+        "OK x\\n",
+        "OK 1234567890123456789012345678901234567890123456789012345678901234\\n",
+    ] {
+        let fixture = fixture();
+        let cloud = fixture.sidecars.join("cloud-hypervisor");
+        let script = fs::read_to_string(&cloud).expect("script");
+        let changed = script.replace("b'OK 3\\n'", &format!("b'{reply}'"));
+        assert_ne!(changed, script);
+        fs::write(&cloud, changed).expect("script");
+        write_manifest(&fixture.sidecars);
+        let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+        let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+        let handle =
+            LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+                .expect("start");
+        assert!(matches!(
+            handle.connect_vsock(RELAY_PORT),
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+        ));
+        handle.stop(Duration::from_secs(1)).expect("stop");
+        executed += 1;
+    }
+    assert_eq!(executed, 4);
+}
+
+#[test]
+fn failed_power_button_response_is_not_clean_stop() {
+    let fixture = fixture();
+    let cloud = fixture.sidecars.join("cloud-hypervisor");
+    let script = fs::read_to_string(&cloud).expect("script");
+    let changed = script.replace("HTTP/1.1 204 No Content", "HTTP/1.1 500 Internal Error");
+    assert_ne!(changed, script);
+    fs::write(&cloud, changed).expect("script");
+    write_manifest(&fixture.sidecars);
+    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    assert!(matches!(
+        handle.stop(Duration::from_secs(1)),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, .. })
+    ));
     assert!(!fixture.runtime.join(SESSION_ID).exists());
 }
 

@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 
 use providers::egress::{
     AllowedHost, Connector, EgressDecision, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
-    EgressRequest, Gateway, Resolver,
+    EgressRequest, Gateway, MAX_EGRESS_EVENTS, PinnedDestination, Resolver,
 };
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 
@@ -40,20 +40,31 @@ impl Resolver for FakeResolver {
 
 struct FakeConnector {
     calls: Cell<usize>,
+    fail: bool,
 }
 
 impl FakeConnector {
     fn new() -> Self {
-        Self { calls: Cell::new(0) }
+        Self { calls: Cell::new(0), fail: false }
+    }
+
+    fn failing() -> Self {
+        Self { calls: Cell::new(0), fail: true }
     }
 }
 
 impl Connector for FakeConnector {
     type Connection = (SocketAddr, String);
 
-    fn connect(&self, destination: SocketAddr, tls_host: &str) -> Result<Self::Connection> {
+    fn connect(&self, destination: &PinnedDestination) -> Result<Self::Connection> {
         self.calls.set(self.calls.get() + 1);
-        Ok((destination, tls_host.to_owned()))
+        if self.fail {
+            return Err(shared_errors::Error::MicroVmRefused {
+                stage: MicroVmStage::Egress,
+                reason: MicroVmRefusal::EgressDenied,
+            });
+        }
+        Ok((destination.address(), destination.tls_host().to_owned()))
     }
 }
 
@@ -95,7 +106,7 @@ fn allowed_host_connects_to_pinned_address_and_tls_name() {
     assert_eq!(address.ip(), PUBLIC_V4.parse::<IpAddr>().unwrap());
     assert_eq!(tls_host, ALLOWED_HOST);
     assert_eq!(connector.calls.get(), 1);
-    assert_eq!(proxy.events().len(), 2);
+    assert_eq!(proxy.events().len(), 1);
     assert!(proxy.events().iter().all(|event| event.decision == EgressDecision::Allowed));
 }
 
@@ -110,6 +121,65 @@ fn public_ipv6_connects_to_pinned_address() {
     assert_eq!(address.ip(), PUBLIC_V6.parse::<IpAddr>().unwrap());
     assert_eq!(host, ALLOWED_HOST);
     assert_eq!(connector.calls.get(), 1);
+}
+
+#[test]
+fn failed_connector_records_failure_after_attempt() {
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy()).unwrap();
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let connector = FakeConnector::failing();
+    let pinned = proxy.authorize(&id, &nonce, &request(ALLOWED_HOST), &resolver).unwrap();
+    assert!(proxy.events().is_empty());
+    assert_denied(proxy.connect(&pinned, &resolver, &connector));
+    assert_eq!(connector.calls.get(), 1);
+    assert_eq!(proxy.events().len(), 1);
+    assert_eq!(proxy.events()[0].decision, EgressDecision::ConnectFailed);
+}
+
+#[test]
+fn pinned_destination_requires_authorization() {
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy()).unwrap();
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let connector = FakeConnector::new();
+    assert_denied(proxy.authorize(&id, &nonce, &request(OTHER_HOST), &resolver));
+    assert_eq!(connector.calls.get(), 0);
+    let pinned = proxy.authorize(&id, &nonce, &request(ALLOWED_HOST), &resolver).unwrap();
+    assert_eq!(pinned.address().ip(), PUBLIC_V4.parse::<IpAddr>().unwrap());
+    proxy.connect(&pinned, &resolver, &connector).unwrap();
+    assert_eq!(connector.calls.get(), 1);
+}
+
+#[test]
+fn proxy_events_are_bounded_and_report_drops() {
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy()).unwrap();
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let attempts = MAX_EGRESS_EVENTS + 17;
+    for _ in 0..attempts {
+        assert_denied(proxy.authorize(&id, &nonce, &request(OTHER_HOST), &resolver));
+    }
+    assert_eq!(proxy.events().len(), MAX_EGRESS_EVENTS);
+    assert_eq!(proxy.event_overflow().dropped, (attempts - MAX_EGRESS_EVENTS) as u64);
+    assert!(
+        proxy.events().iter().all(|event| {
+            event.decision == EgressDecision::Refused(EgressRefusal::HostNotAllowed)
+        })
+    );
+}
+
+#[test]
+fn gateway_events_are_bounded_and_report_drops() {
+    let id = session('a');
+    let (mut gateway, capability) = Gateway::new(id.clone()).unwrap();
+    let attempts = MAX_EGRESS_EVENTS + 19;
+    for _ in 0..attempts {
+        gateway.open(&id, &capability).unwrap();
+    }
+    assert_eq!(gateway.events().len(), MAX_EGRESS_EVENTS);
+    assert_eq!(gateway.event_overflow().dropped, (attempts - MAX_EGRESS_EVENTS) as u64);
+    assert!(gateway.events().iter().all(|event| event.decision == EgressDecision::Allowed));
 }
 
 #[test]
@@ -184,7 +254,7 @@ fn dns_rebind_refuses_connect_before_connector_runs() {
     assert_denied(proxy.connect(&pinned, &resolver, &connector));
     assert_eq!(connector.calls.get(), 0);
     assert_eq!(
-        proxy.events()[1].decision,
+        proxy.events()[0].decision,
         EgressDecision::Refused(EgressRefusal::ResolutionChanged)
     );
     resolver.set(&["10.1.2.3"]);

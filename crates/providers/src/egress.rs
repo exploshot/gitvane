@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{
     Arc,
@@ -9,6 +10,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Resul
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 
 const NONCE_BYTES: usize = 32;
+pub const MAX_EGRESS_EVENTS: usize = 256;
 const HTTPS_PORT: u16 = 443;
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const IPV6_GLOBAL_UNICAST_MASK: u16 = 0xe000;
@@ -51,7 +53,13 @@ pub enum EgressRefusal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EgressDecision {
     Allowed,
+    ConnectFailed,
     Refused(EgressRefusal),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EgressEventOverflow {
+    pub dropped: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +122,7 @@ pub trait Resolver {
 pub trait Connector {
     type Connection;
 
-    fn connect(&self, destination: SocketAddr, tls_host: &str) -> Result<Self::Connection>;
+    fn connect(&self, destination: &PinnedDestination) -> Result<Self::Connection>;
 }
 
 pub struct PinnedDestination {
@@ -126,7 +134,7 @@ pub struct PinnedDestination {
 }
 
 impl PinnedDestination {
-    fn address(&self) -> SocketAddr {
+    pub fn address(&self) -> SocketAddr {
         SocketAddr::new(self.address, HTTPS_PORT)
     }
 
@@ -135,11 +143,33 @@ impl PinnedDestination {
     }
 }
 
+struct EgressEventBuffer {
+    events: VecDeque<EgressEvent>,
+    overflow: EgressEventOverflow,
+}
+
+impl EgressEventBuffer {
+    fn new() -> Self {
+        Self {
+            events: VecDeque::with_capacity(MAX_EGRESS_EVENTS),
+            overflow: EgressEventOverflow { dropped: 0 },
+        }
+    }
+
+    fn push(&mut self, event: EgressEvent) {
+        if self.events.len() == MAX_EGRESS_EVENTS {
+            let _ = self.events.pop_front();
+            self.overflow.dropped += 1;
+        }
+        self.events.push_back(event);
+    }
+}
+
 pub struct EgressProxy {
     session: MicroVmSessionId,
     nonce: EgressNonce,
     policy: EgressPolicy,
-    events: Vec<EgressEvent>,
+    events: EgressEventBuffer,
 }
 
 impl EgressProxy {
@@ -147,11 +177,18 @@ impl EgressProxy {
         let mut bytes = [0; NONCE_BYTES];
         getrandom::fill(&mut bytes).map_err(|_| refused())?;
         let nonce = EgressNonce(bytes);
-        Ok((Self { session, nonce: nonce.clone(), policy, events: Vec::new() }, nonce))
+        Ok((
+            Self { session, nonce: nonce.clone(), policy, events: EgressEventBuffer::new() },
+            nonce,
+        ))
     }
 
-    pub fn events(&self) -> &[EgressEvent] {
-        &self.events
+    pub fn events(&self) -> &VecDeque<EgressEvent> {
+        &self.events.events
+    }
+
+    pub fn event_overflow(&self) -> EgressEventOverflow {
+        self.events.overflow
     }
 
     pub fn authorize(
@@ -162,7 +199,9 @@ impl EgressProxy {
         resolver: &impl Resolver,
     ) -> Result<PinnedDestination> {
         let result = self.authorize_checked(session, nonce, request, resolver, false);
-        self.record(&result);
+        if let Err(reason) = &result {
+            self.record(EgressDecision::Refused(reason.clone()));
+        }
         result.map_err(|_| refused())
     }
 
@@ -174,7 +213,9 @@ impl EgressProxy {
         resolver: &impl Resolver,
     ) -> Result<PinnedDestination> {
         let result = self.authorize_checked(session, nonce, request, resolver, true);
-        self.record(&result);
+        if let Err(reason) = &result {
+            self.record(EgressDecision::Refused(reason.clone()));
+        }
         result.map_err(|_| refused())
     }
 
@@ -184,10 +225,17 @@ impl EgressProxy {
         resolver: &impl Resolver,
         connector: &C,
     ) -> Result<C::Connection> {
-        let result = self.connect_checked(pinned, resolver);
-        self.record(&result);
-        let address = result.map_err(|_| refused())?;
-        connector.connect(address, pinned.tls_host())
+        if let Err(reason) = self.connect_checked(pinned, resolver) {
+            self.record(EgressDecision::Refused(reason));
+            return Err(refused());
+        }
+        let result = connector.connect(pinned);
+        self.record(if result.is_ok() {
+            EgressDecision::Allowed
+        } else {
+            EgressDecision::ConnectFailed
+        });
+        result
     }
 
     fn authorize_checked(
@@ -252,7 +300,7 @@ impl EgressProxy {
         &self,
         pinned: &PinnedDestination,
         resolver: &impl Resolver,
-    ) -> std::result::Result<SocketAddr, EgressRefusal> {
+    ) -> std::result::Result<(), EgressRefusal> {
         self.check_identity(&pinned.session, &pinned.nonce)?;
         let mut current =
             resolver.resolve(&pinned.host).map_err(|_| EgressRefusal::ResolutionChanged)?;
@@ -265,7 +313,7 @@ impl EgressProxy {
         if current != approved {
             return Err(EgressRefusal::ResolutionChanged);
         }
-        Ok(pinned.address())
+        Ok(())
     }
 
     fn check_identity(
@@ -282,14 +330,8 @@ impl EgressProxy {
         Ok(())
     }
 
-    fn record<T>(&mut self, decision: &std::result::Result<T, EgressRefusal>) {
-        self.events.push(EgressEvent {
-            session: self.session.clone(),
-            decision: match decision {
-                Ok(_) => EgressDecision::Allowed,
-                Err(reason) => EgressDecision::Refused(reason.clone()),
-            },
-        });
+    fn record(&mut self, decision: EgressDecision) {
+        self.events.push(EgressEvent { session: self.session.clone(), decision });
     }
 }
 
@@ -297,7 +339,7 @@ pub struct Gateway {
     session: MicroVmSessionId,
     capability: GatewayCapability,
     active: Arc<AtomicBool>,
-    events: Vec<EgressEvent>,
+    events: EgressEventBuffer,
 }
 
 pub struct Channel {
@@ -325,14 +367,18 @@ impl Gateway {
                 session,
                 capability: capability.clone(),
                 active: Arc::new(AtomicBool::new(true)),
-                events: Vec::new(),
+                events: EgressEventBuffer::new(),
             },
             capability,
         ))
     }
 
-    pub fn events(&self) -> &[EgressEvent] {
-        &self.events
+    pub fn events(&self) -> &VecDeque<EgressEvent> {
+        &self.events.events
+    }
+
+    pub fn event_overflow(&self) -> EgressEventOverflow {
+        self.events.overflow
     }
 
     pub fn open(

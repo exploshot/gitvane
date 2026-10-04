@@ -273,7 +273,7 @@ async fn absent_and_unknown_launch_profiles_refuse_without_a_run_row() {
     ));
     assert!(matches!(
         fixture.services.submit(request.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
     assert!(matches!(
         fixture.store.get_agent_run(request.run_id).await,
@@ -636,16 +636,22 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
         .await
         .expect("persist queue");
     assert_eq!(queued.state, RunState::Queued);
+    let Fixture {
+        _scratch: scratch, scope, services: original, scheduler, store: previous, ..
+    } = fixture;
+    drop(original);
+    drop(previous);
+    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
     let restarted = RunServices::new(
-        Arc::clone(&fixture.scope),
-        Arc::clone(&fixture.store),
-        fixture.scheduler.clone(),
+        scope,
+        reopened,
+        scheduler,
         Arc::new(
             LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY),
+        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services");
@@ -666,8 +672,85 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
 }
 
 #[tokio::test]
-async fn startup_reconciliation_keeps_queued_run_and_does_not_abort() {
+async fn unavailable_queued_task_does_not_block_later_run() {
     let fixture = fixture().await;
+    let mut unavailable = request(&fixture.path);
+    unavailable.task_ref = DIFFERENT_TASK_REF.to_owned();
+    let unavailable =
+        fixture.services.admit_queued_for_test(unavailable).await.expect("persist unavailable run");
+    let ready = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("persist ready run");
+    let Fixture {
+        _scratch: scratch, scope, services: original, scheduler, store: previous, ..
+    } = fixture;
+    drop(original);
+    drop(previous);
+    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let restarted = RunServices::new(
+        scope,
+        reopened,
+        scheduler,
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        scratch.path().join(RUN_WORKTREE_DIRECTORY),
+        process_config(SHORT_PROCESS_ARGUMENT),
+    )
+    .expect("restarted services");
+    let report = restarted.reconcile().await.expect("restart reconciliation");
+    assert_eq!(report.examined, 2);
+    let failed = wait_for_state(&restarted, unavailable.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::IsolationUnavailable));
+    let completed = wait_for_state(&restarted, ready.run_id, RunState::Completed).await;
+    assert_eq!(completed.disposition, WorktreeDisposition::Removed);
+}
+
+#[tokio::test]
+async fn missing_launch_profile_fails_persisted_queue() {
+    let fixture = live_fixture().await;
+    let queued = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("persist queue");
+    let Fixture {
+        _scratch: scratch, scope, services: original, scheduler, store: previous, ..
+    } = fixture;
+    drop(original);
+    drop(previous);
+    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    let restarted = RunServices::new(
+        scope,
+        reopened,
+        scheduler,
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        scratch.path().join(RUN_WORKTREE_DIRECTORY),
+        launch,
+    )
+    .expect("restarted services");
+    let report = restarted.reconcile().await.expect("restart reconciliation");
+    assert_eq!(report.examined, 1);
+    let failed = wait_for_state(&restarted, queued.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::IsolationUnavailable));
+}
+
+#[tokio::test]
+async fn startup_reconciliation_keeps_queued_run_and_does_not_abort() {
+    let fixture = live_fixture().await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+        .expect("incumbent lease");
     let run =
         fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("admitted run");
     let report = fixture.services.reconcile().await.expect("startup reconciliation");
@@ -677,6 +760,9 @@ async fn startup_reconciliation_keeps_queued_run_and_does_not_abort() {
         fixture.store.get_agent_run(run.run_id).await.expect("run row").run.state,
         RunState::Queued
     );
+    hold.release().expect("release lease");
+    let running = wait_for_state(&fixture.services, run.run_id, RunState::Running).await;
+    fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
 }
 
 #[tokio::test]

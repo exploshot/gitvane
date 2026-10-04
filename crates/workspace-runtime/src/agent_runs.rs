@@ -140,16 +140,14 @@ impl RunServices {
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let request = self.authorize_request(request)?;
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
         let run = self.admit_queued(request).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
+        self.start_queue_worker();
+        self.queue_notify.notify_one();
         let admitted = self.try_dispatch(run, launch).await?;
-        if admitted.state == RunState::Queued {
-            self.start_queue_worker();
-            self.queue_notify.notify_one();
-        }
         Ok(admitted)
     }
 
@@ -534,7 +532,7 @@ impl RunServices {
         if record.run.state != RunState::Paused {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
         let _dispatch = self.dispatch_lock.lock().await;
         if count_active(self.store.as_ref()).await? >= self.capacity {
             return Err(run_error(AgentRunError::Capacity));
@@ -718,20 +716,29 @@ impl RunServices {
         queued.sort_by_key(|record| (record.run.created_at_ms, record.run.run_id.to_hex()));
         for record in queued {
             if self.admit_record(&record).is_err() {
-                let current = self.store.get_agent_run(record.run.run_id).await?;
-                if current.run.state == RunState::Queued {
-                    transition_record_async(
-                        self.store.as_ref(),
-                        &current,
-                        RunTransition::Failed(RunFailure::WorktreeChanged),
-                    )
-                    .await?;
-                }
+                self.fail_queued(record.run.run_id, RunFailure::WorktreeChanged).await?;
                 continue;
             }
-            let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+            if !self.launch.proves_local_task_ref(&record.task_ref) {
+                self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                continue;
+            }
+            let launch = match self.launch.resolve(LOCAL_TASK_PROFILE) {
+                Ok(launch) => launch,
+                Err(_) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+            };
+            let run_id = record.run.run_id;
             match self.try_dispatch(record.run, launch).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
+                Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::IsolationUnavailable).await?;
+                }
+                Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::WorktreeChanged).await?;
+                }
                 Err(error) => {
                     pending = true;
                     eprintln!("agent run queued dispatch failed: {error}");
@@ -739,6 +746,15 @@ impl RunServices {
             }
         }
         Ok(pending)
+    }
+
+    async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.state == RunState::Queued {
+            transition_record_async(self.store.as_ref(), &current, RunTransition::Failed(failure))
+                .await?;
+        }
+        Ok(())
     }
 
     fn run_root(&self) -> Result<PathBuf> {
@@ -1183,6 +1199,12 @@ fn run_error(reason: AgentRunError) -> Error {
 fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
+    })
+}
+
+fn launch_unavailable() -> Error {
+    run_error(AgentRunError::IsolationUnavailable {
+        required: format!("{:?}", IsolationClass::DirectProcess),
     })
 }
 

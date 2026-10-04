@@ -241,3 +241,12 @@ impl BackendHandle {
 pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan)
 }
+
+#[cfg(target_os = "linux")]
+pub fn start_linux(
+    plan: &DevicePlan,
+    sidecars: &super::linux::LinuxSidecars,
+    runtime_dir: &Path,
+) -> Result<BackendHandle> {
+    super::linux::LinuxBackend::start(plan, sidecars, runtime_dir)
+}

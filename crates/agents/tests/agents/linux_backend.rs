@@ -1,0 +1,342 @@
+#![cfg(target_os = "linux")]
+
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
+
+use agents::microvm::{
+    backend::{BackendSpec, DevicePlan, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT},
+    linux::{LinuxBackend, LinuxHost, LinuxSidecars},
+};
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::microvm::GuestArchitecture;
+use tempfile::TempDir;
+
+const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const KERNEL: &[u8] = b"linux kernel fixture";
+const FAKE_PROCESS: &str = r##"#!/bin/sh
+exec python3 - "$@" <<'PY'
+import os, select, socket, sys
+from pathlib import Path
+
+def option(name):
+    index = sys.argv.index(name)
+    return sys.argv[index + 1]
+
+Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
+Path('@PID@').write_text(str(os.getpid()))
+listeners = []
+if '--socket-path' in sys.argv:
+    paths = [option('--socket-path')]
+else:
+    paths = [option('--api-socket'), option('--vsock').split('socket=', 1)[1]]
+for path in paths:
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen(4)
+    listeners.append(server)
+while True:
+    ready, _, _ = select.select(listeners, [], [], 1)
+    for server in ready:
+        client, _ = server.accept()
+        message = client.recv(4096)
+        if b'CONNECT ' in message:
+            Path('@HANDSHAKE@').write_bytes(message)
+            client.sendall(b'OK 3\n')
+            client.close()
+        elif b'vm.power-button' in message:
+            client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
+            client.close()
+            sys.exit(0)
+        else:
+            client.close()
+PY
+"##;
+
+struct FakeHost {
+    calls: Mutex<Vec<&'static str>>,
+    fails_at: Option<&'static str>,
+}
+
+impl FakeHost {
+    fn new() -> Self {
+        Self { calls: Mutex::new(Vec::new()), fails_at: None }
+    }
+
+    fn failing(stage: &'static str) -> Self {
+        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage) }
+    }
+}
+
+impl LinuxHost for FakeHost {
+    fn check_architecture(&self, _plan: &DevicePlan) -> Result<()> {
+        self.calls.lock().expect("calls").push("arch");
+        if self.fails_at == Some("arch") {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::WrongArchitecture,
+            });
+        }
+        Ok(())
+    }
+    fn check_kvm(&self) -> Result<()> {
+        self.calls.lock().expect("calls").push("kvm");
+        if self.fails_at == Some("kvm") {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::MissingKvm,
+            });
+        }
+        Ok(())
+    }
+    fn check_user_namespace(&self) -> Result<()> {
+        self.calls.lock().expect("calls").push("userns");
+        if self.fails_at == Some("userns") {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::UserNamespaceDenied,
+            });
+        }
+        Ok(())
+    }
+    fn enter_user_namespace(&self) -> bool {
+        false
+    }
+}
+
+struct Fixture {
+    root: TempDir,
+    spec: BackendSpec,
+    sidecars: PathBuf,
+    runtime: PathBuf,
+}
+
+fn arch() -> GuestArchitecture {
+    #[cfg(target_arch = "aarch64")]
+    {
+        GuestArchitecture::Aarch64
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        GuestArchitecture::X86_64
+    }
+}
+
+fn manifest_arch() -> &'static str {
+    #[cfg(target_arch = "aarch64")]
+    {
+        "aarch64-linux"
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        "x86_64-linux"
+    }
+}
+
+fn fixture() -> Fixture {
+    let root = tempfile::tempdir().expect("root");
+    let sidecars = root.path().join("sidecars");
+    let runtime = root.path().join("runtime");
+    let share = root.path().join("share");
+    fs::create_dir(&sidecars).expect("sidecars");
+    fs::create_dir(&runtime).expect("runtime");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    fs::create_dir(&share).expect("share");
+    fs::write(root.path().join("kernel"), KERNEL).expect("kernel");
+    fs::write(root.path().join("base"), b"base").expect("base");
+    fs::write(root.path().join("scratch"), b"scratch").expect("scratch");
+    for name in ["cloud-hypervisor", "virtiofsd"] {
+        let script = FAKE_PROCESS
+            .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
+            .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
+            .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string());
+        let path = sidecars.join(name);
+        fs::write(&path, script).expect("script");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+    write_manifest(&sidecars);
+    let spec = BackendSpec::new(
+        MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+        arch(),
+        root.path().join("kernel"),
+        Sha256::digest(KERNEL).into(),
+        root.path().join("base"),
+        root.path().join("scratch"),
+        share,
+        MIN_VCPUS,
+        MIN_MEMORY_BYTES,
+    )
+    .expect("spec");
+    Fixture { root, spec, sidecars, runtime }
+}
+
+fn write_manifest(dir: &Path) {
+    let binaries: Vec<_> = ["cloud-hypervisor", "virtiofsd"]
+        .iter()
+        .map(|name| {
+            let bytes = fs::read(dir.join(name)).expect("binary");
+            serde_json::json!({
+                "name": name,
+                "version": "1.0.0",
+                "byteLength": bytes.len(),
+                "sha256": format!("{:x}", Sha256::digest(&bytes)),
+            })
+        })
+        .collect();
+    let manifest =
+        serde_json::json!({ "schemaVersion": 1, "arch": manifest_arch(), "binaries": binaries });
+    fs::write(dir.join("manifest.json"), serde_json::to_vec(&manifest).expect("json"))
+        .expect("manifest");
+}
+
+fn refused(error: Error, reason: MicroVmRefusal) {
+    assert!(
+        matches!(error, Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason: found } if found == reason)
+    );
+}
+
+fn pid(root: &Path, name: &str) -> i32 {
+    fs::read_to_string(root.join(format!("{name}.pid"))).expect("pid").parse().expect("pid number")
+}
+
+fn gone(pid: i32) -> bool {
+    (unsafe { libc::kill(pid, 0) }) == -1
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[test]
+fn missing_tampered_and_symlinked_sidecars_are_refused() {
+    let mut executed = 0;
+    for case in ["missing", "tampered", "symlink"] {
+        let fixture = fixture();
+        let cloud = fixture.sidecars.join("cloud-hypervisor");
+        match case {
+            "missing" => fs::remove_file(&cloud).expect("remove"),
+            "tampered" => fs::write(&cloud, b"changed").expect("tamper"),
+            "symlink" => {
+                fs::rename(&cloud, fixture.sidecars.join("real")).expect("rename");
+                symlink(fixture.sidecars.join("real"), &cloud).expect("link");
+            }
+            _ => unreachable!(),
+        }
+        let error = LinuxSidecars::resolve(&fixture.sidecars, arch()).err().expect("refusal");
+        refused(
+            error,
+            if case == "tampered" {
+                MicroVmRefusal::SidecarDigestMismatch
+            } else {
+                MicroVmRefusal::MissingSidecar
+            },
+        );
+        executed += 1;
+    }
+    assert!(executed > 0);
+    assert_eq!(executed, 3);
+}
+
+#[test]
+fn launch_has_one_vsock_no_network_and_two_disk_modes() {
+    let fixture = fixture();
+    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host).expect("start");
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
+    let args = fs::read_to_string(fixture.root.path().join("cloud-hypervisor.args")).expect("args");
+    let lines: Vec<_> = args.lines().collect();
+    assert!(!lines.is_empty());
+    assert_eq!(lines.iter().filter(|line| **line == "--vsock").count(), 1);
+    assert_eq!(lines.iter().filter(|line| **line == "--fs").count(), 1);
+    assert_eq!(lines.iter().filter(|line| **line == "--net").count(), 0);
+    assert_eq!(lines.iter().filter(|line| line.contains("readonly=on")).count(), 1);
+    assert_eq!(lines.iter().filter(|line| line.contains("readonly=off")).count(), 1);
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn stop_reaps_children_removes_runtime_and_handshake_works() {
+    let fixture = fixture();
+    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let stream = handle.connect_vsock(RELAY_PORT).expect("vsock");
+    drop(stream);
+    assert_eq!(
+        fs::read(fixture.root.path().join("handshake")).expect("handshake"),
+        format!("CONNECT {RELAY_PORT}\n").as_bytes()
+    );
+    let vm = pid(fixture.root.path(), "cloud-hypervisor");
+    let virtio = pid(fixture.root.path(), "virtiofsd");
+    handle.stop(Duration::from_secs(1)).expect("stop");
+    assert!(gone(vm));
+    assert!(gone(virtio));
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn drop_without_stop_reaps_children() {
+    let fixture = fixture();
+    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let vm = pid(fixture.root.path(), "cloud-hypervisor");
+    let virtio = pid(fixture.root.path(), "virtiofsd");
+    drop(handle);
+    assert!(gone(vm));
+    assert!(gone(virtio));
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn existing_runtime_directory_is_refused() {
+    let fixture = fixture();
+    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    fs::create_dir(fixture.runtime.join(SESSION_ID)).expect("existing");
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+        .err()
+        .expect("refusal");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
+    ));
+}
+
+#[test]
+fn preflight_refuses_in_order_before_creating_runtime() {
+    let mut executed = 0;
+    for (failure, reason, expected_calls) in [
+        ("arch", MicroVmRefusal::WrongArchitecture, &["arch"][..]),
+        ("kvm", MicroVmRefusal::MissingKvm, &["arch", "kvm"][..]),
+        ("userns", MicroVmRefusal::UserNamespaceDenied, &["arch", "kvm", "userns"][..]),
+    ] {
+        let fixture = fixture();
+        let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+        let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+        let host = FakeHost::failing(failure);
+        let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+            .err()
+            .expect("preflight refusal");
+        assert!(
+            matches!(error, Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: found } if found == reason)
+        );
+        assert_eq!(host.calls.lock().expect("calls").as_slice(), expected_calls);
+        assert!(!fixture.runtime.join(SESSION_ID).exists());
+        executed += 1;
+    }
+    assert!(executed > 0);
+    assert_eq!(executed, 3);
+}

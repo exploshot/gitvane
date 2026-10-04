@@ -1,0 +1,713 @@
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::{FileTypeExt, MetadataExt},
+            net::UnixStream,
+            process::CommandExt,
+        },
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use rustix::fs::{Mode, OFlags, open, openat};
+use sha2::{Digest, Sha256};
+use shared_errors::microvm::ResidueKind;
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
+};
+use shared_types::{
+    microvm::{GuestArchitecture, GuestExit},
+    sidecar_manifest::{MAX_SIDECAR_MANIFEST_BYTES, SidecarArchitecture, decode_sidecar_manifest},
+};
+
+use super::backend::{BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, VmStream};
+
+const MANIFEST: &str = "manifest.json";
+const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
+const VIRTIOFSD: &str = "virtiofsd";
+const VIRTIO_SOCKET: &str = "virtiofs.sock";
+const VSOCK_SOCKET: &str = "vsock.sock";
+const API_SOCKET: &str = "api.sock";
+const KVM_DEVICE: &str = "/dev/kvm";
+const RUNTIME_MODE: u32 = 0o700;
+const UNTRUSTED_MODE_BITS: u32 = 0o077;
+const ROOT_UID: u32 = 0;
+const SINGLE_LINK: u64 = 1;
+const FIRST_NON_STD_FD: u32 = 3;
+const HASH_BUFFER_BYTES: usize = 64 * 1024;
+const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_STOP_GRACE: Duration = Duration::from_secs(60);
+const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
+const VSOCK_REPLY_BYTES: usize = 64;
+const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
+const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
+const CHILD_PATH: &str = "/usr/bin:/bin";
+const VSOCK_OK_PREFIX: &[u8] = b"OK ";
+const POWER_BUTTON_REQUEST: &[u8] =
+    b"PUT /api/v1/vm.power-button HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+
+pub struct LinuxSidecars {
+    architecture: SidecarArchitecture,
+    cloud: File,
+    virtiofsd: File,
+}
+
+impl LinuxSidecars {
+    pub fn resolve(dir: &Path, arch: GuestArchitecture) -> Result<Self> {
+        if !dir.is_absolute() {
+            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
+        }
+        let expected = match arch {
+            GuestArchitecture::Aarch64 => SidecarArchitecture::Aarch64Linux,
+            GuestArchitecture::X86_64 => SidecarArchitecture::X86_64Linux,
+        };
+        let directory =
+            open(dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+                .map(File::from)
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let manifest = open_sidecar(&directory, MANIFEST)?;
+        let mut bytes = Vec::new();
+        manifest
+            .take((MAX_SIDECAR_MANIFEST_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        let decoded = decode_sidecar_manifest(&bytes, expected)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        let cloud = verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0])?;
+        let virtiofsd = verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1])?;
+        Ok(Self { architecture: expected, cloud, virtiofsd })
+    }
+}
+
+fn open_sidecar(directory: &File, name: &str) -> Result<File> {
+    let fd =
+        openat(directory, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+    let file = File::from(fd);
+    let metadata = file
+        .metadata()
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    if !metadata.is_file()
+        || metadata.nlink() != SINGLE_LINK
+        || (metadata.uid() != ROOT_UID && metadata.uid() != unsafe { libc::geteuid() })
+    {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    Ok(file)
+}
+
+fn verify_sidecar(
+    directory: &File,
+    name: &str,
+    expected: &shared_types::sidecar_manifest::SidecarBinary,
+) -> Result<File> {
+    let mut file = open_sidecar(directory, name)?;
+    let length = file
+        .metadata()
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?
+        .len();
+    if length != expected.byte_length() {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    if format!("{:x}", hasher.finalize()) != expected.sha256() {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    Ok(file)
+}
+
+pub trait LinuxHost: Send + Sync {
+    fn check_architecture(&self, plan: &DevicePlan) -> Result<()>;
+    fn check_kvm(&self) -> Result<()>;
+    fn check_user_namespace(&self) -> Result<()>;
+    fn enter_user_namespace(&self) -> bool;
+}
+
+pub struct RealLinuxHost;
+
+impl LinuxHost for RealLinuxHost {
+    fn check_architecture(&self, _plan: &DevicePlan) -> Result<()> {
+        Ok(())
+    }
+
+    fn check_kvm(&self) -> Result<()> {
+        open(Path::new(KVM_DEVICE), OFlags::RDWR | OFlags::NOFOLLOW, Mode::empty())
+            .map(|_| ())
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::MissingKvm))
+    }
+
+    fn check_user_namespace(&self) -> Result<()> {
+        let pid = unsafe { libc::fork() };
+        if pid < 0 {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied));
+        }
+        if pid == 0 {
+            let code = if unsafe { libc::unshare(libc::CLONE_NEWUSER) } == 0 { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        if unsafe { libc::waitpid(pid, &mut status, 0) } != pid
+            || !libc::WIFEXITED(status)
+            || libc::WEXITSTATUS(status) != 0
+        {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied));
+        }
+        Ok(())
+    }
+
+    fn enter_user_namespace(&self) -> bool {
+        true
+    }
+}
+
+pub struct LinuxBackend;
+
+impl LinuxBackend {
+    pub fn start(
+        plan: &DevicePlan,
+        sidecars: &LinuxSidecars,
+        runtime_dir: &Path,
+    ) -> Result<BackendHandle> {
+        Self::start_with_host(plan, sidecars, runtime_dir, &RealLinuxHost)
+    }
+
+    pub fn start_with_host(
+        plan: &DevicePlan,
+        sidecars: &LinuxSidecars,
+        runtime_dir: &Path,
+        host: &dyn LinuxHost,
+    ) -> Result<BackendHandle> {
+        if sidecars.architecture != host_sidecar_architecture() {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
+        }
+        host.check_architecture(plan)?;
+        host.check_kvm()?;
+        host.check_user_namespace()?;
+        let session_id = plan.session_id().clone();
+        let directory = private_runtime_dir(runtime_dir, &session_id)?;
+        let mut driver = LinuxDriver {
+            session_id: session_id.clone(),
+            paths: SocketPaths::new(&directory),
+            directory,
+            state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
+        };
+        let result = driver.launch(plan, sidecars, host.enter_user_namespace());
+        if let Err(error) = result {
+            match driver.cleanup(Duration::ZERO, false) {
+                Ok(_) => return Err(error),
+                Err(teardown) => return Err(teardown),
+            }
+        }
+        Ok(BackendHandle::from_driver(Box::new(driver)))
+    }
+}
+
+fn host_sidecar_architecture() -> SidecarArchitecture {
+    #[cfg(target_arch = "aarch64")]
+    {
+        SidecarArchitecture::Aarch64Linux
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        SidecarArchitecture::X86_64Linux
+    }
+}
+
+fn private_runtime_dir(root: &Path, session: &MicroVmSessionId) -> Result<PathBuf> {
+    let path = root.join(session.as_str());
+    if !root.is_absolute()
+        || [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
+            path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
+        })
+    {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    let parent = open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+        .map(File::from)
+        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = parent.metadata().map_err(|_| failed(MicroVmStage::Preflight, session))?;
+    if metadata.mode() & UNTRUSTED_MODE_BITS != 0 || metadata.uid() != unsafe { libc::geteuid() } {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    rustix::fs::mkdirat(&parent, session.as_str(), Mode::from_raw_mode(RUNTIME_MODE))
+        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    let directory =
+        open(&path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+            .map(File::from)
+            .map_err(|_| failed(MicroVmStage::Preflight, session))?;
+    let created = directory.metadata().map_err(|_| failed(MicroVmStage::Preflight, session))?;
+    if created.mode() & 0o777 != RUNTIME_MODE || created.uid() != unsafe { libc::geteuid() } {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    Ok(path)
+}
+
+struct SocketPaths {
+    virtiofs: PathBuf,
+    vsock: PathBuf,
+    api: PathBuf,
+}
+
+impl SocketPaths {
+    fn new(root: &Path) -> Self {
+        Self {
+            virtiofs: root.join(VIRTIO_SOCKET),
+            vsock: root.join(VSOCK_SOCKET),
+            api: root.join(API_SOCKET),
+        }
+    }
+}
+
+struct Children {
+    vm: Option<Child>,
+    virtiofsd: Option<Child>,
+    exit: Option<GuestExit>,
+    stopped: Option<Result<GuestExit>>,
+}
+
+struct LinuxDriver {
+    session_id: MicroVmSessionId,
+    directory: PathBuf,
+    paths: SocketPaths,
+    state: Mutex<Children>,
+}
+
+impl LinuxDriver {
+    fn launch(
+        &mut self,
+        plan: &DevicePlan,
+        sidecars: &LinuxSidecars,
+        namespace: bool,
+    ) -> Result<()> {
+        let share = plan
+            .devices()
+            .iter()
+            .find_map(|device| match device {
+                Device::Share { host_path, .. } => Some(host_path),
+                _ => None,
+            })
+            .ok_or_else(|| failed(MicroVmStage::Mount, &self.session_id))?;
+        let mut virtio = verified_command(&sidecars.virtiofsd);
+        virtio
+            .arg("--shared-dir")
+            .arg(share)
+            .arg("--socket-path")
+            .arg(&self.paths.virtiofs)
+            .arg("--sandbox")
+            .arg("namespace");
+        prepare_child(&mut virtio, &[&sidecars.virtiofsd], namespace);
+        let child = virtio.spawn().map_err(|_| failed(MicroVmStage::Mount, &self.session_id))?;
+        self.lock()?.virtiofsd = Some(child);
+        self.await_socket(&self.paths.virtiofs, false)?;
+
+        let mut vm = verified_command(&sidecars.cloud);
+        let (kernel, base, scratch) = plan.artifact_files();
+        build_vm_args(&mut vm, plan, &self.paths, [kernel, base, scratch], &self.session_id)?;
+        vm.stdout(Stdio::piped()).stderr(Stdio::null());
+        prepare_child(&mut vm, &[&sidecars.cloud, kernel, base, scratch], false);
+        let mut child = vm.spawn().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        if let Some(mut output) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+                while let Ok(count) = output.read(&mut buffer) {
+                    if count == 0 {
+                        break;
+                    }
+                }
+            });
+        }
+        self.lock()?.vm = Some(child);
+        self.await_socket(&self.paths.api, true)?;
+        self.await_socket(&self.paths.vsock, true)?;
+        Ok(())
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Children>> {
+        self.state.lock().map_err(|_| failed(MicroVmStage::Stop, &self.session_id))
+    }
+
+    fn await_socket(&self, path: &Path, vm: bool) -> Result<()> {
+        let deadline = Instant::now() + BOOT_TIMEOUT;
+        loop {
+            match std::fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.file_type().is_socket() => return Ok(()),
+                Ok(_) => return Err(failed(MicroVmStage::Boot, &self.session_id)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Err(failed(MicroVmStage::Boot, &self.session_id)),
+            }
+            let mut state = self.lock()?;
+            let child = if vm { &mut state.vm } else { &mut state.virtiofsd };
+            if let Some(child) = child {
+                if child
+                    .try_wait()
+                    .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+                    .is_some()
+                {
+                    return Err(failed(MicroVmStage::Boot, &self.session_id));
+                }
+            }
+            drop(state);
+            if Instant::now() >= deadline {
+                return Err(failed(MicroVmStage::Boot, &self.session_id));
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn cleanup(&self, grace: Duration, request_guest_stop: bool) -> Result<GuestExit> {
+        let mut state = self.lock()?;
+        if let Some(result) = &state.stopped {
+            if !matches!(result, Err(Error::MicroVmTeardown { .. })) {
+                return result.clone();
+            }
+        }
+        let mut residue = Vec::new();
+        if state.exit.is_none() {
+            if let Some(vm) = &mut state.vm {
+                match vm.try_wait() {
+                    Ok(Some(status)) => state.exit = Some(map_exit(status)),
+                    Ok(None) => {}
+                    Err(_) => residue.push(TeardownResidue {
+                        kind: ResidueKind::VmProcess,
+                        identifier: vm.id().to_string(),
+                    }),
+                }
+            }
+        }
+        let power_error = if state.vm.is_some() && state.exit.is_none() && request_guest_stop {
+            match request_power_button(&self.paths.api, &self.session_id) {
+                Ok(()) => None,
+                Err(error) => Some(error),
+            }
+        } else {
+            None
+        };
+        let deadline = if power_error.is_none() {
+            Instant::now() + grace.min(MAX_STOP_GRACE)
+        } else {
+            Instant::now()
+        };
+        while Instant::now() < deadline {
+            if let Some(vm) = &mut state.vm {
+                match vm.try_wait() {
+                    Ok(Some(status)) => {
+                        state.exit = Some(map_exit(status));
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        residue.push(TeardownResidue {
+                            kind: ResidueKind::VmProcess,
+                            identifier: vm.id().to_string(),
+                        });
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        let Children { vm, virtiofsd, exit, .. } = &mut *state;
+        reap(vm, ResidueKind::VmProcess, exit, &mut residue);
+        let mut ignored_exit = None;
+        reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut ignored_exit, &mut residue);
+        if state.vm.is_none() && state.virtiofsd.is_none() {
+            for path in [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs] {
+                match std::fs::symlink_metadata(path) {
+                    Ok(metadata) if metadata.file_type().is_socket() => {
+                        if std::fs::remove_file(path).is_err() {
+                            residue.push(socket_residue(path));
+                        }
+                    }
+                    Ok(_) => residue.push(socket_residue(path)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => residue.push(socket_residue(path)),
+                }
+            }
+            if std::fs::remove_dir(&self.directory).is_err() {
+                residue.push(socket_residue(&self.directory));
+            }
+        }
+        let result = if !residue.is_empty() {
+            Err(Error::MicroVmTeardown { session_id: self.session_id.clone(), residue })
+        } else if let Some(error) = power_error {
+            Err(error)
+        } else {
+            Ok(match state.exit {
+                Some(exit) => exit,
+                None => GuestExit::Lost,
+            })
+        };
+        state.stopped = Some(result.clone());
+        result
+    }
+}
+
+fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
+    let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Stop, session))?;
+    api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Stop, session))?;
+    api.write_all(POWER_BUTTON_REQUEST).map_err(|_| failed(MicroVmStage::Stop, session))
+}
+
+impl BackendDriver for LinuxDriver {
+    fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        self.cleanup(grace, true)
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async move {
+            loop {
+                {
+                    let mut state = self.lock()?;
+                    if let Some(exit) = state.exit {
+                        return Ok(exit);
+                    }
+                    if let Some(vm) = &mut state.vm {
+                        if let Some(status) = vm
+                            .try_wait()
+                            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+                        {
+                            let exit = map_exit(status);
+                            state.exit = Some(exit);
+                            return Ok(exit);
+                        }
+                    }
+                }
+                tokio::time::sleep(POLL_INTERVAL).await;
+            }
+        })
+    }
+
+    fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
+        let mut stream = UnixStream::connect(&self.paths.vsock)
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        stream
+            .set_read_timeout(Some(SOCKET_TIMEOUT))
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        stream
+            .write_all(format!("CONNECT {port}\n").as_bytes())
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        let mut reply = [0_u8; VSOCK_REPLY_BYTES];
+        let mut count = 0;
+        loop {
+            if count == reply.len() {
+                return Err(failed(MicroVmStage::Stream, &self.session_id));
+            }
+            stream
+                .read_exact(&mut reply[count..count + 1])
+                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+            if reply[count] == b'\n' {
+                break;
+            }
+            count += 1;
+        }
+        if !reply[..count].starts_with(VSOCK_OK_PREFIX)
+            || !reply[VSOCK_OK_PREFIX.len()..count].iter().all(u8::is_ascii_digit)
+            || count == VSOCK_OK_PREFIX.len()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.session_id));
+        }
+        Ok(Box::new(stream))
+    }
+}
+
+impl Drop for LinuxDriver {
+    fn drop(&mut self) {
+        let _ = self.cleanup(Duration::ZERO, false);
+    }
+}
+
+fn verified_command(file: &File) -> Command {
+    Command::new(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+fn build_vm_args(
+    vm: &mut Command,
+    plan: &DevicePlan,
+    paths: &SocketPaths,
+    files: [&File; 3],
+    session: &MicroVmSessionId,
+) -> Result<()> {
+    for path in [&paths.virtiofs, &paths.vsock, &paths.api] {
+        if path.as_os_str().as_encoded_bytes().contains(&b',') {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        }
+    }
+    let mut kernel = 0;
+    let mut base = 0;
+    let mut scratch = 0;
+    let mut share = 0;
+    let mut vsock = 0;
+    let mut console = 0;
+    for device in plan.devices() {
+        match device {
+            Device::Kernel { .. } => {
+                kernel += 1;
+                vm.arg("--kernel").arg(format!("/proc/self/fd/{}", files[0].as_raw_fd()));
+            }
+            Device::BaseDisk { read_only: true, .. } => {
+                base += 1;
+                vm.arg("--disk")
+                    .arg(format!("path=/proc/self/fd/{},readonly=on", files[1].as_raw_fd()));
+            }
+            Device::ScratchDisk { read_only: false, .. } => {
+                scratch += 1;
+                vm.arg("--disk")
+                    .arg(format!("path=/proc/self/fd/{},readonly=off", files[2].as_raw_fd()));
+            }
+            Device::Share { guest_tag, .. } => {
+                share += 1;
+                vm.arg("--fs").arg(format!("tag={guest_tag},socket={}", paths.virtiofs.display()));
+            }
+            Device::Vsock { guest_cid, .. } => {
+                vsock += 1;
+                vm.arg("--vsock").arg(format!("cid={guest_cid},socket={}", paths.vsock.display()));
+            }
+            Device::Console => {
+                console += 1;
+                vm.arg("--serial").arg("off").arg("--console").arg("tty");
+            }
+            Device::BaseDisk { read_only: false, .. }
+            | Device::ScratchDisk { read_only: true, .. } => {
+                return Err(failed(MicroVmStage::Preflight, session));
+            }
+        }
+    }
+    if [kernel, base, scratch, share, vsock, console] != [1; 6] {
+        return Err(failed(MicroVmStage::Preflight, session));
+    }
+    vm.arg("--cmdline")
+        .arg(KERNEL_COMMAND_LINE)
+        .arg("--memory")
+        .arg(format!("size={},shared=on", plan.memory_bytes()))
+        .arg("--cpus")
+        .arg(format!("boot={}", plan.vcpus()))
+        .arg("--api-socket")
+        .arg(&paths.api)
+        .arg("--seccomp")
+        .arg("true");
+    Ok(())
+}
+
+fn prepare_child(command: &mut Command, files: &[&File], user_namespace: bool) {
+    command.env_clear().env("PATH", CHILD_PATH);
+    let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
+    let uid = unsafe { libc::geteuid() };
+    let gid = unsafe { libc::getegid() };
+    let uid_map = format!("0 {uid} 1\n").into_bytes();
+    let gid_map = format!("0 {gid} 1\n").into_bytes();
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setpgid(0, 0) != 0 || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::syscall(
+                libc::SYS_close_range,
+                FIRST_NON_STD_FD,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            for descriptor in &descriptors {
+                if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            if user_namespace {
+                if libc::unshare(libc::CLONE_NEWUSER) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                write_proc(b"/proc/self/setgroups\0", b"deny\n")?;
+                write_proc(b"/proc/self/uid_map\0", &uid_map)?;
+                write_proc(b"/proc/self/gid_map\0", &gid_map)?;
+            }
+            Ok(())
+        });
+    }
+}
+
+fn write_proc(path: &[u8], bytes: &[u8]) -> io::Result<()> {
+    let fd = unsafe { libc::open(path.as_ptr().cast(), libc::O_WRONLY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+    let closed = unsafe { libc::close(fd) };
+    if written != bytes.len() as isize || closed != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn reap(
+    child: &mut Option<Child>,
+    kind: ResidueKind,
+    exit: &mut Option<GuestExit>,
+    residue: &mut Vec<TeardownResidue>,
+) {
+    if let Some(process) = child.as_mut() {
+        let pid = process.id() as i32;
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        let _ = process.kill();
+        let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
+        let reaped = loop {
+            match process.try_wait() {
+                Ok(Some(status)) => {
+                    if exit.is_none() {
+                        *exit = Some(map_exit(status));
+                    }
+                    break true;
+                }
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL_INTERVAL),
+                Ok(None) | Err(_) => {
+                    residue.push(TeardownResidue { kind, identifier: pid.to_string() });
+                    break false;
+                }
+            }
+        };
+        if reaped {
+            *child = None;
+        }
+    }
+}
+
+fn map_exit(status: ExitStatus) -> GuestExit {
+    use std::os::unix::process::ExitStatusExt;
+    if let Some(code) = status.code() {
+        GuestExit::Code { code }
+    } else if let Some(signal) = status.signal() {
+        GuestExit::Signal { signal }
+    } else {
+        GuestExit::Lost
+    }
+}
+
+fn socket_residue(path: &Path) -> TeardownResidue {
+    TeardownResidue { kind: ResidueKind::Socket, identifier: path.display().to_string() }
+}
+
+fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
+    Error::MicroVmRefused { stage, reason }
+}
+fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
+    Error::MicroVmFailed { stage, session_id: session_id.clone() }
+}

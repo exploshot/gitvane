@@ -582,37 +582,35 @@ impl RunServices {
                 AgentWorktreeAvailability::Available
             };
             let mut owner = None;
-            if availability == AgentWorktreeAvailability::Available {
-                if let Some(candidates) = records.get(&worktree.path) {
-                    for record in candidates {
-                        let worktree_id = record.run.worktree_id.ok_or_else(persistence)?;
-                        let admin_identity =
-                            record.worktree_admin_identity.as_ref().ok_or_else(persistence)?;
-                        let root = Path::new(&worktree.path).parent().ok_or_else(persistence)?;
-                        let identity = AgentWorktreeIdentity {
-                            repository_id: repository_id.clone(),
-                            worktree_id,
-                            canonical_path: PathBuf::from(&worktree.path),
-                            admin_identity: admin_identity.clone(),
-                        };
-                        match inspect_agent_worktree(&repository_path, root, &identity) {
-                            Ok(_) => {
-                                if owner.is_some() {
-                                    return Err(persistence());
-                                }
-                                owner = Some(AgentWorktreeOwner {
-                                    repository_id: repository_id.clone(),
-                                    worktree_id,
-                                    worktree_path: worktree.path.clone(),
-                                    run_id: record.run.run_id,
-                                    state: record.run.state,
-                                });
+            if availability == AgentWorktreeAvailability::Available
+                && let Some(candidates) = records.get(&worktree.path)
+            {
+                for record in candidates {
+                    let worktree_id = record.run.worktree_id.ok_or_else(persistence)?;
+                    let admin_identity =
+                        record.worktree_admin_identity.as_ref().ok_or_else(persistence)?;
+                    let root = Path::new(&worktree.path).parent().ok_or_else(persistence)?;
+                    let identity = AgentWorktreeIdentity {
+                        repository_id: repository_id.clone(),
+                        worktree_id,
+                        canonical_path: PathBuf::from(&worktree.path),
+                        admin_identity: admin_identity.clone(),
+                    };
+                    match inspect_agent_worktree(&repository_path, root, &identity) {
+                        Ok(_) => {
+                            if owner.is_some() {
+                                return Err(persistence());
                             }
-                            Err(Error::AgentRun {
-                                reason: AgentRunError::WorktreeChanged { .. },
-                            }) => {}
-                            Err(error) => return Err(error),
+                            owner = Some(AgentWorktreeOwner {
+                                repository_id: repository_id.clone(),
+                                worktree_id,
+                                worktree_path: worktree.path.clone(),
+                                run_id: record.run.run_id,
+                                state: record.run.state,
+                            });
                         }
+                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {}
+                        Err(error) => return Err(error),
                     }
                 }
             }

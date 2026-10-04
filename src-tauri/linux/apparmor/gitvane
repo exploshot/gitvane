@@ -4,20 +4,24 @@ profile gitvane /usr/bin/ngg {
   userns,
   file,
   network,
-  /usr/bin/** ix,
+  dbus,
+  signal,
+  /** Pix,
 }
 
 profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor {
   userns,
   file,
   network,
-  /usr/bin/** ix,
+  signal,
+  /** Pix,
 }
 
 profile gitvane-virtiofsd /usr/bin/virtiofsd {
   userns,
   file,
   network,
+  signal,
   capability sys_admin,
-  /usr/bin/** ix,
+  /** Pix,
 }

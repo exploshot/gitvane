@@ -84,6 +84,8 @@ mod review_order_settings;
 mod review_repository;
 #[path = "../review_validation_helpers.rs"]
 mod review_validation_helpers;
+#[path = "../sidecar_manifest.rs"]
+mod sidecar_manifest;
 #[path = "../stack_contract.rs"]
 mod stack_contract;
 #[path = "../stack_resolution_tier_contract.rs"]

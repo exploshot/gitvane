@@ -119,7 +119,15 @@
             virtiofsd-sidecar = import ./nix/agent-sidecars.nix {
               inherit pkgs;
               name = "virtiofsd";
-              package = pkgs.pkgsStatic.virtiofsd;
+              package = if pkgs.stdenv.hostPlatform.isAarch64 then
+                pkgs.pkgsStatic.virtiofsd.override {
+                  libcap_ng = pkgs.pkgsStatic.libcap_ng.overrideAttrs (previous: {
+                    env = (previous.env or { }) // {
+                      NIX_CFLAGS_COMPILE = "-mno-outline-atomics";
+                    };
+                  });
+                }
+              else pkgs.pkgsStatic.virtiofsd;
             };
           };
 

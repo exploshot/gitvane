@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/gitvane-structural-helper",
+      "binaries/cloud-hypervisor",
+      "binaries/virtiofsd"
+    ],
+    "resources": {
+      "resources/sidecar-manifest.json": "sidecar-manifest.json"
+    }
+  }
+}

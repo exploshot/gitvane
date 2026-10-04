@@ -5,4 +5,5 @@ pub mod linux;
 mod macos;
 pub mod overlay;
 pub mod protocol;
+pub mod session;
 pub mod share;

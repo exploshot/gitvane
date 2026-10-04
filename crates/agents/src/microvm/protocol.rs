@@ -1,5 +1,6 @@
 use std::{collections::VecDeque, io::Read};
 
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::MAX_SESSION_EVENT_BYTES;
 
@@ -261,7 +262,7 @@ impl GuestFrameValidator {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuestHandshake {
     pub version: u8,
     pub session_id: MicroVmSessionId,

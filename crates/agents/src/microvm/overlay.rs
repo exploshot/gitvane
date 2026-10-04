@@ -98,6 +98,14 @@ pub struct ScratchLayer {
 }
 
 impl ScratchLayer {
+    pub fn session_id(&self) -> &MicroVmSessionId {
+        &self.session
+    }
+
+    pub(crate) fn scratch_path(&self) -> PathBuf {
+        self.root.path.join(self.session.as_str()).join(SCRATCH_NAME)
+    }
+
     pub fn create(
         session: &MicroVmSessionId,
         root: &ScratchRoot,

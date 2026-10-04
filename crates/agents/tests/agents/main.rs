@@ -6,5 +6,7 @@ mod linux_backend;
 mod overlay;
 #[path = "protocol.rs"]
 mod protocol;
+#[path = "session.rs"]
+mod session;
 #[path = "share.rs"]
 mod share;

@@ -16,9 +16,10 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunState,
-    WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
+    RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
 };
+use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerTaskInput;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -31,8 +32,6 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::RepositoryAdmission;
-#[cfg(feature = "test-support")]
-use shared_types::agent_runtime::RunKind;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 const FIRST_REVISION: u64 = 0;
@@ -44,6 +43,20 @@ const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunProvenance {
+    Local,
+    ThirdParty,
+}
+
+pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<IsolationClass> {
+    Ok(match (kind, provenance) {
+        #[cfg(feature = "test-support")]
+        (RunKind::LocalTask, RunProvenance::Local) => IsolationClass::DirectProcess,
+        _ => IsolationClass::MicroVm,
+    })
+}
 
 struct LiveRun {
     handle: Arc<RunHandle>,
@@ -338,16 +351,25 @@ impl RunServices {
     }
 
     fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
-        let required = IsolationClass::MicroVm;
+        let provenance = if self.launch.proves_local_task_ref(&request.task_ref) {
+            RunProvenance::Local
+        } else {
+            RunProvenance::ThirdParty
+        };
+        let required = require_isolation(request.kind, provenance)?;
+        if request.required_isolation == IsolationClass::DirectProcess
+            && required == IsolationClass::MicroVm
+        {
+            return Err(isolation_unavailable());
+        }
         #[cfg(feature = "test-support")]
-        let required = if self.runner_configured
+        let required = if request.required_isolation == IsolationClass::DirectProcess
+            && self.runner_configured
             && self.runner.isolation() == IsolationClass::DirectProcess
-            && request.kind == RunKind::LocalTask
-            && self.launch.proves_local_task_ref(&request.task_ref)
         {
             IsolationClass::DirectProcess
         } else {
-            required
+            IsolationClass::MicroVm
         };
         AgentRunRequest::new(
             request.run_id,
@@ -394,7 +416,8 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         #[cfg(feature = "test-support")]
         if run.required_isolation == IsolationClass::DirectProcess
-            && !self.launch.proves_local_task_ref(&record.task_ref)
+            && (run.kind != RunKind::LocalTask
+                || !self.launch.proves_local_task_ref(&record.task_ref))
         {
             return Err(isolation_unavailable());
         }
@@ -615,6 +638,19 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
+        let run = self.get(run_id).await?;
+        if run.required_isolation != IsolationClass::MicroVm
+            || run.actual_isolation == Some(IsolationClass::DirectProcess)
+        {
+            return Err(isolation_unavailable());
+        }
+        self.store
+            .get_microvm_session_for_run(run_id)
+            .await?
+            .ok_or_else(|| run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() }))
     }
 
     pub async fn list(

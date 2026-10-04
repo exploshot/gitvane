@@ -7,6 +7,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
 };
+use shared_types::microvm::SessionDescription;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -73,6 +74,15 @@ pub async fn get_agent_run(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_agent_session_description(
+    run_id: AgentRunId,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<SessionDescription, IpcError> {
+    services.get_session_description(run_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn list_agent_runs(
     repository_path: String,
     cursor: Option<String>,
@@ -97,13 +107,6 @@ pub async fn get_agent_run_replay(
 pub async fn list_agent_worktree_owners(
     repository_path: String,
     services: State<'_, Arc<RunServices>>,
-) -> std::result::Result<AgentWorktreeOwnershipSnapshot, IpcError> {
-    list_agent_worktree_owners_impl(services.inner(), repository_path).await
-}
-
-pub async fn list_agent_worktree_owners_impl(
-    services: &RunServices,
-    repository_path: String,
 ) -> std::result::Result<AgentWorktreeOwnershipSnapshot, IpcError> {
     services.list_worktree_ownership(repository_path).await.map_err(IpcError::from)
 }

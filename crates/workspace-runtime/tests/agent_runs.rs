@@ -20,8 +20,8 @@ use std::time::Duration;
 use store::open_app_sql_store;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices,
-    classify_run_replay,
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunProvenance,
+    RunServices, classify_run_replay, require_isolation,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
@@ -337,6 +337,66 @@ async fn spoofed_local_task_with_third_party_provenance_is_refused_before_persis
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
     assert!(!fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY).join(run_id.to_hex()).exists());
+}
+
+#[tokio::test]
+async fn pr_review_and_conflict_direct_process_requests_are_refused_before_admission() {
+    let fixture = live_fixture().await;
+    let cases = [RunKind::Author, RunKind::Reviewer, RunKind::Conflict];
+    let sources =
+        [(RunProvenance::ThirdParty, THIRD_PARTY_TASK_REF), (RunProvenance::Local, TASK_REF)];
+    let population = cases.len() * sources.len();
+    assert!(population > 0);
+    let mut refused = 0;
+    for kind in cases {
+        for (provenance, task_ref) in sources {
+            assert_eq!(
+                require_isolation(kind, provenance).expect("isolation policy"),
+                IsolationClass::MicroVm
+            );
+            let mut submitted = request(&fixture.path);
+            submitted.kind = kind;
+            submitted.task_ref = task_ref.to_owned();
+            let run_id = submitted.run_id;
+            assert!(matches!(
+                fixture.services.submit(submitted).await,
+                Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+            ));
+            assert!(matches!(
+                fixture.store.get_agent_run(run_id).await,
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+            ));
+            assert!(
+                !fixture
+                    ._scratch
+                    .path()
+                    .join(RUN_WORKTREE_DIRECTORY)
+                    .join(run_id.to_hex())
+                    .exists()
+            );
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, population);
+    assert_eq!(
+        require_isolation(RunKind::LocalTask, RunProvenance::Local).expect("local policy"),
+        IsolationClass::DirectProcess
+    );
+}
+
+#[tokio::test]
+async fn session_query_refuses_unknown_and_direct_process_runs() {
+    let fixture = live_fixture().await;
+    let unknown = AgentRunId::generate().expect("unknown run ID");
+    assert!(matches!(
+        fixture.services.get_session_description(unknown).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("local run");
+    assert!(matches!(
+        fixture.services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
 }
 
 #[tokio::test]

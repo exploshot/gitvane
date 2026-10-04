@@ -23,10 +23,12 @@ const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
 const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
-const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 3] = [
+const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("start_agent_run", "submit", "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
-    ("subscribe_agent_runs", "events_since", "admit_path"),
+    ("subscribe_agent_runs", "replay_events_since", "admit_path"),
+    ("get_agent_run_replay", "replay_events_since", "admit_path"),
+    ("list_agent_worktree_owners", "list_worktree_ownership", "admit_path"),
 ];
 const CHOKEPOINTS: [&str; 13] = [
     "run_repository_operation",
@@ -1716,6 +1718,8 @@ fn agent_run_commands_retain_repository_admission() {
     assert!(verified.contains("start_agent_run"));
     assert!(verified.contains("list_agent_runs"));
     assert!(verified.contains("subscribe_agent_runs"));
+    assert!(verified.contains("get_agent_run_replay"));
+    assert!(verified.contains("list_agent_worktree_owners"));
 }
 
 fn engine_helper_names() -> BTreeSet<String> {

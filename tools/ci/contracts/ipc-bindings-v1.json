@@ -1,10 +1,11 @@
 {
   "version": 1,
   "baselineCommit": "d58bda110b5617ec21f381977cd2f32b1a95409e",
-  "commandCount": 265,
+  "commandCount": 266,
   "commands": [
     "start_agent_run",
     "get_agent_run",
+    "get_agent_session_description",
     "list_agent_runs",
     "get_agent_run_replay",
     "list_agent_worktree_owners",

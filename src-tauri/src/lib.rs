@@ -120,6 +120,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
         .commands(tauri_specta::collect_commands![
             agent_run_commands::start_agent_run,
             agent_run_commands::get_agent_run,
+            agent_run_commands::get_agent_session_description,
             agent_run_commands::list_agent_runs,
             agent_run_commands::get_agent_run_replay,
             agent_run_commands::list_agent_worktree_owners,

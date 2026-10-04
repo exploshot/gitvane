@@ -7,7 +7,7 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
 };
-use shared_types::agent_runtime::IsolationClass;
+use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
 
 use crate::sql::error::{sql_err, transaction, write_transaction};
@@ -21,6 +21,7 @@ const RESIDUE_OPERATION: &str = "microvm_residue";
 const IDENTITY_OPERATION: &str = "microvm_identity";
 const OAUTH_REVOKE_OPERATION: &str = "microvm_oauth_revoke";
 const LIST_OPERATION: &str = "microvm_list_unsettled";
+const GET_RUN_SESSION_OPERATION: &str = "microvm_get_run_session";
 const MAX_IDENTITY_BYTES: usize = 4096;
 const MAX_RESIDUE_ITEMS: usize = 256;
 const DIGEST_HEX_BYTES: usize = 64;
@@ -225,6 +226,19 @@ fn residue_for(connection: &mut SqliteConnection, id: &str) -> Result<Vec<Teardo
 pub struct MicroVmRepository;
 
 impl MicroVmRepository {
+    pub fn get_session_for_run(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<Option<SessionDescription>> {
+        let row: Option<DbMicroVmSession> = microvm_sessions::table
+            .filter(microvm_sessions::run_id.eq(run_id.to_hex()))
+            .order((microvm_sessions::updated_at_ms.desc(), microvm_sessions::session_id.desc()))
+            .first(connection)
+            .optional()
+            .map_err(sql_err(GET_RUN_SESSION_OPERATION, MICROVM_SESSIONS_TABLE))?;
+        row.map(|record| record.into_record(Vec::new()).map(|record| record.session)).transpose()
+    }
+
     pub fn record_microvm_preparing(
         connection: &mut SqliteConnection,
         record: &NewMicroVmRecord,
@@ -423,6 +437,14 @@ impl MicroVmRepository {
 }
 
 impl SqlStore {
+    pub async fn get_microvm_session_for_run(
+        &self,
+        run_id: AgentRunId,
+    ) -> Result<Option<SessionDescription>> {
+        self.call(move |connection| MicroVmRepository::get_session_for_run(connection, run_id))
+            .await
+    }
+
     pub async fn record_microvm_preparing(&self, record: NewMicroVmRecord) -> Result<()> {
         self.call(move |connection| {
             MicroVmRepository::record_microvm_preparing(connection, &record)

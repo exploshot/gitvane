@@ -121,12 +121,10 @@ async fn ownership_command_reports_vanished_repository_as_unavailable() {
     .expect("run services");
     std::fs::remove_dir_all(&path).expect("remove repository");
     let repository_path = path.to_str().expect("UTF-8 path").to_owned();
-    let snapshot = ngg::agent_run_commands::list_agent_worktree_owners_impl(
-        &services,
-        repository_path.clone(),
-    )
-    .await
-    .expect("typed unavailable snapshot");
+    let snapshot = services
+        .list_worktree_ownership(repository_path.clone())
+        .await
+        .expect("typed unavailable snapshot");
     assert!(matches!(
         snapshot,
         AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }

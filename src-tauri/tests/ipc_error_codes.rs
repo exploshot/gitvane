@@ -26,6 +26,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             IpcErrorCode::AgentRunIsolationUnavailable,
         ),
         (
+            AgentRunError::SessionUnavailable { run_id: "run".into() },
+            IpcErrorCode::AgentRunSessionUnavailable,
+        ),
+        (
             AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
             IpcErrorCode::AgentRunLeaseOccupied,
         ),
@@ -47,7 +51,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped >= 14);
+    assert!(mapped >= 15);
     assert_eq!(cases.len(), mapped);
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };

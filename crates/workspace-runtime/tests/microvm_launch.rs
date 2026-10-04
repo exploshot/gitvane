@@ -8,13 +8,13 @@ use shared_errors::{AgentRunError, Error, MicroVmSessionId};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunRequest, IsolationClass, RunAttempt, RunKind, RunState,
 };
-use shared_types::microvm::TeardownReport;
+use shared_types::microvm::{GuestArchitecture, SessionDescription, TeardownReport};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use store::open_app_sql_store;
+use store::{NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
@@ -293,7 +293,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
     let runner_trait: Arc<dyn AgentRunner> = runner.clone();
     let services = RunServices::new(
         scope,
-        store,
+        Arc::clone(&store),
         GitScheduler::default(),
         leases,
         DEFAULT_RUN_CAPACITY,
@@ -324,6 +324,33 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("start VM");
     assert_eq!(started.state, RunState::Running);
     assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    let description = SessionDescription::new(
+        started.run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        "a".repeat(64),
+    )
+    .expect("description");
+    store
+        .record_microvm_preparing(NewMicroVmRecord {
+            session: description.clone(),
+            run_fence: 1,
+            sidecar_digest: None,
+            process_identity: HOST_SECRET.to_owned(),
+            scratch_path: scratch.path().to_str().expect("host path").to_owned(),
+            worktree_identity: "fixture-worktree".to_owned(),
+        })
+        .await
+        .expect("record session");
+    let returned = services.get_session_description(started.run_id).await.expect("session");
+    assert_eq!(returned, description);
+    let serialized = serde_json::to_string(&returned).expect("serialized session");
+    assert!(!serialized.contains(HOST_SECRET));
+    assert!(!serialized.contains(scratch.path().to_str().expect("host path")));
     let paused = timeout(SERVICE_AWAIT_TIMEOUT, services.pause(started.run_id, started.revision))
         .await
         .expect("pause VM timeout")
@@ -340,6 +367,10 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             .expect("cancel VM timeout")
             .expect("cancel VM");
     assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(
+        services.get_session_description(cancelled.run_id).await.expect("recorded session"),
+        description
+    );
     assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
     assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
 }

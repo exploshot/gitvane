@@ -829,7 +829,10 @@ impl RunServices {
                         | RunState::Running
                         | RunState::Pausing
                         | RunState::Cancelling
-                            if stop != RunnerStopVerdict::Unknown =>
+                            if !matches!(
+                                stop,
+                                RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed
+                            ) =>
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::Cancelled
@@ -1252,7 +1255,7 @@ impl RunServices {
             )
             .map_err(map_lease_conflict)?,
         );
-        let proof = self.paused_proofs.lock().await.get(&run_id).copied();
+        let proof = self.paused_proofs.lock().await.get(&run_id).cloned();
         let Some(proof) = proof else {
             let retained = transition_record_async(
                 self.store.as_ref(),

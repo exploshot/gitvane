@@ -1,9 +1,10 @@
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
-    PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence,
-    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope,
-    RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness,
-    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    MicroVmBackendHandle, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
+    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
+    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
+    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -11,9 +12,14 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
 };
+use shared_types::microvm::{
+    GuestExit, MicroVmSessionId, ResidueKind, TeardownReport, TeardownResidue,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use store::{AgentRunRecord, SqlStore, open_app_sql_store};
+use tokio::sync::watch;
 
 const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
@@ -127,6 +133,10 @@ impl RepositoryLeasePermit for TestPermit {
 }
 
 fn permit() -> Arc<TestPermit> {
+    permit_with_fence(NEXT_FENCE)
+}
+
+fn permit_with_fence(fence: u64) -> Arc<TestPermit> {
     let holder = RepositoryLeaseHolder::new(
         LeaseId::from_hex(LEASE_ID).expect("lease ID"),
         OWNER.to_owned(),
@@ -136,7 +146,7 @@ fn permit() -> Arc<TestPermit> {
     let record = RepositoryLeaseControlRecord::new(
         holder,
         PathBuf::from(WORKTREE),
-        RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
+        RepositoryLeaseFence::new(fence).expect("fence"),
         RepositoryLeaseStatus::Active,
     )
     .expect("record");
@@ -309,4 +319,158 @@ async fn lost_provider_recovery_handle_blocks_without_aborting_reconciliation() 
     assert_eq!(blocked.run.disposition, WorktreeDisposition::RetainedUnknown);
     assert_eq!(blocked.run.worktree_id, Some(worktree_id()));
     assert_eq!(blocked.ended_at_ms, None);
+}
+
+struct FakeMicroVmBackend {
+    isolation: IsolationClass,
+    status: watch::Sender<RunnerLiveness>,
+    teardown: TeardownReport,
+}
+
+impl MicroVmBackendHandle for FakeMicroVmBackend {
+    fn isolation(&self) -> IsolationClass {
+        self.isolation
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let report = self.teardown.clone();
+        Box::pin(async move { Ok(report) })
+    }
+}
+
+fn fake_micro_vm(
+    isolation: IsolationClass,
+    teardown: TeardownReport,
+) -> (Box<dyn MicroVmBackendHandle>, watch::Sender<RunnerLiveness>) {
+    let (status, _) = watch::channel(RunnerLiveness::Alive);
+    (Box::new(FakeMicroVmBackend { isolation, status: status.clone(), teardown }), status)
+}
+
+fn teardown(residue: Vec<TeardownResidue>) -> TeardownReport {
+    TeardownReport {
+        session_id: MicroVmSessionId::try_from(run_id().to_hex()).expect("session ID"),
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed: true,
+        residue,
+    }
+}
+
+struct FakeMicroVmRunner;
+
+impl AgentRunner for FakeMicroVmRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+#[tokio::test]
+async fn one_vm_exit_wakes_two_waiters_and_late_waiter() {
+    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let handle = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("handle");
+    let first = tokio::spawn(handle.terminal_waiter());
+    let second = tokio::spawn(handle.terminal_waiter());
+    tokio::task::yield_now().await;
+    let exit =
+        RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(GuestExit::Code { code: 0 }));
+    status.send_replace(exit);
+    let (first_result, second_result) = tokio::join!(first, second);
+    first_result.expect("first join").expect("first waiter");
+    second_result.expect("second join").expect("second waiter");
+    tokio::time::timeout(Duration::ZERO, handle.terminal_waiter())
+        .await
+        .expect("late waiter ready")
+        .expect("late waiter succeeded");
+}
+
+#[tokio::test]
+async fn dropping_vm_handle_without_exit_does_not_resolve_waiter() {
+    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let handle = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("handle");
+    let waiter = handle.terminal_waiter();
+    drop(handle);
+    assert!(tokio::time::timeout(Duration::from_millis(20), waiter).await.is_err());
+    assert_eq!(*status.borrow(), RunnerLiveness::Alive);
+}
+
+#[tokio::test]
+async fn vm_teardown_residue_blocks_cancellation() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let current = prepared(&store, true).await;
+    let residue = TeardownResidue { kind: ResidueKind::Mount, identifier: WORKTREE.to_owned() };
+    let (backend, _status) =
+        fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue.clone()]));
+    let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
+    let report = handle.stop_micro_vm().await.expect("stop report");
+    assert_eq!(report.verdict(), RunnerStopVerdict::NotConfirmed);
+    assert_eq!(report.residue().len(), 1);
+    assert_eq!(report.residue(), &[residue]);
+    assert!(!report.confirmed());
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let blocked = lifecycle
+        .cancel(run_id(), current.run.revision, grant.as_ref(), Some(&handle), NEXT_TIME)
+        .await
+        .expect("blocked run");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+#[tokio::test]
+async fn vm_stop_requires_complete_teardown_proof() {
+    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let clean = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("clean handle");
+    let clean_report = clean.stop_micro_vm().await.expect("clean report");
+    assert!(clean_report.confirmed());
+    assert_eq!(clean_report.verdict(), RunnerStopVerdict::Fenced);
+
+    let mut incomplete = teardown(Vec::new());
+    incomplete.mounts_released = false;
+    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, incomplete);
+    let handle = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("handle");
+    let report = handle.stop_micro_vm().await.expect("incomplete report");
+    assert!(!report.confirmed());
+    assert_eq!(report.verdict(), RunnerStopVerdict::NotConfirmed);
+}
+
+#[tokio::test]
+async fn vm_handle_refuses_isolation_mismatch() {
+    let (backend, _status) = fake_micro_vm(IsolationClass::DirectProcess, teardown(Vec::new()));
+    let result = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend);
+    assert!(matches!(
+        result,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
 }

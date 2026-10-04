@@ -11,6 +11,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
     RunStepKind, RunStepState, WorktreeDisposition,
 };
+use shared_types::microvm::{GuestExit, TeardownReport, TeardownResidue};
 use shared_types::remote_workers::WorkerOutcome;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -39,66 +40,223 @@ pub enum RunnerLiveness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerExitEvidence {
     Process(WorkerOutcome),
+    MicroVm(GuestExit),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerStopVerdict {
     Exited(RunnerExitEvidence),
     Fenced,
+    NotConfirmed,
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerStopReport {
     run_id: AgentRunId,
     attempt: RunAttempt,
     verdict: RunnerStopVerdict,
     publication_settled: bool,
+    teardown: Option<TeardownReport>,
+    unconfirmed_residue: Vec<TeardownResidue>,
 }
 
 impl RunnerStopReport {
-    pub fn confirmed(self) -> bool {
-        matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced)
+    pub fn confirmed(&self) -> bool {
+        let termination =
+            matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced);
+        termination
+            && self.unconfirmed_residue.is_empty()
+            && self.teardown.as_ref().is_none_or(|teardown| {
+                teardown.guest_stopped
+                    && teardown.sidecars_reaped
+                    && teardown.mounts_released
+                    && teardown.overlay_removed
+                    && teardown.residue.is_empty()
+            })
     }
 
-    pub fn verdict(self) -> RunnerStopVerdict {
+    pub fn verdict(&self) -> RunnerStopVerdict {
         self.verdict
+    }
+
+    pub fn residue(&self) -> &[TeardownResidue] {
+        self.teardown
+            .as_ref()
+            .map_or(self.unconfirmed_residue.as_slice(), |teardown| teardown.residue.as_slice())
     }
 }
 
 pub struct RunHandle {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
-    process: Arc<OwnedProcess>,
-    status: watch::Receiver<ProcessStatus>,
+    runner: Arc<RunHandleKind>,
+    status: watch::Receiver<RunnerLiveness>,
     publication: watch::Receiver<PublicationState>,
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
 }
 
+enum RunHandleKind {
+    DirectProcess(Arc<OwnedProcess>),
+    MicroVmSession(Box<dyn MicroVmBackendHandle>),
+}
+
+pub trait MicroVmBackendHandle: Send + Sync {
+    fn isolation(&self) -> IsolationClass;
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
+    fn cancel(&self);
+    fn stop(&self) -> AgentRunFuture<TeardownReport>;
+}
+
+impl RunHandleKind {
+    fn isolation(&self) -> IsolationClass {
+        match self {
+            Self::DirectProcess(_) => IsolationClass::DirectProcess,
+            Self::MicroVmSession(_) => IsolationClass::MicroVm,
+        }
+    }
+
+    fn cancel(&self) {
+        match self {
+            Self::DirectProcess(process) => process.cancel(),
+            Self::MicroVmSession(backend) => backend.cancel(),
+        }
+    }
+}
+
 impl Drop for RunHandle {
     fn drop(&mut self) {
-        self.process.cancel();
+        self.runner.cancel();
     }
 }
 
 impl RunHandle {
+    pub fn micro_vm(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        backend: Box<dyn MicroVmBackendHandle>,
+    ) -> Result<Self> {
+        if backend.isolation() != IsolationClass::MicroVm {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{:?}", IsolationClass::MicroVm),
+            }));
+        }
+        let status = backend.terminal_status();
+        let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
+        Ok(Self {
+            run_id,
+            attempt,
+            runner: Arc::new(RunHandleKind::MicroVmSession(backend)),
+            status,
+            publication,
+            checkpoint: None,
+        })
+    }
+
+    pub fn isolation(&self) -> IsolationClass {
+        self.runner.isolation()
+    }
+
+    pub fn inspect_micro_vm(&self) -> AgentRunFuture<RunnerLiveness> {
+        let result = match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(_) => {
+                Ok(observed_liveness(self.isolation(), *self.status.borrow()))
+            }
+            RunHandleKind::DirectProcess(_) => {
+                Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", IsolationClass::MicroVm),
+                }))
+            }
+        };
+        Box::pin(async move { result })
+    }
+
+    pub fn stop_micro_vm(&self) -> AgentRunFuture<RunnerStopReport> {
+        let run_id = self.run_id;
+        let attempt = self.attempt;
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => {
+                let stop = backend.stop();
+                let status = observed_liveness(self.isolation(), *self.status.borrow());
+                Box::pin(async move {
+                    let teardown = match stop.await {
+                        Ok(teardown) => teardown,
+                        Err(Error::MicroVmTeardown { residue, .. }) => {
+                            return Ok(RunnerStopReport {
+                                run_id,
+                                attempt,
+                                verdict: RunnerStopVerdict::NotConfirmed,
+                                publication_settled: false,
+                                teardown: None,
+                                unconfirmed_residue: residue,
+                            });
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    let verdict = if teardown.guest_stopped
+                        && teardown.sidecars_reaped
+                        && teardown.mounts_released
+                        && teardown.overlay_removed
+                        && teardown.residue.is_empty()
+                    {
+                        match status {
+                            RunnerLiveness::Exited(exit) => RunnerStopVerdict::Exited(exit),
+                            RunnerLiveness::Alive
+                            | RunnerLiveness::Fenced
+                            | RunnerLiveness::Unknown => RunnerStopVerdict::Fenced,
+                        }
+                    } else {
+                        RunnerStopVerdict::NotConfirmed
+                    };
+                    Ok(RunnerStopReport {
+                        run_id,
+                        attempt,
+                        verdict,
+                        publication_settled: false,
+                        teardown: Some(teardown),
+                        unconfirmed_residue: Vec::new(),
+                    })
+                })
+            }
+            RunHandleKind::DirectProcess(_) => Box::pin(async move {
+                Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", IsolationClass::MicroVm),
+                }))
+            }),
+        }
+    }
+
     pub fn terminal_waiter(&self) -> AgentRunFuture<()> {
         let mut status = self.status.clone();
         let run_id = self.run_id;
+        let isolation = self.isolation();
         Box::pin(async move {
-            while *status.borrow_and_update() == ProcessStatus::Running {
-                status.changed().await.map_err(|_| runner_lost(run_id))?;
+            loop {
+                match observed_liveness(isolation, *status.borrow_and_update()) {
+                    RunnerLiveness::Exited(_) | RunnerLiveness::Fenced => return Ok(()),
+                    RunnerLiveness::Unknown => return Err(stop_unconfirmed(run_id)),
+                    RunnerLiveness::Alive => {
+                        status.changed().await.map_err(|_| runner_lost(run_id))?
+                    }
+                }
             }
-            Ok(())
         })
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProcessStatus {
-    Running,
-    Exited(WorkerOutcome),
-    Unconfirmed,
+fn observed_liveness(isolation: IsolationClass, status: RunnerLiveness) -> RunnerLiveness {
+    match (isolation, status) {
+        (
+            IsolationClass::MicroVm,
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost)),
+        )
+        | (IsolationClass::MicroVm, RunnerLiveness::Exited(RunnerExitEvidence::Process(_)))
+        | (IsolationClass::MicroVm, RunnerLiveness::Fenced)
+        | (IsolationClass::DirectProcess, RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_))) => {
+            RunnerLiveness::Unknown
+        }
+        (_, status) => status,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,20 +354,21 @@ impl AgentRunner for DirectProcessRunner {
                     Err(_) => Err(stop_unconfirmed(run_id)),
                 };
             }
-            let (status, receiver) = watch::channel(ProcessStatus::Running);
+            let (status, receiver) = watch::channel(RunnerLiveness::Alive);
             let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
             let monitored = Arc::clone(&process);
             tokio::spawn(async move {
                 let settled = match monitored.wait().await {
-                    Ok(outcome) => ProcessStatus::Exited(outcome),
-                    Err(_) => ProcessStatus::Unconfirmed,
+                    Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
+                    Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+                    Err(_) => RunnerLiveness::Unknown,
                 };
                 status.send_replace(settled);
             });
             Ok(RunHandle {
                 run_id,
                 attempt,
-                process,
+                runner: Arc::new(RunHandleKind::DirectProcess(process)),
                 status: receiver,
                 publication,
                 checkpoint: None,
@@ -218,44 +377,57 @@ impl AgentRunner for DirectProcessRunner {
     }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        let status = *handle.status.borrow();
-        Box::pin(async move {
-            match status {
-                ProcessStatus::Running => Ok(RunnerLiveness::Alive),
-                ProcessStatus::Exited(WorkerOutcome::Fenced {}) => Ok(RunnerLiveness::Fenced),
-                ProcessStatus::Exited(outcome) => {
-                    Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)))
-                }
-                ProcessStatus::Unconfirmed => Ok(RunnerLiveness::Unknown),
-            }
-        })
+        let result = if handle.isolation() == self.isolation() {
+            Ok(*handle.status.borrow())
+        } else {
+            Err(run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{:?}", self.isolation()),
+            }))
+        };
+        Box::pin(async move { result })
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        let process = Arc::clone(&handle.process);
+        let process = match handle.runner.as_ref() {
+            RunHandleKind::DirectProcess(process) => Arc::clone(process),
+            RunHandleKind::MicroVmSession(_) => {
+                return Box::pin(async {
+                    Err(run_error(AgentRunError::IsolationUnavailable {
+                        required: format!("{:?}", IsolationClass::DirectProcess),
+                    }))
+                });
+            }
+        };
         let mut status = handle.status.clone();
         let run_id = handle.run_id;
         let attempt = handle.attempt;
         Box::pin(async move {
             process.cancel();
-            while *status.borrow_and_update() == ProcessStatus::Running {
+            while *status.borrow_and_update() == RunnerLiveness::Alive {
                 if status.changed().await.is_err() {
                     return Ok(RunnerStopReport {
                         run_id,
                         attempt,
                         verdict: RunnerStopVerdict::Unknown,
                         publication_settled: false,
+                        teardown: None,
+                        unconfirmed_residue: Vec::new(),
                     });
                 }
             }
             let verdict = match *status.borrow() {
-                ProcessStatus::Exited(WorkerOutcome::Fenced {}) => RunnerStopVerdict::Fenced,
-                ProcessStatus::Exited(outcome) => {
-                    RunnerStopVerdict::Exited(RunnerExitEvidence::Process(outcome))
-                }
-                ProcessStatus::Running | ProcessStatus::Unconfirmed => RunnerStopVerdict::Unknown,
+                RunnerLiveness::Exited(outcome) => RunnerStopVerdict::Exited(outcome),
+                RunnerLiveness::Fenced => RunnerStopVerdict::Fenced,
+                RunnerLiveness::Alive | RunnerLiveness::Unknown => RunnerStopVerdict::Unknown,
             };
-            Ok(RunnerStopReport { run_id, attempt, verdict, publication_settled: false })
+            Ok(RunnerStopReport {
+                run_id,
+                attempt,
+                verdict,
+                publication_settled: false,
+                teardown: None,
+                unconfirmed_residue: Vec::new(),
+            })
         })
     }
 
@@ -980,7 +1152,7 @@ impl RunLifecycle {
                 }
             }
         };
-        if verdict == RunnerStopVerdict::Unknown {
+        if matches!(verdict, RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed) {
             if current.run.state == RunState::RecoveryBlocked {
                 return Ok(current);
             }
@@ -1289,6 +1461,13 @@ impl RunLifecycle {
                 self.validate_permit(&current, permit)?;
                 self.transition(run_id, revision, RunTransition::Completed, now_ms).await
             }
+            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code })))
+                if code == i32::from(SUCCESS_EXIT_CODE) =>
+            {
+                self.wait_publication(&current, handle).await?;
+                self.validate_permit(&current, permit)?;
+                self.transition(run_id, revision, RunTransition::Completed, now_ms).await
+            }
             Ok(RunnerLiveness::Exited(_)) | Ok(RunnerLiveness::Fenced) => {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
@@ -1419,6 +1598,18 @@ impl RunLifecycle {
                     return;
                 }
             };
+            if handle.isolation() != runner.isolation() {
+                let stopped = runner.stop(&handle).await;
+                let confirmed = matches!(stopped, Ok(report) if report.confirmed());
+                let _sent = sender.send(Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", runner.isolation()),
+                })));
+                if !confirmed {
+                    std::future::pending::<()>().await;
+                }
+                let _released = publication.release();
+                return;
+            }
             if publication.checkpoint().is_err() {
                 let stopped = runner.stop(&handle).await;
                 let error = match stopped {
@@ -1444,10 +1635,12 @@ impl RunLifecycle {
             handle.publication = publication_receiver;
             handle.checkpoint = Some(checkpoint_sender);
             let mut status = handle.status.clone();
-            let process = Arc::clone(&handle.process);
+            let runner_handle = Arc::clone(&handle.runner);
             let _sent = sender.send(Ok(handle));
             let mut checkpoint_open = true;
-            while *status.borrow_and_update() == ProcessStatus::Running {
+            while observed_liveness(runner_handle.isolation(), *status.borrow_and_update())
+                == RunnerLiveness::Alive
+            {
                 tokio::select! {
                     changed = status.changed() => {
                         if changed.is_err() {
@@ -1460,7 +1653,7 @@ impl RunLifecycle {
                                 let result = publication.checkpoint().map_err(|_| fenced(&run));
                                 if result.is_err() {
                                     publication_sender.send_replace(PublicationState::Fenced);
-                                    process.cancel();
+                                    runner_handle.cancel();
                                 }
                                 let _sent = reply.send(result);
                             }
@@ -1469,7 +1662,9 @@ impl RunLifecycle {
                     }
                 }
             }
-            if *status.borrow() == ProcessStatus::Unconfirmed {
+            if observed_liveness(runner_handle.isolation(), *status.borrow())
+                == RunnerLiveness::Unknown
+            {
                 std::future::pending::<()>().await;
             }
             if publication.checkpoint().is_err() {
@@ -1513,7 +1708,10 @@ impl RunLifecycle {
     }
 
     fn check_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
-        if record.run.run_id != handle.run_id || record.run.attempt != handle.attempt {
+        if record.run.run_id != handle.run_id
+            || record.run.attempt != handle.attempt
+            || handle.isolation() != self.runner.isolation()
+        {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
         Ok(())

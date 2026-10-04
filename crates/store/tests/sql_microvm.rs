@@ -1,0 +1,422 @@
+use diesel::prelude::*;
+use diesel::sql_types::Text;
+use diesel_migrations::MigrationHarness;
+use shared_errors::microvm::ResidueKind;
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, TeardownResidue};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    WorktreeDisposition,
+};
+use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+use store::{
+    AgentRunRecord, AgentRunRepository, MIGRATIONS, MicroVmRepository, NewMicroVmRecord,
+    open_migrated, sql_database_path, sql_schema,
+};
+
+use crate::sql_support::{open_in, scratch, user_table_names};
+
+const GUEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SIDECAR_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const EXPECTED_UNSETTLED: usize = 2;
+const EXPECTED_COLUMNS: usize = 14;
+const MICROVM_MIGRATION_VERSION: &str = "00000000000063";
+const OAUTH_MIGRATION_VERSION: &str = "00000000000064";
+const SESSION_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_sessions') ORDER BY cid";
+const RESIDUE_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_residue') ORDER BY cid";
+const MICROVM_TABLES: [&str; 2] = ["microvm_sessions", "microvm_residue"];
+
+#[derive(QueryableByName)]
+struct ColumnName {
+    #[diesel(sql_type = Text)]
+    name: String,
+}
+
+fn agent_run(seed: u8) -> AgentRunRecord {
+    AgentRunRecord {
+        run: AgentRun {
+            run_id: AgentRunId::from_bytes([seed; 16]),
+            run_group_id: RunGroupId::new("microvm-tests".to_owned()).expect("run group"),
+            repository_id: "repository:microvm".to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        },
+        task_ref: format!("microvm-{seed}"),
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
+fn record(connection: &mut SqliteConnection, seed: u8) -> NewMicroVmRecord {
+    let run = agent_run(seed);
+    AgentRunRepository::insert(connection, &run).expect("agent run inserted");
+    NewMicroVmRecord {
+        session: SessionDescription::new(
+            run.run.run_id,
+            IsolationClass::MicroVm,
+            GuestArchitecture::X86_64,
+            GUEST_DIGEST.to_owned(),
+        )
+        .expect("session description"),
+        run_fence: u64::from(seed),
+        sidecar_digest: Some(SIDECAR_DIGEST.to_owned()),
+        process_identity: format!("process-{seed}"),
+        scratch_path: format!("/scratch/{seed}"),
+        worktree_identity: format!("worktree-{seed}"),
+    }
+}
+
+#[test]
+fn migration_down_and_up_preserves_existing_agent_runs() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let run = agent_run(8);
+    AgentRunRepository::insert(&mut connection, &run).expect("insert agent run");
+    let new = NewMicroVmRecord {
+        session: SessionDescription::new(
+            run.run.run_id,
+            IsolationClass::MicroVm,
+            GuestArchitecture::X86_64,
+            GUEST_DIGEST.to_owned(),
+        )
+        .expect("session description"),
+        run_fence: 8,
+        sidecar_digest: None,
+        process_identity: "process-8".to_owned(),
+        scratch_path: "/scratch/8".to_owned(),
+        worktree_identity: "worktree-8".to_owned(),
+    };
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new)
+        .expect("record before rollback");
+    MicroVmRepository::record_microvm_residue(
+        &mut connection,
+        &new.session.session_id,
+        &[TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-8".to_owned() }],
+    )
+    .expect("residue before rollback");
+    let before_tables = user_table_names(&mut connection);
+    assert_eq!(
+        MICROVM_TABLES
+            .iter()
+            .filter(|table| before_tables.iter().any(|name| name.as_str() == **table))
+            .count(),
+        MICROVM_TABLES.len()
+    );
+    let reverted_oauth =
+        connection.revert_last_migration(MIGRATIONS).expect("revert oauth migration");
+    assert_eq!(reverted_oauth.to_string(), OAUTH_MIGRATION_VERSION);
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert microvm migration");
+    assert_eq!(reverted.to_string(), MICROVM_MIGRATION_VERSION);
+    let after_tables = user_table_names(&mut connection);
+    assert_eq!(before_tables.len(), after_tables.len() + MICROVM_TABLES.len());
+    assert!(!after_tables.is_empty());
+    assert_eq!(
+        MICROVM_TABLES
+            .iter()
+            .filter(|table| after_tables.iter().any(|name| name.as_str() == **table))
+            .count(),
+        0
+    );
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survived rollback"),
+        run
+    );
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply microvm migration");
+    assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
+    let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
+    assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
+    assert_eq!(user_table_names(&mut connection), before_tables);
+    assert!(
+        MicroVmRepository::list_unsettled_microvms(&mut connection)
+            .expect("no restored session")
+            .is_empty()
+    );
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new)
+        .expect("record after migration");
+}
+
+#[test]
+fn migrated_sqlite_round_trip_preserves_session_fields_and_residue() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 1);
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("record preparing");
+    let residue =
+        TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-1".to_owned() };
+    MicroVmRepository::record_microvm_residue(
+        &mut connection,
+        &new.session.session_id,
+        std::slice::from_ref(&residue),
+    )
+    .expect("record residue");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("list rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session, new.session);
+    assert_eq!(rows[0].run_fence, new.run_fence);
+    assert_eq!(rows[0].sidecar_digest, new.sidecar_digest);
+    assert_eq!(rows[0].process_identity, new.process_identity);
+    assert_eq!(rows[0].scratch_path, new.scratch_path);
+    assert_eq!(rows[0].worktree_identity, new.worktree_identity);
+    assert_eq!(rows[0].residue, vec![residue]);
+    assert!(rows[0].updated_at_ms >= rows[0].created_at_ms);
+}
+
+#[test]
+fn state_transition_uses_compare_and_swap_and_refuses_stale_state() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 2);
+    let id = &new.session.session_id;
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("record preparing");
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Preparing,
+        MicroVmState::Booting,
+    )
+    .expect("transition succeeds");
+    let stale = MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Preparing,
+        MicroVmState::Booting,
+    );
+    assert!(matches!(
+        stale,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Reconcile,
+            reason: MicroVmRefusal::StaleFence
+        })
+    ));
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("list rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.state, MicroVmState::Booting);
+}
+
+#[test]
+fn reopen_preserves_unsettled_session_and_residue() {
+    let directory = scratch();
+    let path = sql_database_path(directory.path());
+    let mut connection = open_migrated(&path).expect("open migrated");
+    let new = record(&mut connection, 3);
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("record preparing");
+    let residue = TeardownResidue { kind: ResidueKind::Socket, identifier: "socket-3".to_owned() };
+    MicroVmRepository::record_microvm_residue(
+        &mut connection,
+        &new.session.session_id,
+        std::slice::from_ref(&residue),
+    )
+    .expect("record residue");
+    drop(connection);
+    let mut reopened = open_migrated(&path).expect("reopen migrated");
+    let rows =
+        MicroVmRepository::list_unsettled_microvms(&mut reopened).expect("list after reopen");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.session_id, new.session.session_id);
+    assert_eq!(rows[0].residue, vec![residue]);
+}
+
+#[test]
+fn missing_session_id_returns_typed_miss() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let absent = SessionDescription::new(
+        AgentRunId::from_bytes([4; 16]),
+        IsolationClass::MicroVm,
+        GuestArchitecture::Aarch64,
+        GUEST_DIGEST.to_owned(),
+    )
+    .expect("session description");
+    let result = MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        &absent.session_id,
+        MicroVmState::Preparing,
+        MicroVmState::Booting,
+    );
+    assert!(matches!(result, Err(Error::RecordNotFound { table: "microvm_sessions", .. })));
+    let residue = TeardownResidue { kind: ResidueKind::Record, identifier: "absent".to_owned() };
+    let result =
+        MicroVmRepository::record_microvm_residue(&mut connection, &absent.session_id, &[residue]);
+    assert!(matches!(result, Err(Error::RecordNotFound { table: "microvm_sessions", .. })));
+}
+
+#[test]
+fn list_returns_only_unsettled_rows() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first = record(&mut connection, 5);
+    let settled = record(&mut connection, 6);
+    let failed = record(&mut connection, 7);
+    let fixtures = [&first, &settled, &failed];
+    for fixture in fixtures {
+        MicroVmRepository::record_microvm_preparing(&mut connection, fixture)
+            .expect("record preparing");
+    }
+    let population: i64 = sql_schema::microvm_sessions::table
+        .count()
+        .get_result(&mut connection)
+        .expect("session population");
+    assert_eq!(population, 3);
+    let settled_id = &settled.session.session_id;
+    for (expected, next) in [
+        (MicroVmState::Preparing, MicroVmState::Booting),
+        (MicroVmState::Booting, MicroVmState::Ready),
+        (MicroVmState::Ready, MicroVmState::Stopping),
+        (MicroVmState::Stopping, MicroVmState::Failed),
+        (MicroVmState::Failed, MicroVmState::Stopping),
+        (MicroVmState::Stopping, MicroVmState::Stopped),
+    ] {
+        MicroVmRepository::transition_microvm_state(&mut connection, settled_id, expected, next)
+            .expect("settle session");
+    }
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        &failed.session.session_id,
+        MicroVmState::Preparing,
+        MicroVmState::Failed,
+    )
+    .expect("record failure");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("list unsettled");
+    assert_eq!(rows.len(), EXPECTED_UNSETTLED);
+    assert!(rows.iter().any(|row| row.session.session_id == first.session.session_id));
+    assert!(rows.iter().any(|row| row.session.session_id == failed.session.session_id));
+    assert!(rows.iter().all(|row| row.session.session_id != settled.session.session_id));
+}
+
+#[test]
+fn residue_blocks_settlement_until_reconciliation_clears_it() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 9);
+    let id = &new.session.session_id;
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("record preparing");
+    let residue =
+        TeardownResidue { kind: ResidueKind::VmProcess, identifier: "process-9".to_owned() };
+    MicroVmRepository::record_microvm_residue(&mut connection, id, &[residue])
+        .expect("record residue");
+    for (expected, next) in [
+        (MicroVmState::Preparing, MicroVmState::Booting),
+        (MicroVmState::Booting, MicroVmState::Ready),
+        (MicroVmState::Ready, MicroVmState::Stopping),
+    ] {
+        MicroVmRepository::transition_microvm_state(&mut connection, id, expected, next)
+            .expect("transition");
+    }
+    let blocked = MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Stopping,
+        MicroVmState::Stopped,
+    );
+    assert!(matches!(blocked, Err(Error::MicroVmTeardown { .. })));
+    MicroVmRepository::record_microvm_residue(&mut connection, id, &[]).expect("clear residue");
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Stopping,
+        MicroVmState::Stopped,
+    )
+    .expect("settle after reconciliation");
+    let population: i64 = sql_schema::microvm_sessions::table
+        .count()
+        .get_result(&mut connection)
+        .expect("session population");
+    assert_eq!(population, 1);
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("list unsettled");
+    assert!(rows.is_empty());
+}
+
+#[test]
+fn schema_has_only_resource_columns_and_no_secret_column() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let session_columns: Vec<ColumnName> =
+        diesel::sql_query(SESSION_COLUMNS).load(&mut connection).expect("session columns");
+    let residue_columns: Vec<ColumnName> =
+        diesel::sql_query(RESIDUE_COLUMNS).load(&mut connection).expect("residue columns");
+    assert_eq!(session_columns.len(), EXPECTED_COLUMNS);
+    assert_eq!(residue_columns.len(), 4);
+    let session_names: Vec<&str> =
+        session_columns.iter().map(|column| column.name.as_str()).collect();
+    assert_eq!(
+        session_names,
+        vec![
+            "session_id",
+            "run_id",
+            "run_fence",
+            "architecture",
+            "isolation_class",
+            "state",
+            "guest_digest",
+            "sidecar_digest",
+            "process_identity",
+            "scratch_path",
+            "worktree_identity",
+            "created_at_ms",
+            "updated_at_ms",
+            "oauth_revoked_at_ms",
+        ]
+    );
+    let residue_names: Vec<&str> =
+        residue_columns.iter().map(|column| column.name.as_str()).collect();
+    assert_eq!(residue_names, vec!["session_id", "kind", "identifier", "observed_at_ms"]);
+}
+
+#[test]
+fn profile_revocation_is_durable_without_persisting_payload() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 9);
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    MicroVmRepository::record_microvm_profile_revoked(&mut connection, &new.session.session_id)
+        .expect("revoked");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("list");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].oauth_revoked_at_ms.is_some());
+    assert_eq!(rows[0].process_identity, new.process_identity);
+}
+
+#[test]
+fn process_identity_is_persisted_only_while_booting() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 10);
+    let id = &new.session.session_id;
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Preparing,
+        MicroVmState::Booting,
+    )
+    .expect("booting");
+    let identity = r#"{"vm":{"pid":42,"start_ticks":100},"runtime_directory":"/private/runtime"}"#;
+    MicroVmRepository::record_microvm_process_identity(&mut connection, id, identity)
+        .expect("identity");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].process_identity, identity);
+    MicroVmRepository::transition_microvm_state(
+        &mut connection,
+        id,
+        MicroVmState::Booting,
+        MicroVmState::Ready,
+    )
+    .expect("ready");
+    assert!(matches!(
+        MicroVmRepository::record_microvm_process_identity(&mut connection, id, "replacement"),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    ));
+}

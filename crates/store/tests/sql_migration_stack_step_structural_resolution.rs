@@ -17,7 +17,7 @@ use crate::sql_support::{
 
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
-const MIGRATION_COUNT: usize = 62;
+const MIGRATION_COUNT: usize = 64;
 const STACK_ID: &str = "stack-structural-resolution";
 const EXPECTED_LEGACY_RESOLUTIONS: [Option<&str>; 3] =
     [None, Some("cherry_pick"), Some("synthetic_anchor")];
@@ -144,20 +144,20 @@ fn structural_resolution_precedes_the_latest_gap_free_migration_and_reverts_clea
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 27], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 28], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 29], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 30], STRUCTURAL_RESOLUTION_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, STRUCTURAL_RESOLUTION_VERSION);
     let applied = applied_migration_versions(&mut connection);
-    assert_eq!(applied.len(), MIGRATION_COUNT - 27);
+    assert_eq!(applied.len(), MIGRATION_COUNT - 29);
     assert_eq!(applied.last().map(String::as_str), Some(STRUCTURAL_RESOLUTION_VERSION));
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
     assert_eq!(reverted.to_string(), STRUCTURAL_RESOLUTION_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 28);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 30);
     assert_eq!(after_revert.last().map(String::as_str), Some(FROZEN_BRANCHES_VERSION));
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply structural resolution");

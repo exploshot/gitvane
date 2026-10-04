@@ -1,0 +1,88 @@
+name: Agent guest image
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - ci/src/guest_arch.ts
+      - ci/src/guest_image.ts
+      - ci/src/index.ts
+      - Makefile
+      - .github/workflows/guest-image.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - ci/src/guest_arch.ts
+      - ci/src/guest_image.ts
+      - ci/src/index.ts
+      - Makefile
+      - .github/workflows/guest-image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  guest-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64-linux
+            runner: ubuntu-24.04
+          - arch: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
+      DAGGER_VERSION: 0.21.9
+      DAGGER_INSTALL_SHA256: 0e02969050598a7749167ff1ba1f8bdb1d823e3bdab1dc6b1e609e502450230c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/dagger-install.sh"
+          curl -fsSL https://dl.dagger.io/dagger/install.sh -o "$installer"
+          test "$(shasum -a 256 "$installer" | cut -d ' ' -f1)" = "$DAGGER_INSTALL_SHA256"
+          sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh "$installer"
+
+      - name: Build native guest image
+        run: make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+
+      - name: Verify artifact digests and report size
+        env:
+          GUEST_IMAGE_ARCH: ${{ matrix.arch }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          image = Path('dist/guest-images') / os.environ['GUEST_IMAGE_ARCH']
+          manifest = json.loads((image / 'manifest.json').read_text())
+          if manifest['arch'] != os.environ['GUEST_IMAGE_ARCH']:
+              raise SystemExit('guest architecture mismatch')
+          for name, key in (('kernel', 'kernelSha256'), ('rootfs.img', 'rootfsSha256')):
+              path = image / name
+              with path.open('rb') as artifact:
+                  digest = hashlib.file_digest(artifact, 'sha256').hexdigest()
+              if digest != manifest[key]:
+                  raise SystemExit(f'{name} digest mismatch')
+              print(f'{name}: {path.stat().st_size} bytes, sha256 {digest}')
+          PY
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-agent-guest-${{ matrix.arch }}
+          path: dist/guest-images/${{ matrix.arch }}
+          if-no-files-found: error

@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const GUEST_PROGRAM_CODEX: &str = "codex";
+const GUEST_PROGRAM_CLAUDE: &str = "claude";
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const INVALID_HOST_CONFIGURATION: &str = "agent run launch configuration is invalid";
 pub const LOCAL_TASK_PROFILE: &str = "local-task";
@@ -25,9 +27,10 @@ const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const THIRD_PARTY_TASK_PREFIXES: &[&str] =
     &["provider", "pr", "review", "github", "gitlab", "thirdparty"];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
+    guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     local_task_refs: BTreeSet<String>,
     invalid: bool,
 }
@@ -38,6 +41,19 @@ struct HostProfile {
     program: PathBuf,
     arguments: Vec<String>,
     environment_allowlist: Vec<String>,
+    #[serde(default)]
+    guest_program: Option<String>,
+    #[serde(default)]
+    guest_arguments: Vec<String>,
+    #[serde(default)]
+    guest_environment_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestLaunchProfile {
+    pub program: String,
+    pub arguments: Vec<String>,
+    pub environment_names: Vec<String>,
 }
 
 impl RunLaunchConfig {
@@ -46,7 +62,12 @@ impl RunLaunchConfig {
             Ok(config) => config,
             Err(_) => {
                 eprintln!("{INVALID_HOST_CONFIGURATION}");
-                Self { profiles: BTreeMap::new(), local_task_refs: BTreeSet::new(), invalid: true }
+                Self {
+                    profiles: BTreeMap::new(),
+                    guest_profiles: BTreeMap::new(),
+                    local_task_refs: BTreeSet::new(),
+                    invalid: true,
+                }
             }
         }
     }
@@ -85,12 +106,25 @@ impl RunLaunchConfig {
                     Ok((OsString::from(key), value))
                 })
                 .collect::<Result<Vec<_>>>()?;
+            let guest_arguments = profile.guest_arguments;
+            let guest_environment_names = profile.guest_environment_names;
+            let guest_program = profile.guest_program;
             config.insert(
-                name,
+                name.clone(),
                 profile.program,
                 profile.arguments.into_iter().map(OsString::from).collect(),
                 environment,
             )?;
+            if let Some(guest_program) = guest_program {
+                config.insert_guest(
+                    name,
+                    guest_program,
+                    guest_arguments,
+                    guest_environment_names,
+                )?;
+            } else if !guest_arguments.is_empty() || !guest_environment_names.is_empty() {
+                return Err(invalid_profile());
+            }
         }
         Ok(config)
     }
@@ -156,6 +190,45 @@ impl RunLaunchConfig {
                 output_updates: WORKER_OUTPUT_UPDATES,
             },
         })
+    }
+
+    pub fn insert_guest(
+        &mut self,
+        name: String,
+        program: String,
+        arguments: Vec<String>,
+        environment_names: Vec<String>,
+    ) -> Result<()> {
+        if !self.profiles.contains_key(&name)
+            || self.guest_profiles.contains_key(&name)
+            || !matches!(program.as_str(), GUEST_PROGRAM_CODEX | GUEST_PROGRAM_CLAUDE)
+            || arguments.len() > agents::MAX_WORKER_PROFILE_ARGUMENTS
+            || environment_names.len() > MAX_WORKER_PROFILE_ENVIRONMENT
+            || arguments.iter().any(|value| {
+                !value.starts_with("--")
+                    || value.len() <= 2
+                    || value.len() > MAX_WORKER_PROFILE_VALUE_BYTES
+                    || !value[2..].bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+            || environment_names.iter().any(|name| {
+                name.is_empty()
+                    || name.len() > MAX_WORKER_PROFILE_VALUE_BYTES
+                    || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+            || environment_names.iter().collect::<BTreeSet<_>>().len() != environment_names.len()
+        {
+            return Err(invalid_profile());
+        }
+        self.guest_profiles
+            .insert(name, GuestLaunchProfile { program, arguments, environment_names });
+        Ok(())
+    }
+
+    pub fn resolve_guest(&self, name: &str) -> Result<GuestLaunchProfile> {
+        if self.invalid || !self.profiles.contains_key(name) {
+            return Err(invalid_profile());
+        }
+        self.guest_profiles.get(name).cloned().ok_or_else(invalid_profile)
     }
 
     pub fn timing(&self) -> WorkerTiming {

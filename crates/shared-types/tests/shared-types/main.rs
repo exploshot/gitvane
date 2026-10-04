@@ -26,6 +26,8 @@ mod issue_tracker_contract;
 mod local_review;
 #[path = "../local_review_threads.rs"]
 mod local_review_threads;
+#[path = "../microvm.rs"]
+mod microvm;
 #[path = "../ngg_109_contract.rs"]
 mod ngg_109_contract;
 #[path = "../phase_two_contract.rs"]
@@ -82,6 +84,8 @@ mod review_order_settings;
 mod review_repository;
 #[path = "../review_validation_helpers.rs"]
 mod review_validation_helpers;
+#[path = "../sidecar_manifest.rs"]
+mod sidecar_manifest;
 #[path = "../stack_contract.rs"]
 mod stack_contract;
 #[path = "../stack_resolution_tier_contract.rs"]

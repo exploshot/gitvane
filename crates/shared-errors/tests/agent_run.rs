@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 14;
+const EXPECTED_RUN_ERRORS: usize = 15;
 
 #[test]
 fn agent_run_errors_have_distinct_codes_and_classes() {
@@ -31,6 +31,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             "agent_run_isolation_unavailable",
             ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::SessionUnavailable { run_id: "run".into() },
+            "agent_run_session_unavailable",
+            ErrorClass::NotFound,
         ),
         (
             AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },

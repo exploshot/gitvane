@@ -8,6 +8,7 @@ import { nextTick } from 'vue'
 
 import App from '@/App.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
+import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import GcRailItem from '@/components/molecules/GcRailItem.vue'
@@ -44,7 +45,7 @@ const RAIL_WIDTH_CLASS_PREFIX = 'w-gc-'
 const TRAFFIC_LIGHT_BUTTON_SIZE_PX = 14
 const TRAFFIC_LIGHT_BUTTON_PITCH_PX = 20
 const TRAFFIC_LIGHT_BUTTON_COUNT = 3
-const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests'] as const
+const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests', 'agents'] as const
 
 type WindowConfig = { label: string; trafficLightPosition?: { x: number; y: number } }
 type TauriConfig = { app: { windows: WindowConfig[] } }
@@ -178,7 +179,7 @@ describe('GcNavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView }
+    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
     const header = wrapper.getComponent(GcTopBar).element
     const footer = wrapper.getComponent(GcStatusBar).element
     const rail = wrapper.getComponent(GcNavigationRail).element
@@ -203,8 +204,8 @@ describe('GcNavigationRail', () => {
         expect(pullRequests.find('.provider-content').exists()).toBe(true)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       } else {
-        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'home' ? 0 : 1)
-        expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
+        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'repository' ? 1 : 0)
+        expect(wrapper.get('main').classes().includes('shell-scroll')).toBe(destination.view === 'agents')
       }
       const inactiveViews = Object.entries(views).filter(([name]) => name !== destination.view)
       expect(inactiveViews.length).toBeGreaterThan(0)

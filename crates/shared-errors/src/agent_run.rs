@@ -14,6 +14,8 @@ pub enum AgentRunError {
     Capacity,
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
+    #[error("agent run {run_id} has no recorded microVM session")]
+    SessionUnavailable { run_id: String },
     #[error("repository lease is occupied by {owner} on task {task_id}")]
     LeaseOccupied { owner: String, task_id: String },
     #[error("agent run {run_id} attempt {attempt} was fenced")]

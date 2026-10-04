@@ -8,10 +8,15 @@ pub use account_registry::{
 
 pub mod agent_lease;
 pub mod agent_runtime;
+pub mod microvm;
 pub use agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,
     AgentWorktreeOwner, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+};
+pub use microvm::{
+    EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
+    SessionDescription, SessionEvent, TeardownReport,
 };
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
@@ -19,6 +24,7 @@ pub mod daemon_artifact;
 pub mod daemon_bootstrap;
 pub mod daemon_probe;
 mod dropped_entity_change;
+pub mod sidecar_manifest;
 pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;

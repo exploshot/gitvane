@@ -1,0 +1,1609 @@
+use std::collections::VecDeque;
+use std::fs;
+use std::future::Future;
+use std::io::{Cursor, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+
+use agents::microvm::backend::{BackendDriver, BackendHandle, GuestExitFuture, VmStream};
+use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
+use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, PROTOCOL_VERSION};
+use agents::microvm::session::{
+    GuestTransport, MicroVmRunner, MicroVmSession, NativeSessionBackend, ResourceLimits,
+    SelectedCliProfile, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
+    SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
+};
+use agents::{AgentRunner, RepositoryLeaseFence};
+use git_engine::AgentWorktreeIdentity;
+use git2::{Repository, Signature};
+use sha2::Digest;
+use shared_errors::microvm::ResidueKind;
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt, WorktreeId};
+use shared_types::microvm::{
+    EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
+    SessionEvent, TeardownReport, TeardownResidue,
+};
+use store::{MicroVmRecord, NewMicroVmRecord};
+use tempfile::TempDir;
+
+const RUN_BYTES: [u8; 16] = [31; 16];
+const WORKTREE_BYTES: [u8; 16] = [41; 16];
+const FENCE: u64 = 17;
+const VCPUS: u8 = 2;
+const MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+const SCRATCH_BYTES: u64 = 4096;
+const OUTPUT_BYTES: u64 = 64 * 1024;
+const STREAM_FRAME_BYTES: usize = 512;
+const STREAM_FRAME_COUNT: usize = 16;
+const RUNTIME: Duration = Duration::from_secs(60);
+const REVISION: u64 = 1;
+const MANIFEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE_BYTES: &[u8] = b"fake immutable guest base";
+const INITIAL_COMMIT: &str = "initial";
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const STOP_GRACE: Duration = Duration::from_millis(10);
+const DIGEST_BYTES: usize = 32;
+const SESSION_ID_HEX_BYTES: usize = 32;
+const UNCONSUMED_EVENT_COUNT: usize = 40;
+const NO_REPLY_DELAY: Duration = Duration::from_secs(3);
+#[cfg(target_os = "linux")]
+const PROC_START_FIELD_INDEX: usize = 19;
+
+type Log = Arc<Mutex<Vec<&'static str>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    Artifact,
+    Host,
+    Sandbox,
+    Preparing,
+    WorktreeMovedBeforeLaunch,
+    Launch,
+    HandshakeNonce,
+    HandshakeSession,
+    PendingBooting,
+    SlowLaunch,
+    SlowStdin,
+    SlowMcp,
+    BadProfileAck,
+    StaleProfileAck,
+    NoRevokeReply,
+    NoInstallReply,
+    BadInstallAckNoRevokeReply,
+    Identity,
+    PendingLaunch,
+}
+
+struct FakeBackend {
+    log: Log,
+    failure: Option<Failure>,
+    stop_fails: Arc<AtomicBool>,
+    early_exit: Arc<AtomicBool>,
+    launch_gate: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl SessionBackend for FakeBackend {
+    fn verify_artifacts(&self, _spec: &SessionSpec) -> Result<()> {
+        self.log.lock().expect("log").push("artifact");
+        self.refuse(Failure::Artifact, MicroVmStage::Artifact)
+    }
+
+    fn verify_host(&self, _spec: &SessionSpec) -> Result<()> {
+        self.log.lock().expect("log").push("host");
+        self.refuse(Failure::Host, MicroVmStage::Preflight)
+    }
+
+    fn verify_sandbox(&self, _spec: &SessionSpec) -> Result<()> {
+        self.log.lock().expect("log").push("sandbox");
+        self.refuse(Failure::Sandbox, MicroVmStage::Preflight)
+    }
+
+    fn launch(
+        &self,
+        _spec: &SessionSpec,
+        _share: &agents::microvm::share::WorktreeShare,
+        _scratch: &agents::microvm::overlay::ScratchLayer,
+    ) -> Result<BackendHandle> {
+        self.log.lock().expect("log").push("launch");
+        if self.failure == Some(Failure::PendingLaunch) {
+            let (ready, signal) = &*self.launch_gate;
+            let mut released = ready.lock().expect("launch gate");
+            while !*released {
+                released = signal.wait(released).expect("launch wait");
+            }
+        }
+        if self.failure == Some(Failure::SlowLaunch) {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        self.refuse(Failure::Launch, MicroVmStage::Boot)?;
+        Ok(BackendHandle::from_driver(Box::new(FakeDriver {
+            log: Arc::clone(&self.log),
+            stop_fails: Arc::clone(&self.stop_fails),
+            early_exit: Arc::clone(&self.early_exit),
+            identity: self.failure == Some(Failure::Identity),
+        })))
+    }
+
+    fn recover(&self, record: &MicroVmRecord, _attempt: RunAttempt) -> Result<TeardownReport> {
+        self.log.lock().expect("log").push("recover");
+        Err(Error::MicroVmTeardown {
+            session_id: record.session.session_id.clone(),
+            residue: vec![TeardownResidue {
+                kind: ResidueKind::VmProcess,
+                identifier: record.session.session_id.as_str().to_owned(),
+            }],
+        })
+    }
+}
+
+impl FakeBackend {
+    fn refuse(&self, failure: Failure, stage: MicroVmStage) -> Result<()> {
+        if self.failure == Some(failure) {
+            Err(Error::MicroVmRefused { stage, reason: MicroVmRefusal::InsufficientIsolation })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct FakeDriver {
+    log: Log,
+    stop_fails: Arc<AtomicBool>,
+    early_exit: Arc<AtomicBool>,
+    identity: bool,
+}
+
+impl BackendDriver for FakeDriver {
+    fn recovery_identity(&self) -> Result<Option<String>> {
+        if self.identity { Ok(Some("fake-proven-process-identity".to_owned())) } else { Ok(None) }
+    }
+
+    fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+        self.log.lock().expect("log").push("backend_stop");
+        if self.stop_fails.load(Ordering::Acquire) {
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id: session_id() })
+        } else {
+            Ok(GuestExit::Code { code: 0 })
+        }
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async move {
+            if self.early_exit.load(Ordering::Acquire) {
+                Ok(GuestExit::Code { code: 0 })
+            } else {
+                std::future::pending().await
+            }
+        })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+        Ok(Box::new(Cursor::new(Vec::new())))
+    }
+}
+
+struct FakeRecords {
+    log: Log,
+    failure: Option<Failure>,
+    records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    worktree_path: PathBuf,
+    resume_record: Arc<Notify>,
+}
+
+impl SessionRecords for FakeRecords {
+    fn preparing(&self, record: NewMicroVmRecord) -> SessionFuture<()> {
+        let log = Arc::clone(&self.log);
+        let records = Arc::clone(&self.records);
+        let failure = self.failure;
+        let worktree_path = self.worktree_path.clone();
+        Box::pin(async move {
+            log.lock().expect("log").push("preparing");
+            assert!(Path::new(&record.scratch_path).is_file());
+            if failure == Some(Failure::Preparing) {
+                return Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Preflight,
+                    session_id: record.session.session_id,
+                });
+            }
+            records.lock().expect("records").push(MicroVmRecord {
+                session: record.session,
+                run_fence: record.run_fence,
+                sidecar_digest: record.sidecar_digest,
+                process_identity: record.process_identity,
+                scratch_path: record.scratch_path,
+                worktree_identity: record.worktree_identity,
+                created_at_ms: 0,
+                updated_at_ms: 0,
+                oauth_revoked_at_ms: None,
+                residue: Vec::new(),
+            });
+            if failure == Some(Failure::WorktreeMovedBeforeLaunch) {
+                fs::rename(&worktree_path, worktree_path.with_extension("moved"))
+                    .expect("move worktree");
+                fs::create_dir(&worktree_path).expect("replacement worktree");
+            }
+            Ok(())
+        })
+    }
+
+    fn transition(
+        &self,
+        id: MicroVmSessionId,
+        expected: MicroVmState,
+        next: MicroVmState,
+    ) -> SessionFuture<()> {
+        let records = Arc::clone(&self.records);
+        let log = Arc::clone(&self.log);
+        let failure = self.failure;
+        let resume_record = Arc::clone(&self.resume_record);
+        Box::pin(async move {
+            if next == MicroVmState::Booting {
+                log.lock().expect("log").push("booting");
+                if failure == Some(Failure::PendingBooting) {
+                    resume_record.notified().await;
+                }
+            }
+            if next == MicroVmState::Ready {
+                log.lock().expect("log").push("ready");
+            }
+            let mut records = records.lock().expect("records");
+            let row = records
+                .iter_mut()
+                .find(|row| row.session.session_id == id)
+                .expect("session record");
+            assert_eq!(row.session.state, expected);
+            row.session.state = next;
+            Ok(())
+        })
+    }
+
+    fn process_identity(&self, id: MicroVmSessionId, identity: String) -> SessionFuture<()> {
+        let records = Arc::clone(&self.records);
+        Box::pin(async move {
+            let mut records = records.lock().expect("records");
+            let row = records
+                .iter_mut()
+                .find(|row| row.session.session_id == id)
+                .expect("session record");
+            row.process_identity = identity;
+            Ok(())
+        })
+    }
+
+    fn profile_revoked(&self, id: MicroVmSessionId) -> SessionFuture<()> {
+        let records = Arc::clone(&self.records);
+        Box::pin(async move {
+            let mut records = records.lock().expect("records");
+            let row = records
+                .iter_mut()
+                .find(|row| row.session.session_id == id)
+                .expect("session record");
+            row.oauth_revoked_at_ms = Some(1);
+            Ok(())
+        })
+    }
+
+    fn residue(&self, id: MicroVmSessionId, items: Vec<TeardownResidue>) -> SessionFuture<()> {
+        let records = Arc::clone(&self.records);
+        Box::pin(async move {
+            let mut records = records.lock().expect("records");
+            let row = records
+                .iter_mut()
+                .find(|row| row.session.session_id == id)
+                .expect("session record");
+            row.residue = items;
+            Ok(())
+        })
+    }
+
+    fn unsettled(&self) -> SessionFuture<Vec<MicroVmRecord>> {
+        let records = Arc::clone(&self.records);
+        Box::pin(async move { Ok(records.lock().expect("records").clone()) })
+    }
+}
+
+struct FakeGateway {
+    log: Log,
+}
+
+impl SessionGateway for FakeGateway {
+    fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
+        self.log.lock().expect("log").push("issue");
+        Ok(b"fake capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        self.log.lock().expect("log").push("revoke");
+        Ok(())
+    }
+}
+
+struct FakeTransport {
+    log: Log,
+    failure: Option<Failure>,
+    stream_frames: usize,
+    frames: Arc<Mutex<VecDeque<GuestFrame>>>,
+    profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl GuestTransport for FakeTransport {
+    fn handshake(
+        &self,
+        _backend: &BackendHandle,
+        description: &SessionDescription,
+        nonce: &[u8; HOST_NONCE_BYTES],
+    ) -> Result<GuestHandshake> {
+        self.log.lock().expect("log").push("handshake");
+        let mut accepted = GuestHandshake {
+            version: PROTOCOL_VERSION,
+            session_id: description.session_id.clone(),
+            nonce: nonce.to_vec(),
+            manifest_digest: MANIFEST_DIGEST.to_owned(),
+        };
+        if self.failure == Some(Failure::HandshakeNonce) {
+            accepted.nonce[0] ^= 1;
+        }
+        if self.failure == Some(Failure::HandshakeSession) {
+            accepted.session_id = MicroVmSessionId::try_from("b".repeat(SESSION_ID_HEX_BYTES))
+                .expect("other session");
+        }
+        for index in 0..self.stream_frames {
+            let frame = GuestFrame::new(
+                agents::microvm::protocol::GuestChannel::Stdio(
+                    agents::microvm::protocol::StdioChannel::Stdout,
+                ),
+                description.session_id.clone(),
+                *nonce,
+                (index + 1) as u64,
+                vec![index as u8; STREAM_FRAME_BYTES],
+                agents::microvm::protocol::FrameLimits::default(),
+            )
+            .expect("output frame");
+            self.frames.lock().expect("frames").push_back(frame);
+        }
+        Ok(accepted)
+    }
+
+    fn send(&self, frame: GuestFrame) -> Result<()> {
+        if frame.channel()
+            == agents::microvm::protocol::GuestChannel::Stdio(
+                agents::microvm::protocol::StdioChannel::Stdin,
+            )
+            && self.failure == Some(Failure::SlowStdin)
+        {
+            self.log.lock().expect("log").push("slow_stdin");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(())
+    }
+
+    fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame> {
+        self.log.lock().expect("log").push("profile_exchange");
+        self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
+        let prefix = if frame.payload().starts_with(b"oauth-install:") {
+            &b"oauth-installed:"[..]
+        } else if frame.payload().starts_with(b"oauth-revoke:") {
+            &b"oauth-revoked:"[..]
+        } else {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            });
+        };
+        let cli = if frame.payload().starts_with(b"oauth-install:") {
+            let length =
+                *frame.payload().get(b"oauth-install:".len()).expect("cli length") as usize;
+            &frame.payload()[b"oauth-install:".len() + 1..b"oauth-install:".len() + 1 + length]
+        } else {
+            &frame.payload()[b"oauth-revoke:".len()..]
+        };
+        let mut payload = prefix.to_vec();
+        payload.extend_from_slice(cli);
+        if matches!(
+            self.failure,
+            Some(Failure::BadProfileAck | Failure::BadInstallAckNoRevokeReply)
+        ) && frame.payload().starts_with(b"oauth-install:")
+        {
+            payload.push(b'!');
+        }
+        if matches!(
+            self.failure,
+            Some(Failure::NoRevokeReply | Failure::BadInstallAckNoRevokeReply)
+        ) && frame.payload().starts_with(b"oauth-revoke:")
+        {
+            std::thread::sleep(NO_REPLY_DELAY);
+        }
+        if self.failure == Some(Failure::NoInstallReply)
+            && frame.payload().starts_with(b"oauth-install:")
+        {
+            std::thread::sleep(NO_REPLY_DELAY);
+        }
+        let reply_sequence = if self.failure == Some(Failure::StaleProfileAck)
+            && frame.payload().starts_with(b"oauth-revoke:")
+        {
+            frame.sequence()
+        } else {
+            frame.sequence() + 1
+        };
+        GuestFrame::new(
+            frame.channel(),
+            frame.session_id().clone(),
+            *frame.nonce(),
+            reply_sequence,
+            payload,
+            agents::microvm::protocol::FrameLimits::default(),
+        )
+    }
+
+    fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            let frame = self.frames.lock().expect("frames").pop_front();
+            match frame {
+                Some(frame) => Ok(frame),
+                None => std::future::pending().await,
+            }
+        })
+    }
+
+    fn close_stdin(&self, _sequence: u64) -> Result<()> {
+        self.log.lock().expect("log").push("close_stdin");
+        Ok(())
+    }
+
+    fn open_mcp(&self, _backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+        if self.failure == Some(Failure::SlowMcp) {
+            self.log.lock().expect("log").push("slow_mcp");
+            std::thread::sleep(Duration::from_millis(150));
+            return Ok(Box::new(SlowMcpStream { log: Arc::clone(&self.log) }));
+        }
+        Ok(Box::new(Cursor::new(Vec::new())))
+    }
+}
+
+struct SlowMcpStream {
+    log: Log,
+}
+
+impl Read for SlowMcpStream {
+    fn read(&mut self, _bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.log.lock().expect("log").push("mcp_read");
+        std::thread::sleep(Duration::from_millis(150));
+        Ok(0)
+    }
+}
+
+impl Write for SlowMcpStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.log.lock().expect("log").push("mcp_write");
+        std::thread::sleep(Duration::from_millis(150));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct FakeClock;
+impl SessionClock for FakeClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+struct Fixture {
+    _root: TempDir,
+    spec: SessionSpec,
+    log: Log,
+    records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    frames: Arc<Mutex<VecDeque<GuestFrame>>>,
+    launch_gate: Arc<(Mutex<bool>, Condvar)>,
+    resume_record: Arc<Notify>,
+    stop_fails: Arc<AtomicBool>,
+    early_exit: Arc<AtomicBool>,
+    services: SessionServices,
+    worktree: AgentWorktreeIdentity,
+    artifacts: SessionArtifacts,
+    base_path: PathBuf,
+    scratch_root: ScratchRoot,
+    limits: ResourceLimits,
+}
+
+impl Fixture {
+    fn new(failure: Option<Failure>) -> Self {
+        Self::new_with_output_limit(failure, 0, OUTPUT_BYTES)
+    }
+
+    fn new_with_stream(failure: Option<Failure>, stream_frames: usize) -> Self {
+        Self::new_with_output_limit(failure, stream_frames, OUTPUT_BYTES)
+    }
+
+    fn new_with_output_limit(
+        failure: Option<Failure>,
+        stream_frames: usize,
+        output_bytes: u64,
+    ) -> Self {
+        let root = tempfile::tempdir().expect("temporary root");
+        let path = root.path().canonicalize().expect("canonical temp root");
+        let checkout = path.join("checkout");
+        let leased = path.join("leased");
+        fs::create_dir(&leased).expect("leased root");
+        let repo = Repository::init(&checkout).expect("repository");
+        fs::write(checkout.join("README.md"), b"initial").expect("file");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new("README.md")).expect("stage");
+        index.write().expect("index write");
+        let tree_id = index.write_tree().expect("tree id");
+        let tree = repo.find_tree(tree_id).expect("tree");
+        let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("author");
+        repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT, &tree, &[]).expect("commit");
+        let worktree = git_engine::create_agent_worktree(
+            checkout.to_str().expect("checkout"),
+            &leased,
+            AgentRunId::from_bytes(RUN_BYTES),
+            WorktreeId::from_bytes(WORKTREE_BYTES),
+        )
+        .expect("agent worktree");
+        let scratch_path = path.join("scratch");
+        fs::create_dir(&scratch_path).expect("scratch root");
+        fs::set_permissions(&scratch_path, fs::Permissions::from_mode(0o700))
+            .expect("private scratch root");
+        let scratch_root = ScratchRoot::new(scratch_path).expect("scratch root");
+        let base = path.join("base.img");
+        fs::write(&base, BASE_BYTES).expect("base image");
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o444)).expect("read-only base");
+        let artifacts = SessionArtifacts::new(
+            path.join("manifest"),
+            path.join("kernel"),
+            [1; DIGEST_BYTES],
+            base.clone(),
+            sha2::Sha256::digest(BASE_BYTES).into(),
+            None,
+            path.join("runtime"),
+        )
+        .expect("artifacts");
+        let limits = ResourceLimits::new(VCPUS, MEMORY_BYTES, SCRATCH_BYTES, output_bytes, RUNTIME)
+            .expect("limits");
+        let description = SessionDescription::new(
+            AgentRunId::from_bytes(RUN_BYTES),
+            IsolationClass::MicroVm,
+            GuestArchitecture::X86_64,
+            MANIFEST_DIGEST.to_owned(),
+        )
+        .expect("description");
+        let spec = SessionSpec::new(
+            description,
+            RepositoryLeaseFence::new(FENCE).expect("fence"),
+            worktree.clone(),
+            checkout.clone(),
+            artifacts.clone(),
+            SessionCapacity::new(scratch_root.clone(), limits),
+            REVISION,
+        )
+        .expect("spec");
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let profile_frames = Arc::new(Mutex::new(Vec::new()));
+        let frames = Arc::new(Mutex::new(VecDeque::new()));
+        let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let resume_record = Arc::new(Notify::new());
+        let stop_fails = Arc::new(AtomicBool::new(false));
+        let early_exit = Arc::new(AtomicBool::new(false));
+        let services = SessionServices::new(
+            Arc::new(FakeBackend {
+                log: Arc::clone(&log),
+                failure,
+                stop_fails: Arc::clone(&stop_fails),
+                early_exit: Arc::clone(&early_exit),
+                launch_gate: Arc::clone(&launch_gate),
+            }),
+            Arc::new(FakeRecords {
+                log: Arc::clone(&log),
+                failure,
+                records: Arc::clone(&records),
+                worktree_path: worktree.canonical_path.clone(),
+                resume_record: Arc::clone(&resume_record),
+            }),
+            Arc::new(FakeGateway { log: Arc::clone(&log) }),
+            Arc::new(FakeTransport {
+                log: Arc::clone(&log),
+                failure,
+                stream_frames,
+                frames: Arc::clone(&frames),
+                profile_frames: Arc::clone(&profile_frames),
+            }),
+            Arc::new(FakeClock),
+        );
+        Self {
+            _root: root,
+            spec,
+            log,
+            records,
+            profile_frames,
+            frames,
+            launch_gate,
+            resume_record,
+            stop_fails,
+            early_exit,
+            services,
+            worktree,
+            artifacts,
+            base_path: base,
+            scratch_root,
+            limits,
+        }
+    }
+}
+
+fn session_id() -> MicroVmSessionId {
+    MicroVmSessionId::try_from("a".repeat(SESSION_ID_HEX_BYTES)).expect("session")
+}
+
+fn assert_send_static<T: Send + 'static>() {}
+
+#[test]
+fn session_handle_is_send_and_static() {
+    assert_send_static::<MicroVmSession>();
+}
+
+#[test]
+fn resource_limits_refuse_zero_and_out_of_envelope_values() {
+    let rejected = [
+        ResourceLimits::new(0, MEMORY_BYTES, SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME),
+        ResourceLimits::new(VCPUS, MEMORY_BYTES - 1, SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME),
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, 0, OUTPUT_BYTES, RUNTIME),
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, SCRATCH_BYTES, 0, RUNTIME),
+        ResourceLimits::new(VCPUS, MEMORY_BYTES, SCRATCH_BYTES, OUTPUT_BYTES, Duration::ZERO),
+    ];
+    assert_eq!(rejected.len(), 5);
+    for result in rejected {
+        assert!(matches!(
+            result,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::DiskLimit,
+            })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn preflight_order_and_refusal_population() {
+    let failures = [
+        (Failure::Artifact, MicroVmStage::Artifact, 1),
+        (Failure::Host, MicroVmStage::Preflight, 2),
+        (Failure::Sandbox, MicroVmStage::Preflight, 3),
+        (Failure::Preparing, MicroVmStage::Preflight, 4),
+        (Failure::Launch, MicroVmStage::Boot, 6),
+    ];
+    assert_eq!(failures.len(), 5);
+    for (failure, stage, calls) in failures {
+        let fixture = Fixture::new(Some(failure));
+        let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+        assert!(
+            matches!(&result, Err(Error::MicroVmRefused { stage: actual, .. }) if *actual == stage)
+                || matches!(&result, Err(Error::MicroVmFailed { stage: actual, .. }) if *actual == stage)
+        );
+        assert!(fixture.log.lock().expect("log").len() >= calls);
+    }
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let log = fixture.log.lock().expect("log").clone();
+    assert_eq!(
+        &log[..8],
+        &["artifact", "host", "sandbox", "preparing", "booting", "launch", "handshake", "issue"]
+    );
+    assert_eq!(log[8], "ready");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn handshake_mismatches_stop_before_ready() {
+    let cases = [Failure::HandshakeNonce, Failure::HandshakeSession];
+    assert_eq!(cases.len(), 2);
+    for failure in cases {
+        let fixture = Fixture::new(Some(failure));
+        let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+        assert!(matches!(
+            result,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })
+        ));
+        let log = fixture.log.lock().expect("log");
+        assert!(log.contains(&"backend_stop"));
+        assert!(!log.contains(&"ready"));
+    }
+}
+
+#[tokio::test]
+async fn changed_worktree_refuses_before_artifact_preflight() {
+    let fixture = Fixture::new(None);
+    let path = fixture.worktree.canonical_path.clone();
+    fs::rename(&path, path.with_extension("moved")).expect("move worktree");
+    fs::create_dir(&path).expect("replacement worktree");
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+    assert!(fixture.log.lock().expect("log").is_empty());
+}
+
+#[tokio::test]
+async fn changed_worktree_refuses_immediately_before_launch() {
+    let fixture = Fixture::new(Some(Failure::WorktreeMovedBeforeLaunch));
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    let log = fixture.log.lock().expect("log");
+    assert!(!log.contains(&"launch"));
+    drop(log);
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Stopped);
+    assert!(!Path::new(&records[0].scratch_path).exists());
+}
+
+#[tokio::test]
+async fn scratch_refusal_precedes_preparing_record() {
+    let fixture = Fixture::new(None);
+    fs::set_permissions(&fixture.base_path, fs::Permissions::from_mode(0o644))
+        .expect("change base permissions");
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+    ));
+    assert_eq!(fixture.log.lock().expect("log").as_slice(), &["artifact", "host", "sandbox"]);
+    assert!(fixture.records.lock().expect("records").is_empty());
+}
+
+#[tokio::test]
+async fn oversized_stdin_is_refused_before_copying() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let oversized =
+        vec![0_u8; agents::microvm::protocol::FrameLimits::default().max_payload_bytes() + 1];
+    let result = session.write_stdin(&oversized).await;
+    assert!(matches!(result, Err(Error::MicroVmRefused { stage: MicroVmStage::Stream, .. })));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn stop_is_idempotent_and_emits_one_exit_after_revoke() {
+    let fixture = Fixture::new(None);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let first = session.stop(STOP_GRACE).await.expect("first stop");
+    let second = session.stop(STOP_GRACE).await.expect("second stop");
+    assert_eq!(first, second);
+    let event = events.recv().await.expect("terminal event");
+    assert!(
+        matches!(event, SessionEvent::Exited { sequence, outcome: GuestExit::Code { code: 0 } } if sequence > 0)
+    );
+    assert!(events.try_recv().is_err());
+    let log = fixture.log.lock().expect("log");
+    let revoke = log.iter().position(|entry| *entry == "revoke").expect("revoke");
+    let backend = log.iter().position(|entry| *entry == "backend_stop").expect("backend stop");
+    assert!(revoke < backend);
+    assert_eq!(log.iter().filter(|entry| **entry == "backend_stop").count(), 1);
+}
+
+#[tokio::test]
+async fn stdout_frames_remain_complete_and_exit_sequence_is_later() {
+    let fixture = Fixture::new_with_stream(None, STREAM_FRAME_COUNT);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let mut last_sequence = 0;
+    let mut bytes = Vec::new();
+    for index in 0..STREAM_FRAME_COUNT {
+        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("output deadline")
+            .expect("output event");
+        match event {
+            SessionEvent::Stdout { sequence, bytes: frame } => {
+                assert!(sequence > last_sequence);
+                last_sequence = sequence;
+                assert_eq!(frame.as_slice().len(), STREAM_FRAME_BYTES);
+                assert!(frame.as_slice().iter().all(|byte| *byte == index as u8));
+                bytes.extend_from_slice(frame.as_slice());
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(bytes.len(), STREAM_FRAME_COUNT * STREAM_FRAME_BYTES);
+    session.stop(STOP_GRACE).await.expect("stop");
+    let terminal = events.recv().await.expect("terminal event");
+    assert!(matches!(terminal, SessionEvent::Exited { sequence, .. } if sequence > last_sequence));
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn output_quota_emits_truncation_before_exit() {
+    let fixture = Fixture::new_with_output_limit(None, 3, STREAM_FRAME_BYTES as u64);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("stdout deadline")
+        .expect("stdout event");
+    let truncated = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("truncation deadline")
+        .expect("truncation event");
+    let terminal = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("terminal deadline")
+        .expect("terminal event");
+    let SessionEvent::Stdout { sequence: first_sequence, .. } = first else {
+        panic!("expected stdout");
+    };
+    let SessionEvent::OutputTruncated { sequence: truncation_sequence, dropped_bytes } = truncated
+    else {
+        panic!("expected truncation");
+    };
+    let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
+    else {
+        panic!("expected lost exit");
+    };
+    assert_eq!(dropped_bytes, STREAM_FRAME_BYTES as u64);
+    assert!(first_sequence < truncation_sequence && truncation_sequence < exit_sequence);
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn teardown_residue_is_durable_and_never_clean() {
+    let fixture = Fixture::new(None);
+    fixture.stop_fails.store(true, Ordering::Release);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
+    let result = session.stop(STOP_GRACE).await;
+    assert!(
+        matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
+    );
+    {
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].residue.is_empty());
+        assert_eq!(records[0].session.state, MicroVmState::Stopping);
+    }
+    assert!(Path::new(&scratch_path).is_file());
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    assert!(Path::new(&scratch_path).is_file());
+}
+
+#[tokio::test]
+async fn changed_worktree_identity_refuses_mcp() {
+    let fixture = Fixture::new(None);
+    let path = fixture.worktree.canonical_path.clone();
+    let run_id = fixture.spec.description().run_id;
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fs::rename(&path, path.with_extension("moved")).expect("move worktree");
+    fs::create_dir(&path).expect("replacement worktree");
+    let result = session
+        .open_host_mcp_channel(
+            run_id,
+            RepositoryLeaseFence::new(FENCE).expect("fence"),
+            agents::microvm::backend::RELAY_PORT,
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn child_exit_without_guest_report_is_lost() {
+    let fixture = Fixture::new(None);
+    fixture.early_exit.store(true, Ordering::Release);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("terminal deadline")
+        .expect("terminal event");
+    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn runner_recovery_retains_unproven_resources() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let description = fixture.spec.description().clone();
+    fixture.records.lock().expect("records").push(MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: "unproven".to_owned(),
+        scratch_path: "unproven".to_owned(),
+        worktree_identity: "unproven".to_owned(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    });
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    assert_eq!(runner.isolation(), IsolationClass::MicroVm);
+    let result = runner.recover_lost(run_id, RunAttempt::new(1)).await;
+    assert!(
+        matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
+    );
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Preparing);
+    assert_eq!(records[0].residue.len(), 1);
+}
+
+#[test]
+fn native_recovery_reclaims_only_proven_preparing_scratch() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let base_digest = sha2::Sha256::digest(BASE_BYTES).into();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), base_digest),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = fixture._root.path().join("scratch").join(id.as_str()).join("scratch.raw");
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
+    drop(scratch);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn booting_without_persisted_identity_fails_closed() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Booting;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
+    ));
+    assert!(scratch_path.exists());
+}
+
+#[tokio::test]
+async fn dropping_start_while_record_transition_pends_settles_failed_and_discards_scratch() {
+    let fixture = Fixture::new(Some(Failure::PendingBooting));
+    let records = Arc::clone(&fixture.records);
+    let log = Arc::clone(&fixture.log);
+    let scratch = fixture
+        ._root
+        .path()
+        .join("scratch")
+        .join(fixture.spec.description().session_id.as_str())
+        .join("scratch.raw");
+    let task = tokio::spawn(MicroVmSession::start(fixture.spec, fixture.services));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"booting") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("booting pending");
+    assert!(scratch.exists());
+    task.abort();
+    let _ = task.await;
+    fixture.resume_record.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let settled =
+                records.lock().expect("records").iter().any(|row| {
+                    row.session.state == MicroVmState::Failed && !row.residue.is_empty()
+                });
+            if settled && !scratch.exists() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancel cleanup");
+    let records = records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Failed);
+    assert!(records[0].residue.iter().any(|item| item.identifier.contains("startup-cancelled")));
+}
+
+#[tokio::test]
+async fn selected_cli_profile_needs_ack_and_records_revocation() {
+    let mut fixture = Fixture::new(None);
+    let secret = b"selected-cli-oauth-test-secret";
+    fixture.spec = fixture.spec.with_selected_cli_profile(
+        SelectedCliProfile::new("selected-cli".to_owned(), secret.to_vec()).expect("profile"),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
+    assert!(
+        !fs::read(&scratch_path)
+            .expect("scratch bytes")
+            .windows(secret.len())
+            .any(|part| part == &secret[..])
+    );
+    assert!(
+        !fs::read(&fixture.base_path)
+            .expect("base bytes")
+            .windows(secret.len())
+            .any(|part| part == &secret[..])
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+    let frames = fixture.profile_frames.lock().expect("profile frames");
+    assert_eq!(frames.len(), 2);
+    assert!(frames[0].windows(secret.len()).any(|part| part == &secret[..]));
+    assert!(!frames[1].windows(secret.len()).any(|part| part == &secret[..]));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert!(records[0].oauth_revoked_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn selected_cli_profile_bad_ack_refuses_ready() {
+    let mut fixture = Fixture::new(Some(Failure::BadProfileAck));
+    fixture.spec = fixture.spec.with_selected_cli_profile(
+        SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+            .expect("profile"),
+    );
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_ne!(records[0].session.state, MicroVmState::Ready);
+    assert!(records[0].oauth_revoked_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn selected_cli_profile_missing_ack_refuses_ready() {
+    let mut fixture = Fixture::new(Some(Failure::NoInstallReply));
+    fixture.spec = fixture.spec.with_selected_cli_profile(
+        SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+            .expect("profile"),
+    );
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Handshake, .. })));
+    assert_ne!(fixture.records.lock().expect("records")[0].session.state, MicroVmState::Ready);
+    assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
+}
+
+#[tokio::test]
+async fn revoke_without_reply_still_stops_backend_without_acknowledgement() {
+    let mut fixture = Fixture::new(Some(Failure::NoRevokeReply));
+    fixture.spec = fixture.spec.with_selected_cli_profile(
+        SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+            .expect("profile"),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let result = session.stop(STOP_GRACE).await;
+    assert!(matches!(result, Err(Error::MicroVmTeardown { .. })));
+    assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
+    assert!(fixture.log.lock().expect("log").contains(&"revoke"));
+    assert!(fixture.records.lock().expect("records")[0].oauth_revoked_at_ms.is_none());
+}
+
+#[tokio::test]
+async fn startup_abort_without_revoke_reply_still_stops_backend() {
+    let mut fixture = Fixture::new(Some(Failure::BadInstallAckNoRevokeReply));
+    fixture.spec = fixture.spec.with_selected_cli_profile(
+        SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+            .expect("profile"),
+    );
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(result, Err(Error::MicroVmTeardown { .. })));
+    assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
+    assert!(fixture.records.lock().expect("records")[0].oauth_revoked_at_ms.is_none());
+}
+
+#[tokio::test]
+async fn stale_revoke_ack_does_not_record_acknowledgement() {
+    let mut fixture = Fixture::new(Some(Failure::StaleProfileAck));
+    fixture.spec = fixture.spec.with_selected_cli_profile(
+        SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+            .expect("profile"),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
+    assert!(fixture.records.lock().expect("records")[0].oauth_revoked_at_ms.is_none());
+}
+
+#[tokio::test]
+async fn blocking_launch_and_native_io_leave_executor_responsive() {
+    let fixture = Fixture::new(Some(Failure::SlowLaunch));
+    let log = Arc::clone(&fixture.log);
+    let task = tokio::spawn(MicroVmSession::start(fixture.spec, fixture.services));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"launch") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("launch started");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!task.is_finished());
+    let (session, _events) = task.await.expect("task").expect("start");
+    session.stop(STOP_GRACE).await.expect("stop");
+
+    let fixture = Fixture::new(Some(Failure::SlowStdin));
+    let log = Arc::clone(&fixture.log);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let session = Arc::new(session);
+    let writer = Arc::clone(&session);
+    let task = tokio::spawn(async move { writer.write_stdin(b"input").await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"slow_stdin") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("stdin started");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!task.is_finished());
+    task.await.expect("write task").expect("write");
+    session.stop(STOP_GRACE).await.expect("stop");
+
+    let fixture = Fixture::new(Some(Failure::SlowMcp));
+    let log = Arc::clone(&fixture.log);
+    let run_id = fixture.spec.description().run_id;
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let session = Arc::new(session);
+    let opener = Arc::clone(&session);
+    let task = tokio::spawn(async move {
+        opener
+            .open_host_mcp_channel(
+                run_id,
+                RepositoryLeaseFence::new(FENCE).expect("fence"),
+                agents::microvm::backend::RELAY_PORT,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"slow_mcp") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mcp started");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!task.is_finished());
+    let channel = task.await.expect("mcp task").expect("mcp");
+    let task = tokio::spawn(async move { channel.write(b"mcp request").await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"mcp_write") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mcp write started");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!task.is_finished());
+    task.await.expect("mcp write task").expect("mcp write");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn run_handle_exposes_bounded_session_events_once() {
+    let fixture = Fixture::new_with_stream(None, 1);
+    let (session, events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    session
+        .record_egress_denial(
+            EgressHost::try_from("denied.example".to_owned()).expect("host"),
+            EgressDenyReason::HostNotAllowed,
+        )
+        .expect("denial");
+    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    let mut events = handle.take_micro_vm_events().expect("event receiver");
+    assert!(handle.take_micro_vm_events().is_err());
+    let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("first deadline")
+        .expect("first event");
+    let second = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("second deadline")
+        .expect("second event");
+    let observed = [first, second];
+    assert_eq!(observed.len(), 2);
+    assert_eq!(
+        observed.iter().filter(|event| matches!(event, SessionEvent::Stdout { .. })).count(),
+        1
+    );
+    assert_eq!(
+        observed.iter().filter(|event| matches!(event, SessionEvent::EgressDenied { .. })).count(),
+        1
+    );
+    handle.stop_micro_vm().await.expect("stop");
+    let terminal = events.recv().await.expect("exit");
+    assert!(matches!(terminal, SessionEvent::Exited { .. }));
+}
+
+#[tokio::test]
+async fn untaken_event_receiver_does_not_stop_vm_at_queue_capacity() {
+    let fixture = Fixture::new_with_stream(None, UNCONSUMED_EVENT_COUNT);
+    let records = Arc::clone(&fixture.records);
+    let frames = Arc::clone(&fixture.frames);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(frames.lock().expect("frames").is_empty());
+    assert_eq!(records.lock().expect("records")[0].session.state, MicroVmState::Ready);
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[cfg(target_os = "linux")]
+fn proc_start_ticks(pid: u32) -> u64 {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).expect("process stat");
+    stat.rsplit_once(')')
+        .expect("process fields")
+        .1
+        .split_whitespace()
+        .nth(PROC_START_FIELD_INDEX)
+        .expect("start ticks")
+        .parse()
+        .expect("start number")
+}
+
+#[cfg(target_os = "linux")]
+fn recovery_identity(
+    session: &MicroVmSessionId,
+    vm_pid: u32,
+    vm_start: u64,
+    sidecar_pid: u32,
+    sidecar_start: u64,
+    path: &Path,
+) -> String {
+    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot id");
+    let backend = serde_json::json!({
+        "boot_id": boot_id.trim(),
+        "vm": { "pid": vm_pid, "start_ticks": vm_start },
+        "virtiofsd": { "pid": sidecar_pid, "start_ticks": sidecar_start },
+        "runtime_directory": path,
+        "api_socket": path.join("api.sock"),
+        "vsock_socket": path.join("vsock.sock"),
+        "virtiofs_socket": path.join("virtiofs.sock"),
+    })
+    .to_string();
+    serde_json::json!({
+        "session_id": session.as_str(),
+        "run_fence": FENCE,
+        "backend": backend,
+    })
+    .to_string()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let mut vm = std::process::Command::new("sleep").arg("30").spawn().expect("vm child");
+    let mut sidecar = std::process::Command::new("sleep").arg("30").spawn().expect("sidecar child");
+    let runtime_root = fixture._root.path().join("runtime");
+    fs::create_dir(&runtime_root).expect("runtime root");
+    let runtime = runtime_root.join(id.as_str());
+    fs::create_dir(&runtime).expect("runtime session");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Booting;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: recovery_identity(
+            &id,
+            vm.id(),
+            proc_start_ticks(vm.id()),
+            sidecar.id(),
+            proc_start_ticks(sidecar.id()),
+            &runtime,
+        ),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    let processes = [vm.id(), sidecar.id()];
+    assert_eq!(processes.iter().filter(|pid| proc_start_ticks(**pid) > 0).count(), 2);
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recover");
+    assert!(report.residue.is_empty());
+    assert!(report.guest_stopped && report.sidecars_reaped && report.overlay_removed);
+    assert!(!runtime.exists());
+    assert!(!scratch_path.exists());
+    let _ = vm.wait();
+    let _ = sidecar.wait();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recovery_never_signals_reused_pid_or_old_boot() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let runtime_root = fixture._root.path().join("runtime");
+    fs::create_dir(&runtime_root).expect("runtime root");
+    let runtime = runtime_root.join(id.as_str());
+    fs::create_dir(&runtime).expect("runtime session");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut unrelated =
+        std::process::Command::new("sleep").arg("30").spawn().expect("unrelated child");
+    let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("second child");
+    let pid = unrelated.id();
+    let other_pid = other.id();
+    let wrong_start = proc_start_ticks(pid) + 1;
+    let other_wrong_start = proc_start_ticks(other_pid) + 1;
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let mut record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: recovery_identity(
+            &id,
+            pid,
+            wrong_start,
+            other_pid,
+            other_wrong_start,
+            &runtime,
+        ),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    let result = NativeSessionBackend.recover(&record, RunAttempt::new(1));
+    assert!(
+        matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
+    );
+    assert_eq!(proc_start_ticks(pid) + 1, wrong_start);
+    assert!(unrelated.try_wait().expect("child status").is_none());
+    assert!(other.try_wait().expect("second child status").is_none());
+    assert!(runtime.exists());
+    assert!(scratch_path.exists());
+    let mut identity: serde_json::Value = serde_json::from_str(&recovery_identity(
+        &id,
+        pid,
+        proc_start_ticks(pid),
+        other_pid,
+        proc_start_ticks(other_pid),
+        &runtime,
+    ))
+    .expect("identity");
+    let mut backend: serde_json::Value =
+        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+            .expect("backend proof");
+    backend["boot_id"] = serde_json::json!("different-boot-id");
+    identity["backend"] = serde_json::json!(backend.to_string());
+    record.process_identity = identity.to_string();
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("old boot");
+    assert!(report.guest_stopped && report.sidecars_reaped);
+    assert!(unrelated.try_wait().expect("child status").is_none());
+    assert!(other.try_wait().expect("second child status").is_none());
+    unrelated.kill().expect("kill unrelated child");
+    other.kill().expect("kill second child");
+    unrelated.wait().expect("reap unrelated child");
+    other.wait().expect("reap second child");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn virtualization_entitlement_preflight_refuses_missing_or_false_value() {
+    let cases: [&[u8]; 2] =
+        [b"<plist></plist>", b"<key>com.apple.security.virtualization</key><false/>"];
+    assert_eq!(cases.len(), 2);
+    for bytes in cases {
+        assert!(matches!(
+            agents::microvm::session::check_virtualization_entitlement_output(true, bytes),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::MissingEntitlement
+            })
+        ));
+    }
+    assert!(
+        agents::microvm::session::check_virtualization_entitlement_output(
+            true,
+            b"<key>com.apple.security.virtualization</key><true/>"
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        agents::microvm::session::check_virtualization_entitlement_output(
+            false,
+            b"<key>com.apple.security.virtualization</key><true/>"
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::MissingEntitlement
+        })
+    ));
+}
+
+#[tokio::test]
+async fn launched_process_identity_is_persisted_before_ready() {
+    let fixture = Fixture::new(Some(Failure::Identity));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    {
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        assert!(records[0].process_identity.contains("fake-proven-process-identity"));
+        assert!(records[0].process_identity.contains(&format!("\"run_fence\":{FENCE}")));
+        assert_eq!(records[0].session.state, MicroVmState::Ready);
+    }
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+struct LaunchGateRelease(Arc<(Mutex<bool>, Condvar)>);
+
+impl LaunchGateRelease {
+    fn release(&self) {
+        let (ready, signal) = &*self.0;
+        *ready.lock().expect("launch gate") = true;
+        signal.notify_all();
+    }
+}
+
+impl Drop for LaunchGateRelease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+#[tokio::test]
+async fn dropping_start_during_pending_backend_launch_still_cleans_resources() {
+    let fixture = Fixture::new(Some(Failure::PendingLaunch));
+    let records = Arc::clone(&fixture.records);
+    let log = Arc::clone(&fixture.log);
+    let launch_gate = LaunchGateRelease(Arc::clone(&fixture.launch_gate));
+    let scratch = fixture
+        ._root
+        .path()
+        .join("scratch")
+        .join(fixture.spec.description().session_id.as_str())
+        .join("scratch.raw");
+    let task = tokio::spawn(MicroVmSession::start(fixture.spec, fixture.services));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"launch") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("pending launch");
+    assert!(scratch.exists());
+    task.abort();
+    let _ = task.await;
+    launch_gate.release();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let settled =
+                records.lock().expect("records").iter().any(|row| {
+                    row.session.state == MicroVmState::Failed && !row.residue.is_empty()
+                });
+            if settled && !scratch.exists() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("launch cleanup");
+    let records = records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Failed);
+}

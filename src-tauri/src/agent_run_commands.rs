@@ -1,35 +1,57 @@
 use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
+use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentWorktreeOwnershipSnapshot,
 };
+use shared_types::microvm::SessionDescription;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
+use tauri_specta::Event;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
+const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunLifecycleEvent {
+    pub repository_path: String,
+    pub replay: AgentRunReplay,
+}
 
 pub fn initialize(
     store: Arc<store::SqlStore>,
     app_data_dir: &std::path::Path,
+    resource_dir: Option<&std::path::Path>,
 ) -> Result<Arc<RunServices>> {
-    RunServices::new(
+    let mut services = RunServices::new_isolated(
         dispatch::repository_scope_handle(),
-        store,
+        Arc::clone(&store),
         dispatch::scheduler().runtime_clone(),
         desktop_workers::current()?.leases(),
         DEFAULT_RUN_CAPACITY,
         app_data_dir.join(RUN_WORKTREE_DIRECTORY),
         RunLaunchConfig::from_host_environment(),
-    )
-    .map(Arc::new)
+    )?;
+    if let Some(resource_dir) = resource_dir {
+        match MicroVmBundle::locate(resource_dir, app_data_dir)
+            .and_then(|bundle| bundle.runner(store, Arc::new(ProviderSessionGateway::new())))
+        {
+            Ok(runner) => services = services.with_micro_vm_runner(runner),
+            Err(error) => eprintln!("agent run isolation unavailable: {error}"),
+        }
+    }
+    Ok(Arc::new(services))
 }
 
 #[tauri::command]
@@ -52,6 +74,15 @@ pub async fn get_agent_run(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_agent_session_description(
+    run_id: AgentRunId,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<SessionDescription, IpcError> {
+    services.get_session_description(run_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn list_agent_runs(
     repository_path: String,
     cursor: Option<String>,
@@ -59,6 +90,25 @@ pub async fn list_agent_runs(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRunPage, IpcError> {
     services.list(repository_path, cursor, limit).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_run_replay(
+    repository_path: String,
+    since_sequence: u64,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<AgentRunReplay, IpcError> {
+    services.replay_events_since(repository_path, since_sequence).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_worktree_owners(
+    repository_path: String,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<AgentWorktreeOwnershipSnapshot, IpcError> {
+    services.list_worktree_ownership(repository_path).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -96,11 +146,12 @@ pub async fn resume_agent_run(
 pub async fn subscribe_agent_runs(
     repository_path: String,
     since_sequence: u64,
-    channel: Channel<AgentRunEvent>,
+    channel: Channel<AgentRunReplay>,
     services: State<'_, Arc<RunServices>>,
+    app: AppHandle,
 ) -> std::result::Result<(), IpcError> {
     let services = Arc::clone(services.inner());
-    let initial = services.events_since(repository_path.clone(), since_sequence).await?;
+    let initial = services.replay_events_since(repository_path.clone(), since_sequence).await?;
     tauri::async_runtime::spawn(async move {
         if let Err(error) = stream_events(
             services,
@@ -109,6 +160,7 @@ pub async fn subscribe_agent_runs(
             initial,
             channel,
             AGENT_RUN_SUBSCRIPTION_LIFETIME,
+            Some(app),
         )
         .await
         {
@@ -122,13 +174,14 @@ pub async fn stream_events(
     services: Arc<RunServices>,
     repository_path: String,
     sequence: u64,
-    events: Vec<AgentRunEvent>,
-    channel: Channel<AgentRunEvent>,
+    replay: AgentRunReplay,
+    channel: Channel<AgentRunReplay>,
     lifetime: Duration,
+    app: Option<AppHandle>,
 ) -> Result<()> {
     match tokio::time::timeout(
         lifetime,
-        poll_events(services, repository_path, sequence, events, channel),
+        poll_events(services, repository_path, sequence, replay, channel, app),
     )
     .await
     {
@@ -141,20 +194,29 @@ async fn poll_events(
     services: Arc<RunServices>,
     repository_path: String,
     mut sequence: u64,
-    mut events: Vec<AgentRunEvent>,
-    channel: Channel<AgentRunEvent>,
+    mut replay: AgentRunReplay,
+    channel: Channel<AgentRunReplay>,
+    app: Option<AppHandle>,
 ) -> Result<()> {
     let mut interval = tokio::time::interval(AGENT_RUN_POLL_INTERVAL);
     loop {
-        if events.is_empty() {
+        if replay.events.is_empty() {
             interval.tick().await;
+            replay = services.replay_events_since(repository_path.clone(), sequence).await?;
+            continue;
         }
-        for event in events {
-            sequence = event.sequence;
-            channel
-                .send(event)
-                .map_err(|_| Error::Ipc { detail: AGENT_RUN_CHANNEL_UNAVAILABLE.to_owned() })?;
+        if let Some(app) = &app {
+            AgentRunLifecycleEvent {
+                repository_path: repository_path.clone(),
+                replay: replay.clone(),
+            }
+            .emit(app)
+            .map_err(|_| Error::Ipc { detail: AGENT_RUN_EVENT_UNAVAILABLE.to_owned() })?;
         }
-        events = services.events_since(repository_path.clone(), sequence).await?;
+        channel
+            .send(replay.clone())
+            .map_err(|_| Error::Ipc { detail: AGENT_RUN_CHANNEL_UNAVAILABLE.to_owned() })?;
+        sequence = replay.next_sequence;
+        replay = services.replay_events_since(repository_path.clone(), sequence).await?;
     }
 }

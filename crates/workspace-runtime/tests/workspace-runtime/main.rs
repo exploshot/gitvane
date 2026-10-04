@@ -2,6 +2,8 @@
 mod admitted_reads;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_run_microvm.rs"]
+mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
 #[path = "../branch_hygiene.rs"]
@@ -32,6 +34,8 @@ mod jobs;
 mod lease_gate;
 #[path = "../local_checks.rs"]
 mod local_checks;
+#[path = "../microvm_launch.rs"]
+mod microvm_launch;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]

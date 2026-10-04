@@ -1,3 +1,4 @@
+mod agent_snapshot;
 mod agent_worktrees;
 mod anchor_source;
 mod atomic_write;
@@ -68,6 +69,10 @@ mod workdir_paths;
 mod working_file;
 mod worktrees;
 
+pub use agent_snapshot::{
+    AgentSnapshotSession, HarvestedRef, ObjectSnapshot, create_agent_object_snapshot,
+    harvest_microvm_ref,
+};
 pub use agent_worktrees::{
     AgentWorktreeIdentity, AgentWorktreeInspection, create_agent_worktree, identify_agent_worktree,
     inspect_agent_worktree, remove_clean_agent_worktree,

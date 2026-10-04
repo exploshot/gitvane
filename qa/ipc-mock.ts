@@ -12,7 +12,9 @@ import type {
   AdvisoryProvenance,
   AgentRun,
   AgentRunPage,
+  AgentRunReplay,
   AgentWorktreeLease,
+  AgentWorktreeOwnershipSnapshot,
   AppSettings,
   ApplicationIdentity,
   BranchRef,
@@ -166,6 +168,8 @@ const AGENT_RUN: AgentRun = {
   updatedAtMs: AGENT_RUN_TIMESTAMP_MS,
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
+const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
+const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const CANONICALIZE_PATH_REQUIRED = 'canonicalize_repository_path requires a string path'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -650,6 +654,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   start_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run: (): AgentRun => AGENT_RUN,
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
+  get_agent_run_replay: (): AgentRunReplay => AGENT_RUN_REPLAY,
+  list_agent_worktree_owners: (): AgentWorktreeOwnershipSnapshot => AGENT_WORKTREE_OWNERS,
   cancel_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'cancelled', revision: 1 }),
   pause_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'paused', revision: 1 }),
   resume_agent_run: (): AgentRun => AGENT_RUN,

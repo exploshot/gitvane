@@ -92,6 +92,10 @@ impl StableSpectaBuilder {
     ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static + use<> {
         self.inner.invoke_handler()
     }
+
+    pub fn mount_events(&self, app: &impl tauri::Manager<tauri::Wry>) {
+        self.inner.mount_events(app);
+    }
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -116,7 +120,10 @@ pub fn specta_builder() -> StableSpectaBuilder {
         .commands(tauri_specta::collect_commands![
             agent_run_commands::start_agent_run,
             agent_run_commands::get_agent_run,
+            agent_run_commands::get_agent_session_description,
             agent_run_commands::list_agent_runs,
+            agent_run_commands::get_agent_run_replay,
+            agent_run_commands::list_agent_worktree_owners,
             agent_run_commands::cancel_agent_run,
             agent_run_commands::pause_agent_run,
             agent_run_commands::resume_agent_run,
@@ -380,7 +387,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             dependency_insights_commands::sync_advisory_corpus,
             dependency_insights_commands::scan_dependencies_online,
         ])
-        .events(tauri_specta::collect_events![])
+        .events(tauri_specta::collect_events![agent_run_commands::AgentRunLifecycleEvent])
         .constant(
             "PR_INBOX_CONSTANTS",
             PrInboxBindingConstants {

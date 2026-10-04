@@ -12,6 +12,12 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    #[serde(rename = "microvm_refused")]
+    MicroVmRefused,
+    #[serde(rename = "microvm_failed")]
+    MicroVmFailed,
+    #[serde(rename = "microvm_teardown")]
+    MicroVmTeardown,
     AgentRunInvalidRequest,
     AgentRunNotFound,
     AgentRunInvalidTransition,
@@ -19,6 +25,7 @@ pub enum IpcErrorCode {
     AgentRunStepConflict,
     AgentRunCapacity,
     AgentRunIsolationUnavailable,
+    AgentRunSessionUnavailable,
     AgentRunLeaseOccupied,
     AgentRunLeaseFenced,
     AgentRunWorktreeChanged,
@@ -177,6 +184,9 @@ macro_rules! define_ipc_error_codes {
 }
 
 define_ipc_error_codes! {
+    shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
+    shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
+    shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,
@@ -184,6 +194,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::StepConflict { .. } } => AgentRunStepConflict,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::Capacity } => AgentRunCapacity,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::IsolationUnavailable { .. } } => AgentRunIsolationUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::SessionUnavailable { .. } } => AgentRunSessionUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::LeaseOccupied { .. } } => AgentRunLeaseOccupied,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::LeaseFenced { .. } } => AgentRunLeaseFenced,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::WorktreeChanged { .. } } => AgentRunWorktreeChanged,

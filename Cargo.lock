@@ -29,9 +29,15 @@ dependencies = [
 name = "agents"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
+ "libc",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "objc2-virtualization",
  "rustix",
  "serde",
  "serde_json",
@@ -2038,6 +2044,7 @@ dependencies = [
 name = "gitvane-core"
 version = "0.1.0"
 dependencies = [
+ "agents",
  "git-engine",
  "git2",
  "keyring",
@@ -3939,6 +3946,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-virtualization"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8edb98625ad1f7dea2e82ab54d5bdf3f477e6645b550f4a7cced1818be9ff59d"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-web-kit"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5185,6 +5204,8 @@ dependencies = [
 name = "shared-errors"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "specta",
  "thiserror 1.0.69",
 ]
 

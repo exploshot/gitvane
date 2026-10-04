@@ -23,7 +23,7 @@ describe('agent run subscription renewal', () => {
       .mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'temporary failure' } })
       .mockResolvedValueOnce({ status: 'ok', data: null })
     const onError = vi.fn()
-    const dispose = await subscribeAgentRuns('/qa/gitvane', 0, vi.fn(), onError)
+    const dispose = await subscribeAgentRuns('/qa/gitvane', 0, vi.fn(), vi.fn(), onError)
 
     await vi.advanceTimersByTimeAsync(AGENT_RUN_SUBSCRIPTION_RENEW_MS)
     expect(subscribe).toHaveBeenCalledTimes(2)
@@ -36,5 +36,67 @@ describe('agent run subscription renewal', () => {
     dispose()
     await vi.advanceTimersByTimeAsync(AGENT_RUN_SUBSCRIPTION_RENEW_MS)
     expect(subscribe).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('agent run gap delivery', () => {
+  it('reports a replay gap once and leaves the whole page for authoritative refetch', async () => {
+    const subscribe = vi.mocked(commands.subscribeAgentRuns)
+    subscribe.mockResolvedValue({ status: 'ok', data: null })
+    const order: string[] = []
+    const onEvent = vi.fn(() => order.push('event'))
+    const onGap = vi.fn(() => order.push('gap'))
+    const dispose = await subscribeAgentRuns('/qa/gitvane', 3, onEvent, onGap, vi.fn())
+    const channel = subscribe.mock.calls[0]?.[2] as unknown as {
+      onmessage: (replay: {
+        events: Array<{ runId: string; state: string; revision: number; sequence: number }>
+        nextSequence: number
+        gapAfterSequence: number | null
+      }) => void
+    }
+    expect(channel).toBeDefined()
+    channel.onmessage({
+      events: [
+        { runId: '00000000000000000000000000000001', state: 'queued', revision: 1, sequence: 4 },
+        { runId: '00000000000000000000000000000001', state: 'running', revision: 2, sequence: 6 },
+      ],
+      nextSequence: 6,
+      gapAfterSequence: 4,
+    })
+    expect(onGap).toHaveBeenCalledWith(4, 6)
+    expect(onGap).toHaveBeenCalledOnce()
+    expect(onEvent).not.toHaveBeenCalled()
+    expect(order).toEqual(['gap'])
+    dispose()
+  })
+
+  it('detects a channel page lost after the backend has advanced its cursor', async () => {
+    const subscribe = vi.mocked(commands.subscribeAgentRuns)
+    subscribe.mockResolvedValue({ status: 'ok', data: null })
+    const onGap = vi.fn()
+    const onEvent = vi.fn()
+    const dispose = await subscribeAgentRuns('/qa/gitvane', 3, onEvent, onGap, vi.fn())
+    const channel = subscribe.mock.calls[0]?.[2] as unknown as {
+      onmessage: (replay: {
+        events: Array<{ runId: string; state: string; revision: number; sequence: number }>
+        nextSequence: number
+        gapAfterSequence: number | null
+      }) => void
+    }
+    expect(channel).toBeDefined()
+    channel.onmessage({
+      events: [{ runId: '00000000000000000000000000000001', state: 'queued', revision: 1, sequence: 4 }],
+      nextSequence: 4,
+      gapAfterSequence: null,
+    })
+    channel.onmessage({
+      events: [{ runId: '00000000000000000000000000000001', state: 'running', revision: 3, sequence: 6 }],
+      nextSequence: 6,
+      gapAfterSequence: null,
+    })
+    expect(onGap).toHaveBeenCalledOnce()
+    expect(onGap).toHaveBeenCalledWith(4, 6)
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    dispose()
   })
 })

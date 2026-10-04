@@ -54,6 +54,8 @@ mod sql_invariants;
 mod sql_local_checks;
 #[path = "../sql_local_pull_request_projection.rs"]
 mod sql_local_pull_request_projection;
+#[path = "../sql_microvm.rs"]
+mod sql_microvm;
 #[path = "../sql_migration_dependency_insights.rs"]
 mod sql_migration_dependency_insights;
 #[path = "../sql_migration_dropped_entity_change.rs"]

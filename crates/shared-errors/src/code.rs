@@ -75,6 +75,9 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::MicroVmRefused { .. } => "microvm_refused", Refused,
+    Error::MicroVmFailed { .. } => "microvm_failed", Internal,
+    Error::MicroVmTeardown { .. } => "microvm_teardown", Internal,
     Error::AgentRun { reason: AgentRunError::InvalidRequest } => "agent_run_invalid_request", InvalidInput,
     Error::AgentRun { reason: AgentRunError::NotFound { .. } } => "agent_run_not_found", NotFound,
     Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } } => "agent_run_invalid_transition", Refused,
@@ -82,6 +85,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::StepConflict { .. } } => "agent_run_step_conflict", Conflict,
     Error::AgentRun { reason: AgentRunError::Capacity } => "agent_run_capacity", Busy,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
+    Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,
     Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } } => "agent_run_lease_occupied", Busy,
     Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } } => "agent_run_lease_fenced", Refused,
     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => "agent_run_worktree_changed", Conflict,

@@ -7,9 +7,9 @@ use store::sql_schema::{
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
     durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
     durable_worktree_view_state, local_check_definitions, local_check_runs,
-    local_pull_request_projection, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    local_pull_request_projection, microvm_residue, microvm_sessions, pr_inbox_last_used_filter,
+    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
+    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
     pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
     pull_request_sync_state, recent_repository, recent_repository_import, repository,
     repository_provider_link, review_analysis, review_analysis_chunk,
@@ -1028,6 +1028,57 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<String>(&mut connection)
         .expect("recent repository import projection");
     assert!(imported_rows.is_empty());
+    covered += 1;
+
+    let microvm_session_rows = microvm_sessions::table
+        .select((
+            microvm_sessions::session_id,
+            microvm_sessions::run_id,
+            microvm_sessions::run_fence,
+            microvm_sessions::architecture,
+            microvm_sessions::isolation_class,
+            microvm_sessions::state,
+            microvm_sessions::guest_digest,
+            microvm_sessions::sidecar_digest,
+            microvm_sessions::process_identity,
+            microvm_sessions::scratch_path,
+            microvm_sessions::worktree_identity,
+            microvm_sessions::created_at_ms,
+            microvm_sessions::updated_at_ms,
+            microvm_sessions::oauth_revoked_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            Option<i64>,
+        )>(&mut connection)
+        .expect("microVM session projection");
+    assert!(microvm_session_rows.is_empty());
+    covered += 1;
+
+    let microvm_residue_rows = microvm_residue::table
+        .select((
+            microvm_residue::session_id,
+            microvm_residue::kind,
+            microvm_residue::identifier,
+            microvm_residue::observed_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, i64)>(&mut connection)
+        .expect("microVM residue projection");
+    assert!(microvm_residue_rows.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

@@ -18,7 +18,7 @@ const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
-const MIGRATION_COUNT: usize = 62;
+const MIGRATION_COUNT: usize = 64;
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];
@@ -159,21 +159,21 @@ fn stack_step_dispatch_states_precedes_the_latest_gap_free_migration_and_reverts
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 26], RECORDED_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 27], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 28], STRUCTURAL_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 31], STEP_DISPATCH_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 28], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 29], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 30], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 33], STEP_DISPATCH_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, STEP_DISPATCH_VERSION);
     let applied = applied_migration_versions(&mut connection);
-    assert_eq!(applied.len(), MIGRATION_COUNT - 30);
+    assert_eq!(applied.len(), MIGRATION_COUNT - 32);
     assert_eq!(applied.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     assert_eq!(reverted.to_string(), STEP_DISPATCH_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 31);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 33);
     assert_eq!(after_revert.last().map(String::as_str), Some(LOCAL_CHECKS_VERSION));
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("re-apply dispatch states");
     assert_eq!(reapplied.to_string(), STEP_DISPATCH_VERSION);

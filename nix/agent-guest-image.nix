@@ -1,0 +1,168 @@
+{ pkgs, pkgsUnstable, system, nixpkgsRevision }:
+
+let
+  lib = pkgs.lib;
+  busybox = pkgs.busybox;
+  git = pkgs.git;
+  nodejs = pkgs.nodejs_22;
+  python3 = pkgs.python3;
+  claudeCode = pkgsUnstable.claude-code;
+  codex = pkgsUnstable.codex;
+  mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "gitvane-mcp-relay";
+    version = "1";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static ${./guest-mcp-relay.c} -o gitvane-mcp-relay
+    '';
+    installPhase = ''
+      mkdir -p "$out/bin"
+      cp gitvane-mcp-relay "$out/bin/"
+    '';
+  };
+  kernel = pkgs.linux.override {
+    structuredExtraConfig = with lib.kernel; {
+      DEVTMPFS = yes;
+      EXT4_FS = yes;
+      PCI = yes;
+      PROC_FS = yes;
+      SYSFS = yes;
+      TMPFS = yes;
+      VIRTIO = yes;
+      VIRTIO_BLK = yes;
+      VIRTIO_CONSOLE = yes;
+      FUSE_FS = yes;
+      VIRTIO_FS = yes;
+      VIRTIO_MMIO = yes;
+      VIRTIO_PCI = yes;
+      VSOCKETS = yes;
+      VIRTIO_VSOCKETS = yes;
+    } // lib.optionalAttrs (system == "x86_64-linux") {
+      PVH = yes;
+    };
+  };
+  kernelImage =
+    if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";
+  filesystemUuid = "8c564dfb-f19d-4ea1-9c39-72c95a2c1e2d";
+  sourceDateEpoch = "1";
+  filesystemBlockBytes = 4096;
+  filesystemHeadroomBytes = 134217728;
+  filesystemCapacityFactor = 2;
+  inodeHeadroom = 4096;
+  runtimes = [
+    { name = "busybox"; package = busybox; }
+    { name = "git"; package = git; }
+    { name = "nodejs"; package = nodejs; }
+    { name = "python3"; package = python3; }
+    { name = "claude-code"; package = claudeCode; }
+    { name = "codex"; package = codex; }
+    { name = "gitvane-mcp-relay"; package = mcpRelay; }
+  ];
+  manifest = pkgs.writeText "guest-manifest.json" (builtins.toJSON {
+    arch = system;
+    kernel = {
+      version = kernel.version;
+      storePath = toString kernel;
+    };
+    nixpkgsRevision = nixpkgsRevision;
+    packages = map (runtime: {
+      inherit (runtime) name;
+      version = runtime.package.version;
+      storePath = toString runtime.package;
+    }) runtimes;
+  });
+  closure = pkgs.buildPackages.closureInfo {
+    rootPaths = map (runtime: runtime.package) runtimes;
+  };
+  init = pkgs.writeScript "gitvane-guest-init" ''
+    #!${busybox}/bin/sh
+    set -eu
+    ${busybox}/bin/mount -o remount,ro /
+    ${busybox}/bin/mount -t proc proc /proc
+    ${busybox}/bin/mount -t sysfs sysfs /sys
+    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    ${busybox}/bin/mount -t tmpfs tmpfs /run
+    ${busybox}/bin/mount -t tmpfs tmpfs /tmp
+    ${busybox}/bin/mkdir -p /run/gitvane
+    export HOME=/run/gitvane
+    export PATH=/bin
+    exec ${busybox}/bin/init
+  '';
+in
+pkgs.stdenvNoCC.mkDerivation {
+    pname = "gitvane-agent-guest-image";
+    version = "1";
+    dontUnpack = true;
+    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.libfaketime pkgs.python3 ];
+    buildPhase = ''
+      export LC_ALL=C
+      for option in DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+        grep -qx "CONFIG_$option=y" ${kernel.configfile}
+      done
+      ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
+      python3 - ${manifest} ${kernelImage} <<'PY' > guest-manifest.json
+import hashlib
+import json
+import pathlib
+import sys
+
+manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+with pathlib.Path(sys.argv[2]).open('rb') as kernel_artifact:
+    manifest['kernelSha256'] = hashlib.file_digest(kernel_artifact, 'sha256').hexdigest()
+print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
+PY
+      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp
+      LC_ALL=C sort ${closure}/store-paths | while IFS= read -r storePath; do
+        cp -a --no-preserve=ownership "$storePath" root/nix/store/
+      done
+      cp guest-manifest.json root/etc/gitvane/guest-manifest.json
+      cp ${init} root/init
+      chmod 0555 root/init
+      printf '::respawn:/bin/sh\n' > root/etc/inittab
+      ln -s /init root/sbin/init
+      ln -s ${busybox}/bin/sh root/bin/sh
+      ln -s ${busybox}/bin/busybox root/bin/true
+      ln -s ${git}/bin/git root/bin/git
+      ln -s ${nodejs}/bin/node root/bin/node
+      ln -s ${python3}/bin/python3 root/bin/python3
+      ln -s ${claudeCode}/bin/claude root/bin/claude
+      ln -s ${codex}/bin/codex root/bin/codex
+      ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
+      find root -exec touch -h -d @${sourceDateEpoch} {} +
+      bytes=$(du -sb root | cut -f1)
+      blocks=$(( (bytes * ${toString filesystemCapacityFactor} + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
+      inodes=$(find root | wc -l)
+      inodes=$(( inodes * ${toString filesystemCapacityFactor} + ${toString inodeHeadroom} ))
+      truncate -s "$((blocks * ${toString filesystemBlockBytes}))" rootfs.img
+      export SOURCE_DATE_EPOCH=${sourceDateEpoch}
+      export E2FSPROGS_FAKE_TIME=${sourceDateEpoch}
+      faketime -f '1970-01-01 00:00:01' fakeroot sh -ec '
+        chown -hR 0:0 root
+        mkfs.ext4 -F -q -b ${toString filesystemBlockBytes} -m 0 \
+          -N "$1" -L gitvane-root -U ${filesystemUuid} \
+          -E hash_seed=${filesystemUuid},lazy_itable_init=0,lazy_journal_init=0 \
+          -O "^has_journal,^metadata_csum_seed" -d root rootfs.img
+        tune2fs -O read-only rootfs.img
+      ' sh "$inodes"
+      dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
+      debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
+      cmp guest-manifest.json extracted-manifest.json
+    '';
+    installPhase = ''
+      mkdir -p "$out"
+      cp ${kernelImage} "$out/kernel"
+      cp rootfs.img "$out/rootfs.img"
+      python3 - "$out" guest-manifest.json <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+destination = pathlib.Path(sys.argv[1])
+manifest = json.loads(pathlib.Path(sys.argv[2]).read_text())
+with (destination / 'rootfs.img').open('rb') as artifact:
+    manifest['rootfsSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
+(destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
+PY
+    '';
+  }

@@ -12,15 +12,28 @@ path = "src/lib.rs"
 git-engine = { workspace = true }
 getrandom = { workspace = true }
 rustix = { workspace = true, features = ["fs", "pipe", "process"] }
+libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt"] }
+tokio = { workspace = true, features = ["sync", "rt", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true }
+block2 = { workspace = true }
+dispatch2 = { workspace = true }
+objc2-virtualization = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
 tokio = { workspace = true, features = ["time", "macros"] }
 tempfile = { workspace = true }
+
+[[test]]
+name = "agents_integration"
+path = "tests/agents/main.rs"

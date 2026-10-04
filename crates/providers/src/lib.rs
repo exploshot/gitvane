@@ -2,6 +2,7 @@ use std::net::IpAddr;
 
 pub mod advisory;
 pub mod contract;
+pub mod egress;
 pub mod feedback;
 pub mod git_config_credentials;
 pub mod github;

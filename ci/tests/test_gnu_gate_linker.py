@@ -39,7 +39,7 @@ class GnuGateLinkerTests(unittest.TestCase):
 
         self.assertNotIn('CARGO_TARGET_${target}_LINKER', toolchain)
         self.assertNotIn('fuse-ld=mold', toolchain)
-        self.assertIn('return this.rustToolchainContainer(source, cargoJobs, cacheVolume)', release)
+        self.assertIn('const builder = this.rustToolchainContainer(source, cargoJobs, cacheVolume)', release)
         self.assertNotIn('withGnuGateLinker', release)
         self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source)', cli)
         self.assertNotIn('withGnuGateLinker', cli)

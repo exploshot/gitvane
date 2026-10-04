@@ -5,26 +5,30 @@ use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::RepositoryScope;
+use agents::{AgentRunFuture, RunnerLiveness};
 use agents::{
-    AgentRunner, DirectProcessRunner, LeaseError, LeaseService, RepositoryLeasePermit,
-    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport,
-    WorktreeAuthority, apply_run_transition,
+    AgentRunner, LeaseError, LeaseService, RepositoryLeasePermit, RepositoryLeaseScope, RunContext,
+    RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
+    apply_run_transition,
 };
-use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
+use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, list_worktrees};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, IsolationClass, RunAttempt,
-    RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
-    validate_agent_run_repository_path,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
+    RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
 };
+use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerTaskInput;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::RepositoryAdmission;
@@ -34,7 +38,25 @@ const FIRST_REVISION: u64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
+const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
+const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
+pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunProvenance {
+    Local,
+    ThirdParty,
+}
+
+pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<IsolationClass> {
+    Ok(match (kind, provenance) {
+        #[cfg(feature = "test-support")]
+        (RunKind::LocalTask, RunProvenance::Local) => IsolationClass::DirectProcess,
+        _ => IsolationClass::MicroVm,
+    })
+}
 
 struct LiveRun {
     handle: Arc<RunHandle>,
@@ -59,6 +81,34 @@ struct RunWorktreeAuthority {
     root: PathBuf,
 }
 
+struct UnavailableRunner;
+
+impl AgentRunner for UnavailableRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, _context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async { Err(isolation_unavailable()) })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Err(isolation_unavailable()) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(isolation_unavailable()) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
 impl WorktreeAuthority for RunWorktreeAuthority {
     fn canonical_path(&self) -> &Path {
         &self.identity.canonical_path
@@ -78,6 +128,7 @@ impl WorktreeAuthority for RunWorktreeAuthority {
     }
 }
 
+#[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
     store: Arc<SqlStore>,
@@ -85,15 +136,39 @@ pub struct RunServices {
     leases: Arc<LeaseService>,
     capacity: usize,
     admission: Arc<Mutex<()>>,
-    reconciled: AtomicBool,
+    reconciled: Arc<AtomicBool>,
+    dispatch_lock: Arc<AsyncMutex<()>>,
+    queue_worker_started: Arc<AtomicBool>,
+    queue_notify: Arc<Notify>,
+    queue_lifetime: Arc<()>,
     launch: RunLaunchConfig,
     root: PathBuf,
     lifecycle: Arc<RunLifecycle>,
+    runner: Arc<dyn AgentRunner>,
+    runner_configured: bool,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
 }
 
 impl RunServices {
+    pub fn new_isolated(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        scheduler: GitScheduler,
+        leases: Arc<LeaseService>,
+        capacity: usize,
+        root: PathBuf,
+        launch: RunLaunchConfig,
+    ) -> Result<Self> {
+        let mut services = Self::new(scope, store, scheduler, leases, capacity, root, launch)?;
+        let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
+        services.lifecycle =
+            Arc::new(RunLifecycle::new(Arc::clone(&services.store), Arc::clone(&runner)));
+        services.runner = runner;
+        services.runner_configured = false;
+        Ok(services)
+    }
+
     pub fn new(
         scope: Arc<RepositoryScope>,
         store: Arc<SqlStore>,
@@ -103,13 +178,14 @@ impl RunServices {
         root: PathBuf,
         launch: RunLaunchConfig,
     ) -> Result<Self> {
-        if capacity == 0 {
+        #[cfg(not(feature = "test-support"))]
+        let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
+        #[cfg(feature = "test-support")]
+        let runner: Arc<dyn AgentRunner> =
+            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases)));
+        if capacity == 0 || !root.is_absolute() {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
-        if !root.is_absolute() {
-            return Err(run_error(AgentRunError::InvalidRequest));
-        }
-        let runner: Arc<dyn AgentRunner> = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
@@ -118,23 +194,81 @@ impl RunServices {
             leases,
             capacity,
             admission: Arc::new(Mutex::new(())),
-            reconciled: AtomicBool::new(false),
+            reconciled: Arc::new(AtomicBool::new(false)),
+            dispatch_lock: Arc::new(AsyncMutex::new(())),
+            queue_worker_started: Arc::new(AtomicBool::new(false)),
+            queue_notify: Arc::new(Notify::new()),
+            queue_lifetime: Arc::new(()),
             launch,
             root,
             lifecycle,
+            runner,
+            runner_configured: cfg!(feature = "test-support"),
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
         })
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn with_runner_for_test(mut self, runner: Arc<dyn AgentRunner>) -> Self {
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
+        self
+    }
+
+    pub fn with_micro_vm_runner(
+        mut self,
+        runner: Arc<agents::microvm::session::MicroVmRunner>,
+    ) -> Self {
+        let runner: Arc<dyn AgentRunner> = runner;
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
+        self
+    }
+
+    pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
+        if !self.runner_configured || self.runner.isolation() != isolation {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{isolation:?}"),
+            }));
+        }
+        #[cfg(feature = "test-support")]
+        if isolation == IsolationClass::DirectProcess {
+            return Ok(Arc::clone(&self.runner));
+        }
+        if isolation != IsolationClass::MicroVm {
+            return Err(isolation_unavailable());
+        }
+        Ok(Arc::clone(&self.runner))
+    }
+
+    fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
+        if isolation == IsolationClass::MicroVm {
+            self.launch
+                .resolve_guest(LOCAL_TASK_PROFILE)
+                .map_err(|_| launch_unavailable(isolation))?;
+        }
+        Ok(())
+    }
+
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let request = self.authorize_request(request)?;
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        self.select_runner(request.required_isolation)?;
+        self.validate_guest_launch(request.required_isolation)?;
+        let launch = self
+            .launch
+            .resolve(LOCAL_TASK_PROFILE)
+            .map_err(|_| launch_unavailable(request.required_isolation))?;
         let run = self.admit_queued(request).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.dispatch(run, launch).await
+        self.start_queue_worker();
+        self.queue_notify.notify_one();
+        let admitted = self.try_dispatch(run, launch).await?;
+        Ok(admitted)
     }
 
     #[cfg(feature = "test-support")]
@@ -166,9 +300,7 @@ impl RunServices {
         let repository_id = repository_id(admission.common())?;
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
-        let leases = Arc::clone(&self.leases);
         let serial = Arc::clone(&self.admission);
-        let capacity = self.capacity;
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
@@ -177,85 +309,68 @@ impl RunServices {
                     scope.admit(&path)?;
                     return Ok(existing);
                 }
-                let admission = Arc::new(scope.admit(&path)?);
-                let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
-                let guard = gate.acquire(Arc::clone(&admission)).map_err(map_lease_conflict)?;
-                let mut outcome = None;
-                guard
-                    .execute_with_publication(&mut |checkpoint| {
-                        job.checkpoint()?;
-                        checkpoint()?;
-                        if has_unresolved_owner(store.as_ref(), &repository_id)? {
-                            return Err(run_error(AgentRunError::LeaseFenced {
-                                run_id: request.run_id.to_hex(),
-                                attempt: FIRST_ATTEMPT,
-                            }));
-                        }
-                        let active = count_active(store.as_ref())?;
-                        if active >= capacity {
-                            return Err(run_error(AgentRunError::Capacity));
-                        }
-                        let run_id = request.run_id;
-                        let now = now_ms()?;
-                        let record = AgentRunRecord {
-                            run: AgentRun {
-                                run_id,
-                                run_group_id: RunGroupId::new(run_id.to_hex())?,
-                                repository_id: repository_id.clone(),
-                                worktree_id: None,
-                                worktree_path: None,
-                                kind: request.kind,
-                                state: RunState::Queued,
-                                required_isolation: required,
-                                actual_isolation: None,
-                                attempt: RunAttempt::new(FIRST_ATTEMPT),
-                                revision: FIRST_REVISION,
-                                disposition: WorktreeDisposition::None,
-                                failure: None,
-                                created_at_ms: now,
-                                updated_at_ms: now,
-                            },
-                            task_ref: request.task_ref.clone(),
-                            worktree_admin_identity: None,
-                            lease_id: None,
-                            lease_fence: None,
-                            owner_instance_id: None,
-                            ended_at_ms: None,
-                        };
-                        record.run.validate()?;
-                        match block_on(store.insert_agent_run(record.clone())) {
-                            Ok(()) => outcome = Some(record.run),
-                            Err(error) => {
-                                outcome = Some(
-                                    match existing_run(store.as_ref(), &request, &repository_id)? {
-                                        Some(existing) => existing,
-                                        None => return Err(error),
-                                    },
-                                );
-                            }
-                        }
-                        checkpoint()
-                    })
-                    .map_err(map_lease_conflict)?;
-                outcome.ok_or_else(missing_result)
+                scope.admit(&path)?;
+                job.checkpoint()?;
+                let run_id = request.run_id;
+                let now = now_ms()?;
+                let record = AgentRunRecord {
+                    run: AgentRun {
+                        run_id,
+                        run_group_id: RunGroupId::new(run_id.to_hex())?,
+                        repository_id: repository_id.clone(),
+                        worktree_id: None,
+                        worktree_path: None,
+                        kind: request.kind,
+                        state: RunState::Queued,
+                        required_isolation: required,
+                        actual_isolation: None,
+                        attempt: RunAttempt::new(FIRST_ATTEMPT),
+                        revision: FIRST_REVISION,
+                        disposition: WorktreeDisposition::None,
+                        failure: None,
+                        created_at_ms: now,
+                        updated_at_ms: now,
+                    },
+                    task_ref: request.task_ref.clone(),
+                    worktree_admin_identity: None,
+                    lease_id: None,
+                    lease_fence: None,
+                    owner_instance_id: None,
+                    ended_at_ms: None,
+                };
+                record.run.validate()?;
+                match block_on(store.insert_agent_run(record.clone())) {
+                    Ok(()) => Ok(record.run),
+                    Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
+                        Some(existing) => Ok(existing),
+                        None => Err(error),
+                    },
+                }
             })
             .await
     }
 
     fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
-        let required = match request.kind {
-            RunKind::LocalTask if self.launch.proves_local_task_ref(&request.task_ref) => {
-                IsolationClass::DirectProcess
-            }
-            RunKind::LocalTask | RunKind::Author | RunKind::Reviewer | RunKind::Conflict => {
-                IsolationClass::MicroVm
-            }
+        let provenance = if self.launch.proves_local_task_ref(&request.task_ref) {
+            RunProvenance::Local
+        } else {
+            RunProvenance::ThirdParty
         };
-        if required != IsolationClass::DirectProcess {
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: format!("{required:?}"),
-            }));
+        let required = require_isolation(request.kind, provenance)?;
+        if request.required_isolation == IsolationClass::DirectProcess
+            && required == IsolationClass::MicroVm
+        {
+            return Err(isolation_unavailable());
         }
+        #[cfg(feature = "test-support")]
+        let required = if request.required_isolation == IsolationClass::DirectProcess
+            && self.runner_configured
+            && self.runner.isolation() == IsolationClass::DirectProcess
+        {
+            IsolationClass::DirectProcess
+        } else {
+            IsolationClass::MicroVm
+        };
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,
@@ -265,15 +380,33 @@ impl RunServices {
         )
     }
 
+    async fn try_dispatch(
+        &self,
+        run: AgentRun,
+        launch: agents::WorkerProcessLaunch,
+    ) -> Result<AgentRun> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        let record = self.store.get_agent_run(run.run_id).await?;
+        if record.run.state != RunState::Queued || record.run.revision != run.revision {
+            return Ok(record.run);
+        }
+        if count_active(self.store.as_ref()).await? >= self.capacity
+            || has_unresolved_owner(self.store.as_ref(), &run.repository_id).await?
+        {
+            return Ok(run);
+        }
+        match self.dispatch(run.clone(), launch).await {
+            Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
+            other => other,
+        }
+    }
+
     async fn dispatch(
         &self,
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
     ) -> Result<AgentRun> {
-        if run.kind != RunKind::LocalTask || run.required_isolation != IsolationClass::DirectProcess
-        {
-            return Err(isolation_unavailable());
-        }
+        self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
         let path =
             self.scope.admitted_worktree_for_common_directory(Path::new(&run.repository_id))?;
@@ -281,7 +414,11 @@ impl RunServices {
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         let record = self.store.get_agent_run(run_id).await?;
-        if !self.launch.proves_local_task_ref(&record.task_ref) {
+        #[cfg(feature = "test-support")]
+        if run.required_isolation == IsolationClass::DirectProcess
+            && (run.kind != RunKind::LocalTask
+                || !self.launch.proves_local_task_ref(&record.task_ref))
+        {
             return Err(isolation_unavailable());
         }
         if record.run.revision != run.revision || record.run.state != RunState::Queued {
@@ -328,12 +465,10 @@ impl RunServices {
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
                 let store = Arc::clone(&self.store);
+                let queue_notify = Arc::clone(&self.queue_notify);
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
-                    if let Err(error) = terminal.await {
-                        eprintln!("agent run terminal observation failed: {error}");
-                        return;
-                    }
+                    let terminal_result = terminal.await;
                     let mut entries = live.lock().await;
                     let Some(entry) = entries.get(&run_id) else {
                         return;
@@ -355,16 +490,32 @@ impl RunServices {
                             return;
                         }
                     };
-                    match lifecycle
-                        .settle(
-                            run_id,
-                            current.run.revision,
-                            entry.permit.as_ref(),
-                            entry.handle.as_ref(),
-                            now,
-                        )
-                        .await
-                    {
+                    let settled = match terminal_result {
+                        Ok(()) => {
+                            lifecycle
+                                .settle(
+                                    run_id,
+                                    current.run.revision,
+                                    entry.permit.as_ref(),
+                                    entry.handle.as_ref(),
+                                    now,
+                                )
+                                .await
+                        }
+                        Err(error) => {
+                            eprintln!("agent run terminal observation failed: {error}");
+                            lifecycle
+                                .block_terminal_observation(
+                                    run_id,
+                                    current.run.revision,
+                                    entry.permit.as_ref(),
+                                    entry.handle.as_ref(),
+                                    now,
+                                )
+                                .await
+                        }
+                    };
+                    match settled {
                         Ok(settled)
                             if matches!(
                                 settled.run.state,
@@ -374,6 +525,7 @@ impl RunServices {
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     entries.remove(&run_id);
+                                    queue_notify.notify_one();
                                 }
                                 Err(error) => eprintln!("agent run cleanup failed: {error}"),
                             }
@@ -488,6 +640,19 @@ impl RunServices {
         Ok(record.run)
     }
 
+    pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
+        let run = self.get(run_id).await?;
+        if run.required_isolation != IsolationClass::MicroVm
+            || run.actual_isolation == Some(IsolationClass::DirectProcess)
+        {
+            return Err(isolation_unavailable());
+        }
+        self.store
+            .get_microvm_session_for_run(run_id)
+            .await?
+            .ok_or_else(|| run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() }))
+    }
+
     pub async fn list(
         &self,
         repository_path: String,
@@ -496,6 +661,142 @@ impl RunServices {
     ) -> Result<AgentRunPage> {
         let repository_id = self.admit_path(&repository_path)?;
         self.store.list_agent_runs(repository_id, cursor, limit).await
+    }
+
+    pub async fn list_worktree_ownership(
+        &self,
+        repository_path: String,
+    ) -> Result<AgentWorktreeOwnershipSnapshot> {
+        validate_agent_run_repository_path(&repository_path)?;
+        let path = Path::new(&repository_path);
+        if !path_available(path)? {
+            return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path });
+        }
+        let repository_id = match self.admit_path(&repository_path) {
+            Ok(repository_id) => repository_id,
+            Err(error) => {
+                if !path_available(path)? {
+                    return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable {
+                        repository_path,
+                    });
+                }
+                return Err(error);
+            }
+        };
+        let worktrees = match list_worktrees(&repository_path) {
+            Ok(worktrees) => worktrees,
+            Err(error) => {
+                if !path_available(path)? {
+                    return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable {
+                        repository_path,
+                    });
+                }
+                return Err(error);
+            }
+        };
+        let mut records: HashMap<String, Vec<AgentRunRecord>> = HashMap::new();
+        let mut cursor = None;
+        loop {
+            let page = self
+                .store
+                .list_agent_runs(repository_id.clone(), cursor, AGENT_RUN_PAGE_LIMIT)
+                .await?;
+            for run in page.rows {
+                if let Some(path) = run.worktree_path
+                    && run.disposition != WorktreeDisposition::Removed
+                {
+                    let record = self.store.get_agent_run(run.run_id).await?;
+                    if record.run.repository_id == repository_id
+                        && record.run.worktree_path.as_deref() == Some(path.as_str())
+                    {
+                        records.entry(path).or_default().push(record);
+                    }
+                }
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let mut rows = Vec::with_capacity(worktrees.len());
+        let mut listed_paths = HashSet::with_capacity(worktrees.len());
+        for worktree in worktrees {
+            listed_paths.insert(worktree.path.clone());
+            let mut availability = if worktree.prunable
+                || worktree.unavailable_reason.is_some()
+                || !path_available(Path::new(&worktree.path))?
+            {
+                AgentWorktreeAvailability::Unavailable
+            } else {
+                AgentWorktreeAvailability::Available
+            };
+            let mut owner = None;
+            if availability == AgentWorktreeAvailability::Available
+                && let Some(candidates) = records.get(&worktree.path)
+            {
+                for record in candidates {
+                    let worktree_id = record.run.worktree_id.ok_or_else(persistence)?;
+                    let admin_identity =
+                        record.worktree_admin_identity.as_ref().ok_or_else(persistence)?;
+                    let root = Path::new(&worktree.path).parent().ok_or_else(persistence)?;
+                    let identity = AgentWorktreeIdentity {
+                        repository_id: repository_id.clone(),
+                        worktree_id,
+                        canonical_path: PathBuf::from(&worktree.path),
+                        admin_identity: admin_identity.clone(),
+                    };
+                    match inspect_agent_worktree(&repository_path, root, &identity) {
+                        Ok(_) => {
+                            if owner.is_some() {
+                                return Err(persistence());
+                            }
+                            owner = Some(AgentWorktreeOwner {
+                                repository_id: repository_id.clone(),
+                                worktree_id,
+                                worktree_path: worktree.path.clone(),
+                                run_id: record.run.run_id,
+                                state: record.run.state,
+                            });
+                        }
+                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            if !path_available(Path::new(&worktree.path))? {
+                availability = AgentWorktreeAvailability::Unavailable;
+                owner = None;
+            }
+            rows.push(AgentWorktreeOwnership { worktree, owner, availability });
+        }
+        let mut vanished_paths = records
+            .keys()
+            .filter(|recorded_path| !listed_paths.contains(*recorded_path))
+            .cloned()
+            .collect::<Vec<_>>();
+        vanished_paths.sort();
+        for vanished_path in vanished_paths {
+            if path_available(Path::new(&vanished_path))? {
+                continue;
+            }
+            rows.push(AgentWorktreeOwnership {
+                worktree: shared_types::Worktree {
+                    path: vanished_path,
+                    branch_name: None,
+                    head_oid: None,
+                    locked: false,
+                    lock_reason: None,
+                    prunable: true,
+                    unavailable_reason: None,
+                },
+                owner: None,
+                availability: AgentWorktreeAvailability::Unavailable,
+            });
+        }
+        if !path_available(path)? {
+            return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path });
+        }
+        Ok(AgentWorktreeOwnershipSnapshot::Available { rows })
     }
 
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
@@ -508,9 +809,11 @@ impl RunServices {
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
-        if record.run.kind != RunKind::LocalTask
-            || record.run.required_isolation != IsolationClass::DirectProcess
-            || !self.launch.proves_local_task_ref(&record.task_ref)
+        self.select_runner(record.run.required_isolation)?;
+        #[cfg(feature = "test-support")]
+        if record.run.required_isolation == IsolationClass::DirectProcess
+            && (record.run.kind != RunKind::LocalTask
+                || !self.launch.proves_local_task_ref(&record.task_ref))
         {
             return Err(isolation_unavailable());
         }
@@ -521,7 +824,15 @@ impl RunServices {
         if record.run.state != RunState::Paused {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        let launch = self
+            .launch
+            .resolve(LOCAL_TASK_PROFILE)
+            .map_err(|_| launch_unavailable(record.run.required_isolation))?;
+        self.validate_guest_launch(record.run.required_isolation)?;
+        let _dispatch = self.dispatch_lock.lock().await;
+        if count_active(self.store.as_ref()).await? >= self.capacity {
+            return Err(run_error(AgentRunError::Capacity));
+        }
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
@@ -572,24 +883,78 @@ impl RunServices {
         self.store.agent_run_events_since(repository_id, sequence, AGENT_RUN_PAGE_LIMIT).await
     }
 
+    pub async fn replay_events_since(
+        &self,
+        repository_path: String,
+        sequence: u64,
+    ) -> Result<AgentRunReplay> {
+        let repository_id = self.admit_path(&repository_path)?;
+        let events = self
+            .store
+            .agent_run_events_since(repository_id, sequence, AGENT_RUN_REPLAY_CAPACITY)
+            .await?;
+        Ok(classify_run_replay(sequence, events))
+    }
+
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
+        let mut queued = false;
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-            for record in page.rows {
+            for mut record in page.rows {
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
-                let unavailable =
+                let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
                 let owner_live = if unavailable
-                    || matches!(
-                        record.run.state,
-                        RunState::Queued | RunState::Paused | RunState::RecoveryBlocked
-                    ) {
+                    || matches!(record.run.state, RunState::Queued | RunState::Paused)
+                {
                     false
                 } else {
                     self.owner_live(&record)?
+                };
+                let lost_local_handle = self.reconciled.load(Ordering::Acquire)
+                    && owner_live
+                    && record.run.state == RunState::Running
+                    && !self.live.lock().await.contains_key(&record.run.run_id);
+                let mut recovery_refused = false;
+                if !unavailable
+                    && !owner_live
+                    && matches!(record.run.state, RunState::Preparing | RunState::RecoveryBlocked)
+                    && record.run.worktree_id.is_none()
+                {
+                    match self.recover_orphan(&record).await {
+                        Ok(Some(recovered)) => {
+                            record = recovered;
+                            report.settled =
+                                report.settled.checked_add(1).ok_or_else(persistence)?;
+                        }
+                        Ok(None) => {}
+                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                            unavailable = true
+                        }
+                        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+                            recovery_refused = true
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                let stop = if unavailable
+                    || owner_live
+                    || recovery_refused
+                    || matches!(record.run.state, RunState::Queued | RunState::Paused)
+                {
+                    RunnerStopVerdict::Unknown
+                } else {
+                    match self.runner.recover_lost(record.run.run_id, record.run.attempt).await {
+                        Ok(verdict) => verdict,
+                        Err(Error::AgentRun {
+                            reason:
+                                AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
+                        }) => RunnerStopVerdict::Unknown,
+                        Err(error) => return Err(error),
+                    }
                 };
                 let transition = if unavailable {
                     match record.run.state {
@@ -609,10 +974,33 @@ impl RunServices {
                         }
                         _ => Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged)),
                     }
+                } else if lost_local_handle {
+                    Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed))
                 } else {
                     match record.run.state {
-                        RunState::Queued | RunState::Paused | RunState::RecoveryBlocked => None,
+                        RunState::Queued | RunState::Paused => None,
                         _ if owner_live => None,
+                        RunState::RecoveryBlocked
+                        | RunState::Preparing
+                        | RunState::Running
+                        | RunState::Pausing
+                        | RunState::Cancelling
+                            if !matches!(
+                                stop,
+                                RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed
+                            ) =>
+                        {
+                            Some(if record.run.state == RunState::Cancelling {
+                                RunTransition::Cancelled
+                            } else {
+                                RunTransition::Failed(RunFailure::RunnerLost)
+                            })
+                        }
+                        RunState::RecoveryBlocked
+                            if record.run.failure == Some(RunFailure::StopUnconfirmed) =>
+                        {
+                            None
+                        }
                         _ => Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)),
                     }
                 };
@@ -626,7 +1014,9 @@ impl RunServices {
                     }
                     None => record.run,
                 };
-                if unavailable && settled.state == RunState::Failed && settled.worktree_id.is_some()
+                if matches!(settled.state, RunState::Failed | RunState::Cancelled)
+                    && settled.worktree_id.is_some()
+                    && settled.disposition == WorktreeDisposition::Active
                 {
                     let current = self.store.get_agent_run(settled.run_id).await?;
                     settled = transition_record_async(
@@ -640,20 +1030,160 @@ impl RunServices {
                 if settled.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;
                 }
+                queued |= settled.state == RunState::Queued;
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
                     self.reconciled.store(true, Ordering::Release);
+                    if queued {
+                        self.start_queue_worker();
+                        self.queue_notify.notify_one();
+                    }
                     return Ok(report);
                 }
             }
         }
     }
 
+    fn start_queue_worker(&self) {
+        if self.queue_worker_started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let services = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if Arc::strong_count(&services.queue_lifetime) == 1 {
+                    break;
+                }
+                let interval = match services.drain_queue().await {
+                    Ok(true) => QUEUE_RETRY_INTERVAL,
+                    Ok(false) => QUEUE_IDLE_INTERVAL,
+                    Err(error) => {
+                        eprintln!("agent run queue dispatch failed: {error}");
+                        QUEUE_RETRY_INTERVAL
+                    }
+                };
+                tokio::select! {
+                    () = services.queue_notify.notified() => {}
+                    () = tokio::time::sleep(interval) => {}
+                }
+            }
+        });
+    }
+
+    async fn drain_queue(&self) -> Result<bool> {
+        let mut cursor = None;
+        let mut queued = Vec::new();
+        let mut pending = false;
+        loop {
+            let page =
+                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            queued.extend(
+                page.rows.into_iter().filter(|record| record.run.state == RunState::Queued),
+            );
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        queued.sort_by_key(|record| (record.run.created_at_ms, record.run.run_id.to_hex()));
+        for record in queued {
+            if self.admit_record(&record).is_err() {
+                self.fail_queued(record.run.run_id, RunFailure::WorktreeChanged).await?;
+                continue;
+            }
+            if self.select_runner(record.run.required_isolation).is_err() {
+                self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                continue;
+            }
+            let launch = match self.launch.resolve(LOCAL_TASK_PROFILE) {
+                Ok(launch) => launch,
+                Err(_) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+            };
+            if self.validate_guest_launch(record.run.required_isolation).is_err() {
+                self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                continue;
+            }
+            let run_id = record.run.run_id;
+            match self.try_dispatch(record.run, launch).await {
+                Ok(run) => pending |= run.state == RunState::Queued,
+                Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::IsolationUnavailable).await?;
+                }
+                Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::WorktreeChanged).await?;
+                }
+                Err(error) => {
+                    pending = true;
+                    eprintln!("agent run queued dispatch failed: {error}");
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.state == RunState::Queued {
+            transition_record_async(self.store.as_ref(), &current, RunTransition::Failed(failure))
+                .await?;
+        }
+        Ok(())
+    }
+
     fn run_root(&self) -> Result<PathBuf> {
         std::fs::create_dir_all(&self.root).map_err(|_| persistence())?;
         self.root.canonicalize().map_err(|_| persistence())
+    }
+
+    async fn recover_orphan(&self, record: &AgentRunRecord) -> Result<Option<AgentRunRecord>> {
+        let root = self.run_root().map_err(|_| {
+            run_error(AgentRunError::WorktreeChanged { run_id: record.run.run_id.to_hex() })
+        })?;
+        let path = root.join(record.run.run_id.to_hex());
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Err(run_error(AgentRunError::WorktreeChanged {
+                    run_id: record.run.run_id.to_hex(),
+                }));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => {
+                return Err(run_error(AgentRunError::WorktreeChanged {
+                    run_id: record.run.run_id.to_hex(),
+                }));
+            }
+        }
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let admission = Arc::new(self.scope.admit(&repository)?);
+        let repository_path = repository.to_str().ok_or_else(persistence)?.to_owned();
+        let owner = format!("{RUN_OWNER_PREFIX}{}", record.run.run_id);
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let permit = Arc::new(
+            gate.acquire_run_lease(admission, &owner, &record.task_ref, &path)
+                .map_err(map_lease_conflict)?,
+        );
+        let recovered = self
+            .lifecycle
+            .recover_orphan(
+                record.run.run_id,
+                record.run.revision,
+                RepositoryLeaseScope {
+                    repository_path: &repository_path,
+                    leased_root: &root,
+                    permit: &permit,
+                },
+                now_ms()?.max(record.run.updated_at_ms),
+            )
+            .await?;
+        Ok(Some(recovered))
     }
 
     fn admit_path(&self, path: &str) -> Result<String> {
@@ -811,11 +1341,13 @@ impl RunServices {
                 }
                 self.paused_proofs.lock().await.insert(run_id, proof);
                 live.remove(&run_id);
+                self.queue_notify.notify_one();
                 return Ok(result.run);
             }
             if result.run.state == RunState::Cancelled {
                 let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);
+                self.queue_notify.notify_one();
                 return Ok(cleaned.run);
             }
             return Ok(result.run);
@@ -827,11 +1359,15 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
+        let queued = record.run.state == RunState::Queued;
         let controlled = self
             .scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let admission = Arc::new(scope.admit(&path)?);
                 job.checkpoint()?;
+                if queued {
+                    return apply_control(store.as_ref(), run_id, revision, action);
+                }
                 let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
                 let guard = gate.acquire(admission).map_err(map_lease_conflict)?;
                 let mut outcome = None;
@@ -849,7 +1385,12 @@ impl RunServices {
             && record.run.state == RunState::Paused
             && controlled.state == RunState::Cancelled
         {
-            return self.cleanup_paused_cancel(&record).await;
+            let cleaned = self.cleanup_paused_cancel(&record).await?;
+            self.queue_notify.notify_one();
+            return Ok(cleaned);
+        }
+        if matches!(action, Control::Cancel) {
+            self.queue_notify.notify_one();
         }
         Ok(controlled)
     }
@@ -874,7 +1415,7 @@ impl RunServices {
             )
             .map_err(map_lease_conflict)?,
         );
-        let proof = self.paused_proofs.lock().await.get(&run_id).copied();
+        let proof = self.paused_proofs.lock().await.get(&run_id).cloned();
         let Some(proof) = proof else {
             let retained = transition_record_async(
                 self.store.as_ref(),
@@ -996,12 +1537,26 @@ async fn transition_record_async(
     store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
 }
 
-fn count_active(store: &SqlStore) -> Result<usize> {
+async fn count_active(store: &SqlStore) -> Result<usize> {
     let mut cursor = None;
     let mut count = 0usize;
     loop {
-        let page = block_on(store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT))?;
-        count = count.checked_add(page.rows.len()).ok_or_else(persistence)?;
+        let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+        let active = page
+            .rows
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record.run.state,
+                    RunState::Preparing
+                        | RunState::Running
+                        | RunState::Pausing
+                        | RunState::Cancelling
+                        | RunState::RecoveryBlocked
+                ) && record.owner_instance_id.is_some()
+            })
+            .count();
+        count = count.checked_add(active).ok_or_else(persistence)?;
         match page.next_cursor {
             Some(next) => cursor = Some(next),
             None => return Ok(count),
@@ -1009,12 +1564,14 @@ fn count_active(store: &SqlStore) -> Result<usize> {
     }
 }
 
-fn has_unresolved_owner(store: &SqlStore, repository_id: &str) -> Result<bool> {
+async fn has_unresolved_owner(store: &SqlStore, repository_id: &str) -> Result<bool> {
     let mut cursor = None;
     loop {
-        let page = block_on(store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT))?;
+        let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
         if page.rows.iter().any(|record| {
-            record.run.repository_id == repository_id && record.owner_instance_id.is_some()
+            record.run.repository_id == repository_id
+                && record.run.state != RunState::Paused
+                && record.owner_instance_id.is_some()
         }) {
             return Ok(true);
         }
@@ -1046,8 +1603,32 @@ fn existing_run(
     }
 }
 
+pub fn classify_run_replay(sequence: u64, events: Vec<AgentRunEvent>) -> AgentRunReplay {
+    let mut next_sequence = sequence;
+    let mut gap_after_sequence = None;
+    for event in &events {
+        if event.sequence != next_sequence.saturating_add(1) && gap_after_sequence.is_none() {
+            gap_after_sequence = Some(next_sequence);
+        }
+        next_sequence = event.sequence;
+    }
+    AgentRunReplay { events, next_sequence, gap_after_sequence }
+}
+
 fn repository_id(path: &Path) -> Result<String> {
     path.to_str().map(str::to_owned).ok_or_else(|| run_error(AgentRunError::InvalidRequest))
+}
+
+fn path_available(path: &Path) -> Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Repo {
+            operation: WORKTREE_OWNERSHIP_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        }),
+    }
 }
 
 fn now_ms() -> Result<i64> {
@@ -1067,6 +1648,10 @@ fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
     })
+}
+
+fn launch_unavailable(isolation: IsolationClass) -> Error {
+    run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
 }
 
 fn invalid_transition(from: RunState, to: RunState) -> Error {

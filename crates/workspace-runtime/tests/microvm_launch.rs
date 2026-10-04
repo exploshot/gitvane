@@ -1,0 +1,376 @@
+#![cfg(unix)]
+
+use agents::{
+    AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RunContext, RunHandle,
+    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+};
+use shared_errors::{AgentRunError, Error, MicroVmSessionId};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunRequest, IsolationClass, RunAttempt, RunKind, RunState,
+};
+use shared_types::microvm::{GuestArchitecture, SessionDescription, TeardownReport};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use store::{NewMicroVmRecord, open_app_sql_store};
+use tokio::sync::watch;
+use tokio::time::timeout;
+use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const HOST_PROGRAM: &str = "/bin/sh";
+const HOST_SECRET: &str = "fixture-host-secret";
+const HOST_ENVIRONMENT: &str = "GITVANE_TEST_SECRET";
+const GUEST_ARGUMENT: &str = "--review";
+const GUEST_PROGRAM: &str = "codex";
+const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
+const UNKNOWN_PROFILE: &str = "unknown";
+const WORKERS: usize = 1;
+const TASK_REF: &str = "fixture-task";
+const EXPECTED_STARTS: usize = 2;
+const EXPECTED_STOPS: usize = 3;
+const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct FakeVmRunner {
+    starts: AtomicUsize,
+    stops: Arc<AtomicUsize>,
+}
+
+struct FakeVmHandle {
+    session_id: MicroVmSessionId,
+    status: watch::Sender<RunnerLiveness>,
+    stops: Arc<AtomicUsize>,
+}
+
+impl MicroVmBackendHandle for FakeVmHandle {
+    fn session_id(&self) -> MicroVmSessionId {
+        self.session_id.clone()
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn take_events(
+        &self,
+    ) -> shared_errors::Result<tokio::sync::mpsc::Receiver<shared_types::microvm::SessionEvent>>
+    {
+        let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+        Ok(receiver)
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id.clone();
+        let stops = Arc::clone(&self.stops);
+        Box::pin(async move {
+            stops.fetch_add(1, Ordering::SeqCst);
+            Ok(TeardownReport {
+                session_id,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+}
+
+impl AgentRunner for FakeVmRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        let stops = Arc::clone(&self.stops);
+        Box::pin(async move {
+            let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            RunHandle::micro_vm(
+                context.run_id,
+                context.attempt,
+                Box::new(FakeVmHandle { session_id, status, stops }),
+            )
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+fn trusted_profile() -> RunLaunchConfig {
+    let mut config = RunLaunchConfig::default();
+    config
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(HOST_PROGRAM),
+            vec![OsString::from(HOST_SECRET)],
+            vec![(OsString::from(HOST_ENVIRONMENT), OsString::from(HOST_SECRET))],
+        )
+        .expect("trusted profile");
+    config
+}
+
+#[test]
+fn guest_profile_has_identifiers_without_host_path_or_secret() {
+    let mut config = trusted_profile();
+    config
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            vec![GUEST_ARGUMENT.to_owned()],
+            vec![GUEST_ENVIRONMENT.to_owned()],
+        )
+        .expect("guest identifiers");
+    let profile = config.resolve_guest(LOCAL_TASK_PROFILE).expect("guest profile");
+    assert_eq!(profile.program, GUEST_PROGRAM);
+    assert_eq!(profile.arguments, [GUEST_ARGUMENT]);
+    assert_eq!(profile.environment_names, [GUEST_ENVIRONMENT]);
+    let printed = format!("{profile:?}");
+    assert!(!printed.contains(HOST_PROGRAM));
+    assert!(!printed.contains(HOST_SECRET));
+    assert!(!printed.contains(HOST_ENVIRONMENT));
+}
+
+#[test]
+fn unknown_and_malformed_guest_profiles_refuse() {
+    let mut config = trusted_profile();
+    let cases = [
+        (UNKNOWN_PROFILE, vec![GUEST_ARGUMENT.to_owned()]),
+        (LOCAL_TASK_PROFILE, vec![HOST_PROGRAM.to_owned()]),
+        (LOCAL_TASK_PROFILE, vec![format!("--token={HOST_SECRET}")]),
+    ];
+    let population = cases.len();
+    assert!(population > 0);
+    assert!(matches!(
+        config.insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            "unknown-cli".to_owned(),
+            vec![],
+            vec![]
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let mut refused = 0;
+    for (name, arguments) in cases {
+        if name == UNKNOWN_PROFILE {
+            assert!(matches!(
+                config.resolve_guest(name),
+                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+            ));
+        } else {
+            assert!(matches!(
+                config.insert_guest(name.to_owned(), GUEST_PROGRAM.to_owned(), arguments, vec![]),
+                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+            ));
+        }
+        refused += 1;
+    }
+    assert_eq!(refused, population);
+    assert!(matches!(
+        config.resolve_guest(LOCAL_TASK_PROFILE),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+}
+
+#[tokio::test]
+async fn absent_micro_vm_runner_refuses_without_process_fallback() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let path = scratch.path().join("repository");
+    git2::Repository::init(&path).expect("repository");
+    let path = path.canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let leases = Arc::new(
+        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
+    );
+    let mut launch = trusted_profile();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
+    let services = RunServices::new_isolated(
+        scope,
+        store,
+        GitScheduler::default(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        scratch.path().join("runs"),
+        launch,
+    )
+    .expect("run services");
+    assert!(matches!(
+        services.select_runner(IsolationClass::MicroVm),
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    assert!(matches!(
+        services.select_runner(IsolationClass::DirectProcess),
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    let missing = scratch.path().join("missing-bundle");
+    assert!(
+        workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&missing, scratch.path())
+            .is_err()
+    );
+    let request = AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
+        path.to_str().expect("path UTF-8").to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+    )
+    .expect("request");
+    assert!(matches!(
+        services.submit(request).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn fake_micro_vm_starts_resumes_and_cancels() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let path = scratch.path().join("repository");
+    let repository = git2::Repository::init(&path).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let path = path.canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let leases = Arc::new(
+        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
+    );
+    let mut launch = trusted_profile();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            vec![GUEST_ARGUMENT.to_owned()],
+            vec![GUEST_ENVIRONMENT.to_owned()],
+        )
+        .expect("guest profile");
+    let runner = Arc::new(FakeVmRunner::default());
+    let runner_trait: Arc<dyn AgentRunner> = runner.clone();
+    let services = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        GitScheduler::default(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        scratch.path().join("runs"),
+        launch,
+    )
+    .expect("run services")
+    .with_runner_for_test(runner_trait);
+    assert_eq!(
+        services.select_runner(IsolationClass::MicroVm).expect("VM runner").isolation(),
+        IsolationClass::MicroVm
+    );
+    timeout(SERVICE_AWAIT_TIMEOUT, services.reconcile())
+        .await
+        .expect("reconcile timeout")
+        .expect("reconcile");
+    let request = AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
+        path.to_str().expect("path UTF-8").to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+    )
+    .expect("request");
+    let started = timeout(SERVICE_AWAIT_TIMEOUT, services.submit(request))
+        .await
+        .expect("start VM timeout")
+        .expect("start VM");
+    assert_eq!(started.state, RunState::Running);
+    assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    let description = SessionDescription::new(
+        started.run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        "a".repeat(64),
+    )
+    .expect("description");
+    store
+        .record_microvm_preparing(NewMicroVmRecord {
+            session: description.clone(),
+            run_fence: 1,
+            sidecar_digest: None,
+            process_identity: HOST_SECRET.to_owned(),
+            scratch_path: scratch.path().to_str().expect("host path").to_owned(),
+            worktree_identity: "fixture-worktree".to_owned(),
+        })
+        .await
+        .expect("record session");
+    let returned = services.get_session_description(started.run_id).await.expect("session");
+    assert_eq!(returned, description);
+    let serialized = serde_json::to_string(&returned).expect("serialized session");
+    assert!(!serialized.contains(HOST_SECRET));
+    assert!(!serialized.contains(scratch.path().to_str().expect("host path")));
+    let paused = timeout(SERVICE_AWAIT_TIMEOUT, services.pause(started.run_id, started.revision))
+        .await
+        .expect("pause VM timeout")
+        .expect("pause VM");
+    assert_eq!(paused.state, RunState::Paused);
+    let resumed = timeout(SERVICE_AWAIT_TIMEOUT, services.resume(paused.run_id, paused.revision))
+        .await
+        .expect("resume VM timeout")
+        .expect("resume VM");
+    assert_eq!(resumed.state, RunState::Running);
+    let cancelled =
+        timeout(SERVICE_AWAIT_TIMEOUT, services.cancel(resumed.run_id, resumed.revision))
+            .await
+            .expect("cancel VM timeout")
+            .expect("cancel VM");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(
+        services.get_session_description(cancelled.run_id).await.expect("recorded session"),
+        description
+    );
+    assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
+    assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
+}

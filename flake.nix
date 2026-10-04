@@ -106,6 +106,31 @@
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
         {
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            agent-guest-image = import ./nix/agent-guest-image.nix {
+              inherit pkgs pkgsUnstable system;
+              nixpkgsRevision = nixpkgs.rev;
+            };
+            cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
+              inherit pkgs;
+              name = "cloud-hypervisor";
+              package = pkgs.pkgsStatic.cloud-hypervisor;
+            };
+            virtiofsd-sidecar = import ./nix/agent-sidecars.nix {
+              inherit pkgs;
+              name = "virtiofsd";
+              package = if pkgs.stdenv.hostPlatform.isAarch64 then
+                pkgs.pkgsStatic.virtiofsd.override {
+                  libcap_ng = pkgs.pkgsStatic.libcap_ng.overrideAttrs (previous: {
+                    env = (previous.env or { }) // {
+                      NIX_CFLAGS_COMPILE = "-mno-outline-atomics";
+                    };
+                  });
+                }
+              else pkgs.pkgsStatic.virtiofsd;
+            };
+          };
+
           devShells.default = pkgs.mkShell {
             buildInputs = [
               rustToolchain

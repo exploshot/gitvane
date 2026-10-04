@@ -1,6 +1,34 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    microvm_sessions (session_id) {
+        session_id -> Text,
+        run_id -> Text,
+        run_fence -> BigInt,
+        architecture -> Text,
+        isolation_class -> Text,
+        state -> Text,
+        guest_digest -> Text,
+        sidecar_digest -> Nullable<Text>,
+        process_identity -> Text,
+        scratch_path -> Text,
+        worktree_identity -> Text,
+        created_at_ms -> BigInt,
+        updated_at_ms -> BigInt,
+        oauth_revoked_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    microvm_residue (session_id, kind, identifier) {
+        session_id -> Text,
+        kind -> Text,
+        identifier -> Text,
+        observed_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
     recent_repository (profile, path) {
         profile -> Text,
         path -> Text,
@@ -750,6 +778,8 @@ diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id)
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
+diesel::joinable!(microvm_sessions -> agent_runs (run_id));
+diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
 diesel::joinable!(review_mark -> provider_account (provider_account_id));
 diesel::joinable!(review_mark -> provider_repository (provider_repository_id));
@@ -761,6 +791,8 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     agent_runs,
     agent_run_steps,
+    microvm_sessions,
+    microvm_residue,
     recent_repository,
     recent_repository_import,
     dropped_entity_change,

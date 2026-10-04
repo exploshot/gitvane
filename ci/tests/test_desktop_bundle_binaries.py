@@ -46,9 +46,13 @@ class DesktopBundleBinaryTests(unittest.TestCase):
 
     def test_wdio_and_release_smoke_validate_installed_deb(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        check = ('check_desktop_binaries.py /usr/bin/ngg '
-                 '/usr/bin/${TAURI_STRUCTURAL_HELPER};')
-        self.assertEqual(source.count(check), 2)
+        wdio = ('check_desktop_binaries.py /usr/bin/ngg '
+                '/usr/bin/${TAURI_STRUCTURAL_HELPER};')
+        release = ('check_desktop_binaries.py /usr/bin/ngg '
+                   '/usr/bin/${TAURI_STRUCTURAL_HELPER} /usr/bin/cloud-hypervisor '
+                   '/usr/bin/virtiofsd;')
+        self.assertEqual(source.count(wdio), 1)
+        self.assertEqual(source.count(release), 1)
 
 
 if __name__ == '__main__':

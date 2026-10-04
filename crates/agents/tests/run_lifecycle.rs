@@ -1,8 +1,9 @@
 use agents::{
-    DirectProcessRunner, LeaseError, LeaseId, LeaseService, PublicationPermit,
-    ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunLifecycle, RunTransition, SystemLeaseClock, apply_run_transition,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
+    PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence,
+    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope,
+    RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness,
+    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -239,6 +240,48 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
     RunLifecycle::new(store, Arc::new(DirectProcessRunner::new(leases)))
 }
 
+struct FencedRunner;
+
+impl AgentRunner for FencedRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::DirectProcess
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        let run_id = handle.run_id();
+        Box::pin(async move {
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
+        })
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        let run_id = handle.run_id();
+        Box::pin(async move {
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
+        })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Fenced) })
+    }
+}
+
+fn fenced_lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
+    RunLifecycle::new(store, Arc::new(FencedRunner))
+}
+
 async fn fixture_transition(
     store: &store::SqlStore,
     revision: u64,
@@ -294,7 +337,7 @@ async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     let initial = record(RunState::Queued, repository_id_text, None);
     store.insert_agent_run(initial).await.expect("insert");
-    let lifecycle = lifecycle(Arc::clone(&store));
+    let lifecycle = fenced_lifecycle(Arc::clone(&store));
     let prepared =
         fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
     let recorded = fixture_transition(
@@ -314,7 +357,7 @@ async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
                 leased_root: &runs_root,
                 permit: &lease,
             },
-            ReconcileObservation::StoppedAndFenced,
+            ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
         .await
@@ -342,7 +385,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
                 leased_root: Path::new("/repository/runs"),
                 permit: &lease,
             },
-            ReconcileObservation::Unknown,
+            ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
         .await
@@ -357,7 +400,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
                 leased_root: Path::new("/repository/runs"),
                 permit: &lease,
             },
-            ReconcileObservation::Unknown,
+            ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
         .await
@@ -371,7 +414,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
                 leased_root: Path::new("/repository/runs"),
                 permit: &lease,
             },
-            ReconcileObservation::StoppedAndFenced,
+            ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
         .await
@@ -384,7 +427,7 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
-    let lifecycle = lifecycle(Arc::clone(&store));
+    let lifecycle = fenced_lifecycle(Arc::clone(&store));
     let prepared =
         fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
     let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
@@ -396,7 +439,7 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
                 leased_root: Path::new("/repository/runs"),
                 permit: &lease,
             },
-            ReconcileObservation::StoppedAndFenced,
+            ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
         .await

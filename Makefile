@@ -292,6 +292,20 @@ license-audit: gate-lock-acquire
 test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
 
+GUEST_IMAGE_ARCH ?=
+.PHONY: guest-image
+guest-image: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	mkdir -p dist/guest-images; \
+	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"
+
+SIDECAR_ARCH ?=
+.PHONY: sidecars
+sidecars: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	mkdir -p dist/sidecars; \
+	$(DAGGER_RUN) sidecar-bundle --source=. --arch="$(SIDECAR_ARCH)" export --path="dist/sidecars/$(if $(SIDECAR_ARCH),$(SIDECAR_ARCH),native)"
+
 .PHONY: test-e2e-auto-fast-fixtures
 test-e2e-auto-fast-fixtures: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

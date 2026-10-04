@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::RepositoryAdmission;
@@ -34,6 +34,8 @@ const FIRST_REVISION: u64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
+const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
 
 struct LiveRun {
@@ -78,6 +80,7 @@ impl WorktreeAuthority for RunWorktreeAuthority {
     }
 }
 
+#[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
     store: Arc<SqlStore>,
@@ -85,7 +88,11 @@ pub struct RunServices {
     leases: Arc<LeaseService>,
     capacity: usize,
     admission: Arc<Mutex<()>>,
-    reconciled: AtomicBool,
+    reconciled: Arc<AtomicBool>,
+    dispatch_lock: Arc<AsyncMutex<()>>,
+    queue_worker_started: Arc<AtomicBool>,
+    queue_notify: Arc<Notify>,
+    queue_lifetime: Arc<()>,
     launch: RunLaunchConfig,
     root: PathBuf,
     lifecycle: Arc<RunLifecycle>,
@@ -118,7 +125,11 @@ impl RunServices {
             leases,
             capacity,
             admission: Arc::new(Mutex::new(())),
-            reconciled: AtomicBool::new(false),
+            reconciled: Arc::new(AtomicBool::new(false)),
+            dispatch_lock: Arc::new(AsyncMutex::new(())),
+            queue_worker_started: Arc::new(AtomicBool::new(false)),
+            queue_notify: Arc::new(Notify::new()),
+            queue_lifetime: Arc::new(()),
             launch,
             root,
             lifecycle,
@@ -134,7 +145,12 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.dispatch(run, launch).await
+        let admitted = self.try_dispatch(run, launch).await?;
+        if admitted.state == RunState::Queued {
+            self.start_queue_worker();
+            self.queue_notify.notify_one();
+        }
+        Ok(admitted)
     }
 
     #[cfg(feature = "test-support")]
@@ -166,9 +182,7 @@ impl RunServices {
         let repository_id = repository_id(admission.common())?;
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
-        let leases = Arc::clone(&self.leases);
         let serial = Arc::clone(&self.admission);
-        let capacity = self.capacity;
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
@@ -177,67 +191,43 @@ impl RunServices {
                     scope.admit(&path)?;
                     return Ok(existing);
                 }
-                let admission = Arc::new(scope.admit(&path)?);
-                let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
-                let guard = gate.acquire(Arc::clone(&admission)).map_err(map_lease_conflict)?;
-                let mut outcome = None;
-                guard
-                    .execute_with_publication(&mut |checkpoint| {
-                        job.checkpoint()?;
-                        checkpoint()?;
-                        if has_unresolved_owner(store.as_ref(), &repository_id)? {
-                            return Err(run_error(AgentRunError::LeaseFenced {
-                                run_id: request.run_id.to_hex(),
-                                attempt: FIRST_ATTEMPT,
-                            }));
-                        }
-                        let active = count_active(store.as_ref())?;
-                        if active >= capacity {
-                            return Err(run_error(AgentRunError::Capacity));
-                        }
-                        let run_id = request.run_id;
-                        let now = now_ms()?;
-                        let record = AgentRunRecord {
-                            run: AgentRun {
-                                run_id,
-                                run_group_id: RunGroupId::new(run_id.to_hex())?,
-                                repository_id: repository_id.clone(),
-                                worktree_id: None,
-                                worktree_path: None,
-                                kind: request.kind,
-                                state: RunState::Queued,
-                                required_isolation: required,
-                                actual_isolation: None,
-                                attempt: RunAttempt::new(FIRST_ATTEMPT),
-                                revision: FIRST_REVISION,
-                                disposition: WorktreeDisposition::None,
-                                failure: None,
-                                created_at_ms: now,
-                                updated_at_ms: now,
-                            },
-                            task_ref: request.task_ref.clone(),
-                            worktree_admin_identity: None,
-                            lease_id: None,
-                            lease_fence: None,
-                            owner_instance_id: None,
-                            ended_at_ms: None,
-                        };
-                        record.run.validate()?;
-                        match block_on(store.insert_agent_run(record.clone())) {
-                            Ok(()) => outcome = Some(record.run),
-                            Err(error) => {
-                                outcome = Some(
-                                    match existing_run(store.as_ref(), &request, &repository_id)? {
-                                        Some(existing) => existing,
-                                        None => return Err(error),
-                                    },
-                                );
-                            }
-                        }
-                        checkpoint()
-                    })
-                    .map_err(map_lease_conflict)?;
-                outcome.ok_or_else(missing_result)
+                scope.admit(&path)?;
+                job.checkpoint()?;
+                let run_id = request.run_id;
+                let now = now_ms()?;
+                let record = AgentRunRecord {
+                    run: AgentRun {
+                        run_id,
+                        run_group_id: RunGroupId::new(run_id.to_hex())?,
+                        repository_id: repository_id.clone(),
+                        worktree_id: None,
+                        worktree_path: None,
+                        kind: request.kind,
+                        state: RunState::Queued,
+                        required_isolation: required,
+                        actual_isolation: None,
+                        attempt: RunAttempt::new(FIRST_ATTEMPT),
+                        revision: FIRST_REVISION,
+                        disposition: WorktreeDisposition::None,
+                        failure: None,
+                        created_at_ms: now,
+                        updated_at_ms: now,
+                    },
+                    task_ref: request.task_ref.clone(),
+                    worktree_admin_identity: None,
+                    lease_id: None,
+                    lease_fence: None,
+                    owner_instance_id: None,
+                    ended_at_ms: None,
+                };
+                record.run.validate()?;
+                match block_on(store.insert_agent_run(record.clone())) {
+                    Ok(()) => Ok(record.run),
+                    Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
+                        Some(existing) => Ok(existing),
+                        None => Err(error),
+                    },
+                }
             })
             .await
     }
@@ -263,6 +253,27 @@ impl RunServices {
             request.task_ref,
             required,
         )
+    }
+
+    async fn try_dispatch(
+        &self,
+        run: AgentRun,
+        launch: agents::WorkerProcessLaunch,
+    ) -> Result<AgentRun> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        let record = self.store.get_agent_run(run.run_id).await?;
+        if record.run.state != RunState::Queued || record.run.revision != run.revision {
+            return Ok(record.run);
+        }
+        if count_active(self.store.as_ref()).await? >= self.capacity
+            || has_unresolved_owner(self.store.as_ref(), &run.repository_id).await?
+        {
+            return Ok(run);
+        }
+        match self.dispatch(run.clone(), launch).await {
+            Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
+            other => other,
+        }
     }
 
     async fn dispatch(
@@ -328,6 +339,7 @@ impl RunServices {
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
                 let store = Arc::clone(&self.store);
+                let queue_notify = Arc::clone(&self.queue_notify);
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
                     if let Err(error) = terminal.await {
@@ -374,6 +386,7 @@ impl RunServices {
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     entries.remove(&run_id);
+                                    queue_notify.notify_one();
                                 }
                                 Err(error) => eprintln!("agent run cleanup failed: {error}"),
                             }
@@ -522,6 +535,10 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        let _dispatch = self.dispatch_lock.lock().await;
+        if count_active(self.store.as_ref()).await? >= self.capacity {
+            return Err(run_error(AgentRunError::Capacity));
+        }
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
@@ -575,6 +592,7 @@ impl RunServices {
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
+        let mut queued = false;
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
@@ -640,15 +658,87 @@ impl RunServices {
                 if settled.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;
                 }
+                queued |= settled.state == RunState::Queued;
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
                     self.reconciled.store(true, Ordering::Release);
+                    if queued {
+                        self.start_queue_worker();
+                        self.queue_notify.notify_one();
+                    }
                     return Ok(report);
                 }
             }
         }
+    }
+
+    fn start_queue_worker(&self) {
+        if self.queue_worker_started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let services = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if Arc::strong_count(&services.queue_lifetime) == 1 {
+                    break;
+                }
+                let interval = match services.drain_queue().await {
+                    Ok(true) => QUEUE_RETRY_INTERVAL,
+                    Ok(false) => QUEUE_IDLE_INTERVAL,
+                    Err(error) => {
+                        eprintln!("agent run queue dispatch failed: {error}");
+                        QUEUE_RETRY_INTERVAL
+                    }
+                };
+                tokio::select! {
+                    () = services.queue_notify.notified() => {}
+                    () = tokio::time::sleep(interval) => {}
+                }
+            }
+        });
+    }
+
+    async fn drain_queue(&self) -> Result<bool> {
+        let mut cursor = None;
+        let mut queued = Vec::new();
+        let mut pending = false;
+        loop {
+            let page =
+                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            queued.extend(
+                page.rows.into_iter().filter(|record| record.run.state == RunState::Queued),
+            );
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        queued.sort_by_key(|record| (record.run.created_at_ms, record.run.run_id.to_hex()));
+        for record in queued {
+            if self.admit_record(&record).is_err() {
+                let current = self.store.get_agent_run(record.run.run_id).await?;
+                if current.run.state == RunState::Queued {
+                    transition_record_async(
+                        self.store.as_ref(),
+                        &current,
+                        RunTransition::Failed(RunFailure::WorktreeChanged),
+                    )
+                    .await?;
+                }
+                continue;
+            }
+            let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+            match self.try_dispatch(record.run, launch).await {
+                Ok(run) => pending |= run.state == RunState::Queued,
+                Err(error) => {
+                    pending = true;
+                    eprintln!("agent run queued dispatch failed: {error}");
+                }
+            }
+        }
+        Ok(pending)
     }
 
     fn run_root(&self) -> Result<PathBuf> {
@@ -811,11 +901,13 @@ impl RunServices {
                 }
                 self.paused_proofs.lock().await.insert(run_id, proof);
                 live.remove(&run_id);
+                self.queue_notify.notify_one();
                 return Ok(result.run);
             }
             if result.run.state == RunState::Cancelled {
                 let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);
+                self.queue_notify.notify_one();
                 return Ok(cleaned.run);
             }
             return Ok(result.run);
@@ -827,11 +919,15 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
+        let queued = record.run.state == RunState::Queued;
         let controlled = self
             .scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let admission = Arc::new(scope.admit(&path)?);
                 job.checkpoint()?;
+                if queued {
+                    return apply_control(store.as_ref(), run_id, revision, action);
+                }
                 let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
                 let guard = gate.acquire(admission).map_err(map_lease_conflict)?;
                 let mut outcome = None;
@@ -849,7 +945,12 @@ impl RunServices {
             && record.run.state == RunState::Paused
             && controlled.state == RunState::Cancelled
         {
-            return self.cleanup_paused_cancel(&record).await;
+            let cleaned = self.cleanup_paused_cancel(&record).await?;
+            self.queue_notify.notify_one();
+            return Ok(cleaned);
+        }
+        if matches!(action, Control::Cancel) {
+            self.queue_notify.notify_one();
         }
         Ok(controlled)
     }
@@ -996,12 +1097,26 @@ async fn transition_record_async(
     store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
 }
 
-fn count_active(store: &SqlStore) -> Result<usize> {
+async fn count_active(store: &SqlStore) -> Result<usize> {
     let mut cursor = None;
     let mut count = 0usize;
     loop {
-        let page = block_on(store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT))?;
-        count = count.checked_add(page.rows.len()).ok_or_else(persistence)?;
+        let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+        let active = page
+            .rows
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record.run.state,
+                    RunState::Preparing
+                        | RunState::Running
+                        | RunState::Pausing
+                        | RunState::Cancelling
+                        | RunState::RecoveryBlocked
+                ) && record.owner_instance_id.is_some()
+            })
+            .count();
+        count = count.checked_add(active).ok_or_else(persistence)?;
         match page.next_cursor {
             Some(next) => cursor = Some(next),
             None => return Ok(count),
@@ -1009,12 +1124,14 @@ fn count_active(store: &SqlStore) -> Result<usize> {
     }
 }
 
-fn has_unresolved_owner(store: &SqlStore, repository_id: &str) -> Result<bool> {
+async fn has_unresolved_owner(store: &SqlStore, repository_id: &str) -> Result<bool> {
     let mut cursor = None;
     loop {
-        let page = block_on(store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT))?;
+        let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
         if page.rows.iter().any(|record| {
-            record.run.repository_id == repository_id && record.owner_instance_id.is_some()
+            record.run.repository_id == repository_id
+                && record.run.state != RunState::Paused
+                && record.owner_instance_id.is_some()
         }) {
             return Ok(true);
         }

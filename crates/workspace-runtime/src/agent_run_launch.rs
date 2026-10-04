@@ -25,7 +25,7 @@ const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const THIRD_PARTY_TASK_PREFIXES: &[&str] =
     &["provider", "pr", "review", "github", "gitlab", "thirdparty"];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
     local_task_refs: BTreeSet<String>,

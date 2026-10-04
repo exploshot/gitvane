@@ -6,7 +6,7 @@ async listAgentWorktreeOwners(repositoryPath: string) : Promise<Result<AgentWork
 async cancelAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
 async pauseAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
 async resumeAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
-async subscribeAgentRuns(repositoryPath: string, sinceSequence: number, channel: TAURI_CHANNEL<AgentRunEvent>) : Promise<Result<null, IpcError>> {
+async subscribeAgentRuns(repositoryPath: string, sinceSequence: number, channel: TAURI_CHANNEL<AgentRunReplay>) : Promise<Result<null, IpcError>> {
 async loadRecentRepositories(profile: RecentRepositoryProfile, legacyEntries: RecentRepositoryEntry[]) : Promise<Result<RecentRepositoryEntry[], IpcError>> {
 async replaceRecentRepositories(profile: RecentRepositoryProfile, entries: RecentRepositoryEntry[]) : Promise<Result<null, IpcError>> {
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {

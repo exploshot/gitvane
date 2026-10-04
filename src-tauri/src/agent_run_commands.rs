@@ -3,7 +3,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
 };
 use std::sync::Arc;
@@ -23,7 +23,7 @@ const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunLifecycleEvent {
     pub repository_path: String,
-    pub event: AgentRunEvent,
+    pub replay: AgentRunReplay,
 }
 
 pub fn initialize(
@@ -132,12 +132,12 @@ pub async fn resume_agent_run(
 pub async fn subscribe_agent_runs(
     repository_path: String,
     since_sequence: u64,
-    channel: Channel<AgentRunEvent>,
+    channel: Channel<AgentRunReplay>,
     services: State<'_, Arc<RunServices>>,
     app: AppHandle,
 ) -> std::result::Result<(), IpcError> {
     let services = Arc::clone(services.inner());
-    let initial = services.events_since(repository_path.clone(), since_sequence).await?;
+    let initial = services.replay_events_since(repository_path.clone(), since_sequence).await?;
     tauri::async_runtime::spawn(async move {
         if let Err(error) = stream_events(
             services,
@@ -160,14 +160,14 @@ pub async fn stream_events(
     services: Arc<RunServices>,
     repository_path: String,
     sequence: u64,
-    events: Vec<AgentRunEvent>,
-    channel: Channel<AgentRunEvent>,
+    replay: AgentRunReplay,
+    channel: Channel<AgentRunReplay>,
     lifetime: Duration,
     app: Option<AppHandle>,
 ) -> Result<()> {
     match tokio::time::timeout(
         lifetime,
-        poll_events(services, repository_path, sequence, events, channel, app),
+        poll_events(services, repository_path, sequence, replay, channel, app),
     )
     .await
     {
@@ -180,29 +180,29 @@ async fn poll_events(
     services: Arc<RunServices>,
     repository_path: String,
     mut sequence: u64,
-    mut events: Vec<AgentRunEvent>,
-    channel: Channel<AgentRunEvent>,
+    mut replay: AgentRunReplay,
+    channel: Channel<AgentRunReplay>,
     app: Option<AppHandle>,
 ) -> Result<()> {
     let mut interval = tokio::time::interval(AGENT_RUN_POLL_INTERVAL);
     loop {
-        if events.is_empty() {
+        if replay.events.is_empty() {
             interval.tick().await;
+            replay = services.replay_events_since(repository_path.clone(), sequence).await?;
+            continue;
         }
-        for event in events {
-            sequence = event.sequence;
-            if let Some(app) = &app {
-                AgentRunLifecycleEvent {
-                    repository_path: repository_path.clone(),
-                    event: event.clone(),
-                }
-                .emit(app)
-                .map_err(|_| Error::Ipc { detail: AGENT_RUN_EVENT_UNAVAILABLE.to_owned() })?;
+        if let Some(app) = &app {
+            AgentRunLifecycleEvent {
+                repository_path: repository_path.clone(),
+                replay: replay.clone(),
             }
-            channel
-                .send(event)
-                .map_err(|_| Error::Ipc { detail: AGENT_RUN_CHANNEL_UNAVAILABLE.to_owned() })?;
+            .emit(app)
+            .map_err(|_| Error::Ipc { detail: AGENT_RUN_EVENT_UNAVAILABLE.to_owned() })?;
         }
-        events = services.events_since(repository_path.clone(), sequence).await?;
+        channel
+            .send(replay.clone())
+            .map_err(|_| Error::Ipc { detail: AGENT_RUN_CHANNEL_UNAVAILABLE.to_owned() })?;
+        sequence = replay.next_sequence;
+        replay = services.replay_events_since(repository_path.clone(), sequence).await?;
     }
 }

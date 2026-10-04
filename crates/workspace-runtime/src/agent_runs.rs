@@ -1444,10 +1444,7 @@ pub fn classify_run_replay(sequence: u64, events: Vec<AgentRunEvent>) -> AgentRu
     let mut next_sequence = sequence;
     let mut gap_after_sequence = None;
     for event in &events {
-        if next_sequence != 0
-            && event.sequence != next_sequence.saturating_add(1)
-            && gap_after_sequence.is_none()
-        {
+        if event.sequence != next_sequence.saturating_add(1) && gap_after_sequence.is_none() {
             gap_after_sequence = Some(next_sequence);
         }
         next_sequence = event.sequence;

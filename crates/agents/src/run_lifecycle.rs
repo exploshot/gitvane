@@ -316,6 +316,9 @@ pub fn apply_run_transition(
         (Preparing, RunTransition::WorktreeRecovered { .. }) => {
             (Preparing, RunStepKind::WorktreeCreate)
         }
+        (RecoveryBlocked, RunTransition::WorktreeRecovered { .. }) => {
+            (Preparing, RunStepKind::WorktreeCreate)
+        }
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
@@ -386,6 +389,7 @@ pub fn apply_run_transition(
                 next.lease_id = Some(lease_id.clone());
                 next.lease_fence = Some(fence.get());
                 next.owner_instance_id = Some(owner_instance_id.clone());
+                next.run.failure = None;
             }
         }
         RunTransition::Started(isolation) => {
@@ -656,7 +660,9 @@ impl RunLifecycle {
         if current.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
-        if current.run.state != RunState::Preparing || current.run.worktree_id.is_some() {
+        if !matches!(current.run.state, RunState::Preparing | RunState::RecoveryBlocked)
+            || current.run.worktree_id.is_some()
+        {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
         self.check_reconcile_permit(&current, scope.permit.as_ref())?;

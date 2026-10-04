@@ -1130,3 +1130,85 @@ async fn reused_worktree_path_never_reattaches_old_run() {
     assert_eq!(blocked.run.worktree_id, Some(old.worktree_id));
     assert!(replacement.canonical_path.exists());
 }
+
+#[tokio::test]
+async fn restored_exact_worktree_settles_previously_blocked_attempt() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    std::fs::create_dir_all(&root).expect("worktree root");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    let identity = create_agent_worktree(
+        repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let (recorded, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(identity.clone()),
+        prepared.run.updated_at_ms,
+    )
+    .expect("record identity");
+    fixture
+        .store
+        .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
+        .await
+        .expect("persist identity");
+    let displaced = root.join("temporarily-displaced");
+    std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &recorded);
+    let first = restarted.reconcile().await.expect("blocked reconciliation");
+    assert_eq!(first.examined, 1);
+    assert_eq!(first.blocked, 1);
+    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
+    std::fs::rename(&displaced, &identity.canonical_path).expect("restore worktree");
+    let second = restarted.reconcile().await.expect("settled reconciliation");
+    assert_eq!(second.examined, 1);
+    assert_eq!(second.settled, 1);
+    let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.run.worktree_id, Some(identity.worktree_id));
+    assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+}
+
+#[tokio::test]
+async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    let orphan_path = root.join(prepared.run.run_id.to_hex());
+    std::fs::create_dir_all(&orphan_path).expect("unmatched orphan directory");
+    let (_scratch, path, restarted, store) = restart_with_proof(fixture, &prepared);
+    let first = restarted.reconcile().await.expect("blocked reconciliation");
+    assert_eq!(first.examined, 1);
+    assert_eq!(first.blocked, 1);
+    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
+    assert!(blocked.run.worktree_id.is_none());
+    std::fs::remove_dir(&orphan_path).expect("remove unmatched directory");
+    let identity = create_agent_worktree(
+        path.to_str().expect("repository path"),
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("exact orphan");
+    let artifact = identity.canonical_path.join(DIRTY_ARTIFACT);
+    std::fs::write(&artifact, b"dirty").expect("dirty artifact");
+    let second = restarted.reconcile().await.expect("recover and settle orphan");
+    assert_eq!(second.examined, 1);
+    assert_eq!(second.settled, 3);
+    let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.run.worktree_id, Some(identity.worktree_id));
+    assert_eq!(settled.worktree_admin_identity.as_deref(), Some(identity.admin_identity.as_str()));
+    assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+    assert!(artifact.exists());
+}

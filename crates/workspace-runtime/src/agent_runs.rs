@@ -635,7 +635,7 @@ impl RunServices {
                 let mut recovery_refused = false;
                 if !unavailable
                     && !owner_live
-                    && record.run.state == RunState::Preparing
+                    && matches!(record.run.state, RunState::Preparing | RunState::RecoveryBlocked)
                     && record.run.worktree_id.is_none()
                 {
                     match self.recover_orphan(&record).await {
@@ -692,11 +692,6 @@ impl RunServices {
                     match record.run.state {
                         RunState::Queued | RunState::Paused => None,
                         _ if owner_live => None,
-                        RunState::RecoveryBlocked
-                            if record.run.failure == Some(RunFailure::WorktreeChanged) =>
-                        {
-                            None
-                        }
                         RunState::RecoveryBlocked
                         | RunState::Preparing
                         | RunState::Running

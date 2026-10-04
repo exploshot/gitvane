@@ -44,7 +44,7 @@ const RAIL_WIDTH_CLASS_PREFIX = 'w-gc-'
 const TRAFFIC_LIGHT_BUTTON_SIZE_PX = 14
 const TRAFFIC_LIGHT_BUTTON_PITCH_PX = 20
 const TRAFFIC_LIGHT_BUTTON_COUNT = 3
-const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests'] as const
+const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests', 'agents'] as const
 
 type WindowConfig = { label: string; trafficLightPosition?: { x: number; y: number } }
 type TauriConfig = { app: { windows: WindowConfig[] } }

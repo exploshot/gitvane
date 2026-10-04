@@ -1,11 +1,63 @@
 <script setup lang="ts">
-import GcAgentActivity from '@/components/organisms/GcAgentActivity.vue'
-import GcDispatchAgentCard from '@/components/organisms/GcDispatchAgentCard.vue'
+import { onBeforeUnmount, watch } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcCard from '@/components/atoms/GcCard.vue'
+import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { AGENT_RUN_COPY, AGENT_RUN_GROUPS } from '@/constants/agentRuns'
+import { useAgentRunsStore } from '@/stores/agentRuns'
+import { useRepositoryStore } from '@/stores/repository'
+import type { AgentRunId } from '@/types/generated/bindings'
+import type { AgentRunAction } from '@/stores/agentRuns'
+
+const repository = useRepositoryStore()
+const agentRuns = useAgentRunsStore()
+
+watch(() => repository.repoPath, path => { void agentRuns.open(path) }, { immediate: true })
+onBeforeUnmount(() => { agentRuns.stop() })
+
+function act(runId: AgentRunId, action: AgentRunAction): void {
+  const run = agentRuns.runs[runId]
+  if (run !== undefined) void agentRuns.act(run, action)
+}
 </script>
 
 <template>
-  <div class="flex flex-col gap-gc-16">
-    <GcAgentActivity />
-    <GcDispatchAgentCard />
+  <div class="flex h-full min-h-0 flex-col gap-gc-16 overflow-auto" data-ui="agent-runs.view">
+    <h1 class="text-gc-16 font-semibold text-tx1">{{ AGENT_RUN_COPY.title }}</h1>
+    <GcCard v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable">
+      <GcEmptyState icon="warning" :line="AGENT_RUN_COPY.unavailable" :detail="AGENT_RUN_COPY.unavailableDetail" />
+      <GcButton v-if="repository.repoPath" class="mx-gc-14 mb-gc-12" @click="agentRuns.open(repository.repoPath)">{{ AGENT_RUN_COPY.retry }}</GcButton>
+    </GcCard>
+    <GcCard v-else-if="agentRuns.phase === 'loading'" data-ui="agent-runs.loading">
+      <GcEmptyState icon="spinner" :line="AGENT_RUN_COPY.loading" />
+    </GcCard>
+    <GcCard v-else-if="agentRuns.phase === 'error'" data-ui="agent-runs.error" class="p-gc-14">
+      <p>{{ AGENT_RUN_COPY.failed }}</p>
+      <p v-if="agentRuns.error" class="text-gc-11_5 text-tx3">{{ agentRuns.error }}</p>
+      <GcButton class="mt-gc-12" @click="agentRuns.open(repository.repoPath)">{{ AGENT_RUN_COPY.retry }}</GcButton>
+    </GcCard>
+    <template v-else-if="agentRuns.phase === 'ready'">
+      <GcCard v-if="Object.keys(agentRuns.runs).length === 0" data-ui="agent-runs.empty">
+        <GcEmptyState icon="agents" :line="AGENT_RUN_COPY.empty" />
+      </GcCard>
+      <template v-else>
+        <GcCard v-for="group in AGENT_RUN_GROUPS" :key="group" class="p-gc-14" :data-group="group">
+          <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.groups[group] }} ({{ agentRuns.groupedRuns[group].length }})</h2>
+          <ul>
+            <GcAgentRunRow v-for="run in agentRuns.groupedRuns[group]" :key="run.runId" :run="run" :busy="agentRuns.pending[run.runId] === true" @action="act" />
+          </ul>
+        </GcCard>
+      </template>
+      <GcCard class="p-gc-14" data-ui="agent-runs.worktrees">
+        <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.worktrees }}</h2>
+        <ul>
+          <li v-for="row in agentRuns.owners" :key="row.worktree.path" class="py-gc-6 text-gc-12 text-tx2">
+            <span>{{ row.worktree.path }}</span>
+            <span class="ml-gc-8 text-tx3">{{ row.availability === 'unavailable' || row.worktree.unavailableReason ? AGENT_RUN_COPY.worktreeUnavailable : row.owner?.runId ?? AGENT_RUN_COPY.noOwner }}</span>
+          </li>
+        </ul>
+      </GcCard>
+    </template>
   </div>
 </template>

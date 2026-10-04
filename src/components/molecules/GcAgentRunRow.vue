@@ -1,0 +1,22 @@
+<script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
+import { AGENT_RUN_COPY } from '@/constants/agentRuns'
+import type { AgentRun, AgentRunId } from '@/types/generated/bindings'
+
+defineProps<{ run: AgentRun; busy: boolean }>()
+const emit = defineEmits<{ action: [runId: AgentRunId, action: 'pause' | 'resume' | 'cancel'] }>()
+</script>
+
+<template>
+  <li class="flex items-center justify-between gap-gc-12 border-b border-bd py-gc-12" :data-run-id="run.runId">
+    <div class="min-w-0">
+      <p class="truncate text-gc-13 text-tx1">{{ run.runId }}</p>
+      <p v-if="run.worktreePath" class="truncate text-gc-11_5 text-tx3">{{ run.worktreePath }}</p>
+    </div>
+    <div class="flex shrink-0 gap-gc-6">
+      <GcButton v-if="run.state === 'running'" size="row" :disabled="busy" @click="emit('action', run.runId, 'pause')">{{ AGENT_RUN_COPY.pause }}</GcButton>
+      <GcButton v-if="run.state === 'paused'" size="row" :disabled="busy" @click="emit('action', run.runId, 'resume')">{{ AGENT_RUN_COPY.resume }}</GcButton>
+      <GcButton v-if="['queued', 'preparing', 'running', 'pausing', 'paused'].includes(run.state)" size="row" :disabled="busy" @click="emit('action', run.runId, 'cancel')">{{ AGENT_RUN_COPY.cancel }}</GcButton>
+    </div>
+  </li>
+</template>

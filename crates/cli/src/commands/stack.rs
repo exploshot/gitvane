@@ -251,7 +251,7 @@ enum StackResult {
     Restore(StackBackupRestore),
     SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
     Submit(StackSubmissionReceipt),
-    SubmitRecover(StackOperation),
+    SubmitRecover { operation: StackOperation, outcome: StackStepState },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -925,6 +925,12 @@ async fn submit_recover(
             }
         })
         .await?;
-    let text = views::stack::operation(&operation);
-    Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover(operation), text)
+    let outcome = operation
+        .steps
+        .iter()
+        .find(|step| step.ordinal == uncertain_action.ordinal)
+        .map(|step| step.state)
+        .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
+    let text = views::stack::submission_recovery(&operation, outcome);
+    Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover { operation, outcome }, text)
 }

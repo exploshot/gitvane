@@ -12,9 +12,10 @@ use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_d
 
 use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
 
-const LATEST_VERSION: &str = "00000000000061";
+const LATEST_VERSION: &str = "00000000000062";
+const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 61;
+const MIGRATION_COUNT: usize = 62;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
@@ -92,10 +93,12 @@ fn agent_run_migration_up_down_preserves_rows() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let newest = connection.revert_last_migration(MIGRATIONS).expect("revert microvm sessions");
+    assert_eq!(newest.to_string(), LATEST_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs");
-    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
     let before_versions = applied_migration_versions(&mut connection);
-    assert_eq!(before_versions.len(), MIGRATION_COUNT - 1);
+    assert_eq!(before_versions.len(), MIGRATION_COUNT - 2);
     assert_eq!(before_versions.last().map(String::as_str), Some(PREVIOUS_VERSION));
     let before_tables = user_table_names(&mut connection);
     assert!(before_tables.len() > 1);
@@ -106,7 +109,7 @@ fn agent_run_migration_up_down_preserves_rows() {
     .expect("existing row inserted");
 
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply agent runs");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), AGENT_RUNS_VERSION);
     let after_tables = user_table_names(&mut connection);
     assert_eq!(after_tables.len(), before_tables.len() + 2);
     assert!(after_tables.iter().any(|table| table == "agent_runs"));
@@ -169,7 +172,7 @@ fn agent_run_migration_up_down_preserves_rows() {
     );
 
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs again");
-    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
     let retained: String =
         diesel::sql_query("SELECT path FROM recent_repository WHERE path = '/prior'")

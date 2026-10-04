@@ -9,6 +9,7 @@ pub(crate) mod error;
 mod filter;
 mod limits;
 mod local_checks;
+pub mod microvm;
 mod migrate;
 mod open;
 mod presets;

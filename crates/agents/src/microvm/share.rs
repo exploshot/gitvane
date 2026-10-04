@@ -162,7 +162,8 @@ fn validate_owner(
         return Err(unsafe_worktree(stage));
     }
     let leased_root = host.parent().ok_or_else(|| unsafe_worktree(stage))?;
-    let inspected = inspect_agent_worktree(&identity.repository_id, leased_root, identity)
+    let repository = active.to_str().ok_or_else(|| unsafe_worktree(stage))?;
+    let inspected = inspect_agent_worktree(repository, leased_root, identity)
         .map_err(|_| unsafe_worktree(stage))?;
     if !inspected.identity_matches {
         return Err(unsafe_worktree(stage));

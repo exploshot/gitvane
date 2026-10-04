@@ -1,8 +1,8 @@
 use std::{io::Cursor, sync::Mutex, time::Duration};
 
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, GuestExitFuture,
-    MAX_MEMORY_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, VmStream,
+    BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, GuestArtifacts, GuestExitFuture,
+    GuestResources, MAX_MEMORY_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, VmStream,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -37,13 +37,9 @@ fn fixture() -> (TempDir, BackendSpec) {
     let spec = BackendSpec::new(
         MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
         arch(),
-        kernel,
-        digest,
-        base,
-        scratch,
+        GuestArtifacts { kernel, kernel_sha256: digest, base_disk: base, scratch_disk: scratch },
         share,
-        MIN_VCPUS,
-        MIN_MEMORY_BYTES,
+        GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES },
     )
     .expect("spec");
     (root, spec)
@@ -110,13 +106,14 @@ fn wrong_architecture_is_refused() {
     let changed = BackendSpec::new(
         spec.session_id().clone(),
         wrong,
-        kernel,
-        digest,
-        root.path().join("base"),
-        root.path().join("scratch"),
+        GuestArtifacts {
+            kernel,
+            kernel_sha256: digest,
+            base_disk: root.path().join("base"),
+            scratch_disk: root.path().join("scratch"),
+        },
         root.path().join("share"),
-        MIN_VCPUS,
-        MIN_MEMORY_BYTES,
+        GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES },
     )
     .expect("spec");
     refusal(
@@ -132,13 +129,14 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
     let wrong_digest = BackendSpec::new(
         spec.session_id().clone(),
         arch(),
-        root.path().join("kernel"),
-        [0; 32],
-        root.path().join("base"),
-        root.path().join("scratch"),
+        GuestArtifacts {
+            kernel: root.path().join("kernel"),
+            kernel_sha256: [0; 32],
+            base_disk: root.path().join("base"),
+            scratch_disk: root.path().join("scratch"),
+        },
         root.path().join("share"),
-        MIN_VCPUS,
-        MIN_MEMORY_BYTES,
+        GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES },
     )
     .expect("spec");
     refusal(
@@ -147,24 +145,27 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
         MicroVmRefusal::InvalidGuestDigest,
     );
     let targets = ["kernel", "base", "scratch"];
-    assert!(!targets.is_empty());
+    let mut tested = 0;
     for target in targets {
+        tested += 1;
         let link = root.path().join(format!("{target}-link"));
         std::os::unix::fs::symlink(root.path().join(target), &link).expect("symlink");
         let changed = BackendSpec::new(
             spec.session_id().clone(),
             arch(),
-            if target == "kernel" { link.clone() } else { root.path().join("kernel") },
-            Sha256::digest(KERNEL_BYTES).into(),
-            if target == "base" { link.clone() } else { root.path().join("base") },
-            if target == "scratch" { link } else { root.path().join("scratch") },
+            GuestArtifacts {
+                kernel: if target == "kernel" { link.clone() } else { root.path().join("kernel") },
+                kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+                base_disk: if target == "base" { link.clone() } else { root.path().join("base") },
+                scratch_disk: if target == "scratch" { link } else { root.path().join("scratch") },
+            },
             root.path().join("share"),
-            MIN_VCPUS,
-            MIN_MEMORY_BYTES,
+            GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES },
         )
         .expect("spec");
         assert!(DevicePlan::from_spec(&changed).is_err());
     }
+    assert_eq!(tested, 3);
 }
 
 #[test]
@@ -176,21 +177,24 @@ fn cpu_and_memory_bounds_are_refused() {
         (MIN_VCPUS, MIN_MEMORY_BYTES - 1),
         (MIN_VCPUS, MAX_MEMORY_BYTES + 1),
     ];
-    assert!(!cases.is_empty());
+    let mut tested = 0;
     for (vcpus, memory) in cases {
+        tested += 1;
         let result = BackendSpec::new(
             spec.session_id().clone(),
             arch(),
-            root.path().join("kernel"),
-            Sha256::digest(KERNEL_BYTES).into(),
-            root.path().join("base"),
-            root.path().join("scratch"),
+            GuestArtifacts {
+                kernel: root.path().join("kernel"),
+                kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+                base_disk: root.path().join("base"),
+                scratch_disk: root.path().join("scratch"),
+            },
             root.path().join("share"),
-            vcpus,
-            memory,
+            GuestResources { vcpus: vcpus, memory_bytes: memory },
         );
         refusal(result.err().expect("bounds"), MicroVmStage::Preflight, MicroVmRefusal::DiskLimit);
     }
+    assert_eq!(tested, 4);
 }
 
 struct FakeDriver {

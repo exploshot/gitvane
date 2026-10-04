@@ -21,6 +21,18 @@ pub const RELAY_PORT: u32 = 1024;
 pub const SHARE_TAG: &str = "gitvane-worktree";
 const SHA256_BYTES: usize = 32;
 
+pub struct GuestArtifacts {
+    pub kernel: PathBuf,
+    pub kernel_sha256: [u8; SHA256_BYTES],
+    pub base_disk: PathBuf,
+    pub scratch_disk: PathBuf,
+}
+
+pub struct GuestResources {
+    pub vcpus: u8,
+    pub memory_bytes: u64,
+}
+
 pub struct BackendSpec {
     session_id: MicroVmSessionId,
     architecture: GuestArchitecture,
@@ -40,14 +52,12 @@ impl BackendSpec {
     pub fn new(
         session_id: MicroVmSessionId,
         architecture: GuestArchitecture,
-        kernel: PathBuf,
-        kernel_sha256: [u8; SHA256_BYTES],
-        base_disk: PathBuf,
-        scratch_disk: PathBuf,
+        artifacts: GuestArtifacts,
         share: PathBuf,
-        vcpus: u8,
-        memory_bytes: u64,
+        resources: GuestResources,
     ) -> Result<Self> {
+        let GuestArtifacts { kernel, kernel_sha256, base_disk, scratch_disk } = artifacts;
+        let GuestResources { vcpus, memory_bytes } = resources;
         if !(MIN_VCPUS..=MAX_VCPUS).contains(&vcpus)
             || !(MIN_MEMORY_BYTES..=MAX_MEMORY_BYTES).contains(&memory_bytes)
         {

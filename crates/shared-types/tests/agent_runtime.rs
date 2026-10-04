@@ -287,6 +287,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::StepConflict { run_id: RUN_HEX.into() },
         AgentRunError::Capacity,
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
+        AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
         AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
@@ -297,7 +298,7 @@ fn agent_run_refusals_preserve_code() {
     ];
     let mapped_code_count =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped_code_count >= 14);
+    assert!(mapped_code_count >= 15);
     assert_eq!(reasons.len(), mapped_code_count);
     let offenders: Vec<_> = reasons
         .into_iter()

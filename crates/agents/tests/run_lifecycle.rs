@@ -21,7 +21,7 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 10;
 const EVENT_COUNT: usize = 14;
-const LEGAL_COUNT: usize = 32;
+const LEGAL_COUNT: usize = 33;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -125,7 +125,7 @@ fn allowed(state: RunState, event: usize) -> bool {
         Paused => matches!(event, 5 | 6 | 9 | 10),
         Cancelling => matches!(event, 7 | 9 | 10),
         Completed | Failed | Cancelled => event == 12,
-        RecoveryBlocked => matches!(event, 6 | 9 | 10 | 11),
+        RecoveryBlocked => matches!(event, 6 | 9 | 10 | 11 | 13),
     }
 }
 
@@ -154,6 +154,7 @@ fn transition_matrix_covers_every_state_and_event() {
         for (index, event) in events.iter().enumerate() {
             let worktree_path = if state == RunState::Queued
                 || (state == RunState::Preparing && matches!(index, 1 | 13))
+                || (state == RunState::RecoveryBlocked && index == 13)
             {
                 None
             } else {

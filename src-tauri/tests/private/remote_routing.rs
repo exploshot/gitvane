@@ -1477,6 +1477,9 @@ fn host_credential_refusals_become_a_static_credential_error() {
 #[test]
 fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
     let cases = [
+        ("microvm_refused", IpcErrorCode::MicroVmRefused),
+        ("microvm_failed", IpcErrorCode::MicroVmFailed),
+        ("microvm_teardown", IpcErrorCode::MicroVmTeardown),
         ("agent_run_invalid_request", IpcErrorCode::AgentRunInvalidRequest),
         ("agent_run_not_found", IpcErrorCode::AgentRunNotFound),
         ("agent_run_invalid_transition", IpcErrorCode::AgentRunInvalidTransition),

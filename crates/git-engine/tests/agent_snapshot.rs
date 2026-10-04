@@ -291,7 +291,7 @@ fn harvest_refuses_a_replaced_host_gitdir() {
     let namespace = fixture.namespace();
     fixture.guest(&snapshot, &namespace);
     let decoy = Repository::init(fixture._root.path().join("decoy")).expect("decoy repository");
-    let host_gitdir = fixture.repo.path().to_path_buf();
+    let host_gitdir = fixture.repo.commondir().canonicalize().expect("host gitdir");
     fs::rename(&host_gitdir, fixture._root.path().join("original-gitdir"))
         .expect("move original gitdir");
     symlink(decoy.path(), &host_gitdir).expect("replace host gitdir");

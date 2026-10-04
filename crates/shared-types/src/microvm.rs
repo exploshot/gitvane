@@ -204,11 +204,28 @@ impl From<EgressHost> for String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionEvent {
-    Stdout { sequence: u64, bytes: EventBytes },
-    Stderr { sequence: u64, bytes: EventBytes },
-    OutputTruncated { sequence: u64, dropped_bytes: u64 },
-    EgressDenied { sequence: u64, host: EgressHost, reason: EgressDenyReason },
-    Exited { sequence: u64, outcome: GuestExit },
+    Stdout {
+        sequence: u64,
+        bytes: EventBytes,
+    },
+    Stderr {
+        sequence: u64,
+        bytes: EventBytes,
+    },
+    OutputTruncated {
+        sequence: u64,
+        #[serde(rename = "droppedBytes")]
+        dropped_bytes: u64,
+    },
+    EgressDenied {
+        sequence: u64,
+        host: EgressHost,
+        reason: EgressDenyReason,
+    },
+    Exited {
+        sequence: u64,
+        outcome: GuestExit,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

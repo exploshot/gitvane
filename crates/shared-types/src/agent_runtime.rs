@@ -510,6 +510,11 @@ pub struct AgentWorktreeOwnership {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", tag = "state", content = "value")]
 pub enum AgentWorktreeOwnershipSnapshot {
-    Available { rows: Vec<AgentWorktreeOwnership> },
-    RepositoryUnavailable { repository_path: String },
+    Available {
+        rows: Vec<AgentWorktreeOwnership>,
+    },
+    RepositoryUnavailable {
+        #[serde(rename = "repositoryPath")]
+        repository_path: String,
+    },
 }

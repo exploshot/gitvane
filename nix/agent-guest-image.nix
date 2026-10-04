@@ -23,9 +23,12 @@ let
       VIRTIO_PCI = yes;
       VSOCKETS = yes;
       VIRTIO_VSOCKETS = yes;
+    } // lib.optionalAttrs (system == "x86_64-linux") {
+      PVH = yes;
     };
   };
-  kernelImage = if system == "x86_64-linux" then "bzImage" else "Image";
+  kernelImage =
+    if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";
   filesystemUuid = "8c564dfb-f19d-4ea1-9c39-72c95a2c1e2d";
   sourceDateEpoch = "1";
   runtimes = [
@@ -108,7 +111,7 @@ let
 in
 pkgs.runCommand "gitvane-agent-guest-image-${system}" { } ''
   mkdir -p "$out"
-  cp ${kernel}/${kernelImage} "$out/kernel"
+  cp ${kernelImage} "$out/kernel"
   cp ${rootfs} "$out/rootfs.img"
   cp ${manifest} "$out/manifest.json"
 ''

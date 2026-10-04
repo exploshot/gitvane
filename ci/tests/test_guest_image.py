@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 FLAKE = ROOT / 'flake.nix'
 DEFINITION = ROOT / 'nix/agent-guest-image.nix'
 DAGGER = ROOT / 'ci/src/guest_image.ts'
@@ -42,7 +42,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_rootfs_and_kernel_are_direct_boot_artifacts(self):
         source = DEFINITION.read_text()
-        self.assertIn('kernelImage = if system == "x86_64-linux" then "bzImage" else "Image";', source)
+        self.assertIn('if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";', source)
+        self.assertIn('PVH = yes;', source)
         self.assertIn('mkfs.ext4', source)
         self.assertIn('hash_seed=${filesystemUuid}', source)
         self.assertIn('E2FSPROGS_FAKE_TIME=${sourceDateEpoch}', source)

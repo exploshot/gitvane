@@ -1435,6 +1435,39 @@ impl RunLifecycle {
         self.check_permit(&current, permit)?;
         self.check_handle(&current, handle)?;
         let liveness = self.runner.inspect(handle).await;
+        if matches!(&liveness, Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)))) {
+            let stop = match self.stop_with_fence(&current, permit, handle).await {
+                Ok(stop) => stop,
+                Err(Error::AgentRun {
+                    reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
+                })
+                | Err(
+                    Error::MicroVmFailed { .. }
+                    | Error::MicroVmRefused { .. }
+                    | Error::MicroVmTeardown { .. },
+                ) => {
+                    return self
+                        .transition(
+                            run_id,
+                            revision,
+                            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                            now_ms,
+                        )
+                        .await;
+                }
+                Err(error) => return Err(error),
+            };
+            if !stop.confirmed() {
+                return self
+                    .transition(
+                        run_id,
+                        revision,
+                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                        now_ms,
+                    )
+                    .await;
+            }
+        }
         match liveness {
             Ok(RunnerLiveness::Alive) => {
                 let publication_state = *handle.publication.borrow();

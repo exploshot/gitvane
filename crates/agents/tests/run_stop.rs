@@ -466,6 +466,63 @@ async fn vm_stop_requires_complete_teardown_proof() {
 }
 
 #[tokio::test]
+async fn vm_exit_with_residue_cannot_complete_run() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let mut initial = queued();
+    initial.run.required_isolation = IsolationClass::MicroVm;
+    store.insert_agent_run(initial.clone()).await.expect("insert");
+    let prepare = RunTransition::Prepare {
+        lease_id: LEASE_ID.to_owned(),
+        fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+        owner_instance_id: OWNER.to_owned(),
+    };
+    let (prepared, step) = apply_run_transition(&initial, &prepare, NEXT_TIME).expect("prepare");
+    store
+        .transition_agent_run(run_id(), initial.run.revision, prepared.clone(), step)
+        .await
+        .expect("persist prepare");
+    let identity = AgentWorktreeIdentity {
+        repository_id: REPOSITORY.to_owned(),
+        worktree_id: worktree_id(),
+        canonical_path: PathBuf::from(WORKTREE),
+        admin_identity: format!("gitvane-agent-{}-{}", run_id(), worktree_id()),
+    };
+    let (worktree, step) =
+        apply_run_transition(&prepared, &RunTransition::WorktreeCreated(identity), NEXT_TIME)
+            .expect("worktree");
+    store
+        .transition_agent_run(run_id(), prepared.run.revision, worktree.clone(), step)
+        .await
+        .expect("persist worktree");
+    let (running, step) = apply_run_transition(
+        &worktree,
+        &RunTransition::Started(IsolationClass::MicroVm),
+        NEXT_TIME,
+    )
+    .expect("start");
+    store
+        .transition_agent_run(run_id(), worktree.run.revision, running.clone(), step)
+        .await
+        .expect("persist running");
+
+    let residue = TeardownResidue { kind: ResidueKind::Mount, identifier: WORKTREE.to_owned() };
+    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue]));
+    let handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
+    status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(
+        GuestExit::Code { code: 0 },
+    )));
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let blocked = lifecycle
+        .settle(run_id(), running.run.revision, grant.as_ref(), &handle, NEXT_TIME)
+        .await
+        .expect("blocked run");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+#[tokio::test]
 async fn vm_handle_refuses_isolation_mismatch() {
     let (backend, _status) = fake_micro_vm(IsolationClass::DirectProcess, teardown(Vec::new()));
     let result = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend);

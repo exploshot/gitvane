@@ -569,6 +569,7 @@ pub enum ActionResult {
     Applied,
     Rejected(Box<StackSubmissionRejection>),
     Uncertain,
+    ConfirmedBindingFailed(Error),
 }
 
 pub fn provider_outcome<T>(
@@ -781,8 +782,8 @@ pub fn submission_run_action(
                         target_branch: target_branch.clone(),
                         state: ProviderRequestState::Open,
                     };
-                    if (context.record_created_binding)(branch_name, &binding).is_err() {
-                        return Ok(ActionResult::Uncertain);
+                    if let Err(error) = (context.record_created_binding)(branch_name, &binding) {
+                        return Ok(ActionResult::ConfirmedBindingFailed(error));
                     }
                     Ok(ActionResult::Applied)
                 }
@@ -886,7 +887,9 @@ pub fn execute_submission_action(
     let state = match &result {
         ActionResult::Applied => StackStepState::Applied,
         ActionResult::Rejected(_) => StackStepState::Failed,
-        ActionResult::Uncertain => StackStepState::Uncertain,
+        ActionResult::Uncertain | ActionResult::ConfirmedBindingFailed(_) => {
+            StackStepState::Uncertain
+        }
     };
     git_engine::StackOperationJournal::set_step_state(
         journal,
@@ -895,7 +898,18 @@ pub fn execute_submission_action(
         state,
         now_unix_ms()?,
     )?;
-    Ok(result)
+    match result {
+        ActionResult::ConfirmedBindingFailed(error) => {
+            git_engine::StackOperationJournal::transition(
+                journal,
+                operation_id,
+                &StackOperationState::Failed { detail: SUBMISSION_UNCERTAIN.to_owned() },
+                now_unix_ms()?,
+            )?;
+            Err(error)
+        }
+        result => Ok(result),
+    }
 }
 
 pub fn confirm_stack_submission_impl(
@@ -1038,6 +1052,7 @@ pub fn confirm_stack_submission_impl(
                     },
                 });
             }
+            ActionResult::ConfirmedBindingFailed(error) => return Err(error),
         }
     }
     git_engine::StackOperationJournal::transition(

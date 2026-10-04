@@ -1120,7 +1120,7 @@ fn submit_recover_refuses_when_no_uncertain_operation_exists() {
 }
 
 #[test]
-fn recovered_creation_reports_applied_even_while_operation_has_pending_steps() {
+fn submission_recovery_renders_each_outcome_accurately() {
     let preview = create_preview(vec![create_action("feature", "main")]);
     let mut operation = gitvane_core::stack_submission::operation_for(
         &preview,
@@ -1130,13 +1130,20 @@ fn recovered_creation_reports_applied_even_while_operation_has_pending_steps() {
     operation.state = shared_types::StackOperationState::Failed {
         detail: "stack submission recovery observed applied".to_owned(),
     };
-    operation.steps[0].state = shared_types::StackStepState::Applied;
-    let text = gitvane_cli::views::stack::submission_recovery(
-        &operation,
-        shared_types::StackStepState::Applied,
-    );
-    assert!(text.contains("recovered: applied"));
-    assert!(!text.contains("failed:"));
+    let mut checked = 0;
+    for (outcome, label) in [
+        (shared_types::StackStepState::Applied, "recovered: applied"),
+        (shared_types::StackStepState::NotApplied, "not applied"),
+        (shared_types::StackStepState::Diverged, "diverged"),
+        (shared_types::StackStepState::Failed, "failed"),
+    ] {
+        operation.steps[0].state = outcome;
+        let text = gitvane_cli::views::stack::submission_recovery(&operation, outcome);
+        assert!(text.ends_with(&format!(": {label}\n")), "{text}");
+        assert_eq!(text.contains("recovered:"), outcome == shared_types::StackStepState::Applied);
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
 }
 
 struct SubmissionTransport {
@@ -1533,6 +1540,100 @@ fn uncertain_pull_request_write_stops_submission() {
     assert!(matches!(result, ActionResult::Uncertain));
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
+}
+
+#[test]
+fn confirmed_creation_binding_failure_returns_local_error_and_remains_recoverable() {
+    use gitvane_core::stack_journal::SqlStackOperationJournal;
+    use gitvane_core::stack_submission::{
+        ActionExecutionContext, BoundRepositories, BoundRepository, execute_submission_action,
+        operation_for,
+    };
+    use shared_types::{StackOperationId, StackOperationState, StackStepState};
+
+    let stacked = stacked_fixture();
+    let stack: Stack = serde_json::from_str(&stacked.payload).unwrap();
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            &stack.nodes[0].tip_oid,
+            7,
+        ),
+    ]);
+    let (adapter, identity) = submission_adapter(Arc::clone(&transport));
+    let mut repositories = BoundRepositories::new();
+    repositories.insert(
+        (
+            "account-1".to_owned(),
+            shared_types::ProviderRepositoryKey {
+                provider: shared_types::provider::ProviderKind::GitHub,
+                remote_repository_id: "42".to_owned(),
+            },
+        ),
+        BoundRepository {
+            connection: Arc::new(SubmissionConnection(adapter)),
+            identity,
+            host: "github.com".to_owned(),
+            full_path: "group/project".to_owned(),
+        },
+    );
+    let action = create_action(&stacked.node_branch, &stacked.trunk_branch);
+    let mut preview = create_preview(vec![action.clone()]);
+    preview.stack_id = stack.id;
+    preview.repository_identity = stack.repository_identity.clone();
+    preview.layers_bottom_to_top[0].tip_oid = stack.nodes[0].tip_oid.clone();
+    let repository_identity = preview.repository_identity.clone();
+    let operation_id =
+        StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_owned());
+    let operation = operation_for(&preview, operation_id.clone()).unwrap();
+    let sql = Arc::new(store::open_app_sql_store(stacked.data_dir.path()).unwrap());
+    let thread_store = Arc::clone(&sql);
+    let thread_id = operation_id.clone();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let error = runtime.block_on(async {
+        tokio::task::spawn_blocking(move || {
+            let mut journal =
+                SqlStackOperationJournal::new(thread_store, stack.repository_identity);
+            git_engine::StackOperationJournal::begin(&mut journal, &operation).unwrap();
+            execute_submission_action(
+                &mut journal,
+                &thread_id,
+                0,
+                &action,
+                None,
+                &ActionExecutionContext {
+                    repo_path: "unused",
+                    remote_name: "origin",
+                    preview: &preview,
+                    repositories: &repositories,
+                    credentials: &NoSubmissionCredentials,
+                    report_warning: &|_| {},
+                    record_created_binding: &|_, _| {
+                        Err(Error::Validation { reason: "local binding rejected".to_owned() })
+                    },
+                },
+            )
+            .err()
+            .expect("local error returned")
+        })
+        .await
+        .unwrap()
+    });
+    assert!(matches!(error, Error::Validation { reason } if reason == "local binding rejected"));
+    let stored = runtime
+        .block_on(sql.find_stack_operation(
+            store::RecordId::parse(operation_id.as_str()).unwrap(),
+            repository_identity,
+        ))
+        .unwrap()
+        .unwrap();
+    let recovered = gitvane_core::stack_convert::stored_stack_operation_to_dto(stored).unwrap();
+    assert_eq!(recovered.steps.len(), 1);
+    assert_eq!(recovered.steps[0].state, StackStepState::Uncertain);
+    assert!(matches!(recovered.state, StackOperationState::Failed { .. }));
+    assert_eq!(transport.requests.lock().unwrap().len(), 2);
 }
 
 #[test]

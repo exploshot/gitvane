@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agents::microvm::backend::{BackendDriver, BackendHandle, GuestExitFuture, VmStream};
-use agents::microvm::overlay::ScratchRoot;
+use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, PROTOCOL_VERSION};
 use agents::microvm::session::{
-    GuestTransport, MicroVmRunner, MicroVmSession, ResourceLimits, SessionArtifacts,
-    SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway, SessionRecords,
-    SessionServices, SessionSpec,
+    GuestTransport, MicroVmRunner, MicroVmSession, NativeSessionBackend, ResourceLimits,
+    SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
+    SessionRecords, SessionServices, SessionSpec,
 };
 use agents::{AgentRunner, RepositoryLeaseFence};
 use git_engine::AgentWorktreeIdentity;
@@ -59,6 +59,7 @@ enum Failure {
     Host,
     Sandbox,
     Preparing,
+    WorktreeMovedBeforeLaunch,
     Launch,
     HandshakeNonce,
     HandshakeSession,
@@ -159,6 +160,7 @@ struct FakeRecords {
     log: Log,
     failure: Option<Failure>,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    worktree_path: PathBuf,
 }
 
 impl SessionRecords for FakeRecords {
@@ -166,6 +168,7 @@ impl SessionRecords for FakeRecords {
         let log = Arc::clone(&self.log);
         let records = Arc::clone(&self.records);
         let failure = self.failure;
+        let worktree_path = self.worktree_path.clone();
         Box::pin(async move {
             log.lock().expect("log").push("preparing");
             assert!(Path::new(&record.scratch_path).is_file());
@@ -186,6 +189,11 @@ impl SessionRecords for FakeRecords {
                 updated_at_ms: 0,
                 residue: Vec::new(),
             });
+            if failure == Some(Failure::WorktreeMovedBeforeLaunch) {
+                fs::rename(&worktree_path, worktree_path.with_extension("moved"))
+                    .expect("move worktree");
+                fs::create_dir(&worktree_path).expect("replacement worktree");
+            }
             Ok(())
         })
     }
@@ -426,7 +434,12 @@ impl Fixture {
                 stop_fails: Arc::clone(&stop_fails),
                 early_exit: Arc::clone(&early_exit),
             }),
-            Arc::new(FakeRecords { log: Arc::clone(&log), failure, records: Arc::clone(&records) }),
+            Arc::new(FakeRecords {
+                log: Arc::clone(&log),
+                failure,
+                records: Arc::clone(&records),
+                worktree_path: worktree.canonical_path.clone(),
+            }),
             Arc::new(FakeGateway { log: Arc::clone(&log) }),
             Arc::new(FakeTransport {
                 log: Arc::clone(&log),
@@ -554,6 +567,23 @@ async fn changed_worktree_refuses_before_artifact_preflight() {
 }
 
 #[tokio::test]
+async fn changed_worktree_refuses_immediately_before_launch() {
+    let fixture = Fixture::new(Some(Failure::WorktreeMovedBeforeLaunch));
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    let log = fixture.log.lock().expect("log");
+    assert!(!log.contains(&"launch"));
+    drop(log);
+    let records = fixture.records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Stopped);
+    assert!(!Path::new(&records[0].scratch_path).exists());
+}
+
+#[tokio::test]
 async fn scratch_refusal_precedes_preparing_record() {
     let fixture = Fixture::new(None);
     fs::set_permissions(&fixture.base_path, fs::Permissions::from_mode(0o644))
@@ -565,6 +595,18 @@ async fn scratch_refusal_precedes_preparing_record() {
     ));
     assert_eq!(fixture.log.lock().expect("log").as_slice(), &["artifact", "host", "sandbox"]);
     assert!(fixture.records.lock().expect("records").is_empty());
+}
+
+#[tokio::test]
+async fn oversized_stdin_is_refused_before_copying() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let oversized =
+        vec![0_u8; agents::microvm::protocol::FrameLimits::default().max_payload_bytes() + 1];
+    let result = session.write_stdin(&oversized).await;
+    assert!(matches!(result, Err(Error::MicroVmRefused { stage: MicroVmStage::Stream, .. })));
+    session.stop(STOP_GRACE).await.expect("stop");
 }
 
 #[tokio::test]
@@ -656,14 +698,20 @@ async fn teardown_residue_is_durable_and_never_clean() {
     fixture.stop_fails.store(true, Ordering::Release);
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
     let result = session.stop(STOP_GRACE).await;
     assert!(
         matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
     );
-    let records = fixture.records.lock().expect("records");
-    assert_eq!(records.len(), 1);
-    assert!(!records[0].residue.is_empty());
-    assert_eq!(records[0].session.state, MicroVmState::Stopping);
+    {
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].residue.is_empty());
+        assert_eq!(records[0].session.state, MicroVmState::Stopping);
+    }
+    assert!(Path::new(&scratch_path).is_file());
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    assert!(Path::new(&scratch_path).is_file());
 }
 
 #[tokio::test]
@@ -738,4 +786,36 @@ async fn runner_recovery_retains_unproven_resources() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].session.state, MicroVmState::Preparing);
     assert_eq!(records[0].residue.len(), 1);
+}
+
+#[test]
+fn native_recovery_reclaims_only_proven_preparing_scratch() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let base_digest = sha2::Sha256::digest(BASE_BYTES).into();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), base_digest),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = fixture._root.path().join("scratch").join(id.as_str()).join("scratch.raw");
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
+    drop(scratch);
 }

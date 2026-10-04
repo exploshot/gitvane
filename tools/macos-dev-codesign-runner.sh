@@ -20,7 +20,11 @@ if [[ ! -f "$entitlements" ]]; then
 fi
 
 identity=""
-if [[ -f "$config_file" ]]; then
+if [[ -e "$config_file" || -L "$config_file" ]]; then
+  if [[ ! -f "$config_file" ]]; then
+    echo "gitvane: macos dev codesign config parse stage failed (not a regular file: $config_file)" >&2
+    exit 1
+  fi
   if ! identity="$(python3 -c '
 import json, sys
 try:
@@ -37,6 +41,8 @@ try:
     value = macos.get("signingIdentity", "")
     if not isinstance(value, str):
         raise ValueError("bundle.macOS.signingIdentity must be a string")
+    if any(not character.isprintable() for character in value):
+        raise ValueError("bundle.macOS.signingIdentity contains nonprintable characters")
     print(value)
 except (OSError, ValueError) as error:
     print(f"gitvane: macos dev codesign config parse stage failed: {error}", file=sys.stderr)

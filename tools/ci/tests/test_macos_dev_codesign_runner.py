@@ -80,6 +80,8 @@ class MacosDevCodesignRunnerTests(unittest.TestCase):
             ('trusted', {'bundle': {'macOS': {'signingIdentity': 'Trusted Developer'}}}, '1', '0', 'Trusted Developer', 0, True),
             ('sign_failure', None, '0', '7', '-', 1, False),
             ('malformed', '{"bundle":', '0', '0', None, 1, False),
+            ('invalid_shape', {'bundle': []}, '0', '0', None, 1, False),
+            ('newline_identity', {'bundle': {'macOS': {'signingIdentity': 'Trusted Developer\nOther'}}}, '1', '0', None, 1, False),
         )
         self.assertGreater(len(scenarios), 0)
         for name, config, trusted, sign_exit, identity, exit_code, ran in scenarios:
@@ -123,11 +125,22 @@ class MacosDevCodesignRunnerTests(unittest.TestCase):
         self.assertFalse(self.run_log.exists())
         self.assertFalse(self.sign_log.exists())
 
+    def test_config_directory_refuses_to_run(self):
+        self.add_codesign()
+        self.config.mkdir()
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('config parse stage failed', result.stderr)
+        self.assertFalse(self.run_log.exists())
+        self.assertFalse(self.sign_log.exists())
+
     def test_plist_contains_only_virtualization_entitlement(self):
         with ENTITLEMENTS.open('rb') as handle:
             entitlements = plistlib.load(handle)
         self.assertEqual(entitlements, {VIRTUALIZATION_KEY: True})
-        for config_name in ('tauri.conf.json', 'tauri.mcp.conf.json'):
+        config_names = ('tauri.conf.json', 'tauri.mcp.conf.json')
+        self.assertGreater(len(config_names), 0)
+        for config_name in config_names:
             with self.subTest(config=config_name):
                 config = json.loads((ROOT / 'src-tauri' / config_name).read_text())
                 self.assertEqual(config['bundle']['macOS']['entitlements'], 'entitlements.plist')

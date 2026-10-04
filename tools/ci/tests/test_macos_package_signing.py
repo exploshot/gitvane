@@ -35,6 +35,7 @@ class MacosPackageSigningTests(unittest.TestCase):
         verification = 'codesign --verify --deep --strict --verbose=2 "$app"'
         signing = [signed_sidecar, signed_bundle, adhoc_sidecar, adhoc_bundle, verification]
 
+        self.assertGreater(len(signing), 0)
         for command in signing:
             with self.subTest(command=command):
                 self.assertEqual(lines.count(command), 1)

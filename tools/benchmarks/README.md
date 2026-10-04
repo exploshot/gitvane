@@ -111,3 +111,52 @@ row count exceeds the fixed-row viewport bound. Keep the native window focused
 and record the build SHA and fixture with the returned result. This Vite-loaded
 probe does not establish a release-build result, indexing time, or remote push
 delivery.
+
+## MicroVM lifecycle measurement (NGG-76)
+
+The dev-only harness is `tools/benchmarks/microvm/harness.rs`. The KVM-free
+contract tests run under `measurement::` in `agents_integration`;
+`session::measured_cycle_uses_public_session_with_fake_services`
+checks the real `MicroVmSession` API with fake backend, records, gateway and transport.
+Run the KVM-free tests with `agents_integration measurement::`. The live
+runner is the ignored `session::live_microvm_measurement` test in the
+`agents_integration` binary. On x86_64 Linux, the orchestrator exports it with
+`make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
+Apple Silicon, use an equivalent native-built binary signed with the
+virtualization entitlement. Set `MICROVM_TEST_BIN` to the appropriate binary and
+run it manually on that host:
+
+```sh
+NGG_MICROVM_BENCH_RUN=host-run-01 \
+NGG_MICROVM_BENCH_MANIFEST=/absolute/path/to/manifest.json \
+NGG_MICROVM_BENCH_MANIFEST_SHA256=<64-lowercase-hex> \
+NGG_MICROVM_BENCH_KERNEL=/absolute/path/to/kernel \
+NGG_MICROVM_BENCH_KERNEL_SHA256=<64-lowercase-hex> \
+NGG_MICROVM_BENCH_ROOTFS=/absolute/path/to/rootfs \
+NGG_MICROVM_BENCH_ROOTFS_SHA256=<64-lowercase-hex> \
+"$MICROVM_TEST_BIN" --ignored --exact session::live_microvm_measurement --nocapture
+```
+
+On Linux, also set `NGG_MICROVM_BENCH_SIDECAR_DIR` and
+`NGG_MICROVM_BENCH_SIDECAR_SHA256` to the absolute bundle directory and its
+manifest digest. Run from the repository root. The runner writes
+`tools/benchmarks/microvm/records/<run>.json` only after all ten cycles finish
+with clean teardown. It refuses before starting a cycle when KVM or the macOS
+virtualization entitlement is unavailable. A guest that never emits stdout or
+stderr fails the run rather than receiving a fabricated first-output time. The
+manual fixture uses SQL session records and an inert gateway capability;
+its timings cover the real VM backend and guest transport, not provider egress.
+
+Each cycle starts a new session against the same immutable guest artifacts.
+`preflight_ns` starts at the public session call and ends when the backend
+launch begins; `boot_to_handshake_ns` ends when the guest handshake returns;
+`first_output_ns` ends at the first received stdout or stderr event; `stop_ns`
+starts at the public stop call and ends when the backend stop returns; and
+`teardown_ns` ends when the public stop returns its complete report. The first
+cycle is the first session in that process; later cycles are warm with respect
+to host caches. Neither label proves an OS-cold boot. Preserve the test binary's
+build revision, signing mode, artifact provenance, host load and full command
+beside any accepted record. `first_cycle_start_ns` and
+`subsequent_start` p50/p95/p99 summarize preflight plus boot to handshake;
+the per-cycle values remain the raw evidence. Report misses against the plan's
+200 ms target without changing the data. No live result is present in this tree.

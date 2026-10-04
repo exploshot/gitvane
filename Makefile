@@ -492,6 +492,21 @@ remote-live-testbin: gate-lock-acquire
 	chmod +x "$$temporary"; \
 	mv "$$temporary" "$$target"
 
+.PHONY: microvm-measurement-testbin
+microvm-measurement-testbin: gate-lock-acquire
+	@set -eu; \
+	mkdir -p dist/microvm; \
+	target="dist/microvm/agents_integration"; \
+	temporary=$$(mktemp dist/microvm/.export.XXXXXX); \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; rm -f "$$temporary"; \
+		if [ "$$status" -ne 0 ]; then rm -f "$$target"; fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	$(DAGGER_RUN) microvm-measurement-test-bin --source=. export --path="$$temporary"; \
+	test -s "$$temporary"; \
+	chmod +x "$$temporary"; \
+	mv "$$temporary" "$$target"
+
 .PHONY: build-e2e-fixtures
 build-e2e-fixtures: gate-lock-acquire
 	@set -eu; \

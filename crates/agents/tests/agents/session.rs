@@ -511,6 +511,11 @@ struct Fixture {
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     services: SessionServices,
+    backend_service: Arc<dyn SessionBackend>,
+    record_service: Arc<dyn SessionRecords>,
+    gateway_service: Arc<dyn SessionGateway>,
+    transport_service: Arc<dyn GuestTransport>,
+    clock_service: Arc<dyn SessionClock>,
     worktree: AgentWorktreeIdentity,
     artifacts: SessionArtifacts,
     base_path: PathBuf,
@@ -598,30 +603,36 @@ impl Fixture {
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
+        let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
+            log: Arc::clone(&log),
+            failure,
+            stop_fails: Arc::clone(&stop_fails),
+            early_exit: Arc::clone(&early_exit),
+            launch_gate: Arc::clone(&launch_gate),
+        });
+        let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
+            log: Arc::clone(&log),
+            failure,
+            records: Arc::clone(&records),
+            worktree_path: worktree.canonical_path.clone(),
+            resume_record: Arc::clone(&resume_record),
+        });
+        let gateway_service: Arc<dyn SessionGateway> =
+            Arc::new(FakeGateway { log: Arc::clone(&log) });
+        let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
+            log: Arc::clone(&log),
+            failure,
+            stream_frames,
+            frames: Arc::clone(&frames),
+            profile_frames: Arc::clone(&profile_frames),
+        });
+        let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
         let services = SessionServices::new(
-            Arc::new(FakeBackend {
-                log: Arc::clone(&log),
-                failure,
-                stop_fails: Arc::clone(&stop_fails),
-                early_exit: Arc::clone(&early_exit),
-                launch_gate: Arc::clone(&launch_gate),
-            }),
-            Arc::new(FakeRecords {
-                log: Arc::clone(&log),
-                failure,
-                records: Arc::clone(&records),
-                worktree_path: worktree.canonical_path.clone(),
-                resume_record: Arc::clone(&resume_record),
-            }),
-            Arc::new(FakeGateway { log: Arc::clone(&log) }),
-            Arc::new(FakeTransport {
-                log: Arc::clone(&log),
-                failure,
-                stream_frames,
-                frames: Arc::clone(&frames),
-                profile_frames: Arc::clone(&profile_frames),
-            }),
-            Arc::new(FakeClock),
+            Arc::clone(&backend_service),
+            Arc::clone(&record_service),
+            Arc::clone(&gateway_service),
+            Arc::clone(&transport_service),
+            Arc::clone(&clock_service),
         );
         Self {
             _root: root,
@@ -635,6 +646,11 @@ impl Fixture {
             stop_fails,
             early_exit,
             services,
+            backend_service,
+            record_service,
+            gateway_service,
+            transport_service,
+            clock_service,
             worktree,
             artifacts,
             base_path: base,
@@ -1606,4 +1622,161 @@ async fn dropping_start_during_pending_backend_launch_still_cleans_resources() {
     let records = records.lock().expect("records");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].session.state, MicroVmState::Failed);
+}
+
+use super::measurement_harness;
+
+#[tokio::test]
+async fn measured_cycle_uses_public_session_with_fake_services() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    let timings = cycle.run().await.expect("measured session cycle");
+    assert!(timings.boot_to_handshake_ns > 0);
+    assert!(timings.teardown_ns > 0);
+    assert_eq!(fixture.records.lock().expect("records").len(), 1);
+}
+
+#[tokio::test]
+async fn measured_cycle_rejects_public_session_residue() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    fixture.stop_fails.store(true, Ordering::Release);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    let result = cycle.run().await;
+    assert!(matches!(result, Err(MeasurementError::Residue(items)) if !items.is_empty()));
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_microvm_measurement() {
+    use measurement_harness::{
+        ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
+        MonotonicClock, NativeHostProbe, SessionCycle, measure_microvm,
+    };
+
+    const LIVE_CYCLES: usize = 10;
+    const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+    const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
+
+    fn required(name: &str) -> String {
+        std::env::var(name).expect("required live benchmark setting")
+    }
+
+    fn digest(name: &str) -> [u8; DIGEST_BYTES] {
+        let value = required(name);
+        assert_eq!(value.len(), DIGEST_BYTES * 2);
+        std::array::from_fn(|index| {
+            u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).expect("digest byte")
+        })
+    }
+
+    let run_label = required("NGG_MICROVM_BENCH_RUN");
+    assert!(!run_label.is_empty());
+    assert!(run_label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
+    let manifest = PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST"));
+    let kernel = PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL"));
+    let rootfs = PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS"));
+    let kernel_digest = digest("NGG_MICROVM_BENCH_KERNEL_SHA256");
+    let rootfs_digest = digest("NGG_MICROVM_BENCH_ROOTFS_SHA256");
+    let manifest_digest = required("NGG_MICROVM_BENCH_MANIFEST_SHA256");
+    let sidecar = if cfg!(target_os = "linux") {
+        Some((
+            PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
+            required("NGG_MICROVM_BENCH_SIDECAR_SHA256"),
+        ))
+    } else {
+        None
+    };
+    let digests = ArtifactDigests {
+        kernel_sha256: required("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+        rootfs_sha256: required("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+        sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),
+    };
+    let roots = Mutex::new(Vec::<TempDir>::new());
+    let factory = |_: usize,
+                   clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        let fixture = Fixture::new(None);
+        let root = fixture._root;
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).expect("runtime directory");
+        let artifacts = SessionArtifacts::new(
+            manifest.clone(),
+            kernel.clone(),
+            kernel_digest,
+            rootfs.clone(),
+            rootfs_digest,
+            sidecar.clone(),
+            runtime,
+        )?;
+        let architecture = if cfg!(target_arch = "aarch64") {
+            GuestArchitecture::Aarch64
+        } else {
+            GuestArchitecture::X86_64
+        };
+        let description = SessionDescription::new(
+            AgentRunId::generate()?,
+            IsolationClass::MicroVm,
+            architecture,
+            manifest_digest.clone(),
+        )?;
+        let limits =
+            ResourceLimits::new(VCPUS, MEMORY_BYTES, LIVE_SCRATCH_BYTES, OUTPUT_BYTES, RUNTIME)?;
+        let spec = SessionSpec::new(
+            description,
+            RepositoryLeaseFence::new(FENCE).expect("measurement fence"),
+            fixture.worktree,
+            root.path().join("checkout"),
+            artifacts,
+            SessionCapacity::new(fixture.scratch_root, limits),
+            REVISION,
+        )?;
+        let sql = Arc::new(store::open_app_sql_store(root.path())?);
+        roots.lock().expect("fixture roots").push(root);
+        Ok(Box::new(MicroVmCycle::new(
+            spec,
+            Arc::new(agents::microvm::session::NativeSessionBackend),
+            Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
+            fixture.gateway_service,
+            Arc::new(agents::microvm::session::NativeGuestTransport::new()),
+            Arc::new(agents::microvm::session::SystemSessionClock),
+            clock,
+        )))
+    };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: LIVE_CYCLES,
+        host: &NativeHostProbe,
+        clock: Arc::new(MonotonicClock),
+        digests,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("live measurement");
+    fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
+    let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));
+    let json = serde_json::to_vec_pretty(&record).expect("serialize record");
+    fs::write(destination, json).expect("record measurement");
 }

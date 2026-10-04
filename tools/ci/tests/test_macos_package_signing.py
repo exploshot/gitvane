@@ -13,7 +13,7 @@ class MacosPackageSigningTests(unittest.TestCase):
         signature_check = 'codesign --verify --strict "$daemon_resources/gitvane-daemon"'
         refreshed_check = 'python3 "$root/tools/ci/daemon_bundle.py" --refresh-signed-macos "$daemon_resources" "$root/Cargo.toml"'
         copied_check = 'python3 "$root/tools/ci/daemon_bundle.py" --verify-macos "$daemon_resources" "$root/Cargo.toml"'
-        signing = '\tcodesign --force --sign - "$app"'
+        signing = '\tcodesign --force --entitlements "$entitlements" --sign - "$app"'
         self.assertEqual(lines.count(source_check), 1)
         self.assertEqual(lines.count(signed_daemon), 1)
         self.assertEqual(lines.count(signature_check), 1)
@@ -30,11 +30,12 @@ class MacosPackageSigningTests(unittest.TestCase):
         self.assertIn('sidecar="$app/Contents/MacOS/gitvane-structural-helper"', lines)
         signed_sidecar = '\tcodesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$sidecar"'
         signed_bundle = '\tcodesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$APPLE_SIGNING_IDENTITY" "$app"'
-        adhoc_sidecar = '\tcodesign --force --sign - "$sidecar"'
-        adhoc_bundle = '\tcodesign --force --sign - "$app"'
+        adhoc_sidecar = '\tcodesign --force --entitlements "$entitlements" --sign - "$sidecar"'
+        adhoc_bundle = '\tcodesign --force --entitlements "$entitlements" --sign - "$app"'
         verification = 'codesign --verify --deep --strict --verbose=2 "$app"'
         signing = [signed_sidecar, signed_bundle, adhoc_sidecar, adhoc_bundle, verification]
 
+        self.assertGreater(len(signing), 0)
         for command in signing:
             with self.subTest(command=command):
                 self.assertEqual(lines.count(command), 1)

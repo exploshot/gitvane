@@ -132,17 +132,17 @@ pub fn operation(operation: &StackOperation) -> String {
 }
 
 const RECOVERED_APPLIED: &str = "recovered: applied";
-const RECOVERED_NOT_APPLIED: &str = "recovered: not applied";
-const RECOVERED_DIVERGED: &str = "recovered: diverged";
-const RECOVERED_FAILED: &str = "recovered: failed";
+const RECOVERY_NOT_APPLIED: &str = "not applied";
+const RECOVERY_DIVERGED: &str = "diverged";
+const RECOVERY_FAILED: &str = "failed";
 const RECOVERY_UNRESOLVED: &str = "recovery unresolved";
 
 pub fn submission_recovery(operation: &StackOperation, outcome: StackStepState) -> String {
     let label = match outcome {
         StackStepState::Applied => RECOVERED_APPLIED,
-        StackStepState::NotApplied => RECOVERED_NOT_APPLIED,
-        StackStepState::Diverged => RECOVERED_DIVERGED,
-        StackStepState::Failed => RECOVERED_FAILED,
+        StackStepState::NotApplied => RECOVERY_NOT_APPLIED,
+        StackStepState::Diverged => RECOVERY_DIVERGED,
+        StackStepState::Failed => RECOVERY_FAILED,
         _ => RECOVERY_UNRESOLVED,
     };
     format!(

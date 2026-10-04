@@ -21,12 +21,12 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1907),
     'gitvane-core': ('issue_tracker_origin', 22),
-    'store': ('store_integration', 658),
+    'store': ('store_integration', 661),
     'ngg': ('ngg_integration', 412),
-    'providers': ('providers_integration', 695),
+    'providers': ('providers_integration', 696),
     'shared-types': ('shared_types_integration', 294),
     'workspace-runtime': ('workspace_runtime_integration', 347),
-    'gitvane-cli': ('gitvane_cli_integration', 590),
+    'gitvane-cli': ('gitvane_cli_integration', 592),
 }
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
@@ -49,17 +49,17 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': 'a0cdbf6543be5c61f47b252122bc4abf61c05ef2eca3ae85cb64295b7cd7f415',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
-    'store': '449c415ab968f63a1339466c52708cc0ff93433dd865869cd3d12bec0e90077f',
+    'store': 'f950855f3b1c0db575ed68ea71f7f559d6c3c0917e579629a5ac509269acb69a',
     'ngg': 'a392c0da6bd254d8edf29894ece43639723c150cff1c328affcb56bbc9f0bc47',
-    'providers': '3fbb35f024dc3a7abcdb5b46b1fb428b5bf03d0f3bb4657d820cefc47a493202',
+    'providers': '39d1f9b37e0ccd634dcc5dd2ccd343695ee3310438f5d33b2223dc40f0a05e68',
     'shared-types': 'a4e1986011d9e53d01b631ba3ac0c0ec4a787ef6fd0cb4be0ae90601488d7100',
     'workspace-runtime': '5a3a88e1644f5d4d47b4bbd3f472dc400304ca680ec2db84cc22a897dc3e1412',
     'workspace-runtime+lease-test-support': '6d634c10764e69973a0b52b450fe6941a38ec298a8e2e0fdf2edebaf47bc3f23',
-    'gitvane-cli': '69b430585a72204daaca3e32cbb978a93dec739db2956b654fb860a82879616a',
+    'gitvane-cli': '09e5868788f61667dad2a0666f2fb563ac7839824d817c8850348a14766736a4',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1906),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 657),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 660),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

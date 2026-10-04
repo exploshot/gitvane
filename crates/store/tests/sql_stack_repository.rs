@@ -10,8 +10,8 @@ use store::{
 
 use crate::sql_support::{
     BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY, open_in, scratch,
-    seeded_oid, stack, stack_edge, stack_import_record, stack_native_chain_override, stack_node,
-    stack_operation_id, stack_step,
+    seeded_id, seeded_oid, stack, stack_edge, stack_import_record, stack_native_chain_override,
+    stack_node, stack_operation_id, stack_step,
 };
 
 const STACK_ID: &str = "stack-dag";
@@ -55,6 +55,15 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
         BASE_TIMESTAMP + 1,
     )
     .expect("submission running");
+    let mut created = binding();
+    created.last_seen_head_oid = seeded_oid("02");
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+    );
     store::set_stack_operation_step_state(
         &mut connection,
         &operation.id,
@@ -64,9 +73,66 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
         BASE_TIMESTAMP + 2,
     )
     .expect("creation dispatching");
-    let mut created = binding();
-    created.last_seen_head_oid = seeded_oid("02");
     assert!(store::write_stack(&mut connection, &initial).is_err());
+    let wrong_id = seeded_id("28");
+    assert_ne!(wrong_id, operation.id);
+    assert_binding_rejected(
+        &mut connection,
+        &wrong_id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+    );
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_OTHER_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+    );
+    let mut wrong_account = created.clone();
+    wrong_account.account_id = "other-account".to_owned();
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &wrong_account,
+    );
+    let mut wrong_repository = created.clone();
+    wrong_repository.remote_repository_id = "other-repository".to_owned();
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &wrong_repository,
+    );
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "other-branch",
+        &created,
+    );
+    let mut wrong_base = created.clone();
+    wrong_base.target_branch = "other-base".to_owned();
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &wrong_base,
+    );
+    let mut wrong_head = created.clone();
+    wrong_head.last_seen_head_oid = seeded_oid("03");
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &wrong_head,
+    );
     store::record_submission_binding(
         &mut connection,
         &operation.id,
@@ -83,17 +149,219 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
     assert_eq!(persisted.nodes[0].provider_binding.as_ref(), Some(&created));
     let mut mismatched = created.clone();
     mismatched.target_branch = "other".to_owned();
-    assert!(
-        store::record_submission_binding(
-            &mut connection,
-            &operation.id,
-            STACK_REPOSITORY_IDENTITY,
-            "feature",
-            &mismatched,
-            BASE_TIMESTAMP + 4,
-        )
-        .is_err()
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &mismatched,
     );
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Applied,
+        BASE_TIMESTAMP + 4,
+    )
+    .expect("creation applied");
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+    );
+}
+
+#[test]
+fn submission_binding_rejects_other_operation_kind_and_failed_step() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial =
+        stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("feature", "02")], Vec::new());
+    store::write_stack(&mut connection, &initial).expect("stack seeded");
+    let mut created = binding();
+    created.last_seen_head_oid = seeded_oid("02");
+    let mut operation = StackOperationRecord {
+        id: stack_operation_id(),
+        stack_id: STACK_ID.to_owned(),
+        repository_identity: STACK_REPOSITORY_IDENTITY.to_owned(),
+        kind: StoredStackOperationKind::Restack,
+        state: StackOperationStateRecord::Running,
+        steps: vec![stack_step(0, "feature", StoredStackStepState::Pending)],
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: BASE_TIMESTAMP,
+        updated_at_unix_ms: BASE_TIMESTAMP,
+    };
+    store::begin_stack_operation(&mut connection, &operation).expect("restack begun");
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Dispatching,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("restack dispatching");
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+    );
+
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Failed { detail: "restack failed".to_owned() },
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("restack failed");
+    operation.id = seeded_id("27");
+    operation.kind = StoredStackOperationKind::Submit;
+    operation.state = StackOperationStateRecord::Planned;
+    operation.steps[0].action = StoredStackStepAction::CreateChangeRequest {
+        branch_name: "feature".to_owned(),
+        target_branch: "main".to_owned(),
+        account_id: "acct-1".to_owned(),
+        repository: shared_types::ProviderRepositoryKey {
+            provider: shared_types::provider::ProviderKind::GitHub,
+            remote_repository_id: "repo-1".to_owned(),
+        },
+    };
+    store::begin_stack_operation(&mut connection, &operation).expect("submission begun");
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Running,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("submission running");
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Dispatching,
+        BASE_TIMESTAMP + 4,
+    )
+    .expect("submission dispatching");
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Failed,
+        BASE_TIMESTAMP + 5,
+    )
+    .expect("submission step failed");
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Failed { detail: "submission failed".to_owned() },
+        BASE_TIMESTAMP + 6,
+    )
+    .expect("submission failed");
+    assert_binding_rejected(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+    );
+}
+
+#[test]
+fn submission_binding_preserves_imported_stack_metadata() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut initial =
+        stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("feature", "02")], Vec::new());
+    initial.provenance = StackProvenanceRecord::Imported;
+    let import = stack_import_record();
+    store::import_stack(&mut connection, &initial, &import).expect("stack imported");
+    let mut step = stack_step(0, "feature", StoredStackStepState::Pending);
+    step.action = StoredStackStepAction::CreateChangeRequest {
+        branch_name: "feature".to_owned(),
+        target_branch: "main".to_owned(),
+        account_id: "acct-1".to_owned(),
+        repository: shared_types::ProviderRepositoryKey {
+            provider: shared_types::provider::ProviderKind::GitHub,
+            remote_repository_id: "repo-1".to_owned(),
+        },
+    };
+    let operation = StackOperationRecord {
+        id: stack_operation_id(),
+        stack_id: STACK_ID.to_owned(),
+        repository_identity: STACK_REPOSITORY_IDENTITY.to_owned(),
+        kind: StoredStackOperationKind::Submit,
+        state: StackOperationStateRecord::Planned,
+        steps: vec![step],
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: BASE_TIMESTAMP,
+        updated_at_unix_ms: BASE_TIMESTAMP,
+    };
+    store::begin_stack_operation(&mut connection, &operation).expect("submission begun");
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Running,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("submission running");
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Dispatching,
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("creation dispatching");
+    let mut created = binding();
+    created.last_seen_head_oid = seeded_oid("02");
+    store::record_submission_binding(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        "feature",
+        &created,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("created request bound");
+    let persisted =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("stack loaded")
+            .expect("stack retained");
+    assert_eq!(persisted.stack.provenance, StackProvenanceRecord::Imported);
+    assert_eq!(persisted.stack.nodes.len(), 1);
+    assert_eq!(persisted.stack.nodes[0].provider_binding.as_ref(), Some(&created));
+    assert_eq!(persisted.import, Some(import));
+}
+
+fn assert_binding_rejected(
+    connection: &mut diesel::SqliteConnection,
+    operation_id: &store::RecordId,
+    repository_identity: &str,
+    branch_name: &str,
+    binding: &StackProviderBindingDetails,
+) {
+    let error = store::record_submission_binding(
+        connection,
+        operation_id,
+        repository_identity,
+        branch_name,
+        binding,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect_err("binding rejected");
+    assert!(matches!(error, Error::Validation { .. }));
 }
 
 fn binding() -> StackProviderBindingDetails {

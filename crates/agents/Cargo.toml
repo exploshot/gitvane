@@ -26,6 +26,7 @@ objc2-foundation = { workspace = true }
 block2 = { workspace = true }
 dispatch2 = { workspace = true }
 objc2-virtualization = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }

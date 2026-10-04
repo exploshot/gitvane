@@ -1,11 +1,19 @@
-use std::collections::VecDeque;
+use std::{collections::VecDeque, io::Read};
 
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::MAX_SESSION_EVENT_BYTES;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const FRAME_LENGTH_PREFIX_BYTES: usize = 4;
-pub const FRAME_METADATA_BYTES: usize = 2;
+pub const FRAME_VERSION_BYTES: usize = 1;
+pub const FRAME_CHANNEL_BYTES: usize = 1;
+pub const SESSION_ID_BYTES: usize = 32;
+pub const FRAME_SEQUENCE_BYTES: usize = 8;
+pub const FRAME_METADATA_BYTES: usize = FRAME_VERSION_BYTES
+    + FRAME_CHANNEL_BYTES
+    + SESSION_ID_BYTES
+    + HOST_NONCE_BYTES
+    + FRAME_SEQUENCE_BYTES;
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = MAX_SESSION_EVENT_BYTES;
 pub const HOST_NONCE_BYTES: usize = 32;
 pub const MANIFEST_DIGEST_HEX_BYTES: usize = 64;
@@ -49,6 +57,10 @@ impl GuestChannel {
         }
     }
 
+    fn index(self) -> usize {
+        usize::from(self.id() - STDOUT_CHANNEL_ID)
+    }
+
     fn from_id(id: u8) -> Result<Self> {
         match id {
             STDOUT_CHANNEL_ID => Ok(Self::Stdio(StdioChannel::Stdout)),
@@ -89,15 +101,37 @@ impl Default for FrameLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuestFrame {
     channel: GuestChannel,
+    session_id: MicroVmSessionId,
+    nonce: [u8; HOST_NONCE_BYTES],
+    sequence: u64,
     payload: Vec<u8>,
 }
 
 impl GuestFrame {
-    pub fn new(channel: GuestChannel, payload: Vec<u8>, limits: FrameLimits) -> Result<Self> {
-        if payload.len() > limits.max_payload_bytes {
+    pub fn new(
+        channel: GuestChannel,
+        session_id: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        sequence: u64,
+        payload: Vec<u8>,
+        limits: FrameLimits,
+    ) -> Result<Self> {
+        if payload.len() > limits.max_payload_bytes || sequence == 0 {
             return Err(invalid_frame());
         }
-        Ok(Self { channel, payload })
+        Ok(Self { channel, session_id, nonce, sequence, payload })
+    }
+
+    pub fn session_id(&self) -> &MicroVmSessionId {
+        &self.session_id
+    }
+
+    pub fn nonce(&self) -> &[u8; HOST_NONCE_BYTES] {
+        &self.nonce
+    }
+
+    pub fn sequence(&self) -> u64 {
+        self.sequence
     }
 
     pub fn channel(&self) -> GuestChannel {
@@ -120,6 +154,9 @@ impl GuestFrame {
         bytes.extend_from_slice(&body_len_u32.to_be_bytes());
         bytes.push(PROTOCOL_VERSION);
         bytes.push(self.channel.id());
+        bytes.extend_from_slice(self.session_id.as_str().as_bytes());
+        bytes.extend_from_slice(&self.nonce);
+        bytes.extend_from_slice(&self.sequence.to_be_bytes());
         bytes.extend_from_slice(&self.payload);
         Ok(bytes)
     }
@@ -130,28 +167,97 @@ impl GuestFrame {
             .ok_or_else(invalid_frame)?
             .try_into()
             .map_err(|_| invalid_frame())?;
-        let body_len = usize::try_from(u32::from_be_bytes(prefix)).map_err(|_| invalid_frame())?;
-        if body_len < FRAME_METADATA_BYTES
-            || body_len - FRAME_METADATA_BYTES > limits.max_payload_bytes
-        {
-            return Err(invalid_frame());
-        }
-        let total_len =
-            FRAME_LENGTH_PREFIX_BYTES.checked_add(body_len).ok_or_else(invalid_frame)?;
+        let total_len = checked_frame_len(prefix, limits)?;
         if bytes.len() != total_len {
             return Err(invalid_frame());
         }
-        let version = bytes.get(FRAME_LENGTH_PREFIX_BYTES).ok_or_else(invalid_frame)?;
-        if *version != PROTOCOL_VERSION {
+        let header_end = FRAME_LENGTH_PREFIX_BYTES + FRAME_METADATA_BYTES;
+        let header = bytes.get(FRAME_LENGTH_PREFIX_BYTES..header_end).ok_or_else(invalid_frame)?;
+        let (channel, session_id, nonce, sequence) = parse_header(header)?;
+        let payload = bytes.get(header_end..).ok_or_else(invalid_frame)?.to_vec();
+        Self::new(channel, session_id, nonce, sequence, payload, limits)
+    }
+
+    pub fn read_from(reader: &mut impl Read, limits: FrameLimits) -> Result<Self> {
+        let mut prefix = [0; FRAME_LENGTH_PREFIX_BYTES];
+        reader.read_exact(&mut prefix).map_err(|_| invalid_frame())?;
+        let total_len = checked_frame_len(prefix, limits)?;
+        let mut header = [0; FRAME_METADATA_BYTES];
+        reader.read_exact(&mut header).map_err(|_| invalid_frame())?;
+        let (channel, session_id, nonce, sequence) = parse_header(&header)?;
+        let payload_len = total_len - FRAME_LENGTH_PREFIX_BYTES - FRAME_METADATA_BYTES;
+        let mut payload = vec![0; payload_len];
+        reader.read_exact(&mut payload).map_err(|_| invalid_frame())?;
+        Self::new(channel, session_id, nonce, sequence, payload, limits)
+    }
+}
+
+fn parse_header(
+    header: &[u8],
+) -> Result<(GuestChannel, MicroVmSessionId, [u8; HOST_NONCE_BYTES], u64)> {
+    if header.first() != Some(&PROTOCOL_VERSION) {
+        return Err(invalid_frame());
+    }
+    let channel =
+        GuestChannel::from_id(*header.get(FRAME_VERSION_BYTES).ok_or_else(invalid_frame)?)?;
+    let session_start = FRAME_VERSION_BYTES + FRAME_CHANNEL_BYTES;
+    let session_end = session_start + SESSION_ID_BYTES;
+    let session_bytes = header.get(session_start..session_end).ok_or_else(invalid_frame)?;
+    let session_id = MicroVmSessionId::try_from(
+        std::str::from_utf8(session_bytes).map_err(|_| invalid_frame())?.to_owned(),
+    )
+    .map_err(|_| invalid_frame())?;
+    let nonce_end = session_end + HOST_NONCE_BYTES;
+    let nonce = header
+        .get(session_end..nonce_end)
+        .ok_or_else(invalid_frame)?
+        .try_into()
+        .map_err(|_| invalid_frame())?;
+    let sequence_bytes: [u8; FRAME_SEQUENCE_BYTES] = header
+        .get(nonce_end..)
+        .ok_or_else(invalid_frame)?
+        .try_into()
+        .map_err(|_| invalid_frame())?;
+    let sequence = u64::from_be_bytes(sequence_bytes);
+    if sequence == 0 {
+        return Err(invalid_frame());
+    }
+    Ok((channel, session_id, nonce, sequence))
+}
+
+fn checked_frame_len(
+    prefix: [u8; FRAME_LENGTH_PREFIX_BYTES],
+    limits: FrameLimits,
+) -> Result<usize> {
+    let body_len = usize::try_from(u32::from_be_bytes(prefix)).map_err(|_| invalid_frame())?;
+    if body_len < FRAME_METADATA_BYTES || body_len - FRAME_METADATA_BYTES > limits.max_payload_bytes
+    {
+        return Err(invalid_frame());
+    }
+    FRAME_LENGTH_PREFIX_BYTES.checked_add(body_len).ok_or_else(invalid_frame)
+}
+
+#[derive(Debug)]
+pub struct GuestFrameValidator {
+    session_id: MicroVmSessionId,
+    nonce: [u8; HOST_NONCE_BYTES],
+    last_sequences: [u64; EGRESS_CHANNEL_ID as usize],
+}
+
+impl GuestFrameValidator {
+    pub fn new(session_id: MicroVmSessionId, nonce: [u8; HOST_NONCE_BYTES]) -> Self {
+        Self { session_id, nonce, last_sequences: [0; EGRESS_CHANNEL_ID as usize] }
+    }
+
+    pub fn accept(&mut self, frame: &GuestFrame) -> Result<()> {
+        if frame.session_id != self.session_id
+            || frame.nonce != self.nonce
+            || frame.sequence <= self.last_sequences[frame.channel.index()]
+        {
             return Err(invalid_frame());
         }
-        let channel_id = bytes.get(FRAME_LENGTH_PREFIX_BYTES + 1).ok_or_else(invalid_frame)?;
-        let channel = GuestChannel::from_id(*channel_id)?;
-        let payload = bytes
-            .get(FRAME_LENGTH_PREFIX_BYTES + FRAME_METADATA_BYTES..)
-            .ok_or_else(invalid_frame)?
-            .to_vec();
-        Self::new(channel, payload, limits)
+        self.last_sequences[frame.channel.index()] = frame.sequence;
+        Ok(())
     }
 }
 

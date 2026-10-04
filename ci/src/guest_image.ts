@@ -14,6 +14,7 @@ export async function guestImage(source: Directory, requestedArch: string): Prom
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
     .withExec(['sh', '-ec', `image=$(nix build --no-link --print-out-paths .#packages.${arch}.agent-guest-image)
+      nix build --rebuild --no-link .#packages.${arch}.agent-guest-image
       mkdir -p /guest-image
       cp "$image/kernel" "$image/rootfs.img" "$image/manifest.json" /guest-image/`])
     .directory('/guest-image')

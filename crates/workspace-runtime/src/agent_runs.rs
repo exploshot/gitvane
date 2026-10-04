@@ -218,7 +218,9 @@ impl RunServices {
 
     fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
         if isolation == IsolationClass::MicroVm {
-            self.launch.resolve_guest(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
+            self.launch
+                .resolve_guest(LOCAL_TASK_PROFILE)
+                .map_err(|_| launch_unavailable(isolation))?;
         }
         Ok(())
     }
@@ -227,7 +229,10 @@ impl RunServices {
         let request = self.authorize_request(request)?;
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
+        let launch = self
+            .launch
+            .resolve(LOCAL_TASK_PROFILE)
+            .map_err(|_| launch_unavailable(request.required_isolation))?;
         let run = self.admit_queued(request).await?;
         if run.state != RunState::Queued {
             return Ok(run);
@@ -372,7 +377,10 @@ impl RunServices {
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         let record = self.store.get_agent_run(run_id).await?;
-        if !self.launch.proves_local_task_ref(&record.task_ref) {
+        #[cfg(feature = "test-support")]
+        if run.required_isolation == IsolationClass::DirectProcess
+            && !self.launch.proves_local_task_ref(&record.task_ref)
+        {
             return Err(isolation_unavailable());
         }
         if record.run.revision != run.revision || record.run.state != RunState::Queued {
@@ -751,6 +759,13 @@ impl RunServices {
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.select_runner(record.run.required_isolation)?;
+        #[cfg(feature = "test-support")]
+        if record.run.required_isolation == IsolationClass::DirectProcess
+            && (record.run.kind != RunKind::LocalTask
+                || !self.launch.proves_local_task_ref(&record.task_ref))
+        {
+            return Err(isolation_unavailable());
+        }
         self.admit_record(&record)?;
         if record.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -758,7 +773,10 @@ impl RunServices {
         if record.run.state != RunState::Paused {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
+        let launch = self
+            .launch
+            .resolve(LOCAL_TASK_PROFILE)
+            .map_err(|_| launch_unavailable(record.run.required_isolation))?;
         self.validate_guest_launch(record.run.required_isolation)?;
         let _dispatch = self.dispatch_lock.lock().await;
         if count_active(self.store.as_ref()).await? >= self.capacity {
@@ -845,6 +863,10 @@ impl RunServices {
                 } else {
                     self.owner_live(&record)?
                 };
+                let lost_local_handle = self.reconciled.load(Ordering::Acquire)
+                    && owner_live
+                    && record.run.state == RunState::Running
+                    && !self.live.lock().await.contains_key(&record.run.run_id);
                 let mut recovery_refused = false;
                 if !unavailable
                     && !owner_live
@@ -901,6 +923,8 @@ impl RunServices {
                         }
                         _ => Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged)),
                     }
+                } else if lost_local_handle {
+                    Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed))
                 } else {
                     match record.run.state {
                         RunState::Queued | RunState::Paused => None,
@@ -1575,10 +1599,8 @@ fn isolation_unavailable() -> Error {
     })
 }
 
-fn launch_unavailable() -> Error {
-    run_error(AgentRunError::IsolationUnavailable {
-        required: format!("{:?}", IsolationClass::MicroVm),
-    })
+fn launch_unavailable(isolation: IsolationClass) -> Error {
+    run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
 }
 
 fn invalid_transition(from: RunState, to: RunState) -> Error {

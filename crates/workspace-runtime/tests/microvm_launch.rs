@@ -13,8 +13,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use store::open_app_sql_store;
 use tokio::sync::watch;
+use tokio::time::timeout;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
@@ -33,6 +35,7 @@ const WORKERS: usize = 1;
 const TASK_REF: &str = "fixture-task";
 const EXPECTED_STARTS: usize = 2;
 const EXPECTED_STOPS: usize = 3;
+const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct FakeVmRunner {
@@ -261,7 +264,10 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         services.select_runner(IsolationClass::MicroVm).expect("VM runner").isolation(),
         IsolationClass::MicroVm
     );
-    services.reconcile().await.expect("reconcile");
+    timeout(SERVICE_AWAIT_TIMEOUT, services.reconcile())
+        .await
+        .expect("reconcile timeout")
+        .expect("reconcile");
     let request = AgentRunRequest::new(
         AgentRunId::generate().expect("run ID"),
         path.to_str().expect("path UTF-8").to_owned(),
@@ -270,14 +276,27 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         IsolationClass::MicroVm,
     )
     .expect("request");
-    let started = services.submit(request).await.expect("start VM");
+    let started = timeout(SERVICE_AWAIT_TIMEOUT, services.submit(request))
+        .await
+        .expect("start VM timeout")
+        .expect("start VM");
     assert_eq!(started.state, RunState::Running);
     assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
-    let paused = services.pause(started.run_id, started.revision).await.expect("pause VM");
+    let paused = timeout(SERVICE_AWAIT_TIMEOUT, services.pause(started.run_id, started.revision))
+        .await
+        .expect("pause VM timeout")
+        .expect("pause VM");
     assert_eq!(paused.state, RunState::Paused);
-    let resumed = services.resume(paused.run_id, paused.revision).await.expect("resume VM");
+    let resumed = timeout(SERVICE_AWAIT_TIMEOUT, services.resume(paused.run_id, paused.revision))
+        .await
+        .expect("resume VM timeout")
+        .expect("resume VM");
     assert_eq!(resumed.state, RunState::Running);
-    let cancelled = services.cancel(resumed.run_id, resumed.revision).await.expect("cancel VM");
+    let cancelled =
+        timeout(SERVICE_AWAIT_TIMEOUT, services.cancel(resumed.run_id, resumed.revision))
+            .await
+            .expect("cancel VM timeout")
+            .expect("cancel VM");
     assert_eq!(cancelled.state, RunState::Cancelled);
     assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
     assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);

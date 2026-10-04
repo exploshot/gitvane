@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 
@@ -94,6 +94,8 @@ pub struct RunHandle {
     status: watch::Receiver<RunnerLiveness>,
     publication: watch::Receiver<PublicationState>,
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
+    stop_proven: Option<watch::Sender<bool>>,
+    settled_stop: Mutex<Option<RunnerStopReport>>,
 }
 
 enum RunHandleKind {
@@ -155,6 +157,8 @@ impl RunHandle {
             status,
             publication,
             checkpoint: None,
+            stop_proven: None,
+            settled_stop: Mutex::new(None),
         })
     }
 
@@ -378,6 +382,15 @@ impl AgentRunner for DirectProcessRunner {
                 let settled = match monitored.wait().await {
                     Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
                     Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+                    Err(error) if matches!(&error.error, WorkerError::Cancelled) => {
+                        match error.outcome {
+                            Some(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
+                            Some(outcome) => {
+                                RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome))
+                            }
+                            None => RunnerLiveness::Unknown,
+                        }
+                    }
                     Err(_) => RunnerLiveness::Unknown,
                 };
                 status.send_replace(settled);
@@ -389,6 +402,8 @@ impl AgentRunner for DirectProcessRunner {
                 status: receiver,
                 publication,
                 checkpoint: None,
+                stop_proven: None,
+                settled_stop: Mutex::new(None),
             })
         })
     }
@@ -1614,11 +1629,28 @@ impl RunLifecycle {
         if publication_state == PublicationState::Fenced {
             return Err(fenced(&record.run));
         }
+        if handle.isolation() == IsolationClass::MicroVm
+            && matches!(
+                record.run.state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            )
+            && let Some(report) = handle.settled_stop.lock().await.as_ref()
+            && report.confirmed()
+            && report.publication_settled
+        {
+            return Ok(report.clone());
+        }
         if publication_state == PublicationState::Active {
             let mut report = self.runner.stop(handle).await?;
             if report.confirmed() {
+                if let Some(stop_proven) = &handle.stop_proven {
+                    stop_proven.send_replace(true);
+                }
                 self.wait_publication(record, handle).await?;
                 report.publication_settled = true;
+                if handle.isolation() == IsolationClass::MicroVm {
+                    *handle.settled_stop.lock().await = Some(report.clone());
+                }
             }
             return Ok(report);
         }
@@ -1741,21 +1773,41 @@ impl RunLifecycle {
                 watch::channel(PublicationState::Active);
             let (checkpoint_sender, mut checkpoints) =
                 mpsc::channel(FENCE_CHECKPOINT_QUEUE_CAPACITY);
+            let (stop_proven_sender, mut stop_proven) = watch::channel(false);
             let mut handle = handle;
             handle.publication = publication_receiver;
             handle.checkpoint = Some(checkpoint_sender);
+            handle.stop_proven = Some(stop_proven_sender);
             let mut status = handle.status.clone();
             let runner_handle = Arc::clone(&handle.runner);
+            let isolation = runner_handle.isolation();
             let _sent = sender.send(Ok(handle));
             let mut checkpoint_open = true;
-            while observed_liveness(runner_handle.isolation(), *status.borrow_and_update())
-                == RunnerLiveness::Alive
-            {
+            let mut status_open = true;
+            let mut stop_open = true;
+            loop {
+                let liveness = observed_liveness(isolation, *status.borrow_and_update());
+                let terminal =
+                    matches!(liveness, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced);
+                let micro_vm_stopped =
+                    isolation == IsolationClass::MicroVm && *stop_proven.borrow();
+                if terminal || micro_vm_stopped {
+                    break;
+                }
+                if isolation == IsolationClass::DirectProcess
+                    && (!status_open || liveness == RunnerLiveness::Unknown)
+                    || isolation == IsolationClass::MicroVm && !status_open && !stop_open
+                {
+                    publication_sender.send_replace(PublicationState::Fenced);
+                    runner_handle.cancel();
+                    std::future::pending::<()>().await;
+                }
                 tokio::select! {
-                    changed = status.changed() => {
-                        if changed.is_err() {
-                            std::future::pending::<()>().await;
-                        }
+                    changed = status.changed(), if status_open => {
+                        status_open = changed.is_ok();
+                    }
+                    changed = stop_proven.changed(), if isolation == IsolationClass::MicroVm && stop_open => {
+                        stop_open = changed.is_ok();
                     }
                     request = checkpoints.recv(), if checkpoint_open => {
                         match request {
@@ -1771,11 +1823,6 @@ impl RunLifecycle {
                         }
                     }
                 }
-            }
-            if observed_liveness(runner_handle.isolation(), *status.borrow())
-                == RunnerLiveness::Unknown
-            {
-                std::future::pending::<()>().await;
             }
             if publication.checkpoint().is_err() {
                 publication_sender.send_replace(PublicationState::Fenced);

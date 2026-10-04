@@ -315,6 +315,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
     }
     match (from, to) {
         (Queued, Preparing) => step == RunStepKind::Admission,
+        (RecoveryBlocked, Preparing) => step == RunStepKind::WorktreeCreate,
         (Preparing, Running) => step == RunStepKind::RunnerStart,
         (Running, Pausing) => step == RunStepKind::Pause,
         (Pausing, Paused) => matches!(step, RunStepKind::Pause | RunStepKind::Stop),
@@ -489,8 +490,10 @@ impl AgentRunRepository {
                     && next.run.actual_isolation == Some(IsolationClass::DirectProcess)
                 || step.finished_at_ms.is_some_and(|finished| finished < step.started_at_ms)
                 || (current.run.worktree_id.is_none() && next.run.worktree_id.is_some())
-                    && (current.run.state != RunState::Preparing
-                        || next.run.state != RunState::Preparing
+                    && (!matches!(
+                        current.run.state,
+                        RunState::Preparing | RunState::RecoveryBlocked
+                    ) || next.run.state != RunState::Preparing
                         || step.kind != RunStepKind::WorktreeCreate)
                 || matches!(
                     current.run.state,

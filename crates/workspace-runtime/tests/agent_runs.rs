@@ -689,6 +689,7 @@ async fn replay_pages_events_beyond_the_capacity() {
 async fn replay_reports_a_sequence_gap() {
     let fixture = fixture().await;
     fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("second run");
     let mut events = fixture
         .services
         .events_since(fixture.path.to_str().expect("UTF-8 path").to_owned(), FIRST_EVENT_SEQUENCE)

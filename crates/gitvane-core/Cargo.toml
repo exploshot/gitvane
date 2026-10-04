@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+agents = { workspace = true }
 git-engine = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }

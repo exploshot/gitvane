@@ -74,6 +74,21 @@ pub struct EgressNonce([u8; NONCE_BYTES]);
 #[derive(Clone, PartialEq, Eq)]
 pub struct GatewayCapability([u8; NONCE_BYTES]);
 
+impl GatewayCapability {
+    pub fn as_bytes(&self) -> &[u8; NONCE_BYTES] {
+        &self.0
+    }
+}
+
+impl TryFrom<&[u8]> for GatewayCapability {
+    type Error = Error;
+
+    fn try_from(bytes: &[u8]) -> Result<Self> {
+        let bytes = bytes.try_into().map_err(|_| refused())?;
+        Ok(Self(bytes))
+    }
+}
+
 pub struct AllowedHost {
     host: String,
     methods: Vec<EgressMethod>,

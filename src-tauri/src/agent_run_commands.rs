@@ -1,6 +1,7 @@
 use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
+use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
@@ -12,6 +13,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -29,17 +31,26 @@ pub struct AgentRunLifecycleEvent {
 pub fn initialize(
     store: Arc<store::SqlStore>,
     app_data_dir: &std::path::Path,
+    resource_dir: Option<&std::path::Path>,
 ) -> Result<Arc<RunServices>> {
-    RunServices::new(
+    let mut services = RunServices::new_isolated(
         dispatch::repository_scope_handle(),
-        store,
+        Arc::clone(&store),
         dispatch::scheduler().runtime_clone(),
         desktop_workers::current()?.leases(),
         DEFAULT_RUN_CAPACITY,
         app_data_dir.join(RUN_WORKTREE_DIRECTORY),
         RunLaunchConfig::from_host_environment(),
-    )
-    .map(Arc::new)
+    )?;
+    if let Some(resource_dir) = resource_dir {
+        match MicroVmBundle::locate(resource_dir, app_data_dir)
+            .and_then(|bundle| bundle.runner(store, Arc::new(ProviderSessionGateway::new())))
+        {
+            Ok(runner) => services = services.with_micro_vm_runner(runner),
+            Err(error) => eprintln!("agent run isolation unavailable: {error}"),
+        }
+    }
+    Ok(Arc::new(services))
 }
 
 #[tauri::command]

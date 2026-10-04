@@ -5,7 +5,6 @@ use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::RepositoryScope;
-#[cfg(not(feature = "test-support"))]
 use agents::{AgentRunFuture, RunnerLiveness};
 use agents::{
     AgentRunner, LeaseError, LeaseService, RepositoryLeasePermit, RepositoryLeaseScope, RunContext,
@@ -69,10 +68,8 @@ struct RunWorktreeAuthority {
     root: PathBuf,
 }
 
-#[cfg(not(feature = "test-support"))]
 struct UnavailableRunner;
 
-#[cfg(not(feature = "test-support"))]
 impl AgentRunner for UnavailableRunner {
     fn isolation(&self) -> IsolationClass {
         IsolationClass::MicroVm
@@ -141,6 +138,24 @@ pub struct RunServices {
 }
 
 impl RunServices {
+    pub fn new_isolated(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        scheduler: GitScheduler,
+        leases: Arc<LeaseService>,
+        capacity: usize,
+        root: PathBuf,
+        launch: RunLaunchConfig,
+    ) -> Result<Self> {
+        let mut services = Self::new(scope, store, scheduler, leases, capacity, root, launch)?;
+        let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
+        services.lifecycle =
+            Arc::new(RunLifecycle::new(Arc::clone(&services.store), Arc::clone(&runner)));
+        services.runner = runner;
+        services.runner_configured = false;
+        Ok(services)
+    }
+
     pub fn new(
         scope: Arc<RepositoryScope>,
         store: Arc<SqlStore>,

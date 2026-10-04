@@ -172,6 +172,14 @@ impl SessionArtifacts {
             runtime_directory,
         })
     }
+
+    pub fn verify(
+        &self,
+        architecture: shared_types::microvm::GuestArchitecture,
+        manifest_digest: &str,
+    ) -> Result<()> {
+        verify_session_artifacts(self, architecture, manifest_digest)
+    }
 }
 
 #[derive(Clone)]
@@ -393,6 +401,7 @@ pub struct SessionServices {
     records: Arc<dyn SessionRecords>,
     gateway: Arc<dyn SessionGateway>,
     transport: Arc<dyn GuestTransport>,
+    transport_factory: Option<Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>>,
     clock: Arc<dyn SessionClock>,
 }
 
@@ -404,7 +413,22 @@ impl SessionServices {
         transport: Arc<dyn GuestTransport>,
         clock: Arc<dyn SessionClock>,
     ) -> Self {
-        Self { backend, records, gateway, transport, clock }
+        Self { backend, records, gateway, transport, transport_factory: None, clock }
+    }
+
+    pub fn with_transport_factory(
+        mut self,
+        factory: Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>,
+    ) -> Self {
+        self.transport_factory = Some(factory);
+        self
+    }
+
+    fn for_session(mut self) -> Self {
+        if let Some(factory) = &self.transport_factory {
+            self.transport = factory();
+        }
+        self
     }
 }
 
@@ -1556,37 +1580,41 @@ fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
 
 pub struct NativeSessionBackend;
 
+fn verify_session_artifacts(
+    artifacts: &SessionArtifacts,
+    architecture: shared_types::microvm::GuestArchitecture,
+    manifest_digest: &str,
+) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _ = architecture;
+    #[cfg(target_os = "macos")]
+    if artifacts.sidecar_directory.is_some() || artifacts.runtime_directory.as_os_str().is_empty() {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+    }
+    verify_file_hex(&artifacts.manifest, manifest_digest)?;
+    verify_file_digest(&artifacts.kernel, artifacts.kernel_sha256, MAX_KERNEL_BYTES)?;
+    verify_file_digest(&artifacts.base_disk, artifacts.base_disk_sha256, MAX_BASE_BYTES)?;
+    #[cfg(target_os = "linux")]
+    {
+        let directory = artifacts
+            .sidecar_directory
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let digest = artifacts
+            .sidecar_digest
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        verify_file_hex(&directory.join(SIDECAR_MANIFEST), digest)
+            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+        super::linux::LinuxSidecars::resolve(directory, architecture)?;
+    }
+    Ok(())
+}
+
 impl SessionBackend for NativeSessionBackend {
     fn verify_artifacts(&self, spec: &SessionSpec) -> Result<()> {
-        #[cfg(target_os = "macos")]
-        if spec.artifacts.sidecar_directory.is_some()
-            || spec.artifacts.runtime_directory.as_os_str().is_empty()
-        {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-        }
-        verify_file_hex(&spec.artifacts.manifest, spec.description.guest_manifest_sha256())?;
-        verify_file_digest(&spec.artifacts.kernel, spec.artifacts.kernel_sha256, MAX_KERNEL_BYTES)?;
-        verify_file_digest(
-            &spec.artifacts.base_disk,
-            spec.artifacts.base_disk_sha256,
-            MAX_BASE_BYTES,
-        )?;
-        #[cfg(target_os = "linux")]
-        {
-            let directory =
-                spec.artifacts.sidecar_directory.as_ref().ok_or_else(|| {
-                    refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)
-                })?;
-            let digest =
-                spec.artifacts.sidecar_digest.as_ref().ok_or_else(|| {
-                    refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)
-                })?;
-            verify_file_hex(&directory.join(SIDECAR_MANIFEST), digest).map_err(|_| {
-                refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
-            })?;
-            super::linux::LinuxSidecars::resolve(directory, spec.description.architecture)?;
-        }
-        Ok(())
+        spec.artifacts
+            .verify(spec.description.architecture, spec.description.guest_manifest_sha256())
     }
 
     fn verify_host(&self, spec: &SessionSpec) -> Result<()> {
@@ -2003,7 +2031,7 @@ impl AgentRunner for MicroVmRunner {
         let scratch_root = self.scratch_root.clone();
         let limits = self.limits;
         let revision = self.egress_revision;
-        let services = self.services.clone();
+        let services = self.services.clone().for_session();
         let selected_cli_profile = self.selected_cli_profile.clone();
         Box::pin(async move {
             if context.required_isolation != IsolationClass::MicroVm {

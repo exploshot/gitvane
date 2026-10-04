@@ -1,0 +1,216 @@
+use agents::microvm::overlay::ScratchRoot;
+use agents::microvm::session::{
+    GuestTransport, MicroVmRunner, NativeGuestTransport, NativeSessionBackend, ResourceLimits,
+    SessionArtifacts, SessionGateway, SessionServices, SqlSessionRecords, SystemSessionClock,
+};
+use rustix::fs::{Mode, OFlags, open};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::microvm::GuestArchitecture;
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use store::SqlStore;
+
+const HEX_PAIR: usize = 2;
+const HEX_RADIX: u32 = 16;
+const GUEST_DIRECTORY: &str = "guest-image";
+#[cfg(target_os = "linux")]
+const SIDECAR_DIRECTORY: &str = "sidecars";
+const MANIFEST_FILE: &str = "manifest.json";
+const KERNEL_FILE: &str = "kernel";
+const BASE_DISK_FILE: &str = "rootfs.img";
+const SCRATCH_DIRECTORY: &str = "microvm-scratch";
+const RUNTIME_DIRECTORY: &str = "microvm-runtime";
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const SECURE_DIRECTORY_MODE: u32 = 0o700;
+const UNTRUSTED_MODE_BITS: u32 = 0o077;
+const SINGLE_LINK: u64 = 1;
+const SHA256_HEX_BYTES: usize = 64;
+const SHA256_BYTES: usize = 32;
+const EGRESS_REVISION: u64 = 1;
+const DEFAULT_VCPUS: u8 = 2;
+const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
+const DEFAULT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
+const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestManifest {
+    arch: String,
+    kernel_sha256: String,
+    rootfs_sha256: String,
+}
+
+pub struct MicroVmBundle {
+    architecture: GuestArchitecture,
+    manifest_digest: String,
+    artifacts: SessionArtifacts,
+    scratch_root: ScratchRoot,
+    limits: ResourceLimits,
+}
+
+impl MicroVmBundle {
+    pub fn locate(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
+        if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
+        let guest_dir = resource_dir.join(GUEST_DIRECTORY);
+        let manifest_path = guest_dir.join(MANIFEST_FILE);
+        let bytes = read_artifact(&manifest_path, MAX_MANIFEST_BYTES)?;
+        let manifest: GuestManifest = serde_json::from_slice(&bytes)
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        let architecture = match manifest.arch.as_str() {
+            "aarch64-linux" => GuestArchitecture::Aarch64,
+            "x86_64-linux" => GuestArchitecture::X86_64,
+            _ => return Err(artifact_error(MicroVmRefusal::WrongArchitecture)),
+        };
+        if architecture != host_architecture()? {
+            return Err(artifact_error(MicroVmRefusal::WrongArchitecture));
+        }
+        let kernel_digest = parse_digest(&manifest.kernel_sha256)?;
+        let base_digest = parse_digest(&manifest.rootfs_sha256)?;
+        let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
+        #[cfg(target_os = "linux")]
+        let sidecar = {
+            let directory = resource_dir.join(SIDECAR_DIRECTORY);
+            let bytes = read_artifact(&directory.join(MANIFEST_FILE), MAX_MANIFEST_BYTES)
+                .map_err(|_| artifact_error(MicroVmRefusal::MissingSidecar))?;
+            Some((directory, format!("{:x}", Sha256::digest(bytes))))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let sidecar = None;
+        let runtime_directory = secure_directory(app_data_dir.join(RUNTIME_DIRECTORY))?;
+        let scratch_root =
+            ScratchRoot::new(secure_directory(app_data_dir.join(SCRATCH_DIRECTORY))?)?;
+        let artifacts = SessionArtifacts::new(
+            manifest_path,
+            guest_dir.join(KERNEL_FILE),
+            kernel_digest,
+            guest_dir.join(BASE_DISK_FILE),
+            base_digest,
+            sidecar,
+            runtime_directory,
+        )?;
+        artifacts.verify(architecture, &manifest_digest)?;
+        let limits = ResourceLimits::new(
+            DEFAULT_VCPUS,
+            DEFAULT_MEMORY_BYTES,
+            DEFAULT_SCRATCH_BYTES,
+            DEFAULT_OUTPUT_BYTES,
+            DEFAULT_RUNTIME,
+        )?;
+        Ok(Self { architecture, manifest_digest, artifacts, scratch_root, limits })
+    }
+
+    pub fn runner(
+        self,
+        store: Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+    ) -> Result<Arc<MicroVmRunner>> {
+        let services = SessionServices::new(
+            Arc::new(NativeSessionBackend),
+            Arc::new(SqlSessionRecords::new(store)),
+            gateway,
+            Arc::new(NativeGuestTransport::new()),
+            Arc::new(SystemSessionClock),
+        )
+        .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
+            Arc::new(NativeGuestTransport::new())
+        }));
+        Ok(Arc::new(MicroVmRunner::new(
+            self.architecture,
+            self.manifest_digest,
+            self.artifacts,
+            self.scratch_root,
+            self.limits,
+            EGRESS_REVISION,
+            services,
+        )?))
+    }
+}
+
+fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    let file = File::from(
+        open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
+    );
+    let metadata =
+        file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    if !metadata.is_file()
+        || metadata.len() == 0
+        || metadata.len() > max_bytes
+        || metadata.nlink() != SINGLE_LINK
+        || (metadata.uid() != 0 && metadata.uid() != rustix::process::geteuid().as_raw())
+    {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    Ok(bytes)
+}
+
+fn parse_digest(value: &str) -> Result<[u8; SHA256_BYTES]> {
+    if value.len() != SHA256_HEX_BYTES
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    let mut digest = [0_u8; SHA256_BYTES];
+    let (pairs, _) = value.as_bytes().as_chunks::<HEX_PAIR>();
+    for (byte, chunk) in digest.iter_mut().zip(pairs) {
+        let pair = std::str::from_utf8(chunk)
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        *byte = u8::from_str_radix(pair, HEX_RADIX)
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    }
+    Ok(digest)
+}
+
+fn secure_directory(path: PathBuf) -> Result<PathBuf> {
+    if !path.exists() {
+        fs::DirBuilder::new()
+            .mode(SECURE_DIRECTORY_MODE)
+            .create(&path)
+            .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    }
+    let metadata =
+        fs::symlink_metadata(&path).map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & UNTRUSTED_MODE_BITS != 0
+    {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(path)
+}
+
+fn host_architecture() -> Result<GuestArchitecture> {
+    #[cfg(target_arch = "aarch64")]
+    {
+        Ok(GuestArchitecture::Aarch64)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        Ok(GuestArchitecture::X86_64)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        Err(artifact_error(MicroVmRefusal::WrongArchitecture))
+    }
+}
+
+fn artifact_error(reason: MicroVmRefusal) -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason }
+}

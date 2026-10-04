@@ -2043,6 +2043,7 @@ dependencies = [
 name = "gitvane-core"
 version = "0.1.0"
 dependencies = [
+ "agents",
  "git-engine",
  "git2",
  "keyring",

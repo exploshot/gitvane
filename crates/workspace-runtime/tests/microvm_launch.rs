@@ -62,6 +62,14 @@ impl MicroVmBackendHandle for FakeVmHandle {
         self.status.subscribe()
     }
 
+    fn take_events(
+        &self,
+    ) -> shared_errors::Result<tokio::sync::mpsc::Receiver<shared_types::microvm::SessionEvent>>
+    {
+        let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+        Ok(receiver)
+    }
+
     fn cancel(&self) {}
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
@@ -192,25 +200,59 @@ fn unknown_and_malformed_guest_profiles_refuse() {
     ));
 }
 
-#[test]
-fn absent_micro_vm_runner_refuses_without_process_fallback() {
+#[tokio::test]
+async fn absent_micro_vm_runner_refuses_without_process_fallback() {
     let scratch = tempfile::tempdir().expect("scratch");
+    let path = scratch.path().join("repository");
+    git2::Repository::init(&path).expect("repository");
+    let path = path.canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let leases = Arc::new(
         LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
     );
-    let services = RunServices::new(
-        Arc::new(RepositoryScope::default()),
+    let mut launch = trusted_profile();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
+    let services = RunServices::new_isolated(
+        scope,
         store,
         GitScheduler::default(),
         leases,
         DEFAULT_RUN_CAPACITY,
         scratch.path().join("runs"),
-        trusted_profile(),
+        launch,
     )
     .expect("run services");
     assert!(matches!(
         services.select_runner(IsolationClass::MicroVm),
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    assert!(matches!(
+        services.select_runner(IsolationClass::DirectProcess),
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    let missing = scratch.path().join("missing-bundle");
+    assert!(
+        workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&missing, scratch.path())
+            .is_err()
+    );
+    let request = AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
+        path.to_str().expect("path UTF-8").to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+    )
+    .expect("request");
+    assert!(matches!(
+        services.submit(request).await,
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
 }

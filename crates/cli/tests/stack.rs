@@ -1119,6 +1119,26 @@ fn submit_recover_refuses_when_no_uncertain_operation_exists() {
     assert_failure(&reply, "validation", "invalid_input");
 }
 
+#[test]
+fn recovered_creation_reports_applied_even_while_operation_has_pending_steps() {
+    let preview = create_preview(vec![create_action("feature", "main")]);
+    let mut operation = gitvane_core::stack_submission::operation_for(
+        &preview,
+        shared_types::StackOperationId::new("recovered-creation".to_owned()),
+    )
+    .unwrap();
+    operation.state = shared_types::StackOperationState::Failed {
+        detail: "stack submission recovery observed applied".to_owned(),
+    };
+    operation.steps[0].state = shared_types::StackStepState::Applied;
+    let text = gitvane_cli::views::stack::submission_recovery(
+        &operation,
+        shared_types::StackStepState::Applied,
+    );
+    assert!(text.contains("recovered: applied"));
+    assert!(!text.contains("failed:"));
+}
+
 struct SubmissionTransport {
     replies: std::sync::Mutex<std::collections::VecDeque<providers::transport::TransportResult>>,
     requests: std::sync::Mutex<Vec<reqwest::Request>>,

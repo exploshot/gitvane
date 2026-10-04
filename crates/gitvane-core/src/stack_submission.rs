@@ -654,34 +654,18 @@ pub fn record_pushed_binding(
 
 pub(crate) fn record_created_binding(
     store: &store::SqlStore,
+    operation_id: &str,
     repository_identity: &str,
-    stack: &Stack,
     branch_name: &str,
     binding: &StackProviderBinding,
 ) -> shared_errors::Result<()> {
-    let mut stored = block_on(
-        store
-            .load_stack_with_import(stack.id.as_str().to_string(), repository_identity.to_string()),
-    )?
-    .ok_or_else(|| Error::RecordNotFound {
-        table: store::STACK_TABLE,
-        detail: format!("{STACK_NOT_FOUND}: {}", stack.id.as_str()),
-    })?;
-    let node = stored
-        .stack
-        .nodes
-        .iter_mut()
-        .find(|node| node.branch_name == branch_name)
-        .ok_or_else(|| stale(stack))?;
-    if node.provider_binding.is_some() {
-        return Err(stale(stack));
-    }
-    node.provider_binding = Some(crate::stack_convert::provider_binding_to_stored(binding)?);
-    stored.stack.updated_at_unix_ms = now_unix_ms()?;
-    match stored.import {
-        Some(import) => block_on(store.import_stack(stored.stack, import)),
-        None => block_on(store.write_stack(stored.stack)),
-    }
+    block_on(store.record_submission_binding(
+        store::RecordId::parse(operation_id)?,
+        repository_identity.to_owned(),
+        branch_name.to_owned(),
+        crate::stack_convert::provider_binding_to_stored(binding)?,
+        now_unix_ms()?,
+    ))
 }
 
 fn record_pushed_bindings(
@@ -993,7 +977,7 @@ pub fn confirm_stack_submission_impl(
         };
         let report_warning = |warning| provider.report_credential_warning(warning);
         let record_creation = |branch_name: &str, binding: &StackProviderBinding| {
-            record_created_binding(&store, &identity, &stack, branch_name, binding)
+            record_created_binding(&store, id.as_str(), &identity, branch_name, binding)
         };
         let result = execute_submission_action(
             &mut journal,

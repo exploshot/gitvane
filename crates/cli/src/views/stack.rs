@@ -1,7 +1,7 @@
 use crate::views::{render_table, sanitize};
 use shared_types::{
     Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
-    StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus,
+    StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
     StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt,
 };
 
@@ -128,6 +128,27 @@ pub fn operation(operation: &StackOperation) -> String {
         sanitize(operation.id.as_str()),
         sanitize(operation.stack_id.as_str()),
         state_label(&operation.state)
+    )
+}
+
+const RECOVERED_APPLIED: &str = "recovered: applied";
+const RECOVERED_NOT_APPLIED: &str = "recovered: not applied";
+const RECOVERED_DIVERGED: &str = "recovered: diverged";
+const RECOVERED_FAILED: &str = "recovered: failed";
+const RECOVERY_UNRESOLVED: &str = "recovery unresolved";
+
+pub fn submission_recovery(operation: &StackOperation, outcome: StackStepState) -> String {
+    let label = match outcome {
+        StackStepState::Applied => RECOVERED_APPLIED,
+        StackStepState::NotApplied => RECOVERED_NOT_APPLIED,
+        StackStepState::Diverged => RECOVERED_DIVERGED,
+        StackStepState::Failed => RECOVERED_FAILED,
+        _ => RECOVERY_UNRESOLVED,
+    };
+    format!(
+        "operation {} for stack {}: {label}\n",
+        sanitize(operation.id.as_str()),
+        sanitize(operation.stack_id.as_str())
     )
 }
 

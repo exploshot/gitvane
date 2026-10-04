@@ -1816,6 +1816,27 @@ impl SqlStore {
         self.call(move |connection| stack::write_stack(connection, &record)).await
     }
 
+    pub async fn record_submission_binding(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        branch_name: String,
+        binding: crate::sql::stack_records::StackProviderBindingDetails,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack::record_submission_binding(
+                connection,
+                &operation_id,
+                &repository_identity,
+                &branch_name,
+                &binding,
+                updated_at,
+            )
+        })
+        .await
+    }
+
     pub async fn create_stack(
         &self,
         record: StackRecord,

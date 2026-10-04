@@ -288,8 +288,8 @@ pub fn recover_uncertain_submission_with_provider(
     if node.provider_binding.is_none() {
         crate::stack_submission::record_created_binding(
             store,
+            operation_id,
             identity,
-            &stack,
             branch_name,
             &binding,
         )?;

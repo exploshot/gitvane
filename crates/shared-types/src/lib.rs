@@ -24,6 +24,7 @@ pub mod daemon_artifact;
 pub mod daemon_bootstrap;
 pub mod daemon_probe;
 mod dropped_entity_change;
+pub mod sidecar_manifest;
 pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;

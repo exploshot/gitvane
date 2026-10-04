@@ -4,5 +4,15 @@
       "label": "main", "title": "GitVane", "width": 1280, "height": 800,
       "minWidth": 960, "minHeight": 600, "decorations": false
     }]
+  },
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/etc/apparmor.d/gitvane": "linux/apparmor/gitvane"
+        },
+        "postInstallScript": "linux/apparmor/postinst"
+      }
+    }
   }
 }

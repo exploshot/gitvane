@@ -225,7 +225,7 @@ async fn prepare_for_restart(fixture: &Fixture) -> store::AgentRunRecord {
     let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
     let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
         .expect("old owner lease");
-    let view = hold.view();
+    let view = hold.view().clone();
     hold.release().expect("old owner release");
     let (prepared, step) = apply_run_transition(
         &current,

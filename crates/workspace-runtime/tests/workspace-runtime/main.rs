@@ -32,6 +32,8 @@ mod jobs;
 mod lease_gate;
 #[path = "../local_checks.rs"]
 mod local_checks;
+#[path = "../microvm_launch.rs"]
+mod microvm_launch;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]

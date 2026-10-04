@@ -5,18 +5,20 @@ use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::RepositoryScope;
+#[cfg(not(feature = "test-support"))]
+use agents::{AgentRunFuture, RunnerLiveness};
 use agents::{
-    AgentRunner, DirectProcessRunner, LeaseError, LeaseService, RepositoryLeasePermit,
-    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport,
-    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
+    AgentRunner, LeaseError, LeaseService, RepositoryLeasePermit, RepositoryLeaseScope, RunContext,
+    RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
+    apply_run_transition,
 };
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, list_worktrees};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
-    RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunState,
+    WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
 };
 use shared_types::remote_workers::WorkerTaskInput;
 use std::collections::{HashMap, HashSet};
@@ -30,6 +32,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::RepositoryAdmission;
+#[cfg(feature = "test-support")]
+use shared_types::agent_runtime::RunKind;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 const FIRST_REVISION: u64 = 0;
@@ -63,6 +67,36 @@ struct RunWorktreeAuthority {
     identity: AgentWorktreeIdentity,
     repository_path: String,
     root: PathBuf,
+}
+
+#[cfg(not(feature = "test-support"))]
+struct UnavailableRunner;
+
+#[cfg(not(feature = "test-support"))]
+impl AgentRunner for UnavailableRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, _context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async { Err(isolation_unavailable()) })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Err(isolation_unavailable()) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(isolation_unavailable()) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 impl WorktreeAuthority for RunWorktreeAuthority {
@@ -101,6 +135,7 @@ pub struct RunServices {
     root: PathBuf,
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
+    runner_configured: bool,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
 }
@@ -115,7 +150,11 @@ impl RunServices {
         root: PathBuf,
         launch: RunLaunchConfig,
     ) -> Result<Self> {
-        let runner: Arc<dyn AgentRunner> = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
+        #[cfg(not(feature = "test-support"))]
+        let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
+        #[cfg(feature = "test-support")]
+        let runner: Arc<dyn AgentRunner> =
+            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases)));
         if capacity == 0 || !root.is_absolute() {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
@@ -136,6 +175,7 @@ impl RunServices {
             root,
             lifecycle,
             runner,
+            runner_configured: cfg!(feature = "test-support"),
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
         })
@@ -145,11 +185,48 @@ impl RunServices {
     pub fn with_runner_for_test(mut self, runner: Arc<dyn AgentRunner>) -> Self {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
+        self.runner_configured = true;
         self
+    }
+
+    pub fn with_micro_vm_runner(
+        mut self,
+        runner: Arc<agents::microvm::session::MicroVmRunner>,
+    ) -> Self {
+        let runner: Arc<dyn AgentRunner> = runner;
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
+        self
+    }
+
+    pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
+        if !self.runner_configured || self.runner.isolation() != isolation {
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{isolation:?}"),
+            }));
+        }
+        #[cfg(feature = "test-support")]
+        if isolation == IsolationClass::DirectProcess {
+            return Ok(Arc::clone(&self.runner));
+        }
+        if isolation != IsolationClass::MicroVm {
+            return Err(isolation_unavailable());
+        }
+        Ok(Arc::clone(&self.runner))
+    }
+
+    fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
+        if isolation == IsolationClass::MicroVm {
+            self.launch.resolve_guest(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
+        }
+        Ok(())
     }
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let request = self.authorize_request(request)?;
+        self.select_runner(request.required_isolation)?;
+        self.validate_guest_launch(request.required_isolation)?;
         let launch = self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
         let run = self.admit_queued(request).await?;
         if run.state != RunState::Queued {
@@ -241,19 +318,17 @@ impl RunServices {
     }
 
     fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
-        let required = match request.kind {
-            RunKind::LocalTask if self.launch.proves_local_task_ref(&request.task_ref) => {
-                IsolationClass::DirectProcess
-            }
-            RunKind::LocalTask | RunKind::Author | RunKind::Reviewer | RunKind::Conflict => {
-                IsolationClass::MicroVm
-            }
+        let required = IsolationClass::MicroVm;
+        #[cfg(feature = "test-support")]
+        let required = if self.runner_configured
+            && self.runner.isolation() == IsolationClass::DirectProcess
+            && request.kind == RunKind::LocalTask
+            && self.launch.proves_local_task_ref(&request.task_ref)
+        {
+            IsolationClass::DirectProcess
+        } else {
+            required
         };
-        if required != IsolationClass::DirectProcess {
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: format!("{required:?}"),
-            }));
-        }
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,
@@ -289,10 +364,7 @@ impl RunServices {
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
     ) -> Result<AgentRun> {
-        if run.kind != RunKind::LocalTask || run.required_isolation != IsolationClass::DirectProcess
-        {
-            return Err(isolation_unavailable());
-        }
+        self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
         let path =
             self.scope.admitted_worktree_for_common_directory(Path::new(&run.repository_id))?;
@@ -678,12 +750,7 @@ impl RunServices {
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
-        if record.run.kind != RunKind::LocalTask
-            || record.run.required_isolation != IsolationClass::DirectProcess
-            || !self.launch.proves_local_task_ref(&record.task_ref)
-        {
-            return Err(isolation_unavailable());
-        }
+        self.select_runner(record.run.required_isolation)?;
         self.admit_record(&record)?;
         if record.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -692,6 +759,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let launch = self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable())?;
+        self.validate_guest_launch(record.run.required_isolation)?;
         let _dispatch = self.dispatch_lock.lock().await;
         if count_active(self.store.as_ref()).await? >= self.capacity {
             return Err(run_error(AgentRunError::Capacity));
@@ -950,7 +1018,7 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::WorktreeChanged).await?;
                 continue;
             }
-            if !self.launch.proves_local_task_ref(&record.task_ref) {
+            if self.select_runner(record.run.required_isolation).is_err() {
                 self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                 continue;
             }
@@ -961,6 +1029,10 @@ impl RunServices {
                     continue;
                 }
             };
+            if self.validate_guest_launch(record.run.required_isolation).is_err() {
+                self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                continue;
+            }
             let run_id = record.run.run_id;
             match self.try_dispatch(record.run, launch).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
@@ -1505,7 +1577,7 @@ fn isolation_unavailable() -> Error {
 
 fn launch_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
-        required: format!("{:?}", IsolationClass::DirectProcess),
+        required: format!("{:?}", IsolationClass::MicroVm),
     })
 }
 

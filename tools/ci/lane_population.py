@@ -22,10 +22,10 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1921),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 665),
-    'ngg': ('ngg_integration', 413),
+    'ngg': ('ngg_integration', 415),
     'providers': ('providers_integration', 695),
     'shared-types': ('shared_types_integration', 301),
-    'workspace-runtime': ('workspace_runtime_integration', 352),
+    'workspace-runtime': ('workspace_runtime_integration', 357),
     'gitvane-cli': ('gitvane_cli_integration', 584),
 }
 RESTORED_COMMIT_ROW_TESTS = (
@@ -45,16 +45,16 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 370)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 375)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '4778ed3c4d95d5b15484cc615bbe585d66a53399a9b91c55a6dcbba6ceb358c0',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'store': 'f6e62f0edd975a46b38721530e1623d73a5ed5cb859b259627e8a5b4f245c9de',
-    'ngg': '63de65d83cebb8ad84c60e0bd002be0505139f122cbd3e3f6fbd87e4b220fc60',
+    'ngg': '5797658b858b02673509862ed26adf7034579275469868a823241df8217878b9',
     'providers': '3fbb35f024dc3a7abcdb5b46b1fb428b5bf03d0f3bb4657d820cefc47a493202',
     'shared-types': '649f0119eb5b88eacfa5246f16b5fa64e9dfd1465c46a1ffade1c61bd8efcfc6',
-    'workspace-runtime': '27e9ede719fb6e48ba62125ae96ac866018953e9e09750894844b98608e3ddde',
-    'workspace-runtime+lease-test-support': '7e47b727b704637c2ba9acc6716bd3b48a283c984b4a248501abf2480404be44',
+    'workspace-runtime': '75a0d08969096df2806dca1630a9ba29f0fc39e279fb21313b7a976600c6b355',
+    'workspace-runtime+lease-test-support': 'c964b9b416817485de326c6245bb0d49d8814b2a7719ee06eadb0655b0da9309',
     'gitvane-cli': 'eea6847a7e0af9635c5fb3fa93b6f2f15f4530a6149395f6b5cae1527719afb6',
 }
 FILTERED_TESTS = {

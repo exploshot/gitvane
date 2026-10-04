@@ -9,7 +9,10 @@ use std::{
 };
 
 use agents::microvm::{
-    backend::{BackendSpec, DevicePlan, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT},
+    backend::{
+        BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
+        RELAY_PORT,
+    },
     linux::{LinuxBackend, LinuxHost, LinuxSidecars},
 };
 use sha2::{Digest, Sha256};
@@ -19,6 +22,8 @@ use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const KERNEL: &[u8] = b"linux kernel fixture";
+const BASE: &[u8] = b"base image fixture";
+const SCRATCH: &[u8] = b"scratch image fixture";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
 import os, select, socket, sys
@@ -148,8 +153,8 @@ fn fixture() -> Fixture {
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
     fs::create_dir(&share).expect("share");
     fs::write(root.path().join("kernel"), KERNEL).expect("kernel");
-    fs::write(root.path().join("base"), b"base").expect("base");
-    fs::write(root.path().join("scratch"), b"scratch").expect("scratch");
+    fs::write(root.path().join("base"), BASE).expect("base");
+    fs::write(root.path().join("scratch"), SCRATCH).expect("scratch");
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let script = FAKE_PROCESS
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
@@ -163,13 +168,19 @@ fn fixture() -> Fixture {
     let spec = BackendSpec::new(
         MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
         arch(),
-        root.path().join("kernel"),
-        Sha256::digest(KERNEL).into(),
-        root.path().join("base"),
-        root.path().join("scratch"),
+        GuestArtifacts {
+            kernel: root.path().join("kernel"),
+            kernel_sha256: Sha256::digest(KERNEL).into(),
+            base_disk: root.path().join("base"),
+            base_disk_sha256: Sha256::digest(BASE).into(),
+            scratch_disk: root.path().join("scratch"),
+        },
         share,
-        MIN_VCPUS,
-        MIN_MEMORY_BYTES,
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: SCRATCH.len() as u64,
+        },
     )
     .expect("spec");
     Fixture { root, spec, sidecars, runtime }

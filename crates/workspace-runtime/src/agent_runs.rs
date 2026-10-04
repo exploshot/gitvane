@@ -10,11 +10,12 @@ use agents::{
     RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport,
     RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
-use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
+use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, list_worktrees};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, IsolationClass, RunAttempt,
-    RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentWorktreeAvailability,
+    AgentWorktreeOwner, AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, IsolationClass,
+    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
     validate_agent_run_repository_path,
 };
 use shared_types::remote_workers::WorkerTaskInput;
@@ -38,6 +39,7 @@ const RUN_OWNER_PREFIX: &str = "agent-run-";
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
+const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 
 struct LiveRun {
     handle: Arc<RunHandle>,
@@ -534,6 +536,116 @@ impl RunServices {
     ) -> Result<AgentRunPage> {
         let repository_id = self.admit_path(&repository_path)?;
         self.store.list_agent_runs(repository_id, cursor, limit).await
+    }
+
+    pub async fn list_worktree_ownership(
+        &self,
+        repository_path: String,
+    ) -> Result<AgentWorktreeOwnershipSnapshot> {
+        validate_agent_run_repository_path(&repository_path)?;
+        let path = Path::new(&repository_path);
+        if !path_exists(path)? {
+            return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path });
+        }
+        let repository_id = match self.admit_path(&repository_path) {
+            Ok(repository_id) => repository_id,
+            Err(error) => {
+                if !path_exists(path)? {
+                    return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable {
+                        repository_path,
+                    });
+                }
+                return Err(error);
+            }
+        };
+        let worktrees = match list_worktrees(&repository_path) {
+            Ok(worktrees) => worktrees,
+            Err(error) => {
+                if !path_exists(path)? {
+                    return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable {
+                        repository_path,
+                    });
+                }
+                return Err(error);
+            }
+        };
+        let mut records: HashMap<String, Vec<AgentRunRecord>> = HashMap::new();
+        let mut cursor = None;
+        loop {
+            let page = self
+                .store
+                .list_agent_runs(repository_id.clone(), cursor, AGENT_RUN_PAGE_LIMIT)
+                .await?;
+            for run in page.rows {
+                if let Some(path) = run.worktree_path {
+                    let record = self.store.get_agent_run(run.run_id).await?;
+                    if record.run.repository_id == repository_id
+                        && record.run.worktree_path.as_deref() == Some(path.as_str())
+                    {
+                        records.entry(path).or_default().push(record);
+                    }
+                }
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let mut rows = Vec::with_capacity(worktrees.len());
+        for worktree in worktrees {
+            let mut availability = if worktree.prunable
+                || worktree.unavailable_reason.is_some()
+                || !path_exists(Path::new(&worktree.path))?
+            {
+                AgentWorktreeAvailability::Unavailable
+            } else {
+                AgentWorktreeAvailability::Available
+            };
+            let mut owner = None;
+            if availability == AgentWorktreeAvailability::Available {
+                if let Some(candidates) = records.get(&worktree.path) {
+                    for record in candidates {
+                        let worktree_id = record.run.worktree_id.ok_or_else(persistence)?;
+                        let admin_identity =
+                            record.worktree_admin_identity.as_ref().ok_or_else(persistence)?;
+                        let root = Path::new(&worktree.path).parent().ok_or_else(persistence)?;
+                        let identity = AgentWorktreeIdentity {
+                            repository_id: repository_id.clone(),
+                            worktree_id,
+                            canonical_path: PathBuf::from(&worktree.path),
+                            admin_identity: admin_identity.clone(),
+                        };
+                        match inspect_agent_worktree(&repository_path, root, &identity) {
+                            Ok(_) => {
+                                if owner.is_some() {
+                                    return Err(persistence());
+                                }
+                                owner = Some(AgentWorktreeOwner {
+                                    repository_id: repository_id.clone(),
+                                    worktree_id,
+                                    worktree_path: worktree.path.clone(),
+                                    run_id: record.run.run_id,
+                                    state: record.run.state,
+                                });
+                            }
+                            Err(Error::AgentRun {
+                                reason: AgentRunError::WorktreeChanged { .. },
+                            }) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                }
+            }
+            if !path_exists(Path::new(&worktree.path))? {
+                availability = AgentWorktreeAvailability::Unavailable;
+                owner = None;
+            }
+            rows.push(AgentWorktreeOwnership { worktree, owner, availability });
+        }
+        if !path_exists(path)? {
+            return Ok(AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path });
+        }
+        Ok(AgentWorktreeOwnershipSnapshot::Available { rows })
     }
 
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
@@ -1310,6 +1422,18 @@ fn existing_run(
 
 fn repository_id(path: &Path) -> Result<String> {
     path.to_str().map(str::to_owned).ok_or_else(|| run_error(AgentRunError::InvalidRequest))
+}
+
+fn path_exists(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Repo {
+            operation: WORKTREE_OWNERSHIP_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        }),
+    }
 }
 
 fn now_ms() -> Result<i64> {

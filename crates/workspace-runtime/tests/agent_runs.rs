@@ -8,8 +8,8 @@ use agents::{
 use git_engine::{AgentWorktreeIdentity, create_agent_worktree, remove_clean_agent_worktree};
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, IsolationClass, RunFailure, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRunId, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwnershipSnapshot,
+    IsolationClass, RunFailure, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::remote_workers::WorkerOutcome;
 use std::ffi::OsString;
@@ -1211,4 +1211,160 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     assert_eq!(settled.worktree_admin_identity.as_deref(), Some(identity.admin_identity.as_str()));
     assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
     assert!(artifact.exists());
+}
+
+#[tokio::test]
+async fn ownership_lists_verified_run_and_unowned_repository_worktree() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    std::fs::create_dir_all(&root).expect("worktree root");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    let identity = create_agent_worktree(
+        repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let (recorded, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(identity.clone()),
+        prepared.run.updated_at_ms,
+    )
+    .expect("record worktree identity");
+    fixture
+        .store
+        .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
+        .await
+        .expect("persist worktree identity");
+    let snapshot = fixture
+        .services
+        .list_worktree_ownership(repository_path.to_owned())
+        .await
+        .expect("ownership snapshot");
+    let AgentWorktreeOwnershipSnapshot::Available { rows } = snapshot else {
+        panic!("repository must be available");
+    };
+    assert_eq!(rows.len(), 2);
+    let main = rows.iter().find(|row| row.worktree.path == repository_path).expect("main row");
+    assert_eq!(main.availability, AgentWorktreeAvailability::Available);
+    assert!(main.owner.is_none());
+    let managed = rows
+        .iter()
+        .find(|row| row.worktree.path == identity.canonical_path.to_str().expect("worktree path"))
+        .expect("managed row");
+    assert_eq!(managed.availability, AgentWorktreeAvailability::Available);
+    let owner = managed.owner.as_ref().expect("verified owner");
+    assert_eq!(owner.run_id, prepared.run.run_id);
+    assert_eq!(owner.worktree_id, identity.worktree_id);
+    assert_eq!(owner.repository_id, identity.repository_id);
+}
+
+#[tokio::test]
+async fn ownership_rejects_reused_path_with_old_run_record() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    std::fs::create_dir_all(&root).expect("worktree root");
+    let repository_path = fixture.path.to_str().expect("repository path");
+    let old = create_agent_worktree(
+        repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("old worktree ID"),
+    )
+    .expect("old worktree");
+    let (recorded, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(old.clone()),
+        prepared.run.updated_at_ms,
+    )
+    .expect("record old identity");
+    fixture
+        .store
+        .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
+        .await
+        .expect("persist old identity");
+    remove_clean_agent_worktree(repository_path, &root, &old).expect("remove old worktree");
+    let replacement = create_agent_worktree(
+        repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("replacement worktree ID"),
+    )
+    .expect("replacement worktree");
+    assert_eq!(replacement.canonical_path, old.canonical_path);
+    assert_ne!(replacement.worktree_id, old.worktree_id);
+    let snapshot = fixture
+        .services
+        .list_worktree_ownership(repository_path.to_owned())
+        .await
+        .expect("ownership snapshot");
+    let AgentWorktreeOwnershipSnapshot::Available { rows } = snapshot else {
+        panic!("repository must be available");
+    };
+    assert_eq!(rows.len(), 2);
+    let reused = rows
+        .iter()
+        .find(|row| row.worktree.path == replacement.canonical_path.to_str().expect("path"))
+        .expect("reused row");
+    assert_eq!(reused.availability, AgentWorktreeAvailability::Available);
+    assert!(reused.owner.is_none());
+}
+
+#[tokio::test]
+async fn ownership_reports_vanished_worktree_and_repository() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    std::fs::create_dir_all(&root).expect("worktree root");
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let identity = create_agent_worktree(
+        &repository_path,
+        &root,
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let (recorded, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(identity.clone()),
+        prepared.run.updated_at_ms,
+    )
+    .expect("record identity");
+    fixture
+        .store
+        .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
+        .await
+        .expect("persist identity");
+    let displaced = root.join("displaced");
+    std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
+    let snapshot = fixture
+        .services
+        .list_worktree_ownership(repository_path.clone())
+        .await
+        .expect("worktree snapshot");
+    let AgentWorktreeOwnershipSnapshot::Available { rows } = snapshot else {
+        panic!("repository must be available");
+    };
+    assert_eq!(rows.len(), 2);
+    let vanished = rows
+        .iter()
+        .find(|row| row.worktree.path == identity.canonical_path.to_str().expect("path"))
+        .expect("vanished row");
+    assert_eq!(vanished.availability, AgentWorktreeAvailability::Unavailable);
+    assert!(vanished.owner.is_none());
+    let displaced_repository = fixture._scratch.path().join("displaced-repository");
+    std::fs::rename(&fixture.path, &displaced_repository).expect("displace repository");
+    let snapshot = fixture
+        .services
+        .list_worktree_ownership(repository_path.clone())
+        .await
+        .expect("repository snapshot");
+    assert!(matches!(
+        snapshot,
+        AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }
+            if path == repository_path
+    ));
 }

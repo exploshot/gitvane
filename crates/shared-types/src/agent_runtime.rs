@@ -1,3 +1,4 @@
+use crate::Worktree;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
 use specta::Type;
@@ -481,4 +482,26 @@ impl TryFrom<WireAgentWorktreeOwner> for AgentWorktreeOwner {
             state: wire.state,
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentWorktreeAvailability {
+    Available,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentWorktreeOwnership {
+    pub worktree: Worktree,
+    pub owner: Option<AgentWorktreeOwner>,
+    pub availability: AgentWorktreeAvailability,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "state", content = "value")]
+pub enum AgentWorktreeOwnershipSnapshot {
+    Available { rows: Vec<AgentWorktreeOwnership> },
+    RepositoryUnavailable { repository_path: String },
 }

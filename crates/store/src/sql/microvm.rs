@@ -10,7 +10,7 @@ use shared_errors::{
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
 
-use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::error::{sql_err, transaction, write_transaction};
 use crate::sql::schema::{microvm_residue, microvm_sessions};
 use crate::sql::tables::MICROVM_SESSIONS_TABLE;
 use crate::sql::worker::SqlStore;
@@ -130,7 +130,7 @@ fn valid_transition(expected: MicroVmState, next: MicroVmState) -> bool {
         (Preparing, Booting)
             | (Booting, Ready)
             | (Ready, Stopping)
-            | (Preparing | Booting | Ready, Failed)
+            | (Preparing | Booting | Ready | Stopping, Failed)
             | (Failed, Stopping)
             | (Stopping, Stopped)
     )
@@ -337,17 +337,19 @@ impl MicroVmRepository {
     pub fn list_unsettled_microvms(
         connection: &mut SqliteConnection,
     ) -> Result<Vec<MicroVmRecord>> {
-        let rows: Vec<DbMicroVmSession> = microvm_sessions::table
-            .filter(microvm_sessions::state.ne(encode(&MicroVmState::Stopped)?))
-            .order((microvm_sessions::updated_at_ms.asc(), microvm_sessions::session_id.asc()))
-            .load(connection)
-            .map_err(sql_err(LIST_OPERATION, MICROVM_SESSIONS_TABLE))?;
-        rows.into_iter()
-            .map(|row| {
-                let residue = residue_for(connection, &row.session_id)?;
-                row.into_record(residue)
-            })
-            .collect()
+        transaction(connection, LIST_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
+            let rows: Vec<DbMicroVmSession> = microvm_sessions::table
+                .filter(microvm_sessions::state.ne(encode(&MicroVmState::Stopped)?))
+                .order((microvm_sessions::updated_at_ms.asc(), microvm_sessions::session_id.asc()))
+                .load(connection)
+                .map_err(sql_err(LIST_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            rows.into_iter()
+                .map(|row| {
+                    let residue = residue_for(connection, &row.session_id)?;
+                    row.into_record(residue)
+                })
+                .collect()
+        })
     }
 }
 

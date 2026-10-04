@@ -13,7 +13,7 @@ use store::{
     open_migrated, sql_database_path, sql_schema,
 };
 
-use crate::sql_support::{open_in, scratch};
+use crate::sql_support::{open_in, scratch, user_table_names};
 
 const GUEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SIDECAR_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -22,6 +22,7 @@ const EXPECTED_COLUMNS: usize = 13;
 const MICROVM_MIGRATION_VERSION: &str = "00000000000062";
 const SESSION_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_sessions') ORDER BY cid";
 const RESIDUE_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_residue') ORDER BY cid";
+const MICROVM_TABLES: [&str; 2] = ["microvm_sessions", "microvm_residue"];
 
 #[derive(QueryableByName)]
 struct ColumnName {
@@ -82,14 +83,6 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     let mut connection = open_in(directory.path());
     let run = agent_run(8);
     AgentRunRepository::insert(&mut connection, &run).expect("insert agent run");
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert microvm migration");
-    assert_eq!(reverted.to_string(), MICROVM_MIGRATION_VERSION);
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survived rollback"),
-        run
-    );
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply microvm migration");
-    assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
     let new = NewMicroVmRecord {
         session: SessionDescription::new(
             run.run.run_id,
@@ -104,6 +97,46 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
         scratch_path: "/scratch/8".to_owned(),
         worktree_identity: "worktree-8".to_owned(),
     };
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new)
+        .expect("record before rollback");
+    MicroVmRepository::record_microvm_residue(
+        &mut connection,
+        &new.session.session_id,
+        &[TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-8".to_owned() }],
+    )
+    .expect("residue before rollback");
+    let before_tables = user_table_names(&mut connection);
+    assert_eq!(
+        MICROVM_TABLES
+            .iter()
+            .filter(|table| before_tables.iter().any(|name| name.as_str() == *table))
+            .count(),
+        MICROVM_TABLES.len()
+    );
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert microvm migration");
+    assert_eq!(reverted.to_string(), MICROVM_MIGRATION_VERSION);
+    let after_tables = user_table_names(&mut connection);
+    assert_eq!(before_tables.len(), after_tables.len() + MICROVM_TABLES.len());
+    assert!(!after_tables.is_empty());
+    assert_eq!(
+        MICROVM_TABLES
+            .iter()
+            .filter(|table| after_tables.iter().any(|name| name.as_str() == *table))
+            .count(),
+        0
+    );
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survived rollback"),
+        run
+    );
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply microvm migration");
+    assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
+    assert_eq!(user_table_names(&mut connection), before_tables);
+    assert!(
+        MicroVmRepository::list_unsettled_microvms(&mut connection)
+            .expect("no restored session")
+            .is_empty()
+    );
     MicroVmRepository::record_microvm_preparing(&mut connection, &new)
         .expect("record after migration");
 }
@@ -235,6 +268,8 @@ fn list_returns_only_unsettled_rows() {
         (MicroVmState::Preparing, MicroVmState::Booting),
         (MicroVmState::Booting, MicroVmState::Ready),
         (MicroVmState::Ready, MicroVmState::Stopping),
+        (MicroVmState::Stopping, MicroVmState::Failed),
+        (MicroVmState::Failed, MicroVmState::Stopping),
         (MicroVmState::Stopping, MicroVmState::Stopped),
     ] {
         MicroVmRepository::transition_microvm_state(&mut connection, settled_id, expected, next)

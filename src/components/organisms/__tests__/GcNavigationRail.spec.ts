@@ -205,7 +205,7 @@ describe('GcNavigationRail', () => {
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       } else {
         expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'repository' ? 1 : 0)
-        expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
+        expect(wrapper.get('main').classes().includes('shell-scroll')).toBe(destination.view === 'agents')
       }
       const inactiveViews = Object.entries(views).filter(([name]) => name !== destination.view)
       expect(inactiveViews.length).toBeGreaterThan(0)

@@ -48,6 +48,7 @@ export async function subscribeAgentRuns(
   repositoryPath: string,
   sinceSequence: number,
   onEvent: (event: AgentRunEvent) => void,
+  onGap: (afterSequence: number) => void,
   onError: (error: AgentRunApiError) => void,
   onReconnect?: () => Promise<number>,
 ): Promise<() => void> {
@@ -56,11 +57,15 @@ export async function subscribeAgentRuns(
   let renewal: ReturnType<typeof setTimeout> | undefined
   const open = async (): Promise<void> => {
     if (!active) return
-    const channel = new Channel<AgentRunEvent>()
-    channel.onmessage = (event) => {
-      if (!active || event.sequence <= sequence) return
-      sequence = event.sequence
-      onEvent(event)
+    const channel = new Channel<AgentRunReplay>()
+    channel.onmessage = (replay) => {
+      if (!active || replay.nextSequence <= sequence) return
+      for (const event of replay.events) {
+        if (event.sequence <= sequence) continue
+        if (event.sequence > sequence + 1) onGap(sequence)
+        sequence = event.sequence
+        onEvent(event)
+      }
     }
     unwrapIpc(await commands.subscribeAgentRuns(repositoryPath, sequence, channel), AgentRunApiError)
   }

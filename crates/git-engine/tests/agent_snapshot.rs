@@ -58,6 +58,7 @@ impl Fixture {
         let base = repo
             .commit(Some("HEAD"), &signature, &signature, "base", &base_tree, &[&parent_commit])
             .expect("base commit");
+        drop((parent_builder, parent_tree_object, builder, base_tree, parent_commit));
         let unreachable = repo.blob(UNREACHABLE_CONTENT).expect("unreachable blob");
         fs::create_dir(root.path().join("session")).expect("session directory");
         let session = AgentSnapshotSession::new(
@@ -121,6 +122,7 @@ impl Fixture {
             ),
         )
         .expect("hostile guest config");
+        drop((tree, base));
         (guest, target)
     }
 }
@@ -184,7 +186,8 @@ fn snapshot_contains_reachable_objects_without_writing_host_gitdir() {
 fn snapshot_config_has_no_hostile_settings_or_hooks() {
     let fixture = Fixture::new();
     let snapshot = fixture.snapshot();
-    let root = snapshot.objects_path().parent().expect("snapshot root");
+    let objects = snapshot.objects_path();
+    let root = objects.parent().expect("snapshot root");
     let config = fs::read_to_string(root.join("config")).expect("snapshot config");
     assert!(config.contains("bare = true"));
     for forbidden in ["fsmonitor", "hooksPath", "filter", "include", "credential", "sshCommand"] {

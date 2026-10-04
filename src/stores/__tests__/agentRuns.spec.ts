@@ -94,7 +94,7 @@ describe('agent runs store', () => {
     mocks.subscribeAgentRuns.mockReturnValueOnce(new Promise(resolve => { finishSubscription = resolve }))
     mocks.listAgentWorktreeOwners
       .mockResolvedValueOnce(agentOwners())
-      .mockResolvedValueOnce({ state: 'repositoryUnavailable', value: { repository_path: AGENT_TEST_REPOSITORY } })
+      .mockResolvedValueOnce({ state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY } })
     const store = useAgentRunsStore()
     const opening = store.open(AGENT_TEST_REPOSITORY)
     await flushPromises()
@@ -147,7 +147,7 @@ describe('agent runs store', () => {
     await flushPromises()
     expect(mocks.listAgentWorktreeOwners).toHaveBeenCalledTimes(3)
     expect(store.phase).toBe('ready')
-    finishOldOwners({ state: 'repositoryUnavailable', value: { repository_path: AGENT_TEST_REPOSITORY } })
+    finishOldOwners({ state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY } })
     await action
     expect(store.phase).toBe('ready')
   })

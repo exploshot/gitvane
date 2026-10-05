@@ -256,8 +256,13 @@ fn unopened_and_changed_definitions_never_launch() {
         TOOL_NAME,
     );
     assert!(
-        prepare_guest_servers(&fixture.run, &unopened, &[activation.clone()], &fixture.grant)
-            .is_err()
+        prepare_guest_servers(
+            &fixture.run,
+            &unopened,
+            std::slice::from_ref(&activation),
+            &fixture.grant,
+        )
+        .is_err()
     );
     let mut changed = definition;
     changed.args.push("--changed".to_owned());

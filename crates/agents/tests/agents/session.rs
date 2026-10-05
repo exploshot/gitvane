@@ -1167,7 +1167,7 @@ fn native_worker_mount_refuses_outside_hardlink() {
 
 #[tokio::test]
 async fn native_worker_event_burst_retains_exit() {
-    assert!(WORKER_EVENT_BURST > WORKER_EVENT_QUEUE_CAPACITY);
+    const _: () = assert!(WORKER_EVENT_BURST > WORKER_EVENT_QUEUE_CAPACITY);
     let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
     let reader = std::thread::spawn(move || {
         let mut emitted = 0;
@@ -1779,7 +1779,6 @@ struct Fixture {
     log: Log,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
-    frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_drained: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -1915,7 +1914,7 @@ impl Fixture {
             failure,
             stream_frames,
             empty_frame_channels,
-            frames: Arc::clone(&frames),
+            frames,
             frames_drained: Arc::clone(&frames_drained),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
@@ -1935,7 +1934,6 @@ impl Fixture {
             log,
             records,
             profile_frames,
-            frames,
             frames_drained,
             launch_gate,
             resume_record,
@@ -2787,13 +2785,16 @@ async fn guest_mcp_install_protocol_carries_admitted_destination_and_tools() {
         guest_mcp_session(fixture, &definition, &effective).await;
     let config = prepare_guest_servers(&run, &effective, &[activation], &grant).expect("admit");
     assert_eq!(config.servers().len(), 1);
-    let sent = frames.lock().expect("frames");
-    let install =
-        sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-install:")).expect("install request");
-    let payload: serde_json::Value = serde_json::from_slice(install).expect("install JSON");
-    assert_eq!(payload["httpDestination"].as_str(), Some(GUEST_MCP_HTTP_URL));
-    assert_eq!(payload["approvedTools"], serde_json::json!([GUEST_MCP_TOOL_NAME]));
-    drop(sent);
+    {
+        let sent = frames.lock().expect("frames");
+        let install = sent
+            .iter()
+            .find_map(|frame| frame.strip_prefix(b"mcp-install:"))
+            .expect("install request");
+        let payload: serde_json::Value = serde_json::from_slice(install).expect("install JSON");
+        assert_eq!(payload["httpDestination"].as_str(), Some(GUEST_MCP_HTTP_URL));
+        assert_eq!(payload["approvedTools"], serde_json::json!([GUEST_MCP_TOOL_NAME]));
+    }
     session.stop(STOP_GRACE).await.expect("stop");
     assert!(frames.lock().expect("frames").iter().any(|frame| frame == b"mcp-revoke:server"));
 }
@@ -2819,22 +2820,29 @@ async fn guest_mcp_file_protocol_sends_immutable_content_and_digest() {
     let (session, run, activation, grant, _root) =
         guest_mcp_session(fixture, &definition, &effective).await;
     prepare_guest_servers(&run, &effective, &[activation], &grant).expect("admit");
-    let sent = frames.lock().expect("frames");
-    let file_frame =
-        sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-file:")).expect("file transfer");
-    let payload: serde_json::Value = serde_json::from_slice(file_frame).expect("file JSON");
-    let digest = format!("{:x}", sha2::Sha256::digest(GUEST_MCP_FILE_BYTES));
-    assert_eq!(payload["repositoryFileSha256"].as_str(), Some(digest.as_str()));
-    let encoded = payload["bytesBase64"].as_str().expect("file bytes");
-    use base64::Engine;
-    let transferred = base64::engine::general_purpose::STANDARD.decode(encoded).expect("base64");
-    assert_eq!(transferred.as_slice(), GUEST_MCP_FILE_BYTES);
-    let install =
-        sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-install:")).expect("install request");
-    let command: serde_json::Value = serde_json::from_slice(install).expect("install JSON");
-    assert_eq!(command["verifyRepositoryFileBeforeExec"], true);
-    assert_eq!(command["repositoryFileBytesLen"].as_u64(), Some(GUEST_MCP_FILE_BYTES.len() as u64));
-    drop(sent);
+    {
+        let sent = frames.lock().expect("frames");
+        let file_frame =
+            sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-file:")).expect("file transfer");
+        let payload: serde_json::Value = serde_json::from_slice(file_frame).expect("file JSON");
+        let digest = format!("{:x}", sha2::Sha256::digest(GUEST_MCP_FILE_BYTES));
+        assert_eq!(payload["repositoryFileSha256"].as_str(), Some(digest.as_str()));
+        let encoded = payload["bytesBase64"].as_str().expect("file bytes");
+        use base64::Engine;
+        let transferred =
+            base64::engine::general_purpose::STANDARD.decode(encoded).expect("base64");
+        assert_eq!(transferred.as_slice(), GUEST_MCP_FILE_BYTES);
+        let install = sent
+            .iter()
+            .find_map(|frame| frame.strip_prefix(b"mcp-install:"))
+            .expect("install request");
+        let command: serde_json::Value = serde_json::from_slice(install).expect("install JSON");
+        assert_eq!(command["verifyRepositoryFileBeforeExec"], true);
+        assert_eq!(
+            command["repositoryFileBytesLen"].as_u64(),
+            Some(GUEST_MCP_FILE_BYTES.len() as u64)
+        );
+    }
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

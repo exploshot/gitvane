@@ -211,6 +211,23 @@ async fn wait_for_state(
     .expect("state deadline")
 }
 
+async fn wait_for_removed_completion(
+    services: &RunServices,
+    run_id: AgentRunId,
+) -> shared_types::agent_runtime::AgentRun {
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let run = services.get(run_id).await.expect("run state");
+            if run.state == RunState::Completed && run.disposition == WorktreeDisposition::Removed {
+                break run;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("removed completion deadline")
+}
+
 fn request(path: &std::path::Path) -> AgentRunRequest {
     AgentRunRequest::new(
         AgentRunId::generate().expect("run ID"),
@@ -824,8 +841,8 @@ async fn independent_repositories_reach_terminal_states() {
     );
     let first = first.expect("first admission");
     let second = second.expect("second admission");
-    let first = wait_for_state(&fixture.services, first.run_id, RunState::Completed).await;
-    let second = wait_for_state(&fixture.services, second.run_id, RunState::Completed).await;
+    let first = wait_for_removed_completion(&fixture.services, first.run_id).await;
+    let second = wait_for_removed_completion(&fixture.services, second.run_id).await;
     assert_eq!(first.disposition, WorktreeDisposition::Removed);
     assert_eq!(second.disposition, WorktreeDisposition::Removed);
 }
@@ -907,17 +924,7 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     .expect("restarted services");
     let report = restarted.reconcile().await.expect("restart reconciliation");
     assert_eq!(report.examined, 1);
-    let completed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            let run = restarted.get(queued.run_id).await.expect("restarted run");
-            if run.state == RunState::Completed && run.disposition == WorktreeDisposition::Removed {
-                break run;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("restarted settlement deadline");
+    let completed = wait_for_removed_completion(&restarted, queued.run_id).await;
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
 }
 
@@ -956,7 +963,7 @@ async fn unavailable_queued_task_does_not_block_later_run() {
     assert_eq!(report.examined, 2);
     let failed = wait_for_state(&restarted, unavailable.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::IsolationUnavailable));
-    let completed = wait_for_state(&restarted, ready.run_id, RunState::Completed).await;
+    let completed = wait_for_removed_completion(&restarted, ready.run_id).await;
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
 }
 

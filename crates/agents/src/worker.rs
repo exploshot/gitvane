@@ -217,9 +217,14 @@ where
                     lease.checkpoint().map_err(WorkerError::Lease)
                 };
                 if let Err(error) = state {
-                    cancel.store(true, Ordering::Release);
-                    stopping = Some(error);
-                    stopping_since = Some(Instant::now());
+                    if !(matches!(shutdown, ShutdownPolicy::ProcessDrain)
+                        && matches!(&error, WorkerError::Lease(crate::LeaseError::Fenced))
+                        && lease.quarantined())
+                    {
+                        cancel.store(true, Ordering::Release);
+                        stopping = Some(error);
+                        stopping_since = Some(Instant::now());
+                    }
                 }
             }
             if matches!(shutdown, ShutdownPolicy::Bound)

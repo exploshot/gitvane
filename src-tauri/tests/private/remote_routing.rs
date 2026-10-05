@@ -1798,6 +1798,10 @@ fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
 fn typed_daemon_refusals_round_trip_each_payload_kind() {
     let cases = [
         (
+            "agent_bus_unknown_principal",
+            serde_json::json!({"kind": "agentBus", "reason": "unknownPrincipal"}),
+        ),
+        (
             "agent_run_invalid_request",
             serde_json::json!({"kind": "agentRun", "reason": "invalidRequest"}),
         ),

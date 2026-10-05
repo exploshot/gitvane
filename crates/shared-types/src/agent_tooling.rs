@@ -478,11 +478,11 @@ pub enum LimitKind {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ResetTime {
     Stated {
-        #[serde(deserialize_with = "de_timestamp")]
+        #[serde(rename = "atMs", deserialize_with = "de_timestamp")]
         at_ms: i64,
     },
     Estimated {
-        #[serde(deserialize_with = "de_timestamp")]
+        #[serde(rename = "atMs", deserialize_with = "de_timestamp")]
         at_ms: i64,
     },
     Absent,
@@ -567,12 +567,27 @@ pub enum ToolCallInput {
     deny_unknown_fields
 )]
 pub enum ToolResult {
-    RepositoryStatus { clean: bool },
-    CommitDiff { patch: ToolPatch },
-    ReviewSuggestionDraft { draft_id: ToolText },
-    CommitProposal { proposal_id: ToolText },
-    ConflictProposal { proposal_id: ToolText },
-    Rejected { reason: ToolText },
+    RepositoryStatus {
+        clean: bool,
+    },
+    CommitDiff {
+        patch: ToolPatch,
+    },
+    ReviewSuggestionDraft {
+        #[serde(rename = "draftId")]
+        draft_id: ToolText,
+    },
+    CommitProposal {
+        #[serde(rename = "proposalId")]
+        proposal_id: ToolText,
+    },
+    ConflictProposal {
+        #[serde(rename = "proposalId")]
+        proposal_id: ToolText,
+    },
+    Rejected {
+        reason: ToolText,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -656,10 +671,11 @@ pub struct RunToolGrantPreview {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum AgentStreamEvent {
     Started {
-        #[serde(deserialize_with = "de_model_field")]
+        #[serde(rename = "modelId", deserialize_with = "de_model_field")]
         model_id: String,
-        #[serde(deserialize_with = "de_model_field")]
+        #[serde(rename = "cliVersion", deserialize_with = "de_model_field")]
         cli_version: String,
+        #[serde(rename = "sessionId")]
         session_id: CliSessionId,
     },
     ToolUse {

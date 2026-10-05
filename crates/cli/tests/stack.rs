@@ -1636,7 +1636,8 @@ fn submission_adapter(
 fn bind_provider_fixture(
     stacked: &StackedFixture,
     transport: Arc<SubmissionTransport>,
-) -> (Arc<store::SqlStore>, RecoverySubmissionProvider, std::path::PathBuf) {
+) -> (Arc<store::SqlStore>, RecoverySubmissionProvider, std::path::PathBuf, tokio::runtime::Runtime)
+{
     use providers::contract::identity::{
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
     };
@@ -1694,7 +1695,7 @@ fn bind_provider_fixture(
     };
     let canonical =
         git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
-    (store, provider, canonical)
+    (store, provider, canonical, runtime)
 }
 
 struct BoundLandPreviewProvider(providers::contract::dto::ChangeRequest);
@@ -1774,7 +1775,9 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
         ),
     ];
     let transport = SubmissionTransport::new(replies);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
     let preview =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
             .unwrap();
@@ -1843,7 +1846,8 @@ fn bind_provider_preview_reports_the_node_and_mismatched_base() {
         submission_repository_response(),
         submission_list_response(&stacked.node_branch, observed_base, tip, BIND_OPEN_PR_NUMBER),
     ]);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
     let result =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
     assert!(matches!(
@@ -1878,7 +1882,8 @@ fn bind_provider_preview_refuses_a_fork_head() {
         body: serde_json::to_vec(&vec![request]).unwrap(),
     });
     let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
     let result =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
     assert!(matches!(
@@ -1895,7 +1900,8 @@ fn bind_provider_preview_refuses_gitlab() {
 
     let stacked = stacked_fixture();
     let transport = SubmissionTransport::new(Vec::new());
-    let (store, mut provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let (store, mut provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
     provider.account.kind = shared_types::provider::ProviderKind::GitLab;
     provider.repository.provider = shared_types::provider::ProviderKind::GitLab;
     let result =
@@ -1932,7 +1938,8 @@ fn bind_provider_confirmation_refuses_a_stale_preview() {
             BIND_OPEN_PR_NUMBER,
         ),
     ]);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
     let mut preview =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
             .unwrap();
@@ -1970,7 +1977,9 @@ fn bind_provider_preview_refuses_ambiguous_existing_pull_requests() {
         body: serde_json::to_vec(&vec![first, second]).unwrap(),
     });
     let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
     let result =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
     assert!(matches!(
@@ -1992,7 +2001,9 @@ fn bind_provider_preview_refuses_a_stack_node_without_a_pull_request() {
         body: serde_json::to_vec(&Vec::<Value>::new()).unwrap(),
     });
     let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
     let result =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
     assert!(matches!(
@@ -2026,7 +2037,9 @@ fn bind_provider_preview_accepts_a_merged_pull_request() {
         body: serde_json::to_vec(&vec![request]).unwrap(),
     });
     let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
-    let (store, provider, canonical) = bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
     let preview =
         preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
             .unwrap();

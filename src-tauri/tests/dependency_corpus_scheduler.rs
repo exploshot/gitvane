@@ -7,6 +7,7 @@ use ngg::dependency_insights_commands::implementation::{
 use shared_types::{AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind};
 
 const NOW_MILLIS: i64 = 86_400_000;
+const AFTER_CADENCE_MILLIS: i64 = NOW_MILLIS + 1;
 const MILLIS_PER_HOUR: i64 = 3_600_000;
 const CADENCE_HOURS: u32 = 24;
 const STARTUP_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,6 +40,11 @@ fn advisory_corpus_scheduler_syncs_absent_stale_invalid_and_aged_fresh_but_skips
         CADENCE_HOURS
     ));
     assert!(advisory_corpus_sync_due(
+        &[provenance(AdvisoryFreshness::Fresh, Some(0))],
+        AFTER_CADENCE_MILLIS,
+        CADENCE_HOURS
+    ));
+    assert!(!advisory_corpus_sync_due(
         &[provenance(AdvisoryFreshness::Fresh, Some(0))],
         NOW_MILLIS,
         CADENCE_HOURS

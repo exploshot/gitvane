@@ -106,6 +106,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
         &[TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-8".to_owned() }],
     )
     .expect("residue before rollback");
+    revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let before_tables = user_table_names(&mut connection);
     assert_eq!(
         MICROVM_TABLES
@@ -114,7 +115,6 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
             .count(),
         MICROVM_TABLES.len()
     );
-    revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let reverted_oauth =
         connection.revert_last_migration(MIGRATIONS).expect("revert oauth migration");
     assert_eq!(reverted_oauth.to_string(), OAUTH_MIGRATION_VERSION);

@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 
 const HELPER: &str = "/bin/cat";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
+const GROUP_WRITABLE_MODE: u32 = 0o775;
 
 struct Home {
     _temporary: tempfile::TempDir,
@@ -102,6 +103,33 @@ fn missing_home_directory_or_catalog_means_no_profiles() {
     assert_eq!(outcomes.len(), 5);
     assert!(outcomes.iter().all(Vec::is_empty));
     WorkerHost::new(Vec::new(), LIMITS, LEASE_TTL, HEARTBEAT).unwrap();
+}
+
+#[test]
+fn absent_catalog_under_group_writable_config_loads_no_profiles() {
+    let home = Home::new();
+    fs::create_dir(home.config()).unwrap();
+    fs::set_permissions(home.config(), fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
+    assert!(home.load().unwrap().is_empty());
+    fs::create_dir(home.directory()).unwrap();
+    fs::set_permissions(home.directory(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(home.load().unwrap().is_empty());
+}
+
+#[test]
+fn present_catalog_under_group_writable_config_reports_unsafe_ancestor() {
+    let home = Home::new();
+    home.provision(&bytes(&valid()));
+    fs::set_permissions(home.config(), fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
+    let error = home.load().err().unwrap();
+    match error {
+        Error::UnsafeAncestry { path, reason, mode, .. } => {
+            assert_eq!(path, home.config());
+            assert!(reason.contains("writable"));
+            assert_eq!(mode, GROUP_WRITABLE_MODE);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }
 
 #[test]

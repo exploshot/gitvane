@@ -6,7 +6,7 @@ use rustix::fs::{
 use shared_errors::DaemonBootstrapError as Error;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use tokio::task::JoinSet;
 
 const ROOT_UID: u32 = 0;
@@ -17,6 +17,13 @@ const STICKY_BIT: u32 = 0o1000;
 const OWNED_FILE_NAMES: [&str; 2] = [config::CONFIG_NAME, config::TOKEN_NAME];
 const PRIVATE_FILE: Mode = Mode::from_raw_mode(0o600);
 const PRIVATE_DIRECTORY: Mode = Mode::RWXU;
+const ROOT_OWNER_REASON: &str = "root directory has an unexpected owner";
+const ROOT_MODE_REASON: &str = "root directory is group or world writable";
+const OWNER_REASON: &str = "directory has an unexpected owner";
+const PRIVATE_CHILD_REASON: &str = "directory below a writable ancestor is not private";
+const WRITABLE_REASON: &str = "writable ancestor is not root owned and sticky";
+const PARENT_WRITABLE_REASON: &str = "private parent is group or world writable";
+const PARENT_MODE_REASON: &str = "private parent mode is not 0700";
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -127,45 +134,78 @@ pub(crate) fn private_parent(path: &Path) -> Result<File> {
         open("/", flags, Mode::empty()).map_err(|error| io("open_owner_root", error.into()))?,
     );
     let root = directory.metadata().map_err(|error| io("owner_root", error))?;
-    if root.uid() != ROOT_UID || root.mode() & UNTRUSTED_WRITE != 0 {
-        return Err(Error::UnsafeResource);
+    if root.uid() != ROOT_UID {
+        return Err(unsafe_ancestry(Path::new("/"), &root, ROOT_OWNER_REASON));
+    }
+    if root.mode() & UNTRUSTED_WRITE != 0 {
+        return Err(unsafe_ancestry(Path::new("/"), &root, ROOT_MODE_REASON));
     }
     let mut private_child = false;
+    let mut current = PathBuf::from("/");
     for part in path.components() {
         match part {
             Component::RootDir => {}
             Component::Normal(name) => {
+                current.push(name);
                 directory = File::from(
                     openat(&directory, name, flags, Mode::empty())
                         .map_err(|error| io("open_owner_parent", error.into()))?,
                 );
                 let metadata = directory.metadata().map_err(|error| io("owner_ancestry", error))?;
-                if (metadata.uid() != ROOT_UID
-                    && metadata.uid() != rustix::process::geteuid().as_raw())
-                    || (private_child
-                        && (metadata.uid() != rustix::process::geteuid().as_raw()
-                            || metadata.mode() & MODE_BITS != OWNER_MODE))
+                if metadata.uid() != ROOT_UID
+                    && metadata.uid() != rustix::process::geteuid().as_raw()
                 {
-                    return Err(Error::UnsafeResource);
+                    return Err(unsafe_ancestry(&current, &metadata, OWNER_REASON));
+                }
+                if private_child
+                    && (metadata.uid() != rustix::process::geteuid().as_raw()
+                        || metadata.mode() & MODE_BITS != OWNER_MODE)
+                {
+                    return Err(unsafe_ancestry(&current, &metadata, PRIVATE_CHILD_REASON));
                 }
                 private_child = metadata.mode() & UNTRUSTED_WRITE != 0;
                 if private_child
                     && (metadata.uid() != ROOT_UID || metadata.mode() & STICKY_BIT == 0)
                 {
-                    return Err(Error::UnsafeResource);
+                    return Err(unsafe_ancestry(&current, &metadata, WRITABLE_REASON));
                 }
             }
             _ => return Err(Error::InvalidPath),
         }
     }
     let metadata = directory.metadata().map_err(|error| io("owner_parent", error))?;
-    if private_child
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.mode() & MODE_BITS != OWNER_MODE
-    {
-        return Err(Error::UnsafeResource);
+    if private_child {
+        return Err(unsafe_ancestry(path, &metadata, PARENT_WRITABLE_REASON));
+    }
+    if metadata.uid() != rustix::process::geteuid().as_raw() {
+        return Err(unsafe_ancestry(path, &metadata, OWNER_REASON));
+    }
+    if metadata.mode() & MODE_BITS != OWNER_MODE {
+        return Err(unsafe_ancestry(path, &metadata, PARENT_MODE_REASON));
     }
     Ok(directory)
+}
+fn unsafe_ancestry(path: &Path, metadata: &std::fs::Metadata, reason: &'static str) -> Error {
+    Error::UnsafeAncestry {
+        path: path.to_path_buf(),
+        reason,
+        uid: metadata.uid(),
+        mode: metadata.mode() & MODE_BITS,
+    }
+}
+pub(crate) fn optional_config_present(
+    directory: &Path,
+    name: &str,
+    operation: &'static str,
+) -> Result<bool> {
+    for path in [directory.to_path_buf(), directory.join(name)] {
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io(operation, error)),
+        }
+    }
+    Ok(true)
 }
 fn verify_population(directory: &File, socket: bool) -> Result<()> {
     let entries = Dir::read_from(directory).map_err(|error| io("read_runtime", error.into()))?;

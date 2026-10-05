@@ -5,7 +5,6 @@ use agents::{
     WorkerProcessProfile,
 };
 use daemon_binding::WorkerHost;
-use rustix::fs::{AtFlags, statat};
 use serde::Deserialize;
 use shared_errors::DaemonBootstrapError as Error;
 use shared_types::remote_workers::{
@@ -69,18 +68,11 @@ fn load(home: Option<OsString>) -> Result<Profiles> {
     if !home.is_absolute() {
         return Err(Error::InvalidPath);
     }
-    let directory = match owned_runtime::private_parent(&catalog_directory(&home)) {
-        Ok(directory) => directory,
-        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Vec::new());
-        }
-        Err(error) => return Err(error),
-    };
-    match statat(&directory, CATALOG_NAME, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => {}
-        Err(error) if error == rustix::io::Errno::NOENT => return Ok(Vec::new()),
-        Err(error) => return Err(owned_runtime::io(CATALOG_OPERATION, error.into())),
+    let path = catalog_directory(&home);
+    if !owned_runtime::optional_config_present(&path, CATALOG_NAME, CATALOG_OPERATION)? {
+        return Ok(Vec::new());
     }
+    let directory = owned_runtime::private_parent(&path)?;
     let mut file = config::private_file(&directory, CATALOG_NAME).map_err(refused)?;
     let bytes = config::read_bounded(&mut file, CATALOG_LIMIT).map_err(refused)?;
     parse(&bytes)

@@ -45,6 +45,7 @@ const IDLE_LABEL: &str = "Idle helper";
 const IDLE_EXECUTABLE: &str = "/bin/cat";
 const MARKER_VARIABLE: &str = "GITVANE_TEST_MARKERS";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
+const GROUP_WRITABLE_CONFIG_MODE: u32 = 0o775;
 const WORKER_READY: &str = "ready\n";
 const HELPER_SCRIPT: &str = "#!/bin/sh\nname=$(cat)\n\
     { pwd -P; echo \"$$\"; } > \"$GITVANE_TEST_MARKERS/$name\"\necho ready\nexec sleep 30\n";
@@ -1009,7 +1010,7 @@ async fn home_without_a_catalog_lists_no_profiles_and_still_reads() {
 }
 
 #[tokio::test]
-async fn invalid_home_or_catalog_refuses_startup_before_claiming_runtime() {
+async fn invalid_home_or_catalog_refuses_startup_and_removes_claimed_runtime() {
     let kinds = ["catalog-mode", "catalog-unknown-field", "relative-home"];
     let mut refused = Vec::new();
     for kind in kinds {
@@ -1035,10 +1036,45 @@ async fn invalid_home_or_catalog_refuses_startup_before_claiming_runtime() {
         if kind != "relative-home" {
             assert!(diagnostic.contains("worker_catalog"), "{kind}: {diagnostic}");
         }
-        assert_eq!(fs::read_dir(&workers.fixture.runtime).unwrap().count(), 2);
-        assert_eq!(fs::read(workers.fixture.runtime.join("token")).unwrap(), TOKEN);
+        assert!(!workers.fixture.runtime.exists());
         assert_eq!(workers.markers(), 0);
         refused.push(output.status);
     }
     assert_eq!(refused.len(), kinds.len());
+}
+
+#[tokio::test]
+async fn absent_optional_configs_under_group_writable_config_allow_owned_startup() {
+    let fixture = Fixture::new();
+    let config = fixture.root.join(".config");
+    fs::create_dir(&config).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(GROUP_WRITABLE_CONFIG_MODE)).unwrap();
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    assert!(!fixture.runtime.exists());
+    drop(client);
+}
+
+#[tokio::test]
+async fn present_catalog_under_group_writable_config_reports_refusal_and_cleans_runtime() {
+    let fixture = Fixture::new();
+    let config = fixture.root.join(".config");
+    let directory = config.join("gitvane");
+    fs::create_dir_all(&directory).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(GROUP_WRITABLE_CONFIG_MODE)).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let catalog = directory.join(CATALOG_NAME);
+    fs::write(&catalog, b"{}").unwrap();
+    fs::set_permissions(&catalog, fs::Permissions::from_mode(0o600)).unwrap();
+    let output = finish(fixture.spawn(true)).await;
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains(&config.display().to_string()), "{diagnostic}");
+    assert!(diagnostic.contains("mode 775"), "{diagnostic}");
+    assert!(!fixture.runtime.exists());
 }

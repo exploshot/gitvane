@@ -22,6 +22,8 @@ pub enum DaemonBootstrapError {
     ExecutableMismatch,
     #[error("bootstrap resource ownership, mode, or type is unsafe")]
     UnsafeResource,
+    #[error("unsafe bootstrap ancestor {path:?}: {reason} (uid {uid}, mode {mode:o})")]
+    UnsafeAncestry { path: std::path::PathBuf, reason: &'static str, uid: u32, mode: u32 },
     #[error("bootstrap destination already exists with conflicting state")]
     Conflict,
     #[error("daemon connection task failed: {reason}")]

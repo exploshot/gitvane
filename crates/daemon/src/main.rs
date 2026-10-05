@@ -112,17 +112,24 @@ fn write_probe() -> Result<()> {
 fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let input =
         if owned { Some(owner_channel::OwnerChannel::retain(std::io::stdin())?) } else { None };
-    let credentials = Arc::new(host_transport::prepare()?);
-    let workers = worker_catalog::host()?;
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| owned_runtime::io("server_executor", error))?;
-    let mut stop = {
-        let _entered = executor.enter();
-        owner_channel::Stop::open(input)?
-    };
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
+    let startup = (|| -> owned_runtime::Result<_> {
+        let credentials = Arc::new(host_transport::prepare()?);
+        let workers = worker_catalog::host()?;
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| owned_runtime::io("server_executor", error))?;
+        let stop = {
+            let _entered = executor.enter();
+            owner_channel::Stop::open(input)?
+        };
+        Ok((credentials, workers, executor, stop))
+    })();
+    let (credentials, workers, executor, mut stop) = match startup {
+        Ok(startup) => startup,
+        Err(error) => return runtime.finish(Err(error)),
+    };
     let outcome =
         executor.block_on(serve_claimed(&mut runtime, &mut stop, owned, workers, credentials));
     drop(stop);

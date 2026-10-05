@@ -10,7 +10,6 @@ use crate::stack_convert::stack_with_import_to_dto;
 use crate::stack_journal::block_on;
 use crate::stack_submission::{
     BoundRepositories, SubmissionProvider, bound_for, bound_repositories, load_stack, now_unix_ms,
-    submission_push_remote,
 };
 
 const PREVIEW_COMMAND: &str = "preview_stack_land";
@@ -47,6 +46,7 @@ pub struct StackLandPreview {
 #[serde(rename_all = "camelCase")]
 pub enum StackLandState {
     Merged,
+    Closed,
     NotMerged,
     Uncertain,
     Pending,
@@ -73,12 +73,19 @@ pub struct StackLandReceipt {
 
 pub trait StackLandProvider: Send + Sync {
     fn request(&self, binding: &StackProviderBinding) -> Result<ChangeRequest>;
+    fn trunk_tip(&self, binding: &StackProviderBinding, branch: &str) -> Result<String>;
     fn unstack(
         &self,
         binding: &StackProviderBinding,
         stack_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>>;
     fn retarget(
+        &self,
+        binding: &StackProviderBinding,
+        head_oid: &str,
+        trunk_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>>;
+    fn close(
         &self,
         binding: &StackProviderBinding,
         head_oid: &str,
@@ -102,6 +109,11 @@ impl StackLandProvider for ConnectedStackLandProvider {
         block_on(bound.connection.adapter().request(&bound.identity, binding.change_request_number))
     }
 
+    fn trunk_tip(&self, binding: &StackProviderBinding, branch: &str) -> Result<String> {
+        let bound = bound_for(&self.repositories, binding)?;
+        block_on(bound.connection.adapter().github_branch_tip(&bound.identity, branch))
+    }
+
     fn unstack(
         &self,
         binding: &StackProviderBinding,
@@ -123,6 +135,21 @@ impl StackLandProvider for ConnectedStackLandProvider {
     ) -> Result<WriteOutcome<ChangeRequest>> {
         let bound = bound_for(&self.repositories, binding)?;
         block_on(bound.connection.adapter().retarget_change_request_base(
+            &bound.identity,
+            binding.change_request_number,
+            head_oid,
+            trunk_branch,
+        ))
+    }
+
+    fn close(
+        &self,
+        binding: &StackProviderBinding,
+        head_oid: &str,
+        trunk_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let bound = bound_for(&self.repositories, binding)?;
+        block_on(bound.connection.adapter().close_github_change_request(
             &bound.identity,
             binding.change_request_number,
             head_oid,
@@ -253,10 +280,33 @@ fn write_failure<T>(outcome: Result<WriteOutcome<T>>) -> Option<String> {
     }
 }
 
+fn ensure_live_trunk(preview: &StackLandPreview, provider: &dyn StackLandProvider) -> Result<()> {
+    let binding = preview
+        .requests_bottom_to_top
+        .first()
+        .map(|request| &request.binding)
+        .ok_or_else(|| {
+            rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
+        })?;
+    let live_tip = provider.trunk_tip(binding, &preview.trunk_branch).map_err(|_| {
+        rejection(StackRejection::LandTrunkUnavailable {
+            remote: preview.remote_name.clone(),
+            trunk_branch: preview.trunk_branch.clone(),
+        })
+    })?;
+    if live_tip != preview.trunk_tip_oid {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    Ok(())
+}
+
 pub fn land_with_provider(
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
-) -> StackLandReceipt {
+) -> Result<StackLandReceipt> {
+    ensure_live_trunk(preview, provider)?;
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
@@ -310,10 +360,39 @@ pub fn land_with_provider(
         }
         match provider.request(&plan.binding) {
             Ok(request) if request_matches(plan, &request) => {
-                let state = if request.state == ChangeRequestState::Merged {
-                    StackLandState::Merged
+                let request = if request.state == ChangeRequestState::Open
+                    && request.target.ref_name == preview.trunk_branch
+                    && request.head_oid == plan.binding.last_seen_head_oid
+                {
+                    match provider.close(
+                        &plan.binding,
+                        &plan.binding.last_seen_head_oid,
+                        &preview.trunk_branch,
+                    ) {
+                        Ok(
+                            WriteOutcome::Confirmed(closed)
+                            | WriteOutcome::ConfirmedWithFault { value: closed, .. },
+                        ) => closed,
+                        Ok(WriteOutcome::Uncertain { detail }) => {
+                            results_bottom_to_top.push(completed);
+                            recoverable = true;
+                            failure = Some(detail);
+                            break;
+                        }
+                        Err(error) => {
+                            results_bottom_to_top.push(completed);
+                            recoverable = true;
+                            failure = Some(error.to_string());
+                            break;
+                        }
+                    }
                 } else {
-                    StackLandState::NotMerged
+                    request
+                };
+                let state = match request.state {
+                    ChangeRequestState::Merged => StackLandState::Merged,
+                    ChangeRequestState::Closed => StackLandState::Closed,
+                    _ => StackLandState::NotMerged,
                 };
                 if state == StackLandState::NotMerged {
                     recoverable = true;
@@ -338,28 +417,58 @@ pub fn land_with_provider(
     for plan in preview.requests_bottom_to_top.iter().skip(results_bottom_to_top.len()) {
         results_bottom_to_top.push(result(plan, StackLandState::Pending));
     }
-    StackLandReceipt {
+    Ok(StackLandReceipt {
         stack_id: preview.stack_id.clone(),
         results_bottom_to_top,
         recoverable,
         failure,
-    }
+    })
 }
 
 pub fn recover_with_provider(
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
-) -> StackLandReceipt {
+) -> Result<StackLandReceipt> {
+    ensure_live_trunk(preview, provider)?;
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
     for plan in &preview.requests_bottom_to_top {
         match provider.request(&plan.binding) {
             Ok(request) if request_matches(plan, &request) => {
-                let state = if request.state == ChangeRequestState::Merged {
-                    StackLandState::Merged
+                let request = if request.state == ChangeRequestState::Open
+                    && request.target.ref_name == preview.trunk_branch
+                    && request.head_oid == plan.binding.last_seen_head_oid
+                {
+                    match provider.close(
+                        &plan.binding,
+                        &plan.binding.last_seen_head_oid,
+                        &preview.trunk_branch,
+                    ) {
+                        Ok(
+                            WriteOutcome::Confirmed(closed)
+                            | WriteOutcome::ConfirmedWithFault { value: closed, .. },
+                        ) => closed,
+                        Ok(WriteOutcome::Uncertain { detail }) => {
+                            results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                            recoverable = true;
+                            failure = Some(detail);
+                            continue;
+                        }
+                        Err(error) => {
+                            results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                            recoverable = true;
+                            failure = Some(error.to_string());
+                            continue;
+                        }
+                    }
                 } else {
-                    StackLandState::NotMerged
+                    request
+                };
+                let state = match request.state {
+                    ChangeRequestState::Merged => StackLandState::Merged,
+                    ChangeRequestState::Closed => StackLandState::Closed,
+                    _ => StackLandState::NotMerged,
                 };
                 if state == StackLandState::NotMerged {
                     recoverable = true;
@@ -383,12 +492,12 @@ pub fn recover_with_provider(
             }
         }
     }
-    StackLandReceipt {
+    Ok(StackLandReceipt {
         stack_id: preview.stack_id.clone(),
         results_bottom_to_top,
         recoverable,
         failure,
-    }
+    })
 }
 
 fn persist_landed(
@@ -414,7 +523,7 @@ fn persist_landed(
         && receipt
             .results_bottom_to_top
             .iter()
-            .all(|result| result.state == StackLandState::Merged);
+            .all(|result| matches!(result.state, StackLandState::Merged | StackLandState::Closed));
     if all_merged {
         replacement.nodes.clear();
         replacement.edges.clear();
@@ -422,7 +531,9 @@ fn persist_landed(
         replacement.frozen_branches.clear();
     } else {
         for result in &receipt.results_bottom_to_top {
-            if result.state == StackLandState::Merged || result.retargeted {
+            if matches!(result.state, StackLandState::Merged | StackLandState::Closed)
+                || result.retargeted
+            {
                 let binding = replacement
                     .nodes
                     .iter_mut()
@@ -433,7 +544,7 @@ fn persist_landed(
                             stack_id: preview.stack_id.as_str().to_owned(),
                         })
                     })?;
-                if result.state == StackLandState::Merged {
+                if matches!(result.state, StackLandState::Merged | StackLandState::Closed) {
                     binding.state = store::StoredProviderRequestState::Merged;
                 }
                 if result.retargeted {
@@ -514,7 +625,7 @@ pub fn confirm_with_provider(
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandReceipt> {
     let expected = landing_store_snapshot(store, preview, true)?;
-    let receipt = land_with_provider(preview, provider);
+    let receipt = land_with_provider(preview, provider)?;
     Ok(persist_or_receipt(store, preview, receipt, expected))
 }
 
@@ -523,9 +634,50 @@ pub fn recover_with_store(
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandReceipt> {
+    let observed = block_on(store.load_stack_with_import(
+        preview.stack_id.as_str().to_owned(),
+        preview.repository_identity.clone(),
+    ))?
+    .ok_or_else(|| {
+        rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        })
+    })?;
+    let observed_stack = stack_with_import_to_dto(observed.clone())?;
+    if observed_stack.id == preview.stack_id
+        && observed_stack.repository_identity == preview.repository_identity
+        && observed_stack.trunk_branch == preview.trunk_branch
+        && (observed_stack.nodes.is_empty()
+            || observed_stack.nodes.iter().all(|node| {
+                node.provider_binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
+            }))
+    {
+        return Ok(landed_receipt(preview));
+    }
     let expected = landing_store_snapshot(store, preview, false)?;
-    let receipt = recover_with_provider(preview, provider);
+    let receipt = recover_with_provider(preview, provider)?;
     Ok(persist_or_receipt(store, preview, receipt, expected))
+}
+
+fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
+    StackLandReceipt {
+        stack_id: preview.stack_id.clone(),
+        results_bottom_to_top: preview
+            .requests_bottom_to_top
+            .iter()
+            .map(|plan| StackLandResult {
+                branch_name: plan.branch_name.clone(),
+                change_request_number: plan.binding.change_request_number,
+                state: StackLandState::Merged,
+                unstacked: plan.native_stack_number.is_some(),
+                retargeted: plan.current_base != preview.trunk_branch,
+            })
+            .collect(),
+        recoverable: false,
+        failure: None,
+    }
 }
 
 fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Result<()> {
@@ -567,7 +719,8 @@ pub fn preview_stack_land_impl(
         }));
     }
     let repositories = block_on(bound_repositories(store, provider, &stack))?;
-    let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
+    let remote =
+        crate::stack_submission::submission_push_remote(&repo_path, &stack, &repositories)?;
     let mut preview = preview_with_provider(
         &repo_path,
         &stack,
@@ -595,7 +748,8 @@ pub fn confirm_stack_land_impl(
         }));
     }
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
-    let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
+    let remote =
+        crate::stack_submission::submission_push_remote(&repo_path, &stack, &repositories)?;
     let connected = ConnectedStackLandProvider::new(repositories);
     let mut current = preview_with_provider(&repo_path, &stack, &remote, &connected)?;
     current.store_revision = Some(block_on(store.stack_revision(repo_path))?);
@@ -623,6 +777,19 @@ pub fn recover_stack_land_impl(
             expected: repo_path,
             actual: stack.repository_identity,
         }));
+    }
+    let already_landed = stack.nodes.is_empty()
+        || stack.nodes.iter().all(|node| {
+            node.provider_binding
+                .as_ref()
+                .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
+        });
+    if already_landed {
+        return recover_with_store(
+            &store,
+            &preview,
+            &ConnectedStackLandProvider::new(BoundRepositories::default()),
+        );
     }
     validate_recovery_preview(&stack, &preview)?;
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;

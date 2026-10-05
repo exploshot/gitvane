@@ -347,6 +347,59 @@ impl GithubAdapter {
         Ok(change)
     }
 
+    pub async fn branch_tip(
+        &self,
+        repository: &RepositoryIdentity,
+        branch_name: &str,
+    ) -> Result<String> {
+        let branch_name = wire::ref_name(branch_name, "branch_name")?;
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["branches".into(), branch_name]);
+        let response = self.client.get(&borrow_path(&path)).await?;
+        wire::commit_oid_field(wire::object(&response, "commit")?, "sha")
+    }
+
+    pub async fn close_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        expected_base: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
+        let expected_base = pre_send(wire::ref_name(expected_base, "expected_base"))?;
+        let current = pre_send(self.change_request(repository, number).await)?;
+        if current.head_oid != expected_head || current.target.ref_name != expected_base {
+            return pre_send(Err(wire::rejected("review head or base changed")));
+        }
+        if current.state == ChangeRequestState::Closed
+            || current.state == ChangeRequestState::Merged
+        {
+            return Ok(WriteOutcome::Confirmed(current));
+        }
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.extend(["pulls".into(), pre_send(positive_number(number))?]);
+        let outcome = self.client.patch(&borrow_path(&path), json!({ "state": "closed" })).await?;
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
+        };
+        let verified = match self.change_request_once(repository, number).await {
+            Ok(verified) => verified,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        if verified.head_oid != expected_head
+            || verified.target.ref_name != expected_base
+            || verified.state != ChangeRequestState::Closed
+        {
+            return Ok(WriteOutcome::uncertain());
+        }
+        match fault {
+            Some(fault) => Ok(WriteOutcome::ConfirmedWithFault { value: verified, fault }),
+            None => Ok(WriteOutcome::Confirmed(verified)),
+        }
+    }
+
     async fn change_request_once(
         &self,
         repository: &RepositoryIdentity,

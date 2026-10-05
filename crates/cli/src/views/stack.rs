@@ -265,6 +265,7 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
         .map(|result| {
             let state = match result.state {
                 StackLandState::Merged => "merged",
+                StackLandState::Closed => "closed",
                 StackLandState::NotMerged => "not merged",
                 StackLandState::Uncertain => "uncertain",
                 StackLandState::Pending => "not attempted",

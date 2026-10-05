@@ -10,7 +10,7 @@ use shared_types::{
     StackNode, StackProvenance, StackProviderBinding, StackReconciliation,
 };
 
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{
     BlockedJoin, CommitAncestry, JoinGateQuery, JoinMergeGate, ValidatedStack, reconcile_stack,
@@ -143,7 +143,7 @@ impl StackRepository {
             }));
         }
         let validated = validate_stack(stack, self)?;
-        let ref_name = format!("refs/remotes/{remote}/{}", stack.trunk_branch);
+        let ref_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{}", stack.trunk_branch);
         if !git2::Reference::is_valid_name(&ref_name) {
             return Err(rejected(StackRejection::LandTrunkUnavailable {
                 remote: remote.to_string(),

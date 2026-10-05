@@ -73,6 +73,32 @@ pub enum Adapter {
 }
 
 impl Adapter {
+    pub async fn github_branch_tip(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        branch_name: &str,
+    ) -> Result<String, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.branch_tip(repository, branch_name).await,
+            Self::GitLab(_) => Err(invalid("GitHub branch read is unavailable")),
+        }
+    }
+
+    pub async fn close_github_change_request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        expected_base: &str,
+    ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.close_change_request(repository, number, expected_head, expected_base).await
+            }
+            Self::GitLab(_) => Err(invalid("GitHub change request close is unavailable")),
+        }
+    }
+
     pub async fn list_issues(
         &self,
         repository: &identity::RepositoryIdentity,

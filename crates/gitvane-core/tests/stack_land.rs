@@ -159,6 +159,8 @@ struct FakeProvider {
     requests: Mutex<BTreeMap<u64, ChangeRequest>>,
     writes: Mutex<Vec<String>>,
     uncertain_retarget: Option<u64>,
+    leave_open: bool,
+    live_trunk_tip: String,
     store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
 }
 
@@ -173,6 +175,8 @@ impl FakeProvider {
             ])),
             writes: Mutex::new(Vec::new()),
             uncertain_retarget,
+            leave_open: false,
+            live_trunk_tip: stack.nodes.get(1).unwrap().tip_oid.clone(),
             store_after_write: None,
         }
     }
@@ -185,6 +189,14 @@ impl FakeProvider {
 impl StackLandProvider for FakeProvider {
     fn request(&self, binding: &StackProviderBinding) -> shared_errors::Result<ChangeRequest> {
         Ok(self.requests.lock().unwrap().get(&binding.change_request_number).unwrap().clone())
+    }
+
+    fn trunk_tip(
+        &self,
+        _binding: &StackProviderBinding,
+        _branch: &str,
+    ) -> shared_errors::Result<String> {
+        Ok(self.live_trunk_tip.clone())
     }
 
     fn unstack(
@@ -220,7 +232,9 @@ impl StackLandProvider for FakeProvider {
         let mut requests = self.requests.lock().unwrap();
         let request = requests.get_mut(&binding.change_request_number).unwrap();
         request.target.ref_name = trunk_branch.to_owned();
-        request.state = ChangeRequestState::Merged;
+        if !self.leave_open {
+            request.state = ChangeRequestState::Merged;
+        }
         if binding.change_request_number == FIRST_NUMBER
             && let Some((store, stack_id, repository_identity)) = &self.store_after_write
         {
@@ -231,6 +245,20 @@ impl StackLandProvider for FakeProvider {
             stored.updated_at_unix_ms += 1;
             gitvane_core::stack_journal::block_on(store.write_stack(stored))?;
         }
+        Ok(WriteOutcome::Confirmed(request.clone()))
+    }
+
+    fn close(
+        &self,
+        binding: &StackProviderBinding,
+        _head_oid: &str,
+        trunk_branch: &str,
+    ) -> shared_errors::Result<WriteOutcome<ChangeRequest>> {
+        self.writes.lock().unwrap().push(format!("close:{}", binding.change_request_number));
+        let mut requests = self.requests.lock().unwrap();
+        let request = requests.get_mut(&binding.change_request_number).unwrap();
+        request.target.ref_name = trunk_branch.to_owned();
+        request.state = ChangeRequestState::Closed;
         Ok(WriteOutcome::Confirmed(request.clone()))
     }
 }
@@ -256,7 +284,7 @@ fn contained_heads_land_every_pull_request_bottom_up() {
     assert_eq!(plan.requests_bottom_to_top.len(), 2);
     assert_eq!(plan.requests_bottom_to_top[0].branch_name, FIRST);
     assert_eq!(plan.requests_bottom_to_top[1].branch_name, SECOND);
-    let receipt = land_with_provider(&plan, &provider);
+    let receipt = land_with_provider(&plan, &provider).unwrap();
     assert!(!receipt.recoverable);
     assert_eq!(receipt.results_bottom_to_top.len(), 2);
     assert!(
@@ -290,17 +318,102 @@ fn uncontained_head_is_named_before_any_provider_write() {
 }
 
 #[test]
+fn live_trunk_move_refuses_land_before_provider_writes() {
+    let fixture = fixture();
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    let plan = preview(&fixture, &provider);
+    provider.live_trunk_tip = fixture.first_oid.to_string();
+    let error = land_with_provider(&plan, &provider).unwrap_err();
+    assert!(matches!(error, Error::Stack { reason: StackRejection::LandPreviewStale { .. } }));
+    assert!(provider.writes().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_pull_requests_are_closed_and_persisted_as_landed() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    provider.leave_open = true;
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let (receipt, recovered, writes) = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        move || {
+            let receipt = confirm_with_provider(&store, &plan, &provider).unwrap();
+            let recovered = recover_with_store(&store, &plan, &provider).unwrap();
+            (receipt, recovered, provider.writes())
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        receipt
+            .results_bottom_to_top
+            .iter()
+            .all(|result| { result.state == StackLandState::Closed })
+    );
+    assert_eq!(writes.len(), 6);
+    assert_eq!(
+        writes,
+        vec!["unstack:11", "retarget:11", "close:11", "unstack:12", "retarget:12", "close:12"]
+    );
+    assert!(!recovered.recoverable);
+    assert_eq!(recovered.results_bottom_to_top.len(), 2);
+    assert_eq!(writes.len(), 6);
+    let stored = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.nodes.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_closes_open_pull_requests_already_retargeted_to_trunk() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    provider.leave_open = true;
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    for request in provider.requests.lock().unwrap().values_mut() {
+        request.target.ref_name = TRUNK.to_owned();
+        request.native_stack = None;
+    }
+    let (receipt, writes) = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        move || {
+            let receipt = recover_with_store(&store, &plan, &provider).unwrap();
+            (receipt, provider.writes())
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        receipt
+            .results_bottom_to_top
+            .iter()
+            .all(|result| { result.state == StackLandState::Closed })
+    );
+    assert_eq!(writes, vec!["close:11", "close:12"]);
+    let stored = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.nodes.is_empty());
+}
+
+#[test]
 fn partial_provider_failure_is_recoverable_by_readback() {
     let fixture = fixture();
     let provider = FakeProvider::new(&fixture.stack, Some(SECOND_NUMBER));
     let plan = preview(&fixture, &provider);
-    let receipt = land_with_provider(&plan, &provider);
+    let receipt = land_with_provider(&plan, &provider).unwrap();
     assert!(receipt.recoverable);
     assert_eq!(receipt.results_bottom_to_top.len(), 2);
     assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Merged);
     assert_eq!(receipt.results_bottom_to_top[1].state, StackLandState::Uncertain);
     let writes = provider.writes();
-    let recovered = recover_with_provider(&plan, &provider);
+    let recovered = recover_with_provider(&plan, &provider).unwrap();
     assert_eq!(recovered.results_bottom_to_top[0].state, StackLandState::Merged);
     assert_eq!(recovered.results_bottom_to_top[1].state, StackLandState::NotMerged);
     assert_eq!(provider.writes(), writes);
@@ -315,6 +428,8 @@ fn empty_stack_is_refused() {
         requests: Mutex::new(BTreeMap::new()),
         writes: Mutex::new(Vec::new()),
         uncertain_retarget: None,
+        leave_open: false,
+        live_trunk_tip: String::new(),
         store_after_write: None,
     };
     let error = preview_with_provider(
@@ -513,9 +628,9 @@ fn fork_source_repository_is_refused_in_preview_land_and_recovery() {
             }
         } if branch_name == FIRST
     ));
-    let landed = land_with_provider(&plan, &provider);
+    let landed = land_with_provider(&plan, &provider).unwrap();
     assert_eq!(landed.results_bottom_to_top[0].state, StackLandState::Uncertain);
-    let recovered = recover_with_provider(&plan, &provider);
+    let recovered = recover_with_provider(&plan, &provider).unwrap();
     assert_eq!(recovered.results_bottom_to_top[0].state, StackLandState::Uncertain);
     assert!(provider.writes().is_empty());
 }

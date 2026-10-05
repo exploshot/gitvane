@@ -220,7 +220,7 @@ pub fn preview_with_provider(
             binding: binding.clone(),
             source_repository_id: binding.remote_repository_id.clone(),
             current_base: request.target.ref_name,
-            native_stack_number: request.native_stack.map(|stack| stack.number),
+            native_stack_number: request.native_stack.as_ref().map(|stack| stack.number),
             state,
         });
     }
@@ -271,7 +271,7 @@ pub fn land_with_provider(
                 if request_matches(plan, &request)
                     && request.state == ChangeRequestState::Open
                     && request.target.ref_name == plan.current_base
-                    && request.native_stack.map(|stack| stack.number)
+                    && request.native_stack.as_ref().map(|stack| stack.number)
                         == plan.native_stack_number => {}
             Ok(_) => {
                 results_bottom_to_top.push(completed);

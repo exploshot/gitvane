@@ -31,7 +31,7 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 262_144;
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(created,author(login,fullName))";
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -420,7 +420,7 @@ async fn actual_client_sends_bound_bearer_query_and_parses_https_issue() {
     ));
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
-    assert_request(&requests[0], "/youtrack/api/issues/NGG-303", ISSUE_FIELDS);
+    assert_request(&requests[0], "/youtrack/api/issues/NGG-303", ISSUE_PREVIEW_FIELDS);
 }
 
 #[tokio::test]

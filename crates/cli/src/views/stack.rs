@@ -1,4 +1,6 @@
 use crate::views::{render_table, sanitize};
+use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
+use shared_types::provider::ProviderRequestState;
 use shared_types::{
     Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
     StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
@@ -227,4 +229,61 @@ pub fn submission_preview(preview: &StackSubmissionPreview, token: &str) -> Stri
 
 pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
     format!("submitted stack operation {}\n", sanitize(receipt.operation_id.as_str()))
+}
+
+const LAND_TITLE: &str = "Stack land preview";
+const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
+const LAND_RESULT_TITLE: &str = "Stack land result";
+const LAND_RESULT_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
+
+pub fn land_preview(preview: &StackLandPreview, token: &str) -> String {
+    let rows = preview
+        .requests_bottom_to_top
+        .iter()
+        .filter(|request| request.state == ProviderRequestState::Open)
+        .enumerate()
+        .map(|(index, request)| {
+            [
+                (index + 1).to_string(),
+                request.binding.change_request_number.to_string(),
+                sanitize(&request.branch_name),
+                sanitize(&request.current_base),
+            ]
+        })
+        .collect();
+    format!(
+        "{}\n{CONFIRMATION_PREFIX}{}\n",
+        render_table(LAND_TITLE, LAND_HEADERS, rows),
+        sanitize(token)
+    )
+}
+
+pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) -> String {
+    let rows = receipt
+        .results_bottom_to_top
+        .iter()
+        .map(|result| {
+            let state = match result.state {
+                StackLandState::Merged => "merged",
+                StackLandState::NotMerged => "not merged",
+                StackLandState::Uncertain => "uncertain",
+                StackLandState::Pending => "not attempted",
+            };
+            [
+                sanitize(&result.branch_name),
+                result.change_request_number.to_string(),
+                state.to_owned(),
+            ]
+        })
+        .collect();
+    let mut text = render_table(LAND_RESULT_TITLE, LAND_RESULT_HEADERS, rows);
+    if let Some(failure) = &receipt.failure {
+        text.push_str(&format!("Recover with land-recover: {}\n", sanitize(failure)));
+    } else if receipt.recoverable {
+        text.push_str("Some pull requests are not merged; use land-recover to read them back.\n");
+    }
+    if let Some(token) = recovery_token {
+        text.push_str(&format!("Recovery token: {}\n", sanitize(token)));
+    }
+    text
 }

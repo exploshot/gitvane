@@ -4,6 +4,18 @@ pub enum StackRejection {
     SchemaVersionUnsupported { found: u32, supported: u32 },
     #[error("stack id must not be empty")]
     StackIdEmpty,
+    #[error("stack '{stack_id}' has no nodes to land")]
+    LandEmpty { stack_id: String },
+    #[error("remote-tracking trunk '{remote}/{trunk_branch}' is unavailable")]
+    LandTrunkUnavailable { remote: String, trunk_branch: String },
+    #[error("stack branches outside remote-tracking trunk '{remote}/{trunk_branch}': {branches:?}")]
+    LandHeadsOutsideTrunk { remote: String, trunk_branch: String, branches: Vec<String> },
+    #[error("stack branch '{branch_name}' has no provider pull request to land")]
+    LandBindingMissing { branch_name: String },
+    #[error("provider '{provider}' cannot remove a pull request from a native stack")]
+    LandProviderUnsupported { provider: String },
+    #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]
+    LandPreviewStale { stack_id: String },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
     TooManyNodes { count: usize, max: usize },
     #[error("stack holds {count} edges, more than the {max} an operation may scan")]

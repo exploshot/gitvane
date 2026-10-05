@@ -8,8 +8,9 @@ use clap::Subcommand;
 use gitvane_core::cli_provider::HeadlessConnection;
 use gitvane_core::provider_commands::ProviderFuture;
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
+use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt};
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
-use shared_errors::Error;
+use shared_errors::{Error, StackRejection};
 use shared_types::{
     JobId, ProviderRepositoryKey, Stack, StackBackupRestore, StackId, StackOperation,
     StackOperationKind, StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
@@ -41,7 +42,11 @@ const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
 const SUBMIT_PREVIEW_ABOUT: &str = "Preview provider pull requests for a stack";
 const SUBMIT_ABOUT: &str = "Submit a stack using a preview confirmation token";
 const SUBMIT_RECOVER_ABOUT: &str = "Recover an uncertain stack submission";
+const LAND_PREVIEW_ABOUT: &str = "Preview pull requests to land on the remote-tracking trunk";
+const LAND_ABOUT: &str = "Land a stack using a preview confirmation token";
+const LAND_RECOVER_ABOUT: &str = "Read back an uncertain stack land";
 const CONFIRM_HELP: &str = "Confirmation token from stack submit-preview";
+const LAND_CONFIRM_HELP: &str = "Confirmation token from stack land-preview";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
@@ -67,6 +72,9 @@ const RESTORE_COMMAND: &str = "stack.restore";
 const SUBMIT_PREVIEW_COMMAND: &str = "stack.submit-preview";
 const SUBMIT_COMMAND: &str = "stack.submit";
 const SUBMIT_RECOVER_COMMAND: &str = "stack.submit-recover";
+const LAND_PREVIEW_COMMAND: &str = "stack.land-preview";
+const LAND_COMMAND: &str = "stack.land";
+const LAND_RECOVER_COMMAND: &str = "stack.land-recover";
 
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
@@ -79,6 +87,8 @@ const SUBMIT_REJECTED: &str = "stack submission stopped on a rejected write";
 const SUBMIT_UNCERTAIN: &str = "stack submission stopped on an uncertain write";
 const SUBMIT_OPERATION_MISSING: &str = "no uncertain submission exists for this stack";
 const SUBMIT_TOKEN_MAX_BYTES: usize = 262_144;
+const LAND_TOKEN_INVALID: &str = "stack land confirmation token is invalid";
+const LAND_TOKEN_MISMATCH: &str = "stack land confirmation token names another stack";
 
 struct CliSubmissionProvider {
     account: shared_types::provider::ProviderAccountView,
@@ -229,6 +239,31 @@ pub enum StackCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = LAND_PREVIEW_ABOUT)]
+    LandPreview {
+        #[arg(help = "Stack to land", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = LAND_ABOUT)]
+    Land {
+        #[arg(help = "Stack to land", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = LAND_CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = LAND_RECOVER_ABOUT)]
+    LandRecover {
+        #[arg(help = "Stack with an uncertain land", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = LAND_CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -252,6 +287,9 @@ enum StackResult {
     SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
     Submit(StackSubmissionReceipt),
     SubmitRecover { operation: StackOperation, outcome: StackStepState },
+    LandPreview { preview: StackLandPreview, confirmation_token: String },
+    Land { receipt: StackLandReceipt, recovery_token: Option<String> },
+    LandRecover { receipt: StackLandReceipt, recovery_token: Option<String> },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -261,6 +299,12 @@ struct SubmissionConfirmation {
 }
 
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LandConfirmation {
+    version: u32,
+    preview: StackLandPreview,
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -309,6 +353,13 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::SubmitRecover { stack_id, token } => {
             submit_recover(local, stack_id, token).await
+        }
+        StackCommand::LandPreview { stack_id, token } => land_preview(local, stack_id, token).await,
+        StackCommand::Land { stack_id, confirm, token } => {
+            land(local, stack_id, confirm, token).await
+        }
+        StackCommand::LandRecover { stack_id, confirm, token } => {
+            land_recover(local, stack_id, confirm, token).await
         }
     }
 }
@@ -933,4 +984,118 @@ async fn submit_recover(
         .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
     let text = views::stack::submission_recovery(&operation, outcome);
     Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover { operation, outcome }, text)
+}
+
+fn encode_land_confirmation(preview: &StackLandPreview) -> Result<String, Failure> {
+    let bytes = serde_json::to_vec(&LandConfirmation {
+        version: SUBMISSION_CONFIRMATION_VERSION,
+        preview: preview.clone(),
+    })
+    .map_err(|error| Error::Validation { reason: format!("{LAND_TOKEN_INVALID}: {error}") })?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn decode_land_confirmation(token: &str, stack_id: &str) -> Result<StackLandPreview, Failure> {
+    if token.len() > SUBMIT_TOKEN_MAX_BYTES {
+        return Err(Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() }.into());
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token)
+        .map_err(|_| Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() })?;
+    let confirmation: LandConfirmation = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() })?;
+    if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
+        return Err(Error::Validation { reason: LAND_TOKEN_INVALID.to_owned() }.into());
+    }
+    if confirmation.preview.stack_id.as_str() != stack_id {
+        return Err(Error::Validation { reason: LAND_TOKEN_MISMATCH.to_owned() }.into());
+    }
+    Ok(confirmation.preview)
+}
+
+async fn land_preview(
+    local: &Local,
+    stack_id: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let canonical = identity_path(repo_path).await?;
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(
+        &STACK_SERVICES,
+        &store,
+        canonical.clone(),
+        stack_id.clone(),
+    )
+    .await?;
+    if stack.nodes.is_empty() {
+        return Err(Error::Stack { reason: StackRejection::LandEmpty { stack_id } }.into());
+    }
+    let provider = submission_provider(local, &store, &token).await?;
+    let preview = blocking(move || {
+        gitvane_core::stack_land::preview_stack_land_impl(
+            &store,
+            provider.as_ref(),
+            &canonical,
+            &stack_id,
+        )
+    })
+    .await?;
+    let confirmation_token = encode_land_confirmation(&preview)?;
+    let text = views::stack::land_preview(&preview, &confirmation_token);
+    Output::new(
+        LAND_PREVIEW_COMMAND,
+        &StackResult::LandPreview { preview, confirmation_token },
+        text,
+    )
+}
+
+async fn land(
+    local: &Local,
+    stack_id: String,
+    confirm: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let preview = decode_land_confirmation(&confirm, &stack_id)?;
+    let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
+    let receipt = local
+        .stack_mutation(MutationInterruption::ResumableAtSafePoint, move |canonical, context| {
+            context.checkpoint()?;
+            gitvane_core::stack_land::confirm_stack_land_impl(
+                store,
+                provider.as_ref(),
+                &canonical,
+                preview,
+            )
+        })
+        .await?;
+    let recovery_token = receipt.recoverable.then_some(confirm);
+    let text = views::stack::land_receipt(&receipt, recovery_token.as_deref());
+    Output::new(LAND_COMMAND, &StackResult::Land { receipt, recovery_token }, text)
+}
+
+async fn land_recover(
+    local: &Local,
+    stack_id: String,
+    confirm: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let preview = decode_land_confirmation(&confirm, &stack_id)?;
+    let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
+    let receipt = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            gitvane_core::stack_land::recover_stack_land_impl(
+                store,
+                provider.as_ref(),
+                &canonical,
+                preview,
+            )
+        })
+        .await?;
+    let recovery_token = receipt.recoverable.then_some(confirm);
+    let text = views::stack::land_receipt(&receipt, recovery_token.as_deref());
+    Output::new(LAND_RECOVER_COMMAND, &StackResult::LandRecover { receipt, recovery_token }, text)
 }

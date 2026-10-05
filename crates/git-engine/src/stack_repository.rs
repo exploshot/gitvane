@@ -136,6 +136,74 @@ impl StackRepository {
         Ok(self.branch_tip_oid(branch_name)?.to_string())
     }
 
+    pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {
+        if stack.nodes.is_empty() {
+            return Err(rejected(StackRejection::LandEmpty {
+                stack_id: stack.id.as_str().to_string(),
+            }));
+        }
+        let validated = validate_stack(stack, self)?;
+        let ref_name = format!("refs/remotes/{remote}/{}", stack.trunk_branch);
+        if !git2::Reference::is_valid_name(&ref_name) {
+            return Err(rejected(StackRejection::LandTrunkUnavailable {
+                remote: remote.to_string(),
+                trunk_branch: stack.trunk_branch.clone(),
+            }));
+        }
+        match self.repository.find_remote(remote) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_string(),
+                    trunk_branch: stack.trunk_branch.clone(),
+                }));
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+        let reference = match self.repository.find_reference(&ref_name) {
+            Ok(reference) => reference,
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_string(),
+                    trunk_branch: stack.trunk_branch.clone(),
+                }));
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        let trunk_tip = reference
+            .target()
+            .ok_or_else(|| {
+                rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_string(),
+                    trunk_branch: stack.trunk_branch.clone(),
+                })
+            })?
+            .to_string();
+        let mut branches = Vec::new();
+        for node in validated.ordered_nodes() {
+            let observed_oid = self.branch_tip(&node.branch_name)?;
+            if observed_oid != node.tip_oid {
+                return Err(rejected(StackRejection::ExpectedTipMismatch {
+                    branch_name: node.branch_name.clone(),
+                    expected_oid: node.tip_oid.clone(),
+                    observed_oid,
+                }));
+            }
+            if self.merge_base(&node.tip_oid, &trunk_tip)?.as_deref() != Some(node.tip_oid.as_str())
+            {
+                branches.push(node.branch_name.clone());
+            }
+        }
+        if !branches.is_empty() {
+            return Err(rejected(StackRejection::LandHeadsOutsideTrunk {
+                remote: remote.to_string(),
+                trunk_branch: stack.trunk_branch.clone(),
+                branches,
+            }));
+        }
+        Ok(trunk_tip)
+    }
+
     pub fn merge_base(&self, one_oid: &str, two_oid: &str) -> Result<Option<String>, Error> {
         let one = canonical_oid(one_oid, NON_CANONICAL_OID_REASON)?;
         let two = canonical_oid(two_oid, NON_CANONICAL_OID_REASON)?;

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 8] = [
+const STACK_READS: [&str; 9] = [
     "list",
     "show",
     "preview",
@@ -21,12 +21,14 @@ const STACK_READS: [&str; 8] = [
     "discover-provider",
     "reconcile",
     "submit-preview",
+    "land-preview",
 ];
-const STACK_PROVIDER_MUTATIONS: [&str; 2] = ["submit", "submit-recover"];
+const STACK_PROVIDER_MUTATIONS: [&str; 4] = ["submit", "submit-recover", "land", "land-recover"];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
 const BUSY_EXIT: i32 = 6;
+const CONFIRMATION_VERSION: u32 = 1;
 
 struct NoCancellation;
 
@@ -908,6 +910,103 @@ fn clap_parses_every_stack_subcommand_shape() {
         }
     );
     assert!(gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit", "s1"]).is_err());
+
+    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "land-preview", "s1"]).unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::LandPreview {
+                stack_id: "s1".to_owned(),
+                token: Default::default(),
+            }
+        }
+    );
+    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "land", "s1", "--confirm", "token"])
+        .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::Land {
+                stack_id: "s1".to_owned(),
+                confirm: "token".to_owned(),
+                token: Default::default(),
+            }
+        }
+    );
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "land-recover",
+        "s1",
+        "--confirm",
+        "token",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::LandRecover {
+                stack_id: "s1".to_owned(),
+                confirm: "token".to_owned(),
+                token: Default::default(),
+            }
+        }
+    );
+    assert!(gitvane_cli::Cli::try_parse_from(["gv", "stack", "land", "s1"]).is_err());
+}
+
+#[test]
+fn land_refuses_a_confirmation_token_for_another_stack() {
+    let stacked = stacked_fixture();
+    let preview = serde_json::json!({
+        "stackId": "another-stack",
+        "repositoryIdentity": "unused",
+        "remoteName": "origin",
+        "trunkBranch": "main",
+        "trunkTipOid": stacked.fixture.head.to_string(),
+        "requestsBottomToTop": [],
+    });
+    let token = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(
+            &serde_json::json!({"version": CONFIRMATION_VERSION, "preview": preview}),
+        )
+        .unwrap(),
+    );
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "land", stacked.stack_id.as_str(), "--confirm", &token],
+    );
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn land_preview_refuses_an_empty_stack_before_provider_setup() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let payload = serde_json::json!({
+        "id": "empty-stack",
+        "repositoryIdentity": identity.to_str().unwrap(),
+        "trunkBranch": trunk,
+        "schemaVersion": shared_types::STACK_SCHEMA_VERSION,
+        "provenance": serde_json::json!({"kind": "native"}),
+        "nodes": [],
+        "edges": [],
+        "nativeChainOverrides": [],
+    })
+    .to_string();
+    let (created_exit, created) =
+        json_data(data_dir.path(), &fixture.path, &["stack", "create", "--payload", &payload]);
+    assert_eq!(created_exit, 0, "{created}");
+    let (exit, reply) =
+        json_data(data_dir.path(), &fixture.path, &["stack", "land-preview", "empty-stack"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "stack", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("no nodes"));
 }
 
 #[test]

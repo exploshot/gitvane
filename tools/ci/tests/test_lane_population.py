@@ -250,6 +250,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('merge_cleanup_removes_recovery_before_branch_and_registration', names)
         self.assertIn('production_watcher_comment_lines_are_ticket_pointers', names)
         self.assertIn('poisoned_ref_change_lock_emits_terminal_error_and_retires_subscription', names)
+        self.assertIn('retained_rebase_sequencer_resolves_merged_buffer_and_continues', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

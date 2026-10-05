@@ -717,12 +717,14 @@ pub struct RepositoryAdmission {
     canonical: PathBuf,
     metadata: git_engine::RepositoryMetadata,
     grant: AuthorizedGrant,
+    directory_identity: RepositoryIdentity,
+    directory_pin: std::sync::Arc<std::fs::File>,
     authority: std::sync::Arc<()>,
 }
 
 impl RepositoryAdmission {
     pub fn matches_directory(&self, directory: &std::fs::File) -> shared_errors::Result<bool> {
-        let expected = self.grant.pin.metadata().map_err(|_| refuse_repository(&self.local))?;
+        let expected = self.directory_pin.metadata().map_err(|_| refuse_repository(&self.local))?;
         let actual = directory.metadata().map_err(|_| refuse_repository(&self.local))?;
         Ok(expected.dev() == actual.dev() && expected.ino() == actual.ino())
     }
@@ -780,11 +782,20 @@ impl RepositoryScope {
             }
             other => other,
         })?;
+        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
+            .map_err(map_repository_identity_error)?;
+        if RepositoryIdentity::from_directory(&canonical).map_err(map_repository_identity_error)?
+            != directory_identity
+        {
+            return Err(refuse_repository(path));
+        }
         Ok(RepositoryAdmission {
             local: path.to_path_buf(),
             canonical,
             metadata,
             grant,
+            directory_identity,
+            directory_pin: std::sync::Arc::new(directory_pin),
             authority: std::sync::Arc::clone(&self.authority),
         })
     }
@@ -815,7 +826,12 @@ impl RepositoryScope {
             }
             other => other,
         })?;
-        if current != admission.canonical || metadata != admission.metadata {
+        let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
+            .map_err(|_| refuse_repository(&admission.local))?;
+        if current != admission.canonical
+            || metadata != admission.metadata
+            || directory_identity != admission.directory_identity
+        {
             return Err(shared_errors::Error::Validation {
                 reason: REPOSITORY_IDENTITY_CHANGED.to_owned(),
             });

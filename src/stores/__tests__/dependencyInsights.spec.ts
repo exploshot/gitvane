@@ -281,7 +281,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('superseded_request_generation_never_writes_a_later_selection', async () => {
+  it('superseded request generation never writes a later selection', async () => {
     const first = deferred<DependencyInsight>()
     vi.mocked(api.getDependencyInsight).mockReturnValueOnce(first.promise).mockResolvedValueOnce(dependencyInsight('later'))
     const store = useDependencyInsightsStore()

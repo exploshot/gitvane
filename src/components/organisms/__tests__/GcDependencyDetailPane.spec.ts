@@ -44,7 +44,7 @@ describe('GcDependencyDetailPane', () => {
     first.unmount()
     second.unmount()
   })
-  it('detail_pane_opens_without_losing_the_diff_scroll_position', async () => {
+  it('detail pane opens without losing the diff scroll position', async () => {
     const line: DiffLine = { origin: 'context', content: 'example', oldLineno: 1, newLineno: 1, rawContent: [] }
     const hunk: DiffHunk = { header: '@@ -1,80 +1,80 @@', oldStart: 1, newStart: 1, oldLines: 80, newLines: 80, selection: null,
       lines: Array.from({ length: 80 }, (_, index) => ({ ...line, oldLineno: index + 1, newLineno: index + 1 })) }
@@ -84,7 +84,7 @@ describe('GcDependencyDetailPane', () => {
     focus.mockRestore()
     wrapper.unmount()
   })
-  it('version_comparison_is_an_explicit_action_not_automatic', async () => {
+  it('version comparison is an explicit action not automatic', async () => {
     const store = useDependencyInsightsStore()
     await store.select(dependencySelection())
     const wrapper = mount(GcDependencyDetailPane)

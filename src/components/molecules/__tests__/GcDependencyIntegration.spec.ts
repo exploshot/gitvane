@@ -412,7 +412,7 @@ describe('dependency integration', () => {
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
     expect(wrapper.text()).toContain(COPY.spanUnavailable)
   })
-  it('pr_and_history_views_use_the_same_analysis_contract', async () => {
+  it('pr and history views use the same analysis contract', async () => {
     const pr = mount(GcPrDiffViewer, {
       props: { files: [providerFile], selectedPath: PATH, reviewTabId: TAB, headOid: HEAD, baseOid: BASE },
       attachTo: document.body,
@@ -456,7 +456,7 @@ describe('dependency integration', () => {
     expect(wrapper.get('[role="status"]').attributes('data-state')).toBe('unknown')
     expect(commands.resolveReviewTabRepository).not.toHaveBeenCalled()
   })
-  it('history_view_labels_findings_checked_against_current_advisories', async () => {
+  it('history view labels findings checked against current advisories', async () => {
     const wrapper = history()
     await flushPromises()
     expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
@@ -465,7 +465,7 @@ describe('dependency integration', () => {
     expect(wrapper.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
     expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
   })
-  it('settings_toggle_disables_online_scan_and_the_ui_says_so', async () => {
+  it('settings toggle disables online scan and the ui says so', async () => {
     const settings = useSettingsStore()
     settings.loaded = true
     const panel = mount(GcDependencySettings)
@@ -486,7 +486,7 @@ describe('dependency integration', () => {
     expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ dependencyInsights: settings.settings.dependencyInsights }))
     expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
   })
-  it('reuses_the_existing_review_shell_for_dependency_content', async () => {
+  it('reuses the existing review shell for dependency content', async () => {
     const wrapper = mount(GcReviewDetailPane, {
       props: { diff: historyFile, anchor: null, loading: false, error: null,
         viewerKey: TAB, reviewTabId: TAB, baseOid: BASE, headOid: HEAD },

@@ -1309,6 +1309,7 @@ impl SessionBackend for FakeBackend {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
             early_exit: Arc::clone(&self.early_exit),
+            exit_notify: Arc::clone(&self.exit_notify),
             identity: self.failure == Some(Failure::Identity),
             binding: if matches!(
                 self.failure,
@@ -1347,6 +1348,7 @@ struct FakeDriver {
     log: Log,
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    exit_notify: Arc<Notify>,
     identity: bool,
     binding: ShareBinding,
 }

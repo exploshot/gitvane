@@ -370,6 +370,9 @@ impl GuestTransport for MeasuredTransport {
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame> {
         self.inner.exchange(frame)
     }
+    fn exchange_bounded(&self, frame: GuestFrame, timeout: Duration) -> Result<GuestFrame> {
+        self.inner.exchange_bounded(frame, timeout)
+    }
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         self.inner.next()
     }

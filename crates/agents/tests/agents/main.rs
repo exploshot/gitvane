@@ -1,5 +1,7 @@
 #[path = "backend.rs"]
 mod backend;
+#[path = "guest_mcp.rs"]
+mod guest_mcp;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 #[path = "measurement.rs"]

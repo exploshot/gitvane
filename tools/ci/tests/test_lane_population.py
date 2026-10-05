@@ -64,6 +64,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 118))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -118,7 +119,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 16)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1954),
+            ('agents', 'agents_integration', 118),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -149,6 +150,28 @@ class LanePopulationTests(unittest.TestCase):
                 hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
                 module.EXPECTED_NAME_DIGESTS[package],
             )
+
+    def test_agents_inventory_matches_the_merged_modules(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/agents/tests/agents/main.rs'
+        paths = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        self.assertGreater(len(paths), 0)
+        sources = [(main.parent / relative).resolve() for relative in paths]
+        self.assertIn('mod linux_backend;', main.read_text())
+        sources.append(main.parent / 'linux_backend.rs')
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
+        names = []
+        for source in sources:
+            for attributes, name in declarations.findall(source.read_text()):
+                if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes) and 'target_os = "macos"' not in attributes:
+                    names.append(name)
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agents'],
+        )
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):

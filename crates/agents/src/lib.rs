@@ -40,6 +40,7 @@ pub use cli_driver::{
     MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
     MAX_GUEST_MCP_CONFIG_PATH_BYTES,
 };
+pub mod guest_mcp;
 pub mod microvm;
 mod run_lifecycle;
 pub use run_lifecycle::{

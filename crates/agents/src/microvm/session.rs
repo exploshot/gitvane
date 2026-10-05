@@ -523,6 +523,7 @@ impl McpHostChannel {
 struct SessionInner {
     description: SessionDescription,
     fence: RepositoryLeaseFence,
+    worktree_path: PathBuf,
     limits: ResourceLimits,
     backend: Arc<BackendHandle>,
     share: Mutex<Option<WorktreeShare>>,
@@ -967,6 +968,7 @@ impl MicroVmSession {
         let inner = Arc::new(SessionInner {
             description,
             fence: spec.fence,
+            worktree_path: spec.worktree.canonical_path,
             limits: spec.limits,
             backend,
             share: Mutex::new(Some(share)),
@@ -1098,6 +1100,58 @@ impl MicroVmSession {
             peer_run_id: run_id,
             stream: Arc::new(Mutex::new(stream)),
         })
+    }
+
+    pub(crate) fn exchange_guest_mcp_command(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        repository_root: &Path,
+        payload: &[u8],
+        expected_reply: &[u8],
+    ) -> Result<()> {
+        if run_id != self.inner.description.run_id
+            || fence != self.inner.fence
+            || repository_root != self.inner.worktree_path.as_path()
+        {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::StaleFence));
+        }
+        let _traffic = self
+            .inner
+            .traffic_lock
+            .try_lock()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
+        if self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
+            .revalidate()?;
+        let frame = GuestFrame::new(
+            GuestChannel::Control,
+            self.inner.description.session_id.clone(),
+            self.inner.nonce,
+            self.inner.next_sequence()?,
+            payload.to_vec(),
+            FrameLimits::default(),
+        )?;
+        let expected_sequence = frame
+            .sequence()
+            .checked_add(OUTPUT_SEQUENCE_STEP)
+            .ok_or_else(|| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
+        let reply = self.inner.services.transport.exchange(frame)?;
+        if reply.channel() != GuestChannel::Control
+            || reply.session_id() != &self.inner.description.session_id
+            || reply.nonce() != &self.inner.nonce
+            || reply.sequence() != expected_sequence
+            || reply.payload() != expected_reply
+        {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+        }
+        Ok(())
     }
 
     pub async fn stop(&self, grace: Duration) -> Result<TeardownReport> {

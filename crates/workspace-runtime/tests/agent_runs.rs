@@ -474,19 +474,20 @@ async fn store_guest_mcp_configuration(
 }
 
 #[tokio::test]
-async fn stored_activation_is_admitted_to_the_run_runner() {
+async fn local_task_with_stored_approval_is_denied_guest_mcp_admission() {
     let fixture = live_fixture().await;
-    store_guest_mcp_configuration(&fixture, McpPolicy::default(), &[GitVaneTool::RepositoryStatus])
-        .await;
+    store_guest_mcp_configuration(
+        &fixture,
+        McpPolicy::default(),
+        &[GitVaneTool::RepositoryStatus, GitVaneTool::CommitProposal],
+    )
+    .await;
     let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
         isolation: IsolationClass::DirectProcess,
         expected_tools: vec![GitVaneTool::RepositoryStatus],
     }));
     let result = services.submit(request(&fixture.path)).await;
-    assert!(matches!(
-        result,
-        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
-    ));
+    assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
 }
 
 #[tokio::test]

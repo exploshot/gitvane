@@ -589,6 +589,14 @@ impl RunServices {
         if activations.is_empty() {
             return Ok(None);
         }
+        let role = match run_kind {
+            RunKind::LocalTask => {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
+            }
+            RunKind::Author => AgentRole::Author,
+            RunKind::Reviewer => AgentRole::Reviewer,
+            RunKind::Conflict => AgentRole::Conflict,
+        };
         let worktree = list_worktrees(repository_path)?
             .into_iter()
             .find(|worktree| worktree.path == repository_path)
@@ -620,16 +628,8 @@ impl RunServices {
             &configuration_digest,
         )
         .await?;
-        let role = match run_kind {
-            RunKind::LocalTask => None,
-            RunKind::Author => Some(AgentRole::Author),
-            RunKind::Reviewer => Some(AgentRole::Reviewer),
-            RunKind::Conflict => Some(AgentRole::Conflict),
-        };
-        if let Some(role) = role {
-            let template = RoleToolTemplate::new(role);
-            approved_tools.retain(|tool| template.tools().contains(tool));
-        }
+        let template = RoleToolTemplate::new(role);
+        approved_tools.retain(|tool| template.tools().contains(tool));
         if approved_tools.is_empty() {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }

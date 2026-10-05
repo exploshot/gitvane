@@ -28,10 +28,10 @@ const BUS_MIGRATION_COUNT: usize = 6;
 const EXPECTED_ONE: i64 = 1;
 const EXPECTED_PRINCIPALS: i64 = 3;
 const EXPECTED_RECLAIM_ATTEMPTS: u32 = 2;
+const OWNER_FENCE: u64 = 1;
 const STALE_FENCE: u64 = 2;
 const EXPECTED_EXPIRY_INDEX: &str = "bus_deliveries_expiry";
 const COMPETING_GUI_DIRECTORY_ENV: &str = "NGG535_COMPETING_GUI_DIRECTORY";
-const INITIAL_CLOCK_FLOOR: i64 = 0;
 const CLAIM_EXPIRY_BATCH_SIZE: i64 = 256;
 const REQUIRED_SWEEP_PAGES: i64 = 2;
 const EXPIRED_BACKLOG_COUNT: i64 = 513;
@@ -110,7 +110,7 @@ fn claim(recipient_id: &str, owner: &str) -> StoredBusClaim {
         recipient_id: recipient_id.to_owned(),
         delivery_id: None,
         owner_instance: owner.to_owned(),
-        fence: 1,
+        fence: OWNER_FENCE,
         lease_ms: LEASE_MILLIS,
     }
 }
@@ -387,7 +387,7 @@ fn expired_and_backward_clock_acks_are_refused() {
         .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
         .expect("claim delivery")
         .expect("claimed delivery");
-    let receipt = ack(delivery.delivery_id, delivery.claim_generation, 1);
+    let receipt = ack(delivery.delivery_id, delivery.claim_generation, OWNER_FENCE);
     clock.set(BASE_TIME - 1);
     let backward = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));
     assert!(matches!(
@@ -418,7 +418,7 @@ fn owner_rotation_refuses_ack_and_release_before_lease_expiry() {
         .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
         .expect("claim delivery")
         .expect("claimed delivery");
-    let receipt = ack(delivery.delivery_id, delivery.claim_generation, 1);
+    let receipt = ack(delivery.delivery_id, delivery.claim_generation, OWNER_FENCE);
     let mut connection = open(&directory);
     diesel::sql_query("UPDATE bus_principals SET owner_instance = ?, owner_fence = ? WHERE id = ?")
         .bind::<diesel::sql_types::Text, _>(OWNER_B)
@@ -488,7 +488,7 @@ fn claim_rejects_a_stale_owner_fence_before_changing_delivery() {
         .get_result::<CountRow>(&mut connection)
         .expect("clock floor")
         .count;
-    assert_eq!(floor, INITIAL_CLOCK_FLOOR);
+    assert_eq!(floor, BASE_TIME);
     let pending =
         diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'pending'")
             .get_result::<CountRow>(&mut connection)
@@ -497,6 +497,39 @@ fn claim_rejects_a_stale_owner_fence_before_changing_delivery() {
     assert_eq!(pending, EXPECTED_ONE);
     let delivery = runtime.block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)));
     assert!(delivery.expect("valid claim").is_some());
+    runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn stale_claim_after_expiry_prevents_backward_clock_ack() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    let delivery = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+        .expect("claim")
+        .expect("delivery");
+    let receipt = ack(delivery.delivery_id, delivery.claim_generation, OWNER_FENCE);
+    clock.set(AFTER_LEASE);
+    let mut stale = claim(RECIPIENT_ID, OWNER_A);
+    stale.fence = STALE_FENCE;
+    let rejected = runtime.block_on(worker.claim_bus_delivery(stale));
+    assert!(matches!(rejected, Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost })));
+    let mut connection = open(&directory);
+    let floor = diesel::sql_query("SELECT last_seen_ms AS count FROM bus_clock_state")
+        .get_result::<CountRow>(&mut connection)
+        .expect("clock floor")
+        .count;
+    assert_eq!(floor, AFTER_LEASE);
+    clock.set(BASE_TIME);
+    let acknowledgment = runtime.block_on(worker.ack_bus_delivery(receipt));
+    assert!(matches!(
+        acknowledgment,
+        Err(Error::AgentBus { reason: AgentBusRejection::ClockRegression })
+    ));
     runtime.block_on(worker.close()).expect("close SQL worker");
 }
 
@@ -512,7 +545,7 @@ fn clock_regression_fails_closed_for_every_lease_operation_and_after_reopen() {
         .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
         .expect("claim")
         .expect("delivery");
-    let receipt = ack(delivery.delivery_id, delivery.claim_generation, 1);
+    let receipt = ack(delivery.delivery_id, delivery.claim_generation, OWNER_FENCE);
     clock.set(BASE_TIME - 1);
     let claim_result = runtime.block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)));
     let ack_result = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));

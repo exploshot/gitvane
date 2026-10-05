@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
 import { bindCorpusHotLifecycle, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { dependencyInsight, dependencySelection, dependencyComparison, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
-import { ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
+import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal } from '@/types/generated/bindings'
 
 const STATUS_TIMESTAMP_STEP_MILLIS = 1
@@ -22,23 +22,28 @@ beforeEach(() => {
 })
 
 describe('dependencyInsights store', () => {
-  it('restarts_live_corpus_listeners_after_this_module_disposes_for_hmr', () => {
-    let dispose: (() => void) | undefined
-    let accept: (() => void) | undefined
-    let live = true
+  it('registers_each_module_hmr_disposal_before_listeners_start', () => {
+    const stores = new Set<{ stopCorpusEvents(): void; startCorpusEvents(): void }>()
+    const callbacks: Array<{ dispose?: () => void; accept?: () => void }> = []
     let stops = 0
     let starts = 0
-    bindCorpusHotLifecycle({
-      dispose: callback => { dispose = callback },
-      accept: callback => { accept = callback },
-    }, () => live, () => { stops += 1 }, () => { starts += 1 })
-    if (dispose === undefined || accept === undefined) throw new Error('HMR lifecycle required')
-    dispose()
-    accept()
-    expect(stops).toBe(1)
-    expect(starts).toBe(1)
-    live = false
-    accept()
+    const module = () => {
+      const callbacksForModule: { dispose?: () => void; accept?: () => void } = {}
+      bindCorpusHotLifecycle({
+        dispose: callback => { callbacksForModule.dispose = callback },
+        accept: callback => { callbacksForModule.accept = callback },
+      }, stores)
+      callbacks.push(callbacksForModule)
+    }
+    module()
+    expect(callbacks[0]?.dispose).toBeTypeOf('function')
+    stores.add({ stopCorpusEvents: () => { stops += 1 }, startCorpusEvents: () => { starts += 1 } })
+    callbacks[0]?.dispose?.()
+    callbacks[0]?.accept?.()
+    module()
+    expect(callbacks[1]?.dispose).toBeTypeOf('function')
+    callbacks[1]?.dispose?.()
+    expect(stops).toBe(2)
     expect(starts).toBe(1)
   })
   it('releases_corpus_listeners_on_store_disposal_before_a_new_store_registers', async () => {
@@ -107,29 +112,14 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.data).toEqual(current)
     store.$dispose()
   })
-  it('counts_an_explicit_sync_event_and_command_response_once', async () => {
-    tauri.isTauri.mockReturnValue(true)
-    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
-      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
-      return Promise.resolve(vi.fn())
-    })
+  it('counts_an_explicit_sync_response_once', async () => {
     const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
-    vi.mocked(api.syncAdvisoryCorpus).mockImplementation(async () => {
-      if (statusEvent === undefined) throw new Error('Corpus listener required')
-      statusEvent({ payload: data })
-      return data
-    })
+    vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
     const store = useDependencyInsightsStore()
-    store.startCorpusEvents()
     const initial = store.corpusSyncGeneration
     await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })
-    if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: data })
-    await Promise.resolve()
     expect(store.corpusSyncGeneration).toBe(initial + DEPENDENCY_GENERATION_STEP)
     expect(api.getAdvisoryCorpusStatus).not.toHaveBeenCalled()
-    store.$dispose()
   })
   it('counts_a_background_sync_while_an_explicit_sync_is_pending', async () => {
     tauri.isTauri.mockReturnValue(true)
@@ -155,6 +145,89 @@ describe('dependencyInsights store', () => {
     response.resolve(explicit)
     await pending
     expect(store.corpusSyncGeneration).toBe(initial + 2 * DEPENDENCY_GENERATION_STEP)
+    store.$dispose()
+  })
+  it('counts_a_revalidation_even_when_aggregate_status_identity_is_unchanged', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const status = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(status)
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await store.loadCorpus()
+    if (statusEvent === undefined) throw new Error('Corpus listener required')
+    statusEvent({ payload: status })
+    await Promise.resolve()
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(2)
+    expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
+    store.$dispose()
+  })
+  it('each_background_completion_supersedes_every_older_status_read', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const reads = [deferred<AdvisoryCorpusStatus>(), deferred<AdvisoryCorpusStatus>(), deferred<AdvisoryCorpusStatus>()]
+    for (const read of reads) vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(read.promise)
+    const status = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    const initial = store.loadCorpus()
+    if (statusEvent === undefined) throw new Error('Corpus listener required')
+    statusEvent({ payload: status })
+    statusEvent({ payload: status })
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(reads.length)
+    reads[2]?.resolve({ ...status, recordCount: 3 })
+    await Promise.resolve()
+    reads[1]?.resolve({ ...status, recordCount: 2 })
+    reads[0]?.resolve(status)
+    await initial
+    await Promise.resolve()
+    expect(store.corpus.data?.recordCount).toBe(3)
+    expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
+    store.$dispose()
+  })
+  it('counts_explicit_and_background_sync_failures_once_each', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorEvent: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {
+      if (event === ADVISORY_CORPUS_ERROR_EVENT) errorEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    vi.mocked(api.syncAdvisoryCorpus).mockRejectedValue(new Error('explicit sync failed'))
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
+    expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
+    if (errorEvent === undefined) throw new Error('Corpus error listener required')
+    errorEvent({ payload: new Error('background sync failed') })
+    expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
+    store.$dispose()
+  })
+  it('counts_an_explicit_failure_and_its_error_event_once', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorEvent: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {
+      if (event === ADVISORY_CORPUS_ERROR_EVENT) errorEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const response = deferred<AdvisoryCorpusStatus>()
+    vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
+    if (errorEvent === undefined) throw new Error('Corpus error listener required')
+    errorEvent({ payload: new Error('sync failed') })
+    response.reject(new Error('sync failed'))
+    await pending
+    expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
   it('superseded_request_generation_never_writes_a_later_selection', async () => {

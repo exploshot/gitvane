@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ngg::dependency_insights_commands::implementation::{
-    AdvisoryCorpusSync, get_advisory_corpus_status_impl, initialize,
+    AdvisoryCorpusSync, get_advisory_corpus_status_impl, initialize, sync_advisory_corpus_impl,
 };
 use providers::advisory::{
     AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture, BundleRequest,
@@ -98,7 +99,7 @@ fn now() -> i64 {
 }
 
 #[tokio::test]
-async fn sync_installs_both_osv_corpora_publishes_pointer_and_status_command_reads_them() {
+async fn sync_installs_both_corpora_and_explicit_failure_emits_no_background_event() {
     let directory = TempDir::new().expect("directory");
     let sync = AdvisoryCorpusSync::new().expect("sync");
     let transport = Transport::new(vec![
@@ -125,13 +126,25 @@ async fn sync_installs_both_osv_corpora_publishes_pointer_and_status_command_rea
         assert!(!findings.is_empty());
         assert_eq!(findings[0].identifier.primary, "GHSA-1234-abcd-5678");
     }
+    let emissions = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&emissions);
     initialize(
         directory.path().to_owned(),
         Arc::new(store::open_app_sql_store(directory.path()).expect("settings")),
-        Arc::new(|_| {}),
+        Arc::new(move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }),
     )
     .expect("initialize");
     assert_eq!(get_advisory_corpus_status_impl().await.expect("status command"), installed);
+    sync_advisory_corpus_impl(SyncAdvisoryCorpusRequest {
+        ecosystems: Vec::new(),
+        budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+        force: false,
+    })
+    .await
+    .expect_err("empty explicit sync rejected");
+    assert_eq!(emissions.load(Ordering::SeqCst), 0);
     let requests = transport.requests.lock().expect("requests");
     assert!(requests.len() >= 2);
     assert_eq!(

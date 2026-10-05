@@ -361,10 +361,7 @@ pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, I
 pub async fn sync_advisory_corpus_impl(
     request: SyncAdvisoryCorpusRequest,
 ) -> Result<AdvisoryCorpusStatus, IpcError> {
-    let service = service()?;
-    let result = sync_advisory_corpus_request(request).await;
-    (service.events)(&result);
-    result
+    sync_advisory_corpus_request(request).await
 }
 
 async fn sync_advisory_corpus_request(

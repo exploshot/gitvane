@@ -157,7 +157,7 @@ fn inherited_workspace_package_version_selects_the_matching_lockfile_root() {
 }
 
 #[test]
-fn virtual_workspace_dependencies_resolve_every_matching_locked_version() {
+fn virtual_workspace_dependencies_resolve_only_member_lock_edges() {
     let insights = analyze_cargo(CargoAnalysisInput {
         manifest_path: "Cargo.toml",
         manifest_text: VIRTUAL_WORKSPACE,
@@ -166,14 +166,28 @@ fn virtual_workspace_dependencies_resolve_every_matching_locked_version() {
         lockfile: Some(CargoLockfile { path: "Cargo.lock", text: VIRTUAL_WORKSPACE_LOCK }),
     })
     .expect("virtual workspace dependency resolution");
-    assert!(insights.len() >= 2);
-    assert_eq!(insights.len(), 2);
+    assert!(!insights.is_empty());
+    assert_eq!(insights.len(), 1);
     assert!(insights.iter().all(|insight| insight.resolution_state == ResolutionState::Resolved));
-    let versions: Vec<_> = insights
-        .iter()
-        .map(|insight| insight.resolved.as_ref().expect("locked version").version.as_str())
-        .collect();
-    assert_eq!(versions, ["1.0.219", "1.1.0"]);
+    assert_eq!(insights[0].resolved.as_ref().expect("member lock edge").version, "1.0.219");
+}
+
+#[test]
+fn virtual_workspace_dependency_without_member_lock_edge_is_unresolved() {
+    let lock =
+        VIRTUAL_WORKSPACE_LOCK.replace("dependencies = [\"serde 1.0.219\"]", "dependencies = []");
+    let insights = analyze_cargo(CargoAnalysisInput {
+        manifest_path: "Cargo.toml",
+        manifest_text: VIRTUAL_WORKSPACE,
+        workspace_root: "",
+        workspace_manifest: None,
+        lockfile: Some(CargoLockfile { path: "Cargo.lock", text: &lock }),
+    })
+    .expect("virtual workspace without a dependency edge");
+    assert!(!insights.is_empty());
+    assert_eq!(insights.len(), 1);
+    assert_eq!(insights[0].resolution_state, ResolutionState::Unresolved);
+    assert!(insights[0].resolved.is_none());
 }
 
 #[test]

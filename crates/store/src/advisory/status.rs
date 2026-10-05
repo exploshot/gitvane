@@ -45,8 +45,7 @@ pub(super) fn read_status_for_ecosystems(
     if now_millis < 0 {
         return Err(invalid(INVALID_STATE));
     }
-    if ecosystems.is_empty()
-        || ecosystems.iter().any(|ecosystem| !DEPENDENCY_ECOSYSTEMS.contains(ecosystem))
+    if ecosystems.iter().any(|ecosystem| !DEPENDENCY_ECOSYSTEMS.contains(ecosystem))
         || ecosystems
             .iter()
             .enumerate()
@@ -54,7 +53,8 @@ pub(super) fn read_status_for_ecosystems(
     {
         return Err(invalid(INVALID_STATE));
     }
-    let mut freshness = AdvisoryFreshness::Fresh;
+    let mut freshness =
+        if ecosystems.is_empty() { AdvisoryFreshness::Absent } else { AdvisoryFreshness::Fresh };
     let mut counts_by_ecosystem = Vec::new();
     let mut total = 0u64;
     for ecosystem in ecosystems {

@@ -530,6 +530,26 @@ fn corpus_status_uses_only_enabled_ecosystems() {
 }
 
 #[test]
+fn corpus_status_accepts_no_enabled_ecosystems() {
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(2, false),
+        )
+        .expect("npm");
+    let status = store.status_for_ecosystems(FETCHED_AT, &[]).expect("disabled corpus");
+    assert_eq!(status.provenance.freshness, AdvisoryFreshness::Absent);
+    assert_eq!(status.provenance.bundle_revision_sha256, None);
+    assert_eq!(status.provenance.fetched_at_millis, None);
+    assert_eq!(status.record_count, 0);
+    assert!(status.counts_by_ecosystem.is_empty());
+}
+
+#[test]
 fn conditional_revalidation_requires_the_installed_revision_and_preserves_records() {
     let dir = TempDir::new().expect("directory");
     let mut store = AdvisoryStore::open(dir.path()).expect("open");

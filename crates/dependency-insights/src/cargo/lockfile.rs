@@ -135,7 +135,7 @@ pub(super) fn resolve<'a>(
     let Some(candidates) = packages.get(&declaration.name) else {
         return Ok(Vec::new());
     };
-    let edges: Option<BTreeSet<&str>> = match package_identity {
+    let edges: BTreeSet<&str> = match package_identity {
         Some((package_name, package_version)) => {
             let Some(root_candidates) = packages.get(package_name) else {
                 return Ok(Vec::new());
@@ -153,9 +153,16 @@ pub(super) fn resolve<'a>(
             let Some(dependencies) = root.dependencies.as_deref() else {
                 return Ok(Vec::new());
             };
-            Some(dependencies.iter().map(String::as_str).collect())
+            dependencies.iter().map(String::as_str).collect()
         }
-        None => None,
+        None => packages
+            .values()
+            .flatten()
+            .filter(|package| package.source.is_none())
+            .filter_map(|package| package.dependencies.as_deref())
+            .flatten()
+            .map(String::as_str)
+            .collect(),
     };
     let mut version_counts = BTreeMap::<&semver::Version, usize>::new();
     for candidate in candidates {
@@ -165,22 +172,15 @@ pub(super) fn resolve<'a>(
         .iter()
         .filter(|package| {
             requirement.matches(&package.version)
-                && match &edges {
-                    None => true,
-                    Some(edges) => {
-                        candidates.len() == 1 && edges.contains(declaration.name.as_str())
-                            || version_counts.get(&package.version) == Some(&1)
-                                && edges.contains(
-                                    format!("{} {}", declaration.name, package.version).as_str(),
-                                )
-                            || package.source.as_ref().is_some_and(|source| {
-                                edges.contains(
-                                    format!("{} {} ({source})", declaration.name, package.version)
-                                        .as_str(),
-                                )
-                            })
-                    }
-                }
+                && (candidates.len() == 1 && edges.contains(declaration.name.as_str())
+                    || version_counts.get(&package.version) == Some(&1)
+                        && edges
+                            .contains(format!("{} {}", declaration.name, package.version).as_str())
+                    || package.source.as_ref().is_some_and(|source| {
+                        edges.contains(
+                            format!("{} {} ({source})", declaration.name, package.version).as_str(),
+                        )
+                    }))
         })
         .collect())
 }

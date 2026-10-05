@@ -3,8 +3,8 @@ use crate::{
     WorkerOutputReceiver, WorkerProcessLaunch, WorkerTiming, WorktreeHandle, start_owned_process,
 };
 use git_engine::{
-    AgentWorktreeIdentity, create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
-    remove_clean_agent_worktree, repository_identity,
+    AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
+    inspect_agent_worktree, remove_clean_agent_worktree, repository_identity,
 };
 use shared_errors::{AgentRunError, Error, LeaseError, MicroVmStage, Result, WorkerError};
 use shared_types::agent_runtime::{
@@ -861,8 +861,8 @@ impl RunLifecycle {
         if repository != Path::new(&current.run.repository_id) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        if scope.permit.grant().record().worktree_path().file_name().and_then(|name| name.to_str())
-            != Some(run_id.to_hex().as_str())
+        if scope.permit.grant().record().worktree_path()
+            != agent_worktree_path(scope.repository_path, run_id)?.as_path()
         {
             return Err(fenced(&current.run));
         }
@@ -899,7 +899,8 @@ impl RunLifecycle {
             })
             .await?;
         if identity.repository_id != current.run.repository_id
-            || scope.permit.grant().record().worktree_path() != identity.canonical_path.as_path()
+            || identity.canonical_path.parent()
+                != Some(scope.permit.grant().record().worktree_path())
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
@@ -1885,11 +1886,9 @@ impl RunLifecycle {
         if grant.common_repository_path() != Path::new(&record.run.repository_id)
             || record.lease_fence.is_some_and(|fence| fence != grant.record().fence().get())
             || record.lease_id.as_deref().is_some_and(|id| id != grant_lease_id.as_str())
-            || record
-                .run
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| Path::new(path) != grant.record().worktree_path())
+            || record.run.worktree_path.as_deref().is_some_and(|path| {
+                Path::new(path).parent() != Some(grant.record().worktree_path())
+            })
         {
             return Err(fenced(&record.run));
         }
@@ -1904,11 +1903,9 @@ impl RunLifecycle {
         let grant = permit.grant();
         if grant.common_repository_path() != Path::new(&record.run.repository_id)
             || record.lease_fence.is_some_and(|fence| grant.record().fence().get() <= fence)
-            || record
-                .run
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| Path::new(path) != grant.record().worktree_path())
+            || record.run.worktree_path.as_deref().is_some_and(|path| {
+                Path::new(path).parent() != Some(grant.record().worktree_path())
+            })
         {
             return Err(fenced(&record.run));
         }
@@ -1927,11 +1924,9 @@ impl RunLifecycle {
             || grant.record().fence().get() < fence
             || grant.record().fence().get() == fence
                 && record.lease_id.as_deref() != Some(grant_lease_id.as_str())
-            || record
-                .run
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| Path::new(path) != grant.record().worktree_path())
+            || record.run.worktree_path.as_deref().is_some_and(|path| {
+                Path::new(path).parent() != Some(grant.record().worktree_path())
+            })
         {
             return Err(fenced(&record.run));
         }

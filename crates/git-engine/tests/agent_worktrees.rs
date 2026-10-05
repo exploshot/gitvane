@@ -19,6 +19,7 @@ const HIDDEN_GITLINK_FILE: &str = "gitlink-hidden";
 const ADMIN_WORKTREES_DIRECTORY: &str = "worktrees";
 const ADMIN_MARKER_FILE: &str = "gitvane-agent-run";
 const GIT_DIRECTORY: &str = ".git";
+const CHECKOUT_DIRECTORY: &str = "checkout";
 const INITIAL_COMMIT_MESSAGE: &str = "initial";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -99,7 +100,10 @@ fn agent_worktree_create_identify_inspect_and_remove() {
     assert!(initial_count > 0);
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
         .expect("run worktree must be created");
-    assert_eq!(identity.canonical_path, fixture.agent_root().join(run_id().to_hex()));
+    assert_eq!(
+        identity.canonical_path,
+        fixture.agent_root().join(run_id().to_hex()).join(CHECKOUT_DIRECTORY)
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -144,6 +148,23 @@ fn agent_worktree_create_identify_inspect_and_remove() {
         git_engine::identify_agent_worktree(fixture.repo(), run_id())
             .expect_err("removed run worktree must be unavailable"),
     );
+}
+
+#[test]
+fn agent_checkout_is_created_below_the_derived_run_directory() {
+    let fixture = Fixture::new();
+    let run_path =
+        git_engine::agent_worktree_path(fixture.repo(), run_id()).expect("derived run directory");
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("real worktree add must succeed");
+    assert_eq!(identity.canonical_path, run_path.join(CHECKOUT_DIRECTORY));
+    assert!(run_path.is_dir());
+    assert!(identity.canonical_path.join(INITIAL_FILE).is_file());
+    let repo = Repository::open(&identity.canonical_path).expect("created checkout must open");
+    assert!(repo.is_worktree());
+    git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
+        .expect("created checkout must remove");
+    assert!(!run_path.exists());
 }
 
 #[test]
@@ -315,15 +336,16 @@ fn run_directory_swapped_for_symlink_before_remove_is_refused() {
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
         .expect("worktree");
     let displaced = fixture.agent_root().join("displaced-run");
-    std::fs::rename(&identity.canonical_path, &displaced).expect("displace run");
-    std::os::unix::fs::symlink(&displaced, &identity.canonical_path).expect("symlink run");
+    let run_path = identity.canonical_path.parent().expect("run directory");
+    std::fs::rename(run_path, &displaced).expect("displace run");
+    std::os::unix::fs::symlink(&displaced, run_path).expect("symlink run");
     assert_root_refused(
         git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
             .expect_err("symlinked run must be refused"),
-        &identity.canonical_path,
+        run_path,
         NOT_REAL_DIRECTORY,
     );
-    assert!(displaced.join(INITIAL_FILE).exists());
+    assert!(displaced.join(CHECKOUT_DIRECTORY).join(INITIAL_FILE).exists());
 }
 
 #[cfg(unix)]
@@ -333,13 +355,16 @@ fn run_directory_swapped_for_directory_before_remove_is_refused() {
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
         .expect("worktree");
     let displaced = fixture.agent_root().join("displaced-run");
-    std::fs::rename(&identity.canonical_path, &displaced).expect("displace run");
-    std::fs::create_dir(&identity.canonical_path).expect("replacement directory");
-    assert_changed(
+    let run_path = identity.canonical_path.parent().expect("run directory");
+    std::fs::rename(run_path, &displaced).expect("displace run");
+    std::fs::create_dir(run_path).expect("replacement directory");
+    assert_root_refused(
         git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
             .expect_err("replacement directory must be refused"),
+        &identity.canonical_path,
+        NOT_REAL_DIRECTORY,
     );
-    assert!(displaced.join(INITIAL_FILE).exists());
+    assert!(displaced.join(CHECKOUT_DIRECTORY).join(INITIAL_FILE).exists());
     assert!(!identity.canonical_path.join(INITIAL_FILE).exists());
 }
 

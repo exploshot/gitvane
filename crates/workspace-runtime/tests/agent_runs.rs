@@ -53,6 +53,7 @@ const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
 const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; exit 0";
 const THIRD_PARTY_TASK_REF: &str = "provider-pr-review-123";
 const DIRTY_ARTIFACT: &str = "dirty-artifact";
+const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 const TEST_RUN_CAPACITY: usize = 2;
@@ -1043,7 +1044,8 @@ async fn startup_reconciliation_retains_vanished_worktree_as_typed_unavailable()
         .await
         .expect("persist prepare");
     let worktree_id = WorktreeId::generate().expect("worktree ID");
-    let vanished = agent_root(&fixture.path).join(run.run_id.to_hex());
+    let vanished =
+        agent_root(&fixture.path).join(run.run_id.to_hex()).join(AGENT_CHECKOUT_DIRECTORY);
     let (created, step) = apply_run_transition(
         &prepared,
         &RunTransition::WorktreeCreated(AgentWorktreeIdentity {

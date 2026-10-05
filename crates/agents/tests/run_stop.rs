@@ -27,7 +27,8 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const REPOSITORY: &str = "/repository/common";
-const WORKTREE: &str = "/repository/runs/00000000000000000000000000000001";
+const WORKTREE_RUN: &str = "/repository/runs/00000000000000000000000000000001";
+const WORKTREE: &str = "/repository/runs/00000000000000000000000000000001/checkout";
 const OWNER: &str = "agent";
 const TASK: &str = "task";
 
@@ -145,7 +146,7 @@ fn permit_with_fence(fence: u64) -> Arc<TestPermit> {
     .expect("holder");
     let record = RepositoryLeaseControlRecord::new(
         holder,
-        PathBuf::from(WORKTREE),
+        PathBuf::from(WORKTREE_RUN),
         RepositoryLeaseFence::new(fence).expect("fence"),
         RepositoryLeaseStatus::Active,
     )

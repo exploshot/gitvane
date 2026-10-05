@@ -1,4 +1,6 @@
 use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +12,11 @@ use super::{
     reclaim_recovery_journal, recovery_registrations, register_recovery, release_session,
     sequencer_root,
 };
+#[cfg(unix)]
+use super::{
+    create_sequencer_directory, register_sequencer_identity, sequencer_identities,
+    unregister_sequencer_identity, verify_retained_rebase_sequencer_identity,
+};
 use shared_types::{RebaseExecution, RebasePause};
 
 fn open(repository: &Repository) -> File {
@@ -20,6 +27,30 @@ fn open(repository: &Repository) -> File {
         .truncate(false)
         .open(repository.path().join(SESSION_OPERATION_LOCK))
         .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn created_sequencer_descriptor_remains_bound_after_path_replacement() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("sequencers");
+    std::fs::create_dir(&root).unwrap();
+    let (path, descriptor) = create_sequencer_directory(&root).unwrap();
+    let created = descriptor.metadata().unwrap();
+    let opened = std::fs::metadata(&path).unwrap();
+    assert_eq!((created.dev(), created.ino()), (opened.dev(), opened.ino()));
+    register_sequencer_identity(&path, descriptor).unwrap();
+
+    let parked = scratch.path().join("parked");
+    std::fs::rename(&path, &parked).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let replacement = File::open(&path).unwrap();
+    assert!(!verify_retained_rebase_sequencer_identity(&path, &replacement).unwrap());
+    let identities = sequencer_identities().lock().unwrap();
+    let pinned = identities.get(&path).unwrap().metadata().unwrap();
+    assert_eq!((created.dev(), created.ino()), (pinned.dev(), pinned.ino()));
+    drop(identities);
+    unregister_sequencer_identity(&path).unwrap();
 }
 
 #[cfg(unix)]

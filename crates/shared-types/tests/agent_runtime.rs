@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use shared_types::agent_runtime::MAX_PAGE_ROWS;
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunRequest,
@@ -139,7 +140,7 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
         finished_at_ms: Some(row.updated_at_ms),
         failure: Some(RunFailure::RunnerFailed),
     };
-    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let page = AgentRunPage::new(vec![row.clone()], Some("cursor".to_owned())).unwrap();
     let event = AgentRunEvent { run_id: row.run_id, state: row.state, revision: 2, sequence: 7 };
     let owner = AgentWorktreeOwner {
         repository_id: row.repository_id.clone(),
@@ -214,7 +215,8 @@ fn run_records_reject_unbounded_or_invalid_identity_fields() {
 #[test]
 fn run_page_and_worktree_owner_reject_unbounded_or_invalid_fields() {
     let row = run();
-    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let page = AgentRunPage::new(vec![row.clone()], Some("cursor".to_owned())).unwrap();
+    assert!(AgentRunPage::new(vec![row.clone(); MAX_PAGE_ROWS + 1], None).is_err());
     let page_value = serde_json::to_value(page).unwrap();
     let mut invalid_pages = Vec::new();
     for cursor in [json!(""), json!("has space"), json!("x".repeat(4_097))] {

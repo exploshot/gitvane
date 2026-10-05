@@ -702,8 +702,8 @@ async fn admitted_run_start_get_list_cancel_and_revision_conflict() {
         .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
         .await
         .expect("list runs");
-    assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0].run_id, run.run_id);
+    assert_eq!(page.rows().len(), 1);
+    assert_eq!(page.rows()[0].run_id, run.run_id);
     assert!(matches!(
         fixture.services.cancel(run.run_id, run.revision + 1).await,
         Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })

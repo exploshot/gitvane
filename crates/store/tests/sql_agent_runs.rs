@@ -268,13 +268,14 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
 
     let first =
         AgentRunRepository::list(&mut connection, REPOSITORY, None, PAGE_SIZE).expect("first page");
-    assert_eq!(first.rows.len(), PAGE_SIZE as usize);
-    let cursor = first.next_cursor.as_deref().expect("next cursor");
+    assert_eq!(first.rows().len(), PAGE_SIZE as usize);
+    let cursor = first.next_cursor().expect("next cursor");
     let second = AgentRunRepository::list(&mut connection, REPOSITORY, Some(cursor), PAGE_SIZE)
         .expect("second page");
-    assert_eq!(second.rows.len(), 1);
-    assert!(second.next_cursor.is_none());
-    let ids = first.rows.iter().chain(second.rows.iter()).map(|run| run.run_id).collect::<Vec<_>>();
+    assert_eq!(second.rows().len(), 1);
+    assert!(second.next_cursor().is_none());
+    let ids =
+        first.rows().iter().chain(second.rows().iter()).map(|run| run.run_id).collect::<Vec<_>>();
     assert_eq!(ids.len() as i64, population);
     assert_eq!(ids, [6, 5, 4].map(|seed| AgentRunId::from_bytes([seed; 16])));
 

@@ -13,6 +13,12 @@ const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const GIT_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const EXPECTED_INVALID_INPUT_CASES: usize = 15;
 const EXPECTED_INVALID_OUTPUT_CASES: usize = 10;
+const CREDENTIAL_NAMES: &[&str] = &["api-key", "private-key", "session", "bearer"];
+const FLAG_FORMS: &[&str] = &["separate", "assignment"];
+const BENIGN_NAMES: &[&str] = &["keyboard", "author", "tokenizer"];
+const BENIGN_SHORT_NAMES: &[char] = &['q', 'Z'];
+const QUOTE_STYLES: &[char] = &['\'', '"', '`'];
+const SHORT_FLAG_CASES: &[char] = &['t', 'T'];
 
 fn input() -> AgentRunInput {
     AgentRunInput::new(
@@ -50,7 +56,7 @@ fn output() -> AgentRunOutput {
 fn nonempty_run_io_round_trips() {
     let request = request();
     let request_wire = serde_json::to_value(&request).unwrap();
-    assert_eq!(request_wire["input"]["instructions"], json!(request.input.instructions.as_str()));
+    assert_eq!(request_wire["input"]["instructions"], json!(request.input.instructions().as_str()));
     assert_eq!(
         request_wire["input"]["contextRefs"],
         json!(["host:host-context-1", format!("oid:{GIT_OID}")])
@@ -116,7 +122,7 @@ fn missing_oversized_unknown_and_path_input_is_rejected() {
     );
     assert!(
         AgentRunInput::new(
-            input().instructions,
+            input().instructions().clone(),
             vec![AgentContextRef::new("host:id".to_owned()).unwrap(); MAX_AGENT_CONTEXT_REFS + 1]
         )
         .is_err()
@@ -216,7 +222,7 @@ fn bare_and_assignment_credential_flags_are_rejected_on_run_wires() {
         ("run --client-secret secret-value", "run --client-secret=secret-value"),
         ("--token", "--token=secret-value"),
     ];
-    assert!(!cases.is_empty());
+    assert!(cases.len() >= CREDENTIAL_NAMES.len());
     for (bare, assignment) in cases {
         for text in [bare, assignment] {
             let mut input_wire = serde_json::to_value(input()).unwrap();
@@ -239,7 +245,7 @@ fn quoted_and_compound_credential_flags_are_rejected_on_run_wires() {
         "run --oauth-access-token secret-value",
         "run --client-secret-file=secret-value",
     ];
-    assert!(!cases.is_empty());
+    assert!(cases.len() >= CREDENTIAL_NAMES.len());
     for text in cases {
         let mut input_wire = serde_json::to_value(input()).unwrap();
         input_wire["instructions"] = json!(text);
@@ -262,7 +268,7 @@ fn segmented_credential_flags_and_benign_prefixes_on_run_wires() {
         "run --session-id secret-value",
         "run --bearer-mode=secret-value",
     ];
-    assert!(!rejected.is_empty());
+    assert!(rejected.len() >= CREDENTIAL_NAMES.len() * FLAG_FORMS.len());
     for text in rejected {
         let mut input_wire = serde_json::to_value(input()).unwrap();
         input_wire["instructions"] = json!(text);
@@ -279,7 +285,7 @@ fn segmented_credential_flags_and_benign_prefixes_on_run_wires() {
         "run --tokenizer=model",
         "run -- --keyboard layout",
     ];
-    assert!(!benign.is_empty());
+    assert!(benign.len() >= BENIGN_NAMES.len());
     for text in benign {
         let mut input_wire = serde_json::to_value(input()).unwrap();
         input_wire["instructions"] = json!(text);
@@ -293,7 +299,7 @@ fn segmented_credential_flags_and_benign_prefixes_on_run_wires() {
 #[test]
 fn attached_short_credential_values_are_rejected_on_run_wires() {
     let rejected = ["run -tx", "run -Tx", "run \"-tx\"", "run '-Tx'", "run `-tx`", "run -t'x'"];
-    assert!(!rejected.is_empty());
+    assert!(rejected.len() >= QUOTE_STYLES.len() * SHORT_FLAG_CASES.len());
     for text in rejected {
         let mut input_wire = serde_json::to_value(input()).unwrap();
         input_wire["instructions"] = json!(text);
@@ -304,7 +310,7 @@ fn attached_short_credential_values_are_rejected_on_run_wires() {
     }
 
     let benign = ["run -qx", "run -Zx", "run '-qx'"];
-    assert!(!benign.is_empty());
+    assert!(benign.len() >= BENIGN_SHORT_NAMES.len());
     for text in benign {
         let mut input_wire = serde_json::to_value(input()).unwrap();
         input_wire["instructions"] = json!(text);
@@ -327,16 +333,16 @@ fn benign_author_flags_deserialize_on_run_wires() {
         "git commit \"--author\" Alice",
         "git commit '--author=Alice'",
     ];
-    assert!(!cases.is_empty());
+    assert!(cases.len() >= BENIGN_NAMES.len());
     for text in cases {
         let mut input_wire = serde_json::to_value(input()).unwrap();
         input_wire["instructions"] = json!(text);
         let parsed_input: AgentRunInput = serde_json::from_value(input_wire).unwrap();
-        assert_eq!(parsed_input.instructions.as_str(), text);
+        assert_eq!(parsed_input.instructions().as_str(), text);
         let mut output_wire = serde_json::to_value(output()).unwrap();
         output_wire["text"] = json!(text);
         let parsed_output: AgentRunOutput = serde_json::from_value(output_wire).unwrap();
-        assert_eq!(parsed_output.text.as_str(), text);
+        assert_eq!(parsed_output.text().as_str(), text);
     }
 }
 

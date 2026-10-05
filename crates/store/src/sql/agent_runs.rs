@@ -376,10 +376,10 @@ fn page_records(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunRecordPage>
 
 fn page(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunPage> {
     let records = page_records(rows, limit)?;
-    Ok(AgentRunPage {
-        rows: records.rows.into_iter().map(|record| record.run).collect(),
-        next_cursor: records.next_cursor,
-    })
+    AgentRunPage::new(
+        records.rows.into_iter().map(|record| record.run).collect(),
+        records.next_cursor,
+    )
 }
 
 pub struct AgentRunRepository;

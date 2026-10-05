@@ -15,7 +15,7 @@ const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_WORKTREE_PATH_BYTES: usize = 4096;
 const MAX_TASK_REF_BYTES: usize = 4096;
 const MAX_CURSOR_BYTES: usize = 4096;
-const MAX_PAGE_ROWS: usize = 1000;
+pub const MAX_PAGE_ROWS: usize = 1000;
 pub const MAX_AGENT_RUN_TEXT_BYTES: usize = 65_536;
 pub const MAX_AGENT_CONTEXT_REF_BYTES: usize = 256;
 pub const MAX_AGENT_CONTEXT_REFS: usize = 128;
@@ -387,8 +387,8 @@ fn de_proposals<'de, D: serde::Deserializer<'de>>(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunInput")]
 pub struct AgentRunInput {
-    pub instructions: BoundedText,
-    pub context_refs: Vec<AgentContextRef>,
+    instructions: BoundedText,
+    context_refs: Vec<AgentContextRef>,
 }
 
 #[derive(Deserialize)]
@@ -405,6 +405,14 @@ impl AgentRunInput {
             return Err(invalid_request());
         }
         Ok(Self { instructions, context_refs })
+    }
+
+    pub fn instructions(&self) -> &BoundedText {
+        &self.instructions
+    }
+
+    pub fn context_refs(&self) -> &[AgentContextRef] {
+        &self.context_refs
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -436,9 +444,9 @@ pub enum RunTerminal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunOutput")]
 pub struct AgentRunOutput {
-    pub text: BoundedText,
-    pub proposals: Vec<AgentProposalDraftRef>,
-    pub terminal: RunTerminal,
+    text: BoundedText,
+    proposals: Vec<AgentProposalDraftRef>,
+    terminal: RunTerminal,
 }
 
 #[derive(Deserialize)]
@@ -460,6 +468,18 @@ impl AgentRunOutput {
             return Err(invalid_request());
         }
         Ok(Self { text, proposals, terminal })
+    }
+
+    pub fn text(&self) -> &BoundedText {
+        &self.text
+    }
+
+    pub fn proposals(&self) -> &[AgentProposalDraftRef] {
+        &self.proposals
+    }
+
+    pub fn terminal(&self) -> RunTerminal {
+        self.terminal
     }
 }
 
@@ -631,8 +651,38 @@ pub struct AgentRunStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunPage")]
 pub struct AgentRunPage {
-    pub rows: Vec<AgentRun>,
-    pub next_cursor: Option<String>,
+    rows: Vec<AgentRun>,
+    next_cursor: Option<String>,
+}
+
+impl AgentRunPage {
+    pub fn new(rows: Vec<AgentRun>, next_cursor: Option<String>) -> Result<Self> {
+        if rows.len() > MAX_PAGE_ROWS
+            || next_cursor.as_deref().is_some_and(|cursor| {
+                cursor.is_empty()
+                    || cursor.len() > MAX_CURSOR_BYTES
+                    || !cursor.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+        {
+            return Err(invalid_request());
+        }
+        for row in &rows {
+            row.validate()?;
+        }
+        Ok(Self { rows, next_cursor })
+    }
+
+    pub fn rows(&self) -> &[AgentRun] {
+        &self.rows
+    }
+
+    pub fn next_cursor(&self) -> Option<&str> {
+        self.next_cursor.as_deref()
+    }
+
+    pub fn into_parts(self) -> (Vec<AgentRun>, Option<String>) {
+        (self.rows, self.next_cursor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -646,16 +696,7 @@ impl TryFrom<WireAgentRunPage> for AgentRunPage {
     type Error = Error;
 
     fn try_from(wire: WireAgentRunPage) -> Result<Self> {
-        if wire.rows.len() > MAX_PAGE_ROWS
-            || wire.next_cursor.as_deref().is_some_and(|cursor| {
-                cursor.is_empty()
-                    || cursor.len() > MAX_CURSOR_BYTES
-                    || !cursor.bytes().all(|byte| byte.is_ascii_graphic())
-            })
-        {
-            return Err(invalid_request());
-        }
-        Ok(Self { rows: wire.rows, next_cursor: wire.next_cursor })
+        Self::new(wire.rows, wire.next_cursor)
     }
 }
 

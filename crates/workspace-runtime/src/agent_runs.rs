@@ -721,7 +721,8 @@ impl RunServices {
                 .store
                 .list_agent_runs(repository_id.clone(), cursor, AGENT_RUN_PAGE_LIMIT)
                 .await?;
-            for run in page.rows {
+            let (rows, next_cursor) = page.into_parts();
+            for run in rows {
                 if let Some(path) = run.worktree_path
                     && run.disposition != WorktreeDisposition::Removed
                 {
@@ -733,7 +734,7 @@ impl RunServices {
                     }
                 }
             }
-            match page.next_cursor {
+            match next_cursor {
                 Some(next) => cursor = Some(next),
                 None => break,
             }

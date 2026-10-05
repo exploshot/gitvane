@@ -1,18 +1,27 @@
 use serde_json::{Value, json};
 use shared_types::agent_tooling::{
-    MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
+    MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_ROLE_TOOLS, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
+    ToolPatch, ToolResult,
 };
 use shared_types::{
-    AgentProposalDraftRef, AgentRole, AgentRunInput, AgentStreamEvent, CliSessionId, GitVaneTool,
-    LimitSignal, McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant,
+    AgentProposalDraftRef, AgentRole, AgentRunId, AgentRunInput, AgentStreamEvent, CliSessionId,
+    GitVaneTool, LimitSignal, McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant,
     RunToolGrantPreview, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
-    agent_tooling::MAX_ROLE_TOOLS,
+    ToolDecision, ToolGrantPreviewDecision, agent_tooling::MAX_ROLE_TOOLS,
 };
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const CREDENTIAL_NAMES: &[&str] = &["api-key", "private-key", "session", "bearer"];
+const FLAG_FORMS: &[&str] = &["separate", "assignment"];
+const BENIGN_NAMES: &[&str] = &["keyboard", "author", "tokenizer"];
+const BENIGN_SHORT_NAMES: &[char] = &['q', 'Z'];
+const QUOTE_STYLES: &[char] = &['\'', '"', '`'];
+const SHORT_FLAG_CASES: &[char] = &['t', 'T'];
 const ACCOUNT_ID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const VALID_FENCE: u64 = 1;
+const VALID_EXPIRES_AT_MS: i64 = 1_700_000_000_000;
 
 fn reviewer_template() -> Value {
     json!({"role": "reviewer", "tools": ["repository_status", "commit_diff", "review_suggestion_draft"]})
@@ -129,6 +138,16 @@ fn grant_and_audit_fields_reject_bad_ids_digests_and_limits() {
     assert_eq!(serde_json::to_value(valid_grant).unwrap(), grant());
     let valid_record: ToolCallRecord = serde_json::from_value(call_record()).unwrap();
     assert_eq!(serde_json::to_value(valid_record).unwrap(), call_record());
+    assert!(
+        RunToolGrant::new(
+            AgentRunId::try_from(RUN_ID.to_owned()).unwrap(),
+            VALID_FENCE,
+            DIGEST.to_owned(),
+            vec![GitVaneTool::CommitDiff; MAX_ROLE_TOOLS + 1],
+            VALID_EXPIRES_AT_MS,
+        )
+        .is_err()
+    );
     let invalid_grants = [
         ("runId", json!("bad")),
         ("fence", json!(0)),
@@ -254,7 +273,8 @@ fn cookie_headers_are_rejected_in_tool_wire_text() {
 #[test]
 fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
     const AUDITED_CREDENTIAL_NAMES: usize = 11;
-    const QUOTE_STYLES: usize = 3;
+    const QUOTE_STYLES: &[char] = &['\'', '"', '`'];
+    const SHORT_FLAG_CASES: &[char] = &['t', 'T'];
     const VALUE_FORMS: usize = 3;
     const BENIGN_PREFIXES: usize = 4;
     let cases = [
@@ -313,7 +333,7 @@ fn quoted_and_compound_credential_flags_are_rejected_on_tool_wires() {
         "run --oauth-access-token secret-value",
         "run --client-secret-file=secret-value",
     ];
-    assert!(!cases.is_empty());
+    assert!(cases.len() >= CREDENTIAL_NAMES.len());
     for text in cases {
         let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
@@ -335,7 +355,7 @@ fn segmented_credential_flags_and_benign_prefixes_on_tool_wires() {
         "run --session-id secret-value",
         "run --bearer-mode=secret-value",
     ];
-    assert!(!rejected.is_empty());
+    assert!(rejected.len() >= CREDENTIAL_NAMES.len() * FLAG_FORMS.len());
     for text in rejected {
         let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
@@ -351,7 +371,7 @@ fn segmented_credential_flags_and_benign_prefixes_on_tool_wires() {
         "run --tokenizer=model",
         "run -- --keyboard layout",
     ];
-    assert!(!benign.is_empty());
+    assert!(benign.len() >= BENIGN_NAMES.len());
     for text in benign {
         let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert!(serde_json::from_value::<ToolCallInput>(input).is_ok());
@@ -364,7 +384,7 @@ fn segmented_credential_flags_and_benign_prefixes_on_tool_wires() {
 #[test]
 fn attached_short_credential_values_are_rejected_on_tool_wires() {
     let rejected = ["run -tx", "run -Tx", "run \"-tx\"", "run '-Tx'", "run `-tx`", "run -t'x'"];
-    assert!(!rejected.is_empty());
+    assert!(rejected.len() >= QUOTE_STYLES.len() * SHORT_FLAG_CASES.len());
     for text in rejected {
         let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
@@ -374,7 +394,7 @@ fn attached_short_credential_values_are_rejected_on_tool_wires() {
     }
 
     let benign = ["run -qx", "run -Zx", "run '-qx'"];
-    assert!(!benign.is_empty());
+    assert!(benign.len() >= BENIGN_SHORT_NAMES.len());
     for text in benign {
         let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
         assert!(serde_json::from_value::<ToolCallInput>(input).is_ok());
@@ -399,6 +419,8 @@ fn escaped_patch_wire_payload_is_bounded() {
     assert!(wire.to_string().len() > MAX_TOOL_PAYLOAD_BYTES);
     assert!(serde_json::from_str::<ToolCallOutput>(&wire.to_string()).is_err());
     assert!(serde_json::from_value::<ToolCallOutput>(wire).is_err());
+    let patch = ToolPatch::new("\n".repeat(fitting_newlines + 1)).unwrap();
+    assert!(ToolCallOutput::new(ToolResult::CommitDiff { patch }, false).is_err());
 }
 
 #[test]
@@ -592,6 +614,19 @@ fn denied_decision_rejects_unknown_nested_fields() {
 
 #[test]
 fn policy_decision_sets_reject_duplicates_and_oversized_sequences() {
+    let decision =
+        ToolGrantPreviewDecision { tool: GitVaneTool::CommitDiff, decision: ToolDecision::Allowed };
+    assert!(
+        RunToolGrantPreview::new(
+            AgentRunId::try_from(RUN_ID.to_owned()).unwrap(),
+            VALID_FENCE,
+            RoleToolTemplate::new(AgentRole::Reviewer),
+            vec![decision; MAX_ROLE_TOOLS + 1],
+            "gitvane".to_owned(),
+            DIGEST.to_owned(),
+        )
+        .is_err()
+    );
     let mut duplicate = preview();
     duplicate["policyDecisions"] = json!([
         {"tool": "commit_diff", "decision": "allowed"},

@@ -148,10 +148,10 @@ pub fn repository_link_read_error(
 pub fn repository_link_discovery_error(
     error: IpcError,
 ) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
-    if repository_unavailable(&error) { Ok(unavailable_link()) } else { Err(error) }
+    if is_unavailable_repository_error(&error) { Ok(unavailable_link()) } else { Err(error) }
 }
 
-fn repository_unavailable(error: &IpcError) -> bool {
+fn is_unavailable_repository_error(error: &IpcError) -> bool {
     matches!(
         error.code,
         IpcErrorCode::RepositoryNotFound

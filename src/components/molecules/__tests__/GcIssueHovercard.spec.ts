@@ -2,6 +2,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { ref } from 'vue'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -16,11 +18,20 @@ const found: TrackerIssueOutcome = { kind: 'found', issue: {
   assignees: [{ login: 'marc', name: 'Marc', avatar: { assetId: 'opaque-avatar' } }, { login: 'reviewer', name: null, avatar: null }],
   labels: [],
   dueDateMillis: 0, resolvedAtMillis: 86_400_000,
+  descriptionExcerpt: 'First **bold** <script>alert(1)</script> [bad](javascript:alert(1))',
+  reporter: { login: 'alice', name: 'Alice', avatar: null },
+  createdAtMillis: 1_800_000_000_000, updatedAtMillis: 1_800_000_123_456,
+  linkedIssues: [{ issueId: 'NGG-22', summary: 'Dependency', linkType: 'Depend', state: { name: 'Open', color: null }, resolvedAtMillis: null }],
+  subtaskProgress: { resolved: 1, total: 2 }, estimateMinutes: 150, spentMinutes: 90, commentCount: 2,
+  latestComment: { author: { login: 'bob', name: 'Bob', avatar: null }, createdAtMillis: 1_800_000_123_456 },
 } }
+const enter = vi.fn()
 function fixture(outcome: TrackerIssueOutcome | null = found, loading = false) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const anchor = document.createElement('button'); document.body.append(anchor)
-  const wrapper = mount(GcIssueHovercard, { props: { id: 'issue-test', target: { reference, anchor }, loading, outcome }, attachTo: document.body })
+  const wrapper = mount(GcIssueHovercard, { props: { id: 'issue-test', target: { reference, anchor }, loading, outcome }, attachTo: document.body,
+    global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: { bindings: ref([]), provider: ref(null), id: 'issue-test', active: () => false,
+      enter, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn() } } } })
   return { wrapper, anchor }
 }
 it('renders rich issue text safely with fallback avatars and emits only an identity to open', async () => {
@@ -40,6 +51,36 @@ it('renders rich issue text safely with fallback avatars and emits only an ident
   const button = Array.from(panel.querySelectorAll('button')).find(item => item.textContent?.includes(ISSUE_HOVER_COPY.open))!
   button.click()
   expect(wrapper.emitted('open')).toEqual([[reference]])
+})
+it('renders all new groups with safe Markdown and a hoverable linked issue chip', async () => {
+  fixture({ kind: 'found', issue: { ...found.issue, labels: ['triage'] } })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
+  for (const label of [ISSUE_HOVER_COPY.description, ISSUE_HOVER_COPY.reporter, ISSUE_HOVER_COPY.created,
+    ISSUE_HOVER_COPY.updated, ISSUE_HOVER_COPY.tags, ISSUE_HOVER_COPY.linkedIssues, ISSUE_HOVER_COPY.subtasks,
+    ISSUE_HOVER_COPY.estimate, ISSUE_HOVER_COPY.spent, ISSUE_HOVER_COPY.comments, ISSUE_HOVER_COPY.latestComment]) {
+    expect(panel.textContent).toContain(label)
+  }
+  expect(panel.querySelector('[data-issue-description] strong')?.textContent).toBe('bold')
+  expect(panel.querySelector('script,a,img')).toBeNull()
+  expect(panel.textContent).toContain('<script>alert(1)</script>')
+  expect(panel.textContent).toContain('1/2 resolved')
+  const chip = panel.querySelector<HTMLButtonElement>('.issue-pill')!
+  expect(chip.textContent).toBe('NGG-22')
+  chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+  expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-22', connectionId: 'tracker' }), chip)
+})
+it('omits absent hovercard fields without placeholders', async () => {
+  fixture({ kind: 'found', issue: { ...found.issue, descriptionExcerpt: null, reporter: null, createdAtMillis: null,
+    updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null,
+    commentCount: null, latestComment: null } })
+  await flushPromises()
+  const text = document.querySelector<HTMLElement>('[data-issue-hovercard]')!.textContent!
+  for (const label of [ISSUE_HOVER_COPY.description, ISSUE_HOVER_COPY.reporter, ISSUE_HOVER_COPY.created,
+    ISSUE_HOVER_COPY.updated, ISSUE_HOVER_COPY.tags, ISSUE_HOVER_COPY.linkedIssues, ISSUE_HOVER_COPY.subtasks,
+    ISSUE_HOVER_COPY.estimate, ISSUE_HOVER_COPY.spent, ISSUE_HOVER_COPY.comments, ISSUE_HOVER_COPY.latestComment]) {
+    expect(text).not.toContain(label)
+  }
 })
 it.each([
   [null, true, ISSUE_HOVER_COPY.loading],
@@ -62,6 +103,8 @@ it('clamps the floating panel to viewport edges and flips above its anchor', asy
   const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
   expect(Number.parseFloat(panel.style.left) + 380).toBeLessThanOrEqual(420 - ISSUE_HOVER.margin)
   expect(Number.parseFloat(panel.style.top) + 200).toBeLessThanOrEqual(280 - ISSUE_HOVER.gap)
+  expect(Number.parseFloat(panel.style.maxHeight)).toBe(320 - ISSUE_HOVER.margin * 2)
+  expect(panel.style.overflow).toBe('auto')
   expect(panel.style.visibility).toBe('visible')
 })
 

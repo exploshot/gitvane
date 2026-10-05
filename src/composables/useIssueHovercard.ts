@@ -49,37 +49,46 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   }
   function enter(reference: IssueHoverReference, anchor: HTMLElement): void {
     cancelClose()
-    if (target.value?.anchor === anchor && target.value.reference.connectionId === reference.connectionId && target.value.reference.issueId === reference.issueId) return
-    dismiss()
-    if (!isAnchorAvailable(anchor)) return
+    const nested = card.value?.contains(anchor) === true && target.value !== null
+    const stableAnchor = nested && target.value !== null ? target.value.anchor : anchor
+    if (target.value?.reference.connectionId === reference.connectionId && target.value.reference.issueId === reference.issueId
+      && (target.value.anchor === anchor || nested)) return
+    if (nested) {
+      generation += 1
+      if (openTimer !== null) clearTimeout(openTimer)
+      openTimer = null
+    } else dismiss()
+    if (!isAnchorAvailable(stableAnchor)) return
     const request = { reference: { connectionId: reference.connectionId, issueId: reference.issueId,
-      connectionIds: reference.connectionIds }, anchor }
+      connectionIds: reference.connectionIds }, anchor: stableAnchor }
     target.value = request
     const token = generation
     const owner = context.value
-    const anchorText = anchor.textContent
-    const current = () => token === generation && context.value === owner && target.value === request && isAnchorAvailable(anchor) && anchor.textContent === anchorText
+    const anchorText = stableAnchor.textContent
+    const current = () => token === generation && context.value === owner && target.value === request && isAnchorAvailable(stableAnchor) && stableAnchor.textContent === anchorText
     document.addEventListener('keydown', keydown)
     document.addEventListener('scroll', scroll, true)
-    observer = new MutationObserver(records => {
+    if (!nested) observer = new MutationObserver(records => {
       const relevant = records.some(record => record.type !== 'attributes'
-        || (record.target instanceof Element && record.target.contains(anchor)))
-      if (relevant && (!isAnchorAvailable(anchor) || anchor.textContent !== anchorText)) dismiss()
+        || (record.target instanceof Element && record.target.contains(stableAnchor)))
+      if (relevant && (!isAnchorAvailable(stableAnchor) || stableAnchor.textContent !== anchorText)) dismiss()
     })
-    observer.observe(document.body, { childList: true, characterData: true, subtree: true,
+    if (!nested) observer?.observe(document.body, { childList: true, characterData: true, subtree: true,
       attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert'] })
     openTimer = setTimeout(async () => {
       openTimer = null
       if (!current()) { if (token === generation) dismiss(); return }
-      visible.value = true; loading.value = true
+      visible.value = true; if (!nested) loading.value = true
       try {
         const result = await fetchIssue(request.reference)
         if (!current()) return
+        if (nested && card.value?.contains(document.activeElement)) card.value.focus()
         const identity = result.kind === 'found' ? result.issue : result
         outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId)) && identity.issueId === reference.issueId
           ? result : { kind: 'unavailable', ...request.reference, reason: 'invalidResponse' }
       } catch {
         if (current()) {
+          if (nested && card.value?.contains(document.activeElement)) card.value.focus()
           onFailure?.(request.reference)
           outcome.value = { kind: 'unavailable', ...request.reference, reason: 'network' }
         }

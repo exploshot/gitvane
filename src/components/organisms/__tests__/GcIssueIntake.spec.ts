@@ -211,7 +211,7 @@ it('loads GitHub and automatically resolved YouTrack issues together', async () 
   const trackerIssue = { connectionId: 'work', issueId: 'NGG-978', summary: 'Multi-source issues',
     project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: { name: 'Open', color: null },
     priority: null, assignees: [{ login: 'exploshot', name: 'ExploShot', avatar: null }], labels: [],
-    dueDateMillis: null, resolvedAtMillis: null }
+    dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })
   ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [trackerIssue], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1 } })
@@ -239,7 +239,7 @@ it('loads GitHub and automatically resolved YouTrack issues together', async () 
 it('refreshes bound tracker issues when the repository has no provider link', async () => {
   const trackerIssue = { connectionId: 'work', issueId: 'NGG-978', summary: 'Tracker issue',
     project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: { name: 'Open', color: null },
-    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }
+    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
     resolution: { kind: 'unconnectedHost' }, unrecognizedRemotes: [], unconnectedHosts: ['tracker.example'],
   } })
@@ -304,7 +304,7 @@ it('renders a valid tracker project and toasts one mapped failure for another de
       ? { kind: 'unavailable', reason: 'network', lookupFailures: lookupFailures }
       : { kind: 'fresh', issues: [{ connectionId: 'work', issueId: 'NGG-978', summary: 'Valid project issue',
         project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, priority: null,
-        assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], lookupFailures: lookupFailures,
+        assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }], records: [], lookupFailures: lookupFailures,
         nextOffset: null, fetchedAtMillis: 1 },
   }))
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
@@ -340,7 +340,7 @@ it('keeps YouTrack issues visible when the GitHub source fails', async () => {
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })
   ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [{
     connectionId: 'work', issueId: 'NGG-978', summary: 'Multi-source issues', project: { key: 'NGG', name: 'GitVane', icon: null },
-    issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+    issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
   }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1 } })
   ipc.listProviderIssues.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'GitHub unavailable' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
@@ -454,7 +454,7 @@ it('looks up a resolved YouTrack issue mentioned by a branch', async () => {
   ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
     connectionId: 'work', issueId: 'NGG-978', summary: 'Resolved YouTrack issue',
     project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null,
-    state: { name: 'Done', color: null }, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: 1,
+    state: { name: 'Done', color: null }, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: 1, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
   } } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -511,7 +511,7 @@ it('keeps a mentioned YouTrack issue visible when a provider mention lookup fail
   ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
     kind: 'fresh', issues: [{ connectionId: 'work', issueId: 'NGG-978', summary: 'Tracker issue',
       project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, priority: null,
-      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }],
+      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }],
     records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } })
   ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#47-NGG-978', kind: 'localBranch', remoteName: null }] })
@@ -529,7 +529,7 @@ it('keeps a mentioned YouTrack issue visible when a provider mention lookup fail
 
 it('loads the next YouTrack page and leaves the cursor retryable after a failure', async () => {
   const trackerIssue = { connectionId: 'work', issueId: 'NGG-1', summary: 'First', project: { key: 'NGG', name: 'Project', icon: null },
-    issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }
+    issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })
   ipc.listOpenIssueTrackerIssues.mockResolvedValueOnce({ status: 'ok', data: { kind: 'fresh', issues: [trackerIssue], records: [], lookupFailures: [], nextOffset: 20, fetchedAtMillis: 1 } })
@@ -570,7 +570,7 @@ it('lists matching projects from two tracker hosts with distinct source labels',
   ipc.listOpenIssueTrackerIssues.mockImplementation(async (_path: string, connectionId: string) => ({ status: 'ok', data: {
     kind: 'fresh', issues: [{ connectionId, issueId: 'NGG-978', summary: connectionId,
       project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, priority: null,
-      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
+      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } }))
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -608,7 +608,7 @@ it('keeps one tracker host rendered when another host fails', async () => {
     ? { status: 'error', error: { code: 'provider', message: 'First tracker unavailable' } }
     : { status: 'ok', data: { kind: 'fresh', issues: [{ connectionId: id, issueId: 'NGG-978', summary: 'Second host issue',
       project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, priority: null,
-      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1 } })
+      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1 } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)

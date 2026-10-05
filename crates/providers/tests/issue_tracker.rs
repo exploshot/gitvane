@@ -21,9 +21,17 @@ fn issue() -> Value {
     json!({
         "idReadable": "PROJECT_KEY-239",
         "summary": "Render <script> as text",
+        "description": "First **line**\nSecond line\nThird line\nFourth line",
+        "reporter": {"login": "reporter", "fullName": "Reporter"},
+        "created": 1_800_000_000_000_i64,
+        "updated": 1_800_000_123_456_i64,
         "resolved": null,
         "project": {"shortName": "PROJECT_KEY", "name": "Project", "iconUrl": "https://evil.example/icon.svg"},
         "tags": [{"name": "triage"}],
+        "links": [{"direction": "OUTWARD", "linkType": {"name": "Depend"}, "issues": [{"idReadable": "PROJECT_KEY-240", "summary": "Dependency", "resolved": null, "customFields": [{"name": "State", "value": {"name": "Open"}}]}]}],
+        "subtasks": {"issues": [{"idReadable": "PROJECT_KEY-241", "resolved": 1_800_000_000_000_i64}, {"idReadable": "PROJECT_KEY-242", "resolved": null}]},
+        "commentsCount": 2,
+        "comments": [{"created": 1_800_000_000_000_i64, "author": {"login": "alice"}}, {"created": 1_800_000_123_456_i64, "author": {"login": "bob", "fullName": "Bob"}}],
         "customFields": [
             {"name": "State", "$type": "StateIssueCustomField", "value": {"name": "Open", "color": {"background": "#aAbBcC"}}},
             {"name": "Priority", "value": null},
@@ -33,9 +41,169 @@ fn issue() -> Value {
                 {"login": "bob", "fullName": null}
             ]},
             {"name": "Due Date", "$type": "DateIssueCustomField", "value": 1_800_000_000_000_i64},
-            {"name": "Estimate", "value": 5}
+            {"name": "Estimation", "value": {"minutes": 150}},
+            {"name": "Spent time", "value": {"minutes": 90}}
         ]
     })
+}
+
+#[test]
+fn hovercard_description_reporter_and_epoch_millis_are_bounded() {
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
+    assert_eq!(
+        preview.description_excerpt.as_deref(),
+        Some("First **line**\nSecond line\nThird line")
+    );
+    assert_eq!(preview.reporter.as_ref().unwrap().name.as_deref(), Some("Reporter"));
+    assert_eq!(preview.created_at_millis, Some(1_800_000_000_000));
+    assert_eq!(preview.updated_at_millis, Some(1_800_000_123_456));
+    let mut value = issue();
+    value["description"] = json!("é".repeat(2_049));
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+            .unwrap()
+            .description_excerpt
+            .unwrap()
+            .len(),
+        4_096
+    );
+}
+
+#[test]
+fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
+    assert_eq!(preview.linked_issues.len(), 1);
+    assert_eq!(preview.linked_issues[0].state.as_ref().unwrap().name, "Open");
+    assert_eq!(preview.subtask_progress.as_ref().unwrap().resolved, 1);
+    assert_eq!(preview.subtask_progress.as_ref().unwrap().total, 2);
+    assert_eq!(preview.estimate_minutes, Some(150));
+    assert_eq!(preview.spent_minutes, Some(90));
+    assert_eq!(preview.comment_count, Some(2));
+    assert_eq!(preview.latest_comment.as_ref().unwrap().author.name.as_deref(), Some("Bob"));
+    let mut reversed = issue();
+    reversed["comments"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &reversed)
+            .unwrap()
+            .latest_comment
+            .unwrap()
+            .author
+            .login,
+        "bob"
+    );
+}
+
+#[test]
+fn hovercard_absent_optional_fields_are_omitted() {
+    let mut value = issue();
+    for field in [
+        "description",
+        "reporter",
+        "created",
+        "updated",
+        "links",
+        "subtasks",
+        "commentsCount",
+        "comments",
+    ] {
+        value.as_object_mut().unwrap().remove(field);
+    }
+    value["customFields"] = json!([]);
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.description_excerpt, None);
+    assert_eq!(preview.reporter, None);
+    assert_eq!(preview.created_at_millis, None);
+    assert_eq!(preview.updated_at_millis, None);
+    assert!(preview.linked_issues.is_empty());
+    assert_eq!(preview.subtask_progress, None);
+    assert_eq!(preview.estimate_minutes, None);
+    assert_eq!(preview.spent_minutes, None);
+    assert_eq!(preview.comment_count, None);
+    assert_eq!(preview.latest_comment, None);
+}
+
+#[test]
+fn hovercard_malformed_and_over_limit_fields_report_paths() {
+    let cases = [
+        ("description", json!("x".repeat(65_537))),
+        ("reporter.login", json!({"fullName": "Missing login"})),
+        ("created", json!(false)),
+        ("updated", json!(i64::MAX)),
+        ("tags", json!((0..65).map(|i| json!({"name": format!("tag-{i}")})).collect::<Vec<_>>())),
+        ("links", json!((0..33).map(|_| json!({"direction": "BOTH", "linkType": {"name": "Relates"}, "issues": []})).collect::<Vec<_>>())),
+        ("subtasks.issues", json!({"issues": [false]})),
+        ("commentsCount", json!(-1)),
+        ("comments[0].created", json!([{"author": {"login": "alice"}, "created": "yesterday"}])),
+    ];
+    assert_eq!(cases.len(), 9);
+    for (path, invalid) in cases {
+        let mut value = issue();
+        let key = path.split(['.', '[']).next().unwrap();
+        value[key] = invalid;
+        let error = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap_err();
+        assert!(error.to_string().contains(path), "{path}: {error}");
+    }
+    let mut value = issue();
+    value["customFields"][5]["value"] = json!({"minutes": -1});
+    assert!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+            .unwrap_err()
+            .to_string()
+            .contains("customFields[5].value.minutes")
+    );
+    value = issue();
+    value["links"][0]["issues"][0]["customFields"][0]["value"] = json!([]);
+    assert!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+            .unwrap_err()
+            .to_string()
+            .contains("links[0].issues[0].customFields[0].value.name")
+    );
+    value = issue();
+    value["comments"] = json!(
+        (0..129)
+            .map(|index| json!({"created": index, "author": {"login": "alice"}}))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+            .unwrap_err()
+            .to_string()
+            .contains("comments")
+    );
+    for (path, mutate) in [
+        (
+            "customFields[6].value.minutes",
+            ("customFields", 6, "value", json!({"minutes": 10_000_001})),
+        ),
+        (
+            "links[0].issues[0].idReadable",
+            ("links", 0, "issues", json!([{"idReadable": "../bad", "summary": "Dependency"}])),
+        ),
+        (
+            "comments[1].author.login",
+            ("comments", 1, "author", json!({"fullName": "Missing login"})),
+        ),
+    ] {
+        let mut value = issue();
+        let (root, index, field, invalid) = mutate;
+        value[root][index][field] = invalid;
+        assert!(
+            parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+                .unwrap_err()
+                .to_string()
+                .contains(path),
+            "{path}"
+        );
+    }
+    let mut value = issue();
+    value["commentsCount"] = json!(1_000_001);
+    assert!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+            .unwrap_err()
+            .to_string()
+            .contains("commentsCount")
+    );
 }
 
 #[test]
@@ -185,6 +353,7 @@ fn issue_list_fixture_accepts_state_field() {
 fn issue_list_fixture_accepts_period_field() {
     let preview = preview_with_field(fixture_field("period"));
     assert_eq!(preview.due_date_millis, None);
+    assert_eq!(preview.estimate_minutes, Some(90));
 }
 
 #[test]

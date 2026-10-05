@@ -7,4 +7,9 @@ export const ISSUE_HOVER_COPY = {
   open: 'Open issue', close: 'Close issue details', type: 'Type', state: 'Status', priority: 'Priority', assignees: 'Assignees',
   unassigned: 'Unassigned', due: 'Due', resolved: 'Resolved', invalidDate: 'Date unavailable', invalidConfig: 'Invalid issue prefix configuration',
   chooseSource: 'Choose an issue source',
+  description: 'Description', reporter: 'Reporter', created: 'Created', updated: 'Updated',
+  tags: 'Tags', linkedIssues: 'Linked issues', subtasks: 'Subtasks',
+  estimate: 'Estimate', spent: 'Spent', comments: 'Comments', latestComment: 'Latest comment',
+  minutes: (count: number) => `${count}m`,
+  progress: (resolved: number, total: number) => `${resolved}/${total} resolved`,
 } as const

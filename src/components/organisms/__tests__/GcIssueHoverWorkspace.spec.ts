@@ -156,7 +156,7 @@ describe('workspace issue integration', () => {
     expect(useToastStore().items).toEqual([expect.objectContaining({ message: REPOSITORY_ISSUES_COPY.trackerFailed, details: REPOSITORY_ISSUES_COPY.connectionUnavailable })])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
     } } })
     ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Issue URL was rejected' } })
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
@@ -189,7 +189,7 @@ describe('workspace issue integration', () => {
       { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'found', issue: {
       connectionId, issueId, summary: `${connectionId} issue`, project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
     } } }))
     const wrapper = render(); await flushPromises()
     expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
@@ -230,7 +230,7 @@ describe('workspace issue integration', () => {
       request.resolve({ status: 'ok', data: { kind: 'found', issue: {
         connectionId: request.connectionId, issueId: 'NGG-1', summary: String(connectionIds.indexOf(request.connectionId)),
         project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null,
-        priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+        priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } } })
     }
     await flushPromises()
@@ -240,7 +240,7 @@ describe('workspace issue integration', () => {
       request.resolve({ status: 'ok', data: { kind: 'found', issue: {
         connectionId: request.connectionId, issueId: 'NGG-1', summary: String(connectionIds.indexOf(request.connectionId)),
         project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null,
-        priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+        priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } } })
     }
     await flushPromises()
@@ -256,7 +256,7 @@ describe('workspace issue integration', () => {
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data:
       connectionId === 'work' ? { kind: 'notFound', connectionId, issueId } : { kind: 'found', issue: {
         connectionId, issueId, summary: 'Personal issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-        issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+        issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } },
     }))
     const wrapper = render(); await flushPromises()

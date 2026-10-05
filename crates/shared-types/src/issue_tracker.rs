@@ -65,6 +65,30 @@ pub struct TrackerAssignee {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerLinkedIssue {
+    pub issue_id: String,
+    pub summary: String,
+    pub link_type: String,
+    pub state: Option<TrackerField>,
+    pub resolved_at_millis: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerSubtaskProgress {
+    pub resolved: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerLatestComment {
+    pub author: TrackerAssignee,
+    pub created_at_millis: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerIssuePreview {
     pub connection_id: String,
     pub issue_id: String,
@@ -77,6 +101,16 @@ pub struct TrackerIssuePreview {
     pub labels: Vec<String>,
     pub due_date_millis: Option<i64>,
     pub resolved_at_millis: Option<i64>,
+    pub description_excerpt: Option<String>,
+    pub reporter: Option<TrackerAssignee>,
+    pub created_at_millis: Option<i64>,
+    pub updated_at_millis: Option<i64>,
+    pub linked_issues: Vec<TrackerLinkedIssue>,
+    pub subtask_progress: Option<TrackerSubtaskProgress>,
+    pub estimate_minutes: Option<u64>,
+    pub spent_minutes: Option<u64>,
+    pub comment_count: Option<u64>,
+    pub latest_comment: Option<TrackerLatestComment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

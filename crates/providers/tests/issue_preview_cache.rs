@@ -94,6 +94,16 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             labels: vec![],
             due_date_millis: None,
             resolved_at_millis: None,
+            description_excerpt: None,
+            reporter: None,
+            created_at_millis: None,
+            updated_at_millis: None,
+            linked_issues: vec![],
+            subtask_progress: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            comment_count: None,
+            latest_comment: None,
         }),
     }
 }

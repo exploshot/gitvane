@@ -14,6 +14,9 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
         "TrackerIssuePreview",
         "TrackerColor",
         "TrackerAssignee",
+        "TrackerLinkedIssue",
+        "TrackerSubtaskProgress",
+        "TrackerLatestComment",
     ] {
         assert_eq!(
             declarations
@@ -42,4 +45,14 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
     assert!(issue.contains("dueDateMillis: number | null"));
     assert!(issue.contains("resolvedAtMillis: number | null"));
     assert!(issue.contains("assignees: TrackerAssignee[]"));
+    assert!(issue.contains("descriptionExcerpt: string | null"));
+    assert!(issue.contains("reporter: TrackerAssignee | null"));
+    assert!(issue.contains("createdAtMillis: number | null"));
+    assert!(issue.contains("updatedAtMillis: number | null"));
+    assert!(issue.contains("linkedIssues: TrackerLinkedIssue[]"));
+    assert!(issue.contains("subtaskProgress: TrackerSubtaskProgress | null"));
+    assert!(issue.contains("estimateMinutes: number | null"));
+    assert!(issue.contains("spentMinutes: number | null"));
+    assert!(issue.contains("commentCount: number | null"));
+    assert!(issue.contains("latestComment: TrackerLatestComment | null"));
 }

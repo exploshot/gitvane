@@ -47,6 +47,27 @@ it('keeps the combined trigger/card hover region and supports keyboard card focu
   expect(hover.visible.value).toBe(false)
   expect(document.activeElement).toBe(anchor)
 })
+it('opens linked issues from inside the card without removing their anchor', async () => {
+  const fetchIssue = vi.fn(async (target: { connectionId: string; issueId: string }): Promise<TrackerIssueOutcome> => ({ kind: 'notFound', ...target }))
+  const { hover, anchor } = fixture(fetchIssue)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  const card = document.createElement('section')
+  card.tabIndex = -1
+  const linked = document.createElement('button')
+  linked.textContent = 'NGG-22'
+  card.append(linked); document.body.append(card); hover.card.value = card
+  linked.focus()
+  hover.enter({ connectionId: 'tracker', issueId: 'NGG-22' }, linked)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.loading.value).toBe(false)
+  expect(linked.isConnected).toBe(true)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined })
+  expect(hover.outcome.value).toEqual({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-22' })
+  expect(hover.target.value?.anchor).toBe(anchor)
+  expect(document.activeElement).toBe(card)
+})
 it('never publishes late results after repository or credential generation changes', async () => {
   let complete!: (value: TrackerIssueOutcome) => void
   const fetchIssue = vi.fn(() => new Promise<TrackerIssueOutcome>(resolve => { complete = resolve }))

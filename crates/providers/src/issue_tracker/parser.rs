@@ -3,17 +3,29 @@ use crate::wire;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
-    TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview, TrackerProject,
+    TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview, TrackerLatestComment,
+    TrackerLinkedIssue, TrackerProject, TrackerSubtaskProgress,
 };
 use std::collections::HashSet;
 
 const MAX_DATE_MILLIS: i64 = 8_640_000_000_000_000;
 const MAX_ASSIGNEES: usize = 64;
+const MAX_TAGS: usize = 64;
+const MAX_LINK_GROUPS: usize = 32;
+const MAX_LINKED_ISSUES: usize = 64;
+const MAX_COMMENTS: usize = 128;
+const MAX_COMMENT_COUNT: u64 = 1_000_000;
+const MAX_PERIOD_MINUTES: u64 = 10_000_000;
+const MAX_DESCRIPTION_BYTES: usize = 65_536;
+const MAX_DESCRIPTION_EXCERPT_BYTES: usize = 4_096;
+const DESCRIPTION_EXCERPT_LINES: usize = 3;
 const STATE: &str = "State";
 const PRIORITY: &str = "Priority";
 const ISSUE_TYPE: &str = "Type";
 const ASSIGNEE: &str = "Assignee";
 const DUE_DATE: &str = "Due Date";
+const ESTIMATION: &str = "Estimation";
+const SPENT_TIME: &str = "Spent time";
 const SHORT_HEX_LENGTH: usize = 3;
 const LONG_HEX_LENGTH: usize = 6;
 const SHORT_COMPONENT_LENGTH: usize = 1;
@@ -50,19 +62,32 @@ pub fn parse_issue_preview(
         state: None,
         priority: None,
         assignees: Vec::new(),
-        labels: optional_list(value, "tags")?
+        labels: bounded_optional_list(value, "tags", MAX_TAGS)?
             .iter()
             .enumerate()
             .map(|(index, tag)| at(wire::text(tag, "name"), &format!("tags[{index}].name")))
             .collect::<Result<Vec<_>>>()?,
         due_date_millis: None,
         resolved_at_millis: at(timestamp(optional_value(value, "resolved")), "resolved")?,
+        description_excerpt: description_excerpt(value)?,
+        reporter: optional_user(value, "reporter", "reporter")?,
+        created_at_millis: at(timestamp(optional_value(value, "created")), "created")?,
+        updated_at_millis: at(timestamp(optional_value(value, "updated")), "updated")?,
+        linked_issues: linked_issues(value)?,
+        subtask_progress: subtask_progress(value)?,
+        estimate_minutes: None,
+        spent_minutes: None,
+        comment_count: comment_count(value)?,
+        latest_comment: latest_comment(value)?,
     };
     let mut seen = HashSet::new();
     for (index, field) in optional_list(value, "customFields")?.iter().enumerate() {
         let path = format!("customFields[{index}]");
         let name = at(wire::text(field, "name"), &format!("{path}.name"))?;
-        if !matches!(name.as_str(), STATE | PRIORITY | ISSUE_TYPE | ASSIGNEE | DUE_DATE) {
+        if !matches!(
+            name.as_str(),
+            STATE | PRIORITY | ISSUE_TYPE | ASSIGNEE | DUE_DATE | ESTIMATION | SPENT_TIME
+        ) {
             continue;
         }
         if !seen.insert(name.clone()) {
@@ -76,10 +101,172 @@ pub fn parse_issue_preview(
             ISSUE_TYPE => result.issue_type = bundle_field(value, &value_path)?,
             ASSIGNEE => result.assignees = assignees(value, &value_path)?,
             DUE_DATE => result.due_date_millis = at(timestamp(value), &value_path)?,
+            ESTIMATION => result.estimate_minutes = period_minutes(value, &value_path)?,
+            SPENT_TIME => result.spent_minutes = period_minutes(value, &value_path)?,
             _ => return Err(wire::rejected("customFields")),
         }
     }
     Ok(result)
+}
+
+fn bounded_optional_list<'a>(value: &'a Value, field: &str, limit: usize) -> Result<&'a [Value]> {
+    let values = optional_list(value, field)?;
+    if values.len() > limit {
+        return Err(wire::rejected(field));
+    }
+    Ok(values)
+}
+
+fn description_excerpt(value: &Value) -> Result<Option<String>> {
+    let Some(raw) = value.get("description") else { return Ok(None) };
+    let Some(raw) = raw.as_str() else {
+        return if raw.is_null() { Ok(None) } else { Err(wire::rejected("description")) };
+    };
+    if raw.len() > MAX_DESCRIPTION_BYTES
+        || raw
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+    {
+        return Err(wire::rejected("description"));
+    }
+    let lines = raw.lines().take(DESCRIPTION_EXCERPT_LINES).collect::<Vec<_>>().join("\n");
+    let mut end = lines.len().min(MAX_DESCRIPTION_EXCERPT_BYTES);
+    while !lines.is_char_boundary(end) {
+        end -= 1;
+    }
+    let excerpt = lines[..end].trim();
+    Ok((!excerpt.is_empty()).then(|| excerpt.to_owned()))
+}
+
+fn user(value: &Value, path: &str) -> Result<TrackerAssignee> {
+    Ok(TrackerAssignee {
+        login: at(wire::text(value, "login"), &format!("{path}.login"))?,
+        name: at(wire::optional_text(value, "fullName"), &format!("{path}.fullName"))?,
+        avatar: None,
+    })
+}
+
+fn optional_user(value: &Value, field: &str, path: &str) -> Result<Option<TrackerAssignee>> {
+    at(wire::optional_object(value, field), path)?.map(|value| user(value, path)).transpose()
+}
+
+fn period_minutes(value: &Value, path: &str) -> Result<Option<u64>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let minutes = at(wire::count(value, "minutes"), &format!("{path}.minutes"))?;
+    if minutes > MAX_PERIOD_MINUTES {
+        return Err(wire::rejected(&format!("{path}.minutes")));
+    }
+    Ok(Some(minutes))
+}
+
+fn comment_count(value: &Value) -> Result<Option<u64>> {
+    let count = at(wire::optional_count(value, "commentsCount"), "commentsCount")?;
+    if count.is_some_and(|count| count > MAX_COMMENT_COUNT) {
+        return Err(wire::rejected("commentsCount"));
+    }
+    Ok(count)
+}
+
+fn linked_issues(value: &Value) -> Result<Vec<TrackerLinkedIssue>> {
+    let groups = bounded_optional_list(value, "links", MAX_LINK_GROUPS)?;
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    for (group_index, group) in groups.iter().enumerate() {
+        let path = format!("links[{group_index}]");
+        let link_type = at(wire::object(group, "linkType"), &format!("{path}.linkType"))?;
+        let name = at(wire::text(link_type, "name"), &format!("{path}.linkType.name"))?;
+        let direction = at(wire::text(group, "direction"), &format!("{path}.direction"))?;
+        if !matches!(direction.as_str(), "OUTWARD" | "INWARD" | "BOTH") {
+            return Err(wire::rejected(&format!("{path}.direction")));
+        }
+        let members = bounded_optional_list(group, "issues", MAX_LINKED_ISSUES)?;
+        for (index, member) in members.iter().enumerate() {
+            if issues.len() >= MAX_LINKED_ISSUES {
+                return Err(wire::rejected("links"));
+            }
+            let member_path = format!("{path}.issues[{index}]");
+            let issue_id =
+                at(wire::text(member, "idReadable"), &format!("{member_path}.idReadable"))?;
+            at(validate_issue_id(&issue_id), &format!("{member_path}.idReadable"))?;
+            if !seen.insert((name.clone(), issue_id.clone())) {
+                return Err(wire::rejected(&format!("{member_path}.idReadable")));
+            }
+            let mut state = None;
+            let mut state_seen = false;
+            for (field_index, field) in
+                bounded_optional_list(member, "customFields", wire::MAX_LIST_ITEMS)?
+                    .iter()
+                    .enumerate()
+            {
+                let field_path = format!("{member_path}.customFields[{field_index}]");
+                let field_name = at(wire::text(field, "name"), &format!("{field_path}.name"))?;
+                if field_name == STATE {
+                    if state_seen {
+                        return Err(wire::rejected(&format!("{field_path}.name")));
+                    }
+                    state_seen = true;
+                    state = bundle_field(
+                        optional_value(field, "value"),
+                        &format!("{field_path}.value"),
+                    )?;
+                }
+            }
+            issues.push(TrackerLinkedIssue {
+                issue_id,
+                summary: at(wire::text(member, "summary"), &format!("{member_path}.summary"))?,
+                link_type: name.clone(),
+                state,
+                resolved_at_millis: at(
+                    timestamp(optional_value(member, "resolved")),
+                    &format!("{member_path}.resolved"),
+                )?,
+            });
+        }
+    }
+    Ok(issues)
+}
+
+fn subtask_progress(value: &Value) -> Result<Option<TrackerSubtaskProgress>> {
+    let Some(subtasks) = at(wire::optional_object(value, "subtasks"), "subtasks")? else {
+        return Ok(None);
+    };
+    let members = bounded_optional_list(subtasks, "issues", MAX_LINKED_ISSUES)?;
+    if members.is_empty() {
+        return Ok(None);
+    }
+    let resolved = members.iter().enumerate().try_fold(0_u32, |count, (index, member)| {
+        let path = format!("subtasks.issues[{index}]");
+        let issue_id = at(wire::text(member, "idReadable"), &format!("{path}.idReadable"))?;
+        at(validate_issue_id(&issue_id), &format!("{path}.idReadable"))?;
+        let timestamp =
+            at(timestamp(optional_value(member, "resolved")), &format!("{path}.resolved"))?;
+        Ok::<_, Error>(count + u32::from(timestamp.is_some()))
+    })?;
+    Ok(Some(TrackerSubtaskProgress { resolved, total: members.len() as u32 }))
+}
+
+fn latest_comment(value: &Value) -> Result<Option<TrackerLatestComment>> {
+    let comments = bounded_optional_list(value, "comments", MAX_COMMENTS)?;
+    let mut latest = None;
+    for (index, comment) in comments.iter().enumerate() {
+        let path = format!("comments[{index}]");
+        let author = at(wire::object(comment, "author"), &format!("{path}.author"))?;
+        let created_at_millis =
+            at(timestamp(optional_value(comment, "created")), &format!("{path}.created"))?
+                .ok_or_else(|| wire::rejected(&format!("{path}.created")))?;
+        let entry = TrackerLatestComment {
+            author: user(author, &format!("{path}.author"))?,
+            created_at_millis,
+        };
+        if latest.as_ref().is_none_or(|current: &TrackerLatestComment| {
+            current.created_at_millis < created_at_millis
+        }) {
+            latest = Some(entry);
+        }
+    }
+    Ok(latest)
 }
 
 fn at<T>(result: Result<T>, path: &str) -> Result<T> {

@@ -39,7 +39,8 @@ const PROJECT_TOTAL_CAP: usize = 10_000;
 const TIMEOUT_SECONDS: u64 = 15;
 const MAX_TRUST_ROOT_BYTES: usize = 1024 * 1024;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+const ISSUE_LIST_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background),minutes))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(name),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(created,author(login,fullName))";
 pub const ISSUE_PAGE_SIZE: usize = 20;
 pub const ISSUE_MAX_OFFSET: u32 = 1_000;
 static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
@@ -203,7 +204,7 @@ impl TrackerClient {
             .get(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
             .query(&[
-                ("fields", ISSUE_FIELDS),
+                ("fields", ISSUE_LIST_FIELDS),
                 ("query", query.as_str()),
                 ("$top", top.as_str()),
                 ("$skip", skip.as_str()),
@@ -295,7 +296,7 @@ impl TrackerClient {
             .client
             .get(url)
             .header(AUTHORIZATION, header)
-            .query(&[("fields", ISSUE_FIELDS)])
+            .query(&[("fields", ISSUE_PREVIEW_FIELDS)])
             .send()
             .await
         {

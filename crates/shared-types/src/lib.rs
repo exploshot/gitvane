@@ -1322,7 +1322,8 @@ pub use issue_tracker::{
     MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
     TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection, TrackerField,
     TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerProject, TrackerProjectLookupFailure, TrackerUnavailableReason,
+    TrackerLatestComment, TrackerLinkedIssue, TrackerProject, TrackerProjectLookupFailure,
+    TrackerSubtaskProgress, TrackerUnavailableReason,
 };
 
 mod repository_provider_link;

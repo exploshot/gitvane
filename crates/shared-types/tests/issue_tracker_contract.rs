@@ -19,8 +19,45 @@ fn issue_wire() -> Value {
         ],
         "labels": ["triage"],
         "dueDateMillis": 1_800_000_000_000_i64,
-        "resolvedAtMillis": null
+        "resolvedAtMillis": null,
+        "descriptionExcerpt": "First **line**",
+        "reporter": { "login": "reporter", "name": "Reporter", "avatar": null },
+        "createdAtMillis": 1_800_000_000_000_i64,
+        "updatedAtMillis": 1_800_000_123_456_i64,
+        "linkedIssues": [{ "issueId": "PROJECT_KEY-240", "summary": "Dependency", "linkType": "Depend", "state": null, "resolvedAtMillis": null }],
+        "subtaskProgress": { "resolved": 1, "total": 2 },
+        "estimateMinutes": 150,
+        "spentMinutes": 90,
+        "commentCount": 1,
+        "latestComment": { "author": { "login": "reviewer", "name": null, "avatar": null }, "createdAtMillis": 1_800_000_123_456_i64 }
     })
+}
+
+#[test]
+fn hovercard_preview_contract_round_trips_additive_fields_and_nullable_values() {
+    let wire = issue_wire();
+    let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(preview.linked_issues.len(), 1);
+    assert_eq!(preview.subtask_progress.as_ref().unwrap().resolved, 1);
+    assert_eq!(preview.latest_comment.as_ref().unwrap().author.login, "reviewer");
+    assert_eq!(serde_json::to_value(preview).unwrap(), wire);
+    let mut absent = issue_wire();
+    for field in [
+        "descriptionExcerpt",
+        "reporter",
+        "createdAtMillis",
+        "updatedAtMillis",
+        "subtaskProgress",
+        "estimateMinutes",
+        "spentMinutes",
+        "commentCount",
+        "latestComment",
+    ] {
+        absent[field] = Value::Null;
+    }
+    absent["linkedIssues"] = json!([]);
+    let preview: TrackerIssuePreview = serde_json::from_value(absent.clone()).unwrap();
+    assert_eq!(serde_json::to_value(preview).unwrap(), absent);
 }
 
 #[test]

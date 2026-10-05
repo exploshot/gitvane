@@ -1,8 +1,16 @@
 {
   "version": 1,
-  "baselineCommit": "1512cc86ff148027db8e429cba028533490af4b0",
-  "commandCount": 268,
+  "baselineCommit": "73ad63ad513db4fea57c7524ada3599c1a84985c",
+  "commandCount": 276,
   "commands": [
+    "send_bus_message",
+    "list_bus_inbox",
+    "read_bus_message",
+    "acknowledge_bus_delivery",
+    "set_bus_mailbox_mode",
+    "release_held_bus_delivery",
+    "subscribe_bus_changes",
+    "unsubscribe_bus_changes",
     "start_agent_run",
     "get_agent_run",
     "get_agent_session_description",
@@ -272,6 +280,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 192935,
-  "sha256": "d359a17d0c0573942a4a9029ef4fa54ef282f2112fc41f2eab41c6e738f03549"
+  "byteLength": 197961,
+  "sha256": "0e0f2e2cd06a85e7a56f77506f49afb339501232b760e8105d4cf22118f64896"
 }

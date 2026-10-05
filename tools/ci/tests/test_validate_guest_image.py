@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -15,6 +16,7 @@ validator = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(validator)
 KERNEL = b'kernel'
 ROOTFS = b'compressed-rootfs'
+COMPRESSED_ROOTFS = gzip.compress(ROOTFS, mtime=0)
 EXPECTED_ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
 
 
@@ -28,21 +30,19 @@ class GuestImageValidationTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.image = Path(self.temporary.name)
         (self.image / 'kernel').write_bytes(KERNEL)
-        (self.image / 'rootfs.img.gz').write_bytes(ROOTFS)
+        (self.image / 'rootfs.img.gz').write_bytes(COMPRESSED_ROOTFS)
         self.architecture = 'aarch64-linux'
         self.manifest = {
             'arch': self.architecture,
             'kernelSha256': digest(KERNEL),
-            'rootfsSha256': digest(ROOTFS),
+            'rootfsSha256': digest(COMPRESSED_ROOTFS),
             'rootfsUncompressedBytes': len(ROOTFS),
+            'rootfsUncompressedSha256': digest(ROOTFS),
         }
         self.report = {
             'arch': self.architecture,
-            'stagedBytes': len(ROOTFS),
             'rootfsBytes': len(ROOTFS),
-            'shippedBytes': len(ROOTFS),
-            'closureMembers': 1,
-            'closureNarBytes': len(ROOTFS),
+            'shippedBytes': len(COMPRESSED_ROOTFS),
             'topContributors': [{'storePath': '/nix/store/fixture',
                                  'narBytes': len(ROOTFS), 'closureBytes': len(ROOTFS)}],
         }
@@ -53,7 +53,8 @@ class GuestImageValidationTests(unittest.TestCase):
         validator.validate(self.image, self.architecture)
 
     def test_both_architectures_accept_matching_reports(self):
-        self.assertEqual(len(validator.SHIPPED_BYTES_CEILINGS), 2)
+        self.assertGreater(len(validator.SHIPPED_BYTES_CEILINGS), 0)
+        self.assertEqual(set(validator.SHIPPED_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
         for architecture in validator.SHIPPED_BYTES_CEILINGS:
             with self.subTest(architecture=architecture):
                 self.architecture = architecture
@@ -67,13 +68,13 @@ class GuestImageValidationTests(unittest.TestCase):
             self.validate()
 
     def test_rejects_zero_or_invalid_sizes(self):
-        for field, value in (('stagedBytes', 0), ('rootfsBytes', False),
-                             ('shippedBytes', -1), ('closureNarBytes', '17')):
+        for field, value in (('rootfsBytes', False), ('shippedBytes', -1)):
             with self.subTest(field=field):
                 self.report[field] = value
                 with self.assertRaisesRegex(ValueError, field):
                     self.validate()
-                self.report[field] = len(ROOTFS)
+                self.report[field] = (len(ROOTFS) if field == 'rootfsBytes'
+                                      else len(COMPRESSED_ROOTFS))
 
     def test_rejects_stale_report_sizes(self):
         for field in ('rootfsBytes', 'shippedBytes'):
@@ -91,34 +92,44 @@ class GuestImageValidationTests(unittest.TestCase):
                 self.manifest['arch'] = architecture
                 self.report['arch'] = architecture
                 with mock.patch.dict(validator.SHIPPED_BYTES_CEILINGS,
-                                     {architecture: len(ROOTFS) - 1}):
+                                     {architecture: len(COMPRESSED_ROOTFS) - 1}):
                     with self.assertRaisesRegex(ValueError, 'ceiling'):
                         self.validate()
 
     def test_accepts_rootfs_at_each_architecture_ceiling(self):
         self.assertGreater(len(validator.ROOTFS_BYTES_CEILINGS), 0)
         self.assertEqual(set(validator.ROOTFS_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
-        for architecture, ceiling in validator.ROOTFS_BYTES_CEILINGS.items():
+        for architecture in validator.ROOTFS_BYTES_CEILINGS:
             with self.subTest(architecture=architecture):
                 self.architecture = architecture
                 self.manifest['arch'] = architecture
-                self.manifest['rootfsUncompressedBytes'] = ceiling
                 self.report['arch'] = architecture
-                self.report['rootfsBytes'] = ceiling
-                self.validate()
+                with mock.patch.dict(validator.ROOTFS_BYTES_CEILINGS,
+                                     {architecture: len(ROOTFS)}):
+                    self.validate()
 
     def test_rejects_rootfs_above_each_architecture_ceiling(self):
         self.assertGreater(len(validator.ROOTFS_BYTES_CEILINGS), 0)
         self.assertEqual(set(validator.ROOTFS_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
-        for architecture, ceiling in validator.ROOTFS_BYTES_CEILINGS.items():
+        for architecture in validator.ROOTFS_BYTES_CEILINGS:
             with self.subTest(architecture=architecture):
                 self.architecture = architecture
                 self.manifest['arch'] = architecture
-                self.manifest['rootfsUncompressedBytes'] = ceiling + 1
                 self.report['arch'] = architecture
-                self.report['rootfsBytes'] = ceiling + 1
-                with self.assertRaisesRegex(ValueError, 'rootfs size exceeds'):
-                    self.validate()
+                with mock.patch.dict(validator.ROOTFS_BYTES_CEILINGS,
+                                     {architecture: len(ROOTFS) - 1}):
+                    with self.assertRaisesRegex(ValueError, 'rootfs size exceeds'):
+                        self.validate()
+
+    def test_rejects_rootfs_uncompressed_byte_count_mismatch(self):
+        self.manifest['rootfsUncompressedBytes'] += 1
+        with self.assertRaisesRegex(ValueError, 'rootfs size does not match manifest'):
+            self.validate()
+
+    def test_rejects_rootfs_uncompressed_digest_mismatch(self):
+        self.manifest['rootfsUncompressedSha256'] = digest(b'different-rootfs')
+        with self.assertRaisesRegex(ValueError, 'rootfs digest mismatch'):
+            self.validate()
 
     def test_rejects_corrupted_artifact(self):
         (self.image / 'rootfs.img.gz').write_bytes(b'corrupted')

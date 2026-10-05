@@ -147,13 +147,12 @@ PY
       debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
       cmp guest-manifest.json extracted-manifest.json
       gzip -n -9 -c rootfs.img > rootfs.img.gz
-      python3 - "$bytes" "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json
+      python3 - "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json
 import json
 import sys
 
-staged, raw, shipped = map(int, sys.argv[1:])
-print(json.dumps({'stagedBytes': staged, 'rootfsBytes': raw,
-                  'shippedBytes': shipped}, sort_keys=True))
+raw, shipped = map(int, sys.argv[1:])
+print(json.dumps({'rootfsBytes': raw, 'shippedBytes': shipped}, sort_keys=True))
 PY
     '';
     installPhase = ''

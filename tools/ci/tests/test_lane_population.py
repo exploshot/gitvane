@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import hashlib
 import re
@@ -15,6 +16,24 @@ SPEC.loader.exec_module(module)
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_tools_ci_python_inventory_matches_pin(self):
+        directory = Path(__file__).resolve().parent
+        files = sorted(directory.glob('test_*.py'))
+        names = sorted(
+            node.name
+            for file in files
+            for node in ast.walk(ast.parse(file.read_text()))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith('test_')
+        )
+        self.assertGreater(len(files), 0)
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), module.TOOLS_CI_TEST_COUNT)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(names).encode()).hexdigest(),
+            module.TOOLS_CI_TEST_DIGEST,
+        )
+
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))

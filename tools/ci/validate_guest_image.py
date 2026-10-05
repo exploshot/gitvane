@@ -1,4 +1,5 @@
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,8 @@ ROOTFS_BYTES_CEILINGS = {
     'x86_64-linux': X86_64_ROOTFS_BYTES_CEILING,
     'aarch64-linux': AARCH64_ROOTFS_BYTES_CEILING,
 }
-REPORT_SIZE_FIELDS = ('stagedBytes', 'rootfsBytes', 'shippedBytes', 'closureNarBytes')
+ROOTFS_READ_CHUNK_BYTES = 1024 * 1024
+REPORT_SIZE_FIELDS = ('rootfsBytes', 'shippedBytes')
 CONTRIBUTOR_SIZE_FIELDS = ('narBytes', 'closureBytes')
 
 
@@ -42,24 +44,33 @@ def validate(image, architecture):
             raise ValueError(f'{name} digest mismatch')
     for field in REPORT_SIZE_FIELDS:
         positive_integer(report, field)
-    positive_integer(report, 'closureMembers')
     contributors = report['topContributors']
     if not isinstance(contributors, list) or not contributors:
         raise ValueError('topContributors must be nonempty')
     for contributor in contributors:
         for field in CONTRIBUTOR_SIZE_FIELDS:
             positive_integer(contributor, field)
-    if report['rootfsBytes'] != positive_integer(manifest, 'rootfsUncompressedBytes'):
+    rootfs_bytes = 0
+    rootfs_digest = hashlib.sha256()
+    with gzip.open(image / 'rootfs.img.gz', 'rb') as artifact:
+        while chunk := artifact.read(ROOTFS_READ_CHUNK_BYTES):
+            rootfs_bytes += len(chunk)
+            rootfs_digest.update(chunk)
+    if rootfs_bytes != positive_integer(manifest, 'rootfsUncompressedBytes'):
         raise ValueError('rootfs size does not match manifest')
+    if rootfs_digest.hexdigest() != manifest['rootfsUncompressedSha256']:
+        raise ValueError('rootfs digest mismatch')
+    if report['rootfsBytes'] != rootfs_bytes:
+        raise ValueError('rootfs size does not match artifact')
     if report['shippedBytes'] != (image / 'rootfs.img.gz').stat().st_size:
         raise ValueError('shipped size does not match artifact')
     rootfs_ceiling = ROOTFS_BYTES_CEILINGS[architecture]
-    if report['rootfsBytes'] > rootfs_ceiling:
+    if rootfs_bytes > rootfs_ceiling:
         raise ValueError(f'rootfs size exceeds {architecture} ceiling of {rootfs_ceiling} bytes')
     ceiling = SHIPPED_BYTES_CEILINGS[architecture]
     if report['shippedBytes'] > ceiling:
         raise ValueError(f'shipped size exceeds {architecture} ceiling of {ceiling} bytes')
-    print(f'{architecture}: rootfs {report["rootfsBytes"]} bytes (ceiling {rootfs_ceiling}), '
+    print(f'{architecture}: rootfs {rootfs_bytes} bytes (ceiling {rootfs_ceiling}), '
           f'shipped {report["shippedBytes"]} bytes (ceiling {ceiling})')
 
 

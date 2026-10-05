@@ -40,8 +40,6 @@ if not members:
     raise SystemExit('empty guest closure')
 report = json.loads((image / 'size-report.json').read_text())
 report['arch'] = manifest['arch']
-report['closureMembers'] = len(members)
-report['closureNarBytes'] = sum(member['narBytes'] for member in members)
 report['topContributors'] = sorted(members, key=lambda member: member['narBytes'], reverse=True)[:limit]
 print(json.dumps(report, sort_keys=True, indent=2))
 PY

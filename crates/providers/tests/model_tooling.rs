@@ -156,7 +156,6 @@ fn local_model_endpoint_accepts_only_loopback_ip_literals_with_ports() {
         ("https://127.0.0.1:11434", false),
     ];
     assert_eq!(cases.len(), EXPECTED_ENDPOINT_CASES);
-    assert!(cases.len() > 0);
     for (raw, accepted) in cases {
         assert_eq!(LocalModelEndpoint::parse(raw).is_ok(), accepted, "{raw}");
     }
@@ -354,7 +353,6 @@ async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
         ),
     ];
     assert_eq!(cases.len(), EXPECTED_REFUSAL_CASES);
-    assert!(cases.len() > 0);
     for (status, body) in cases {
         let fake = FakeTransport::new(status, body);
         let error =
@@ -547,7 +545,6 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
         ),
     ];
     assert_eq!(cases.len(), EXPECTED_LIMIT_CASES);
-    assert!(cases.len() > 0);
     for (status, code, pairs, kind, reset, retryable) in cases {
         let signal = classify_limit(ModelVendor::OpenAi, &headers(&pairs), event(status, code))
             .expect("classify")
@@ -583,8 +580,9 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
     .expect("openai signal");
     assert_eq!(openai.reset(), estimated_reset(NOW_MS + 65_000));
     let duration_cases = [("6m0s", 360_000), ("20ms", 20)];
-    assert!(!duration_cases.is_empty());
+    let mut classified = 0;
     for (value, delta_ms) in duration_cases {
+        classified += 1;
         let openai = classify_limit(
             ModelVendor::OpenAi,
             &headers(&[("x-ratelimit-reset-requests", value)]),
@@ -594,6 +592,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
         .expect("OpenAI duration signal");
         assert_eq!(openai.reset(), estimated_reset(NOW_MS + delta_ms));
     }
+    assert_eq!(classified, duration_cases.len());
 }
 
 #[test]

@@ -580,9 +580,9 @@ describe('real binary repository workflow', () => {
     await browser.$('[data-ui="repo-source.open"]').click()
     await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
     await browser.$('[data-ui="repo.history"]').click()
-    const commitRow = await browser.$(`[data-commit-row][data-commit-sha="${expectedSha}"] [data-commit-row-select]`)
-    await commitRow.waitForDisplayed()
-    await commitRow.click()
+    const commitRowSelector = `[data-commit-row][data-commit-sha="${expectedSha}"] [data-commit-row-select]`
+    await browser.waitUntil(async () => await browser.$(commitRowSelector).isDisplayed())
+    await browser.$(commitRowSelector).click()
     await browser.$('.repo-inspector [data-commit-sha]').waitForDisplayed()
     await browser.waitUntil(async () => await browser.execute(() => {
       const viewport = document.querySelector('.repo-diff-slot .diff-viewport')

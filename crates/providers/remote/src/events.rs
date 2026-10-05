@@ -149,10 +149,10 @@ impl InvalidationReceiver {
                 if state.closed {
                     return Ok(None);
                 }
-                if !state.resync_pending {
-                    if let Some(event) = state.queue.pop_front() {
-                        return Ok(Some(event));
-                    }
+                if !state.resync_pending
+                    && let Some(event) = state.queue.pop_front()
+                {
+                    return Ok(Some(event));
                 }
             }
             notified.await;

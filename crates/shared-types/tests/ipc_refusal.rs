@@ -80,7 +80,7 @@ fn agent_tooling_refusals_preserve_distinct_stable_codes_and_safe_wire_shape() {
     assert_eq!(reasons.len(), match_driven_count);
 
     let mut codes = HashSet::new();
-    let mut seen_mappings = Vec::new();
+    let mut seen_mappings: Vec<(IpcRefusal, &'static str)> = Vec::new();
     for reason in reasons {
         let (expected_reason, code, wire_reason) = expected(reason);
         let error = Error::AgentTooling { reason };

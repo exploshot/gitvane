@@ -15,7 +15,6 @@ use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
 const COUNT_ECOSYSTEM_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ?";
 const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;
 const REVALIDATE_SQL: &str = "UPDATE sync_provenance SET fetched_at = ? WHERE ecosystem = ? AND revision = ? AND fetched_at <= ?";
-const COUNT_ADVISORIES_SQL: &str = "SELECT count(*) AS value FROM advisories";
 const DELETE_ECOSYSTEM_SQL: &str = "DELETE FROM sync_provenance WHERE ecosystem = ?";
 const INSERT_PROVENANCE_SQL: &str =
     "INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES (?, ?, ?)";
@@ -134,13 +133,6 @@ pub(super) fn occupied_bytes(connection: &mut SqliteConnection) -> Result<u64> {
     let row =
         diesel::sql_query(BYTES_SQL).get_result::<Scalar>(connection).map_err(database_error)?;
     u64::try_from(row.value).map_err(database_error)
-}
-
-pub(super) fn record_count(connection: &mut SqliteConnection) -> Result<i64> {
-    Ok(diesel::sql_query(COUNT_ADVISORIES_SQL)
-        .get_result::<Scalar>(connection)
-        .map_err(database_error)?
-        .value)
 }
 
 pub(super) fn delete_ecosystem(

@@ -252,8 +252,11 @@ fn subtask_progress(value: &Value) -> Result<Option<TrackerSubtaskProgress>> {
 }
 
 fn latest_comment(value: &Value, count: Option<u64>) -> Result<Option<TrackerLatestComment>> {
+    if count.is_none_or(|count| count > MAX_COMMENTS as u64) {
+        return Ok(None);
+    }
     let comments = optional_list(value, "comments")?;
-    if comments.len() > MAX_COMMENTS || count != Some(comments.len() as u64) {
+    if count != Some(comments.len() as u64) {
         return Ok(None);
     }
     let mut latest = None;

@@ -143,6 +143,20 @@ fn hovercard_incomplete_comment_collection_omits_latest_comment() {
 }
 
 #[test]
+fn hovercard_comment_collection_over_wire_limit_omits_latest_comment() {
+    let mut value = issue();
+    value["commentsCount"] = json!(1_001);
+    value["comments"] = json!(
+        (0..1_001)
+            .map(|index| json!({"created": index, "author": {"login": "alice"}}))
+            .collect::<Vec<_>>()
+    );
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.comment_count, Some(1_001));
+    assert_eq!(preview.latest_comment, None);
+}
+
+#[test]
 fn hovercard_absent_optional_fields_are_omitted() {
     let mut value = issue();
     for field in [
@@ -182,7 +196,7 @@ fn hovercard_malformed_and_over_limit_fields_report_paths() {
         ("links", json!((0..33).map(|_| json!({"direction": "BOTH", "linkType": {"name": "Relates"}, "issues": []})).collect::<Vec<_>>())),
         ("subtasks.issues", json!({"issues": [false]})),
         ("commentsCount", json!(-1)),
-        ("comments[0].created", json!([{"author": {"login": "alice"}, "created": "yesterday"}])),
+        ("comments[0].created", json!([{"author": {"login": "alice"}, "created": "yesterday"}, {"author": {"login": "bob"}, "created": 1}])),
     ];
     assert_eq!(cases.len(), 9);
     for (path, invalid) in cases {

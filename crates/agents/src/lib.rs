@@ -44,7 +44,8 @@ pub mod guest_mcp;
 pub mod microvm;
 mod run_lifecycle;
 pub use run_lifecycle::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, MicroVmBackendHandle, ReconcileObservation,
-    ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition,
-    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MicroVmBackendHandle,
+    ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle,
+    RunLifecycle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
+    RunnerStopVerdict, apply_run_transition,
 };

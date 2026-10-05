@@ -9,6 +9,7 @@ name = "agents"
 path = "src/lib.rs"
 
 [dependencies]
+base64 = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
 rustix = { workspace = true, features = ["fs", "pipe", "process"] }

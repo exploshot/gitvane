@@ -6,15 +6,19 @@ use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
     inspect_agent_worktree, remove_clean_agent_worktree, repository_identity,
 };
-use shared_errors::{AgentRunError, Error, LeaseError, MicroVmStage, Result, WorkerError};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmStage, Result, WorkerError,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
     RunStepKind, RunStepState, WorktreeDisposition,
 };
+use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     GuestExit, MicroVmSessionId, SessionEvent, TeardownReport, TeardownResidue,
 };
 use shared_types::remote_workers::WorkerOutcome;
+use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -313,6 +317,13 @@ pub struct RunContext {
     pub task: String,
     pub timing: WorkerTiming,
     pub launch: WorkerProcessLaunch,
+    pub guest_mcp: Option<GuestMcpAdmission>,
+}
+
+pub struct GuestMcpAdmission {
+    pub effective: EffectiveConfiguration,
+    pub activations: Vec<McpServerActivation>,
+    pub grant: RunToolGrant,
 }
 
 pub trait AgentRunner: Send + Sync {
@@ -350,6 +361,11 @@ impl AgentRunner for DirectProcessRunner {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", context.required_isolation),
                 }));
+            }
+            if context.guest_mcp.is_some() {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ServerActivationRejected,
+                });
             }
             let run_id = context.run_id;
             let attempt = context.attempt;

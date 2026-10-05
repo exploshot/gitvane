@@ -642,6 +642,7 @@ impl RunServices {
             task: prepared.task_ref.clone(),
             timing: self.launch.timing(),
             launch,
+            guest_mcp: None,
         };
         self.lifecycle
             .start(

@@ -12,6 +12,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
+use agents::guest_mcp::{
+    GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
+};
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
 };
@@ -25,24 +28,30 @@ use agents::microvm::session::{
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
 };
 use agents::{
-    AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
-    LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence, SystemLeaseClock,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, start_owned_contained_worker,
+    AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
+    GuestMcpAdmission, GuestTask, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence,
+    RunContext, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
+    AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
+    WorkerError, WorkerResult,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt, WorktreeId};
+use shared_types::agent_tooling::{GitVaneTool, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
     SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
 };
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerStream};
+use shared_types::repository_configuration::{
+    EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
+    McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+};
 use store::{MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
@@ -63,6 +72,17 @@ const INITIAL_COMMIT: &str = "initial";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const STOP_GRACE: Duration = Duration::from_millis(10);
+const SLOW_GUEST_MCP_EXCHANGE: Duration = Duration::from_secs(3);
+const GUEST_MCP_TEST_DEADLINE: Duration = Duration::from_millis(2500);
+const GUEST_MCP_SERVER_ID: &str = "server";
+const GUEST_REPLY_SEQUENCE_STEP: u64 = 1;
+const GUEST_MCP_HTTP_URL: &str = "http://127.0.0.1:4317/approved";
+const GUEST_MCP_TOOL_NAME: &str = "repository_status";
+const GUEST_MCP_EXPIRATION: i64 = i64::MAX;
+const GUEST_MCP_ACTIVATION_TIME: i64 = 1;
+const GUEST_MCP_FILE_PATH: &str = "tools/server";
+const GUEST_MCP_FILE_BYTES: &[u8] = b"\x7fELFguest executable bytes";
+const GUEST_MCP_FILE_MODE: u32 = 0o700;
 const DIGEST_BYTES: usize = 32;
 const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
@@ -833,6 +853,7 @@ enum Failure {
     SlowLaunch,
     SlowStdin,
     SlowMcp,
+    SlowGuestMcp,
     BadProfileAck,
     StaleProfileAck,
     NoRevokeReply,
@@ -1137,6 +1158,17 @@ struct FakeTransport {
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
 }
 
+fn guest_mcp_reply(frame: &GuestFrame, payload: Vec<u8>) -> Result<GuestFrame> {
+    GuestFrame::new(
+        agents::microvm::protocol::GuestChannel::Control,
+        frame.session_id().clone(),
+        *frame.nonce(),
+        frame.sequence() + GUEST_REPLY_SEQUENCE_STEP,
+        payload,
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+}
+
 impl GuestTransport for FakeTransport {
     fn handshake(
         &self,
@@ -1190,6 +1222,39 @@ impl GuestTransport for FakeTransport {
     }
 
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame> {
+        if frame.payload().starts_with(b"mcp-revoke:")
+            && self.failure == Some(Failure::SlowGuestMcp)
+        {
+            std::thread::sleep(SLOW_GUEST_MCP_EXCHANGE);
+        }
+        if let Some(server_id) = frame.payload().strip_prefix(b"mcp-revoke:") {
+            self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
+            let mut reply = b"mcp-revoked:".to_vec();
+            reply.extend_from_slice(server_id);
+            return guest_mcp_reply(&frame, reply);
+        }
+        if let Some(payload) = frame.payload().strip_prefix(b"mcp-install:") {
+            self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
+            let command: serde_json::Value = serde_json::from_slice(payload).expect("install JSON");
+            let mut reply = b"mcp-installed:".to_vec();
+            reply.extend_from_slice(command["serverId"].as_str().expect("server id").as_bytes());
+            reply.push(b':');
+            reply.extend_from_slice(
+                command["definitionDigest"].as_str().expect("definition digest").as_bytes(),
+            );
+            return guest_mcp_reply(&frame, reply);
+        }
+        if let Some(payload) = frame.payload().strip_prefix(b"mcp-file:") {
+            self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
+            let command: serde_json::Value = serde_json::from_slice(payload).expect("file JSON");
+            let mut reply = b"mcp-file-received:".to_vec();
+            reply.extend_from_slice(command["serverId"].as_str().expect("server id").as_bytes());
+            reply.push(b':');
+            reply.extend_from_slice(
+                command["index"].as_u64().expect("chunk index").to_string().as_bytes(),
+            );
+            return guest_mcp_reply(&frame, reply);
+        }
         self.log.lock().expect("log").push("profile_exchange");
         self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
         let prefix = if frame.payload().starts_with(b"oauth-install:") {
@@ -2155,6 +2220,291 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(!task.is_finished());
     task.await.expect("mcp write task").expect("mcp write");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
+    let fixture = Fixture::new(None);
+    let definition = McpServerDefinition {
+        id: GUEST_MCP_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStreamableHttp,
+        executable: GUEST_MCP_HTTP_URL.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    let effective = guest_mcp_effective(definition.clone());
+    let configuration_digest =
+        effective_configuration_digest(&effective).expect("effective digest");
+    let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
+        "repositoryIdentity": fixture.worktree.repository_id.clone(),
+        "serverId": GUEST_MCP_SERVER_ID,
+        "definitionDigest": definition.definition_digest(&fixture.worktree.canonical_path).expect("definition digest"),
+        "active": true,
+        "updatedAtMs": GUEST_MCP_ACTIVATION_TIME,
+    })).expect("activation");
+    let run_id = fixture.spec.description().run_id;
+    let grant = RunToolGrant::new(
+        run_id,
+        FENCE,
+        configuration_digest,
+        vec![GitVaneTool::RepositoryStatus],
+        GUEST_MCP_EXPIRATION,
+    )
+    .expect("grant");
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let frames = Arc::clone(&fixture.profile_frames);
+    let context = RunContext {
+        run_id,
+        attempt: RunAttempt::new(1),
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let handle = runner.start(context).await.expect("run start");
+    assert!(frames.lock().expect("frames").iter().any(|frame| frame.starts_with(b"mcp-install:")));
+    runner.stop(&handle).await.expect("run stop");
+    assert!(frames.lock().expect("frames").iter().any(|frame| frame == b"mcp-revoke:server"));
+}
+
+#[tokio::test]
+async fn opening_repository_and_starting_session_launches_no_guest_mcp_server() {
+    let fixture = Fixture::new(None);
+    let checkout = fixture._root.path().join("checkout");
+    let opened = git_engine::discover_repository_root(&checkout, false).expect("repository open");
+    assert_eq!(opened, checkout);
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(frames.lock().expect("frames").is_empty());
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert!(frames.lock().expect("frames").is_empty());
+}
+
+#[tokio::test]
+async fn guest_mcp_install_protocol_carries_admitted_destination_and_tools() {
+    let fixture = Fixture::new(None);
+    let definition = McpServerDefinition {
+        id: GUEST_MCP_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStreamableHttp,
+        executable: GUEST_MCP_HTTP_URL.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    let effective = guest_mcp_effective(definition.clone());
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, run, activation, grant, _root) =
+        guest_mcp_session(fixture, &definition, &effective).await;
+    let config = prepare_guest_servers(&run, &effective, &[activation], &grant).expect("admit");
+    assert_eq!(config.servers().len(), 1);
+    let sent = frames.lock().expect("frames");
+    let install =
+        sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-install:")).expect("install request");
+    let payload: serde_json::Value = serde_json::from_slice(install).expect("install JSON");
+    assert_eq!(payload["httpDestination"].as_str(), Some(GUEST_MCP_HTTP_URL));
+    assert_eq!(payload["approvedTools"], serde_json::json!([GUEST_MCP_TOOL_NAME]));
+    drop(sent);
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert!(frames.lock().expect("frames").iter().any(|frame| frame == b"mcp-revoke:server"));
+}
+
+#[tokio::test]
+async fn guest_mcp_file_protocol_sends_immutable_content_and_digest() {
+    let fixture = Fixture::new(None);
+    let file = fixture.worktree.canonical_path.join(GUEST_MCP_FILE_PATH);
+    fs::create_dir(file.parent().expect("tools directory")).expect("tools directory");
+    fs::write(&file, GUEST_MCP_FILE_BYTES).expect("executable");
+    fs::set_permissions(&file, fs::Permissions::from_mode(GUEST_MCP_FILE_MODE))
+        .expect("executable mode");
+    let definition = McpServerDefinition {
+        id: GUEST_MCP_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: GUEST_MCP_FILE_PATH.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    let effective = guest_mcp_effective(definition.clone());
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, run, activation, grant, _root) =
+        guest_mcp_session(fixture, &definition, &effective).await;
+    prepare_guest_servers(&run, &effective, &[activation], &grant).expect("admit");
+    let sent = frames.lock().expect("frames");
+    let file_frame =
+        sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-file:")).expect("file transfer");
+    let payload: serde_json::Value = serde_json::from_slice(file_frame).expect("file JSON");
+    let digest = format!("{:x}", sha2::Sha256::digest(GUEST_MCP_FILE_BYTES));
+    assert_eq!(payload["repositoryFileSha256"].as_str(), Some(digest.as_str()));
+    let encoded = payload["bytesBase64"].as_str().expect("file bytes");
+    use base64::Engine;
+    let transferred = base64::engine::general_purpose::STANDARD.decode(encoded).expect("base64");
+    assert_eq!(transferred.as_slice(), GUEST_MCP_FILE_BYTES);
+    let install =
+        sent.iter().find_map(|frame| frame.strip_prefix(b"mcp-install:")).expect("install request");
+    let command: serde_json::Value = serde_json::from_slice(install).expect("install JSON");
+    assert_eq!(command["verifyRepositoryFileBeforeExec"], true);
+    assert_eq!(command["repositoryFileBytesLen"].as_u64(), Some(GUEST_MCP_FILE_BYTES.len() as u64));
+    drop(sent);
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+fn guest_mcp_effective(definition: McpServerDefinition) -> EffectiveConfiguration {
+    EffectiveConfiguration {
+        schema_version: REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+        applied_scopes: Vec::new(),
+        rules: Vec::new(),
+        skills: Vec::new(),
+        mcp_policy: McpPolicy {
+            default_decision: McpDecision::Deny,
+            entries: vec![McpPolicyEntry {
+                server: definition.id.clone(),
+                tool: GUEST_MCP_TOOL_NAME.to_owned(),
+                decision: McpDecision::Allow,
+            }],
+        },
+        mcp_servers: vec![definition],
+    }
+}
+
+async fn guest_mcp_session(
+    fixture: Fixture,
+    definition: &McpServerDefinition,
+    effective: &EffectiveConfiguration,
+) -> (Arc<MicroVmSession>, GuestMcpRun, McpServerActivation, RunToolGrant, TempDir) {
+    let root = fixture.worktree.canonical_path.clone();
+    let repository_identity = fixture.worktree.repository_id.clone();
+    let run_id = fixture.spec.description().run_id;
+    let digest = effective_configuration_digest(effective).expect("effective digest");
+    let definition_digest = definition.definition_digest(&root).expect("definition digest");
+    let activation = serde_json::from_value(serde_json::json!({
+        "repositoryIdentity": repository_identity.clone(),
+        "serverId": definition.id.as_str(),
+        "definitionDigest": definition_digest,
+        "active": true,
+        "updatedAtMs": GUEST_MCP_ACTIVATION_TIME,
+    }))
+    .expect("activation");
+    let grant = RunToolGrant::new(
+        run_id,
+        FENCE,
+        digest.clone(),
+        vec![GitVaneTool::RepositoryStatus],
+        GUEST_MCP_EXPIRATION,
+    )
+    .expect("grant");
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let session = Arc::new(session);
+    let vm: Arc<dyn GuestMcpVm> = session.clone();
+    let run = GuestMcpRun::new(
+        run_id,
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_identity,
+        digest,
+        root,
+        vm,
+    )
+    .expect("guest run");
+    (session, run, activation, grant, fixture._root)
+}
+
+#[tokio::test]
+async fn stopping_session_revokes_registered_guest_server() {
+    let fixture = Fixture::new(None);
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    session.mark_guest_mcp_server(GUEST_MCP_SERVER_ID).expect("register server");
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert!(frames.lock().expect("frames").iter().any(|payload| payload == b"mcp-revoke:server"));
+}
+
+#[tokio::test]
+async fn dropping_session_revokes_registered_guest_server() {
+    let fixture = Fixture::new(None);
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    session.mark_guest_mcp_server(GUEST_MCP_SERVER_ID).expect("register server");
+    drop(session);
+    tokio::time::timeout(GUEST_MCP_TEST_DEADLINE, async {
+        loop {
+            if frames.lock().expect("frames").iter().any(|payload| payload == b"mcp-revoke:server")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("guest revocation");
+}
+
+#[tokio::test]
+async fn guest_mcp_exchange_times_out_and_closes_session() {
+    let fixture = Fixture::new(Some(Failure::SlowGuestMcp));
+    let run_id = fixture.spec.description().run_id;
+    let worktree_path = fixture.worktree.canonical_path.clone();
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let started = Instant::now();
+    let result = session.exchange_guest_mcp_command(
+        run_id,
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        &worktree_path,
+        b"mcp-revoke:server",
+        b"mcp-revoked:server",
+    );
+    assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::TimedOut })));
+    assert!(started.elapsed() < GUEST_MCP_TEST_DEADLINE);
+    assert!(
+        session
+            .exchange_guest_mcp_command(
+                run_id,
+                RepositoryLeaseFence::new(FENCE).expect("fence"),
+                &worktree_path,
+                b"mcp-revoke:server",
+                b"mcp-revoked:server",
+            )
+            .is_err()
+    );
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

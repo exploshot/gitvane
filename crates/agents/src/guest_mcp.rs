@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -21,6 +22,9 @@ const INSTALL_COMMAND: &[u8] = b"mcp-install:";
 const INSTALLED_REPLY: &[u8] = b"mcp-installed:";
 const REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const REVOKED_REPLY: &[u8] = b"mcp-revoked:";
+const FILE_COMMAND: &[u8] = b"mcp-file:";
+const FILE_REPLY: &[u8] = b"mcp-file-received:";
+const FILE_CHUNK_BYTES: usize = 32 * 1024;
 const REPOSITORY_EXECUTABLE_PREFIX: &str = "./";
 const FIXED_GUEST_EXECUTABLE_IDS: &[&str] = &["gitvane-mcp-server"];
 const TOOL_REPOSITORY_STATUS: &str = "repository_status";
@@ -57,6 +61,8 @@ pub struct GuestMcpLaunch {
     approved_tools: Vec<GitVaneTool>,
     resources: Option<RepositoryResources>,
     repository_file_sha256: Option<String>,
+    repository_file_bytes: Option<Vec<u8>>,
+    http_destination: Option<String>,
 }
 
 impl GuestMcpLaunch {
@@ -79,9 +85,17 @@ impl GuestMcpLaunch {
     pub fn repository_file_sha256(&self) -> Option<&str> {
         self.repository_file_sha256.as_deref()
     }
+
+    pub fn repository_file_bytes(&self) -> Option<&[u8]> {
+        self.repository_file_bytes.as_deref()
+    }
+
+    pub fn http_destination(&self) -> Option<&str> {
+        self.http_destination.as_deref()
+    }
 }
 
-fn repository_file_sha256(resources: &mut RepositoryResources) -> Result<String> {
+fn repository_file_content(resources: &mut RepositoryResources) -> Result<(String, Vec<u8>)> {
     let file = resources
         .executable
         .as_mut()
@@ -95,7 +109,7 @@ fn repository_file_sha256(resources: &mut RepositoryResources) -> Result<String>
     file.rewind().map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; FILE_DIGEST_BUFFER_BYTES];
-    let mut count = 0usize;
+    let mut bytes = Vec::new();
     loop {
         let read = file
             .read(&mut buffer)
@@ -103,16 +117,24 @@ fn repository_file_sha256(resources: &mut RepositoryResources) -> Result<String>
         if read == 0 {
             break;
         }
-        count = count
+        let count = bytes
+            .len()
             .checked_add(read)
             .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
         if count > MAX_MCP_EXECUTABLE_FILE_BYTES {
             return Err(rejected(AgentToolingRejection::ServerActivationRejected));
         }
         hasher.update(&buffer[..read]);
+        bytes.extend_from_slice(&buffer[..read]);
     }
     file.rewind().map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok((format!("{:x}", hasher.finalize()), bytes))
+}
+
+pub fn effective_configuration_digest(effective: &EffectiveConfiguration) -> Result<String> {
+    let encoded = serde_json::to_vec(effective)
+        .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    Ok(format!("{:x}", Sha256::digest(encoded)))
 }
 
 pub trait GuestMcpVm: Send + Sync {
@@ -240,6 +262,7 @@ pub fn prepare_guest_servers(
     if grant.run_id() != run.run_id
         || grant.fence() != run.fence.get()
         || grant.configuration_digest() != run.configuration_digest
+        || grant.configuration_digest() != effective_configuration_digest(&effective)?
         || now_ms >= grant.expires_at_ms() as u128
     {
         return Err(rejected(AgentToolingRejection::StaleGrant));
@@ -287,7 +310,11 @@ pub fn prepare_guest_servers(
         } else {
             None
         };
-        let repository_file_sha256 = resources.as_mut().map(repository_file_sha256).transpose()?;
+        let content = resources.as_mut().map(repository_file_content).transpose()?;
+        let (repository_file_sha256, repository_file_bytes) = match content {
+            Some((digest, bytes)) => (Some(digest), Some(bytes)),
+            None => (None, None),
+        };
         let approved_tools: Vec<_> = grant
             .approved_tools()
             .iter()
@@ -305,7 +332,7 @@ pub fn prepare_guest_servers(
             GuestMcpServer {
                 id: definition.id.clone(),
                 transport: definition.transport,
-                destination,
+                destination: destination.clone(),
                 approved_tools: approved_tools.clone(),
             },
             GuestMcpLaunch {
@@ -314,6 +341,8 @@ pub fn prepare_guest_servers(
                 approved_tools,
                 resources,
                 repository_file_sha256,
+                repository_file_bytes,
+                http_destination: destination.clone(),
             },
         ));
     }
@@ -369,6 +398,9 @@ struct GuestInstall<'a> {
     server_id: &'a str,
     definition_digest: &'a str,
     repository_file_sha256: Option<&'a str>,
+    repository_file_bytes_len: Option<usize>,
+    verify_repository_file_before_exec: bool,
+    http_destination: Option<&'a str>,
     transport: McpServerTransport,
     target: GuestLaunchTarget,
     executable: &'a str,
@@ -376,6 +408,16 @@ struct GuestInstall<'a> {
     env_refs: &'a [shared_types::repository_configuration::McpSecretReference],
     workdir: Option<&'a str>,
     approved_tools: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestFileChunk<'a> {
+    server_id: &'a str,
+    definition_digest: &'a str,
+    repository_file_sha256: &'a str,
+    index: usize,
+    bytes_base64: String,
 }
 
 impl GuestMcpVm for MicroVmSession {
@@ -387,6 +429,22 @@ impl GuestMcpVm for MicroVmSession {
         launch: &GuestMcpLaunch,
     ) -> Result<()> {
         let definition = &launch.definition;
+        if launch.approved_tools.is_empty()
+            || (definition.transport == McpServerTransport::GuestStreamableHttp
+                && launch.http_destination() != Some(definition.executable.as_str()))
+            || (definition.transport == McpServerTransport::GuestStdio
+                && launch.http_destination().is_some())
+        {
+            return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
+        }
+        if let Some(bytes) = launch.repository_file_bytes() {
+            let digest = format!("{:x}", Sha256::digest(bytes));
+            if launch.repository_file_sha256() != Some(digest.as_str()) {
+                return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
+            }
+        } else if launch.repository_file_sha256().is_some() {
+            return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
+        }
         let target = match definition.transport {
             McpServerTransport::GuestStreamableHttp => GuestLaunchTarget::ProxyUrl,
             McpServerTransport::GuestStdio if launch.repository_file_sha256.is_some() => {
@@ -398,6 +456,9 @@ impl GuestMcpVm for MicroVmSession {
             server_id: &definition.id,
             definition_digest: &launch.definition_digest,
             repository_file_sha256: launch.repository_file_sha256(),
+            repository_file_bytes_len: launch.repository_file_bytes().map(<[u8]>::len),
+            verify_repository_file_before_exec: launch.repository_file_bytes().is_some(),
+            http_destination: launch.http_destination(),
             transport: definition.transport,
             target,
             executable: &definition.executable,
@@ -406,6 +467,29 @@ impl GuestMcpVm for MicroVmSession {
             workdir: definition.workdir.as_deref(),
             approved_tools: launch.approved_tools.iter().copied().map(tool_name).collect(),
         };
+        self.mark_guest_mcp_server(&definition.id)?;
+        if let (Some(bytes), Some(digest)) =
+            (launch.repository_file_bytes(), launch.repository_file_sha256())
+        {
+            for (index, chunk) in bytes.chunks(FILE_CHUNK_BYTES).enumerate() {
+                let file = GuestFileChunk {
+                    server_id: &definition.id,
+                    definition_digest: &launch.definition_digest,
+                    repository_file_sha256: digest,
+                    index,
+                    bytes_base64: base64::engine::general_purpose::STANDARD.encode(chunk),
+                };
+                let encoded = serde_json::to_vec(&file)
+                    .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
+                let mut payload = FILE_COMMAND.to_vec();
+                payload.extend_from_slice(&encoded);
+                let mut reply = FILE_REPLY.to_vec();
+                reply.extend_from_slice(definition.id.as_bytes());
+                reply.push(b':');
+                reply.extend_from_slice(index.to_string().as_bytes());
+                self.exchange_guest_mcp_command(run_id, fence, repository_root, &payload, &reply)?;
+            }
+        }
         let encoded = serde_json::to_vec(&command)
             .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
         let mut payload = INSTALL_COMMAND.to_vec();
@@ -428,6 +512,7 @@ impl GuestMcpVm for MicroVmSession {
         payload.extend_from_slice(server_id.as_bytes());
         let mut reply = REVOKED_REPLY.to_vec();
         reply.extend_from_slice(server_id.as_bytes());
-        self.exchange_guest_mcp_command(run_id, fence, repository_root, &payload, &reply)
+        self.exchange_guest_mcp_command(run_id, fence, repository_root, &payload, &reply)?;
+        self.unmark_guest_mcp_server(server_id)
     }
 }

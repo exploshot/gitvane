@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::Read;
 use std::io::Write;
@@ -14,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::AgentRunError;
 use shared_errors::microvm::ResidueKind;
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{
+    AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
+};
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
@@ -23,6 +26,7 @@ use shared_types::microvm::{
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
 use tokio::sync::{mpsc, watch};
 
+use crate::guest_mcp::{GuestMcpRun, GuestMcpVm, prepare_guest_servers, stop_guest_servers};
 use crate::{
     AgentRunFuture, AgentRunner, MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle,
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
@@ -56,6 +60,10 @@ const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
 const CONTROL_STOP_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+const GUEST_MCP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
+const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
+const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
+const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
@@ -546,6 +554,7 @@ struct SessionInner {
     status_tx: watch::Sender<RunnerLiveness>,
     stopped_tx: watch::Sender<bool>,
     profile_cli: Option<String>,
+    guest_mcp_servers: Mutex<BTreeSet<String>>,
 }
 
 pub struct MicroVmSession {
@@ -995,6 +1004,7 @@ impl MicroVmSession {
             status_tx,
             stopped_tx,
             profile_cli,
+            guest_mcp_servers: Mutex::new(BTreeSet::new()),
         });
         tokio::spawn(monitor(Arc::clone(&inner)));
         Ok((Self { inner }, events))
@@ -1017,12 +1027,26 @@ impl MicroVmSession {
     }
 
     pub fn into_run_handle(self, events: SessionEvents, attempt: RunAttempt) -> Result<RunHandle> {
+        Arc::new(self).into_run_handle_with_guest(events, attempt, None)
+    }
+
+    fn into_run_handle_with_guest(
+        self: Arc<Self>,
+        events: SessionEvents,
+        attempt: RunAttempt,
+        guest_mcp: Option<GuestMcpRun>,
+    ) -> Result<RunHandle> {
         let run_id = self.inner.description.run_id;
         let status = self.inner.status_tx.subscribe();
         RunHandle::micro_vm(
             run_id,
             attempt,
-            Box::new(RunnerVmHandle { session: self, status, events: Mutex::new(Some(events)) }),
+            Box::new(RunnerVmHandle {
+                session: self,
+                guest_mcp,
+                status,
+                events: Mutex::new(Some(events)),
+            }),
         )
     }
 
@@ -1102,7 +1126,7 @@ impl MicroVmSession {
         })
     }
 
-    pub(crate) fn exchange_guest_mcp_command(
+    pub fn exchange_guest_mcp_command(
         &self,
         run_id: AgentRunId,
         fence: RepositoryLeaseFence,
@@ -1142,7 +1166,7 @@ impl MicroVmSession {
             .sequence()
             .checked_add(OUTPUT_SEQUENCE_STEP)
             .ok_or_else(|| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
-        let reply = self.inner.services.transport.exchange(frame)?;
+        let reply = bounded_guest_mcp_exchange(&self.inner, frame)?;
         if reply.channel() != GuestChannel::Control
             || reply.session_id() != &self.inner.description.session_id
             || reply.nonce() != &self.inner.nonce
@@ -1151,6 +1175,17 @@ impl MicroVmSession {
         {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
+        Ok(())
+    }
+
+    pub fn mark_guest_mcp_server(&self, server_id: &str) -> Result<()> {
+        lock(&self.inner.guest_mcp_servers, &self.inner.description.session_id)?
+            .insert(server_id.to_owned());
+        Ok(())
+    }
+
+    pub(crate) fn unmark_guest_mcp_server(&self, server_id: &str) -> Result<()> {
+        lock(&self.inner.guest_mcp_servers, &self.inner.description.session_id)?.remove(server_id);
         Ok(())
     }
 
@@ -1308,6 +1343,50 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
     }
 }
 
+fn bounded_guest_mcp_exchange(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<GuestFrame> {
+    let transport = Arc::clone(&inner.services.transport);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let _exchange = std::thread::Builder::new()
+        .spawn(move || {
+            let _ = sender.send(transport.exchange(frame));
+        })
+        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })?;
+    receiver.recv_timeout(GUEST_MCP_EXCHANGE_TIMEOUT).map_err(|_| {
+        inner.stopping.store(true, Ordering::Release);
+        Error::AgentTooling { reason: AgentToolingRejection::TimedOut }
+    })?
+}
+
+fn revoke_guest_mcp_server(inner: &Arc<SessionInner>, server_id: &str) -> Result<()> {
+    let id = &inner.description.session_id;
+    let mut payload = GUEST_MCP_REVOKE_COMMAND.to_vec();
+    payload.extend_from_slice(server_id.as_bytes());
+    let frame = GuestFrame::new(
+        GuestChannel::Control,
+        id.clone(),
+        inner.nonce,
+        inner.next_sequence()?,
+        payload,
+        FrameLimits::default(),
+    )?;
+    let expected_sequence = frame
+        .sequence()
+        .checked_add(OUTPUT_SEQUENCE_STEP)
+        .ok_or_else(|| failed(MicroVmStage::Stream, id))?;
+    let reply = bounded_guest_mcp_exchange(inner, frame)?;
+    let mut expected_reply = GUEST_MCP_REVOKED_REPLY.to_vec();
+    expected_reply.extend_from_slice(server_id.as_bytes());
+    if reply.channel() != GuestChannel::Control
+        || reply.session_id() != id
+        || reply.nonce() != &inner.nonce
+        || reply.sequence() != expected_sequence
+        || reply.payload() != expected_reply
+    {
+        return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+    }
+    Ok(())
+}
+
 async fn stop_inner(inner: &Arc<SessionInner>, grace: Duration) -> Result<TeardownReport> {
     stop_inner_with_failure(inner, grace, false).await
 }
@@ -1323,8 +1402,20 @@ async fn stop_inner_with_failure(
         return report_result(report.clone());
     }
     let traffic = inner.traffic_lock.lock().await;
+    let server_ids: Vec<String> = lock(&inner.guest_mcp_servers, id)?.iter().cloned().collect();
+    let mut guest_mcp_revocation_failed = false;
+    for server_id in server_ids {
+        if revoke_guest_mcp_server(inner, &server_id).is_err() {
+            guest_mcp_revocation_failed = true;
+        } else {
+            lock(&inner.guest_mcp_servers, id)?.remove(&server_id);
+        }
+    }
     inner.stopping.store(true, Ordering::Release);
     let mut residue = Vec::new();
+    if guest_mcp_revocation_failed {
+        residue.push(residue_step(ResidueKind::Socket, id, GUEST_MCP_RESIDUE));
+    }
     if let Some(cli) = &inner.profile_cli {
         let sequence = inner.next_sequence()?;
         if revoke_profile(&inner.services, id, inner.nonce, cli, sequence).await.is_err() {
@@ -2083,7 +2174,8 @@ impl MicroVmRunner {
 }
 
 struct RunnerVmHandle {
-    session: MicroVmSession,
+    session: Arc<MicroVmSession>,
+    guest_mcp: Option<GuestMcpRun>,
     status: watch::Receiver<RunnerLiveness>,
     events: Mutex<Option<SessionEvents>>,
 }
@@ -2118,7 +2210,12 @@ impl MicroVmBackendHandle for RunnerVmHandle {
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let inner = Arc::clone(&self.session.inner);
-        Box::pin(async move { stop_inner(&inner, DEFAULT_STOP_GRACE).await })
+        let revoked = self.guest_mcp.as_ref().map(stop_guest_servers).transpose();
+        Box::pin(async move {
+            let report = stop_inner(&inner, DEFAULT_STOP_GRACE).await?;
+            revoked?;
+            Ok(report)
+        })
     }
 }
 
@@ -2149,9 +2246,14 @@ impl AgentRunner for MicroVmRunner {
                 architecture,
                 digest,
             )?;
+            let run_id = context.run_id;
+            let fence = context.lease_fence;
+            let repository_identity = context.worktree.repository_id.clone();
+            let worktree_path = context.worktree.canonical_path.clone();
+            let admission = context.guest_mcp;
             let mut spec = SessionSpec::new(
                 description,
-                context.lease_fence,
+                fence,
                 context.worktree,
                 PathBuf::from(context.repository_path),
                 artifacts,
@@ -2163,7 +2265,37 @@ impl AgentRunner for MicroVmRunner {
             }
             let attempt = context.attempt;
             let (session, events) = MicroVmSession::start(spec, services).await?;
-            let handle = session.into_run_handle(events, attempt)?;
+            let session = Arc::new(session);
+            let guest_mcp = if let Some(admission) = admission {
+                let vm: Arc<dyn GuestMcpVm> = session.clone();
+                let run = match GuestMcpRun::new(
+                    run_id,
+                    fence,
+                    repository_identity,
+                    admission.grant.configuration_digest().to_owned(),
+                    worktree_path,
+                    vm,
+                ) {
+                    Ok(run) => run,
+                    Err(error) => {
+                        session.stop(DEFAULT_STOP_GRACE).await?;
+                        return Err(error);
+                    }
+                };
+                if let Err(error) = prepare_guest_servers(
+                    &run,
+                    &admission.effective,
+                    &admission.activations,
+                    &admission.grant,
+                ) {
+                    session.stop(DEFAULT_STOP_GRACE).await?;
+                    return Err(error);
+                }
+                Some(run)
+            } else {
+                None
+            };
+            let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;
             let mut events = handle.take_micro_vm_events()?;
             tokio::spawn(async move { while events.recv().await.is_some() {} });
             Ok(handle)

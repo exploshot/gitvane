@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use agents::RepositoryLeaseFence;
 use agents::guest_mcp::{
-    GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers, stop_guest_servers,
+    GuestMcpLaunch, GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
+    stop_guest_servers,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{GitVaneTool, McpServerActivation, RunToolGrant};
@@ -23,8 +25,6 @@ const RUN_ID_BYTES: usize = 16;
 const FENCE: u64 = 17;
 const STALE_FENCE: u64 = FENCE + 1;
 const REPOSITORY_ID: &str = "repository-1";
-const CONFIGURATION_DIGEST: &str =
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SERVER_ID: &str = "repository-mcp";
 const SERVER_PATH: &str = "tools/server";
 const FIXED_GUEST_EXECUTABLE: &str = "gitvane-mcp-server";
@@ -38,7 +38,8 @@ const EXPIRATION: i64 = i64::MAX;
 const ACTIVATION_TIME: i64 = 1;
 const EXPECTED_LAUNCHES: usize = 1;
 const EXPECTED_REVOKES: usize = 1;
-const CASE_FLOOR: usize = 2;
+const EXECUTABLE_BYTES: &[u8] = b"\x7fELFguest executable bytes";
+const REPLACEMENT_BYTES: &[u8] = b"\x7fELFreplacement executable bytes";
 
 #[derive(Default)]
 struct FakeVm {
@@ -46,6 +47,8 @@ struct FakeVm {
     active: Mutex<BTreeSet<String>>,
     revokes: Mutex<Vec<String>>,
     destinations: Mutex<Vec<(String, String)>>,
+    received_files: Mutex<Vec<(String, Vec<u8>)>>,
+    replace_file_on_launch: Mutex<bool>,
 }
 
 impl FakeVm {
@@ -80,7 +83,7 @@ impl GuestMcpVm for FakeVm {
         &self,
         _run_id: AgentRunId,
         _fence: RepositoryLeaseFence,
-        _repository_root: &Path,
+        repository_root: &Path,
         launch: &GuestMcpLaunch,
     ) -> Result<()> {
         if launch.approved_tools().is_empty() {
@@ -94,6 +97,29 @@ impl GuestMcpVm for FakeVm {
             return Err(Error::AgentTooling {
                 reason: AgentToolingRejection::ServerActivationRejected,
             });
+        }
+        if *self.replace_file_on_launch.lock().expect("replacement flag") {
+            fs::write(repository_root.join(SERVER_PATH), REPLACEMENT_BYTES)
+                .expect("replace executable after validation");
+        }
+        if let Some(expected_digest) = launch.repository_file_sha256() {
+            let bytes = launch.repository_file_bytes().ok_or(Error::AgentTooling {
+                reason: AgentToolingRejection::ServerLaunchRejected,
+            })?;
+            if format!("{:x}", Sha256::digest(bytes)) != expected_digest {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ServerLaunchRejected,
+                });
+            }
+            self.received_files
+                .lock()
+                .expect("received files")
+                .push((expected_digest.to_owned(), bytes.to_vec()));
+        }
+        if launch.definition().transport == McpServerTransport::GuestStreamableHttp
+            && launch.http_destination() != Some(launch.definition().executable.as_str())
+        {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }
         self.launches.lock().expect("launch log").push(launch.definition().id.clone());
         self.active.lock().expect("active").insert(launch.definition().id.clone());
@@ -128,17 +154,22 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_effective(&effective(repository_server(), TOOL_NAME))
+    }
+
+    fn with_effective(configuration: &EffectiveConfiguration) -> Self {
         let repository = tempfile::tempdir().expect("repository fixture");
         fs::create_dir(repository.path().join("tools")).expect("tools directory");
         write_executable(&repository.path().join(SERVER_PATH));
         let vm = Arc::new(FakeVm::default());
         let run_id = AgentRunId::from_bytes([RUN_SEED; RUN_ID_BYTES]);
+        let digest = effective_configuration_digest(configuration).expect("effective digest");
         let vm_boundary: Arc<dyn GuestMcpVm> = vm.clone();
         let run = GuestMcpRun::new(
             run_id,
             RepositoryLeaseFence::new(FENCE).expect("fence"),
             REPOSITORY_ID.to_owned(),
-            CONFIGURATION_DIGEST.to_owned(),
+            digest.clone(),
             repository.path().to_path_buf(),
             vm_boundary,
         )
@@ -146,7 +177,7 @@ impl Fixture {
         let grant = RunToolGrant::new(
             run_id,
             FENCE,
-            CONFIGURATION_DIGEST.to_owned(),
+            digest,
             vec![GitVaneTool::RepositoryStatus],
             EXPIRATION,
         )
@@ -168,7 +199,7 @@ impl Fixture {
 }
 
 fn write_executable(path: &Path) {
-    fs::write(path, b"\x7fELFguest executable bytes").expect("write executable");
+    fs::write(path, EXECUTABLE_BYTES).expect("write executable");
     fs::set_permissions(path, fs::Permissions::from_mode(EXECUTABLE_MODE))
         .expect("mark executable");
 }
@@ -243,9 +274,23 @@ fn unopened_and_changed_definitions_never_launch() {
 }
 
 #[test]
+fn grant_for_other_effective_configuration_cannot_launch() {
+    let fixture = Fixture::new();
+    let definition = repository_server();
+    let activation = fixture.activation(&definition);
+    let mut changed = effective(definition, TOOL_NAME);
+    changed.mcp_policy.entries[0].decision = McpDecision::Deny;
+    assert!(matches!(
+        prepare_guest_servers(&fixture.run, &changed, &[activation], &fixture.grant),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    assert_eq!(fixture.vm.launch_count(), 0);
+}
+
+#[test]
 fn symlink_executable_and_directory_are_refused_before_launch() {
     let cases = ["file", "directory"];
-    assert!(cases.len() >= CASE_FLOOR);
+    assert_eq!(cases.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from(["directory", "file"]));
     for case in cases {
         let fixture = Fixture::new();
         let definition = repository_server();
@@ -281,8 +326,8 @@ fn symlink_executable_and_directory_are_refused_before_launch() {
 
 #[test]
 fn disallowed_tools_cannot_admit_server() {
-    let fixture = Fixture::new();
     let definition = repository_server();
+    let fixture = Fixture::with_effective(&effective(definition.clone(), OTHER_TOOL_NAME));
     let activation = fixture.activation(&definition);
     assert!(
         prepare_guest_servers(
@@ -350,6 +395,32 @@ fn activated_repository_file_launches_with_retained_descriptor_and_digest() {
     assert_eq!(config.servers().len(), EXPECTED_LAUNCHES);
     assert_eq!(fixture.vm.launch_count(), EXPECTED_LAUNCHES);
     assert!(fixture.vm.is_active(SERVER_ID));
+    let received = fixture.vm.received_files.lock().expect("received files");
+    assert_eq!(received.len(), EXPECTED_LAUNCHES);
+    assert_eq!(received[0].0, format!("{:x}", Sha256::digest(EXECUTABLE_BYTES)));
+    assert_eq!(received[0].1.as_slice(), EXECUTABLE_BYTES);
+}
+
+#[test]
+fn repository_file_replacement_after_validation_does_not_change_guest_bytes() {
+    let fixture = Fixture::new();
+    *fixture.vm.replace_file_on_launch.lock().expect("replacement flag") = true;
+    let definition = repository_server();
+    let activation = fixture.activation(&definition);
+    prepare_guest_servers(
+        &fixture.run,
+        &effective(definition, TOOL_NAME),
+        &[activation],
+        &fixture.grant,
+    )
+    .expect("immutable file launch");
+    assert_eq!(
+        fs::read(fixture.repository.path().join(SERVER_PATH)).expect("replaced file"),
+        REPLACEMENT_BYTES
+    );
+    let received = fixture.vm.received_files.lock().expect("received files");
+    assert_eq!(received.len(), EXPECTED_LAUNCHES);
+    assert_eq!(received[0].1.as_slice(), EXECUTABLE_BYTES);
 }
 
 #[test]
@@ -370,6 +441,7 @@ fn fixed_guest_id_is_allowed_and_other_commands_are_refused() {
     assert_eq!(fixture.vm.launch_count(), 0);
     let mut approved = repository_server();
     approved.executable = FIXED_GUEST_EXECUTABLE.to_owned();
+    let fixture = Fixture::with_effective(&effective(approved.clone(), TOOL_NAME));
     let activation = fixture.activation(&approved);
     let config = prepare_guest_servers(
         &fixture.run,
@@ -386,10 +458,10 @@ fn fixed_guest_id_is_allowed_and_other_commands_are_refused() {
 
 #[test]
 fn unauthorized_http_destination_is_refused_by_fake_vm() {
-    let fixture = Fixture::new();
     let mut definition = repository_server();
     definition.transport = McpServerTransport::GuestStreamableHttp;
     definition.executable = HTTP_URL.to_owned();
+    let fixture = Fixture::with_effective(&effective(definition.clone(), TOOL_NAME));
     let activation = fixture.activation(&definition);
     let config = prepare_guest_servers(
         &fixture.run,
@@ -406,10 +478,10 @@ fn unauthorized_http_destination_is_refused_by_fake_vm() {
 
 #[test]
 fn teardown_revokes_server_and_http_destination() {
-    let fixture = Fixture::new();
     let mut definition = repository_server();
     definition.transport = McpServerTransport::GuestStreamableHttp;
     definition.executable = HTTP_URL.to_owned();
+    let fixture = Fixture::with_effective(&effective(definition.clone(), TOOL_NAME));
     let activation = fixture.activation(&definition);
     let config = prepare_guest_servers(
         &fixture.run,
@@ -433,7 +505,8 @@ fn stale_grant_and_inactive_activation_launch_nothing() {
     let stale_grant = RunToolGrant::new(
         fixture.run.run_id(),
         STALE_FENCE,
-        CONFIGURATION_DIGEST.to_owned(),
+        effective_configuration_digest(&effective(definition.clone(), TOOL_NAME))
+            .expect("effective digest"),
         vec![GitVaneTool::RepositoryStatus],
         EXPIRATION,
     )

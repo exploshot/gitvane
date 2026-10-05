@@ -1,4 +1,4 @@
-use std::{fs, io::Write, os::unix::fs::symlink, path::Path, process::Command};
+use std::{cell::Cell, fs, io::Write, os::unix::fs::symlink, path::Path, process::Command};
 
 use git2::{ObjectType, Repository};
 
@@ -143,7 +143,7 @@ fn atomic_publication_contract_is_registered() {
 }
 
 #[test]
-fn deep_linear_history_refuses_unmatched_path_without_recursive_parent_calls() {
+fn deep_linear_history_rewrites_without_recursive_parent_calls() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "history_purge::deep_linear_history_worker", "--nocapture"])
         .env("GV_DEEP_PURGE_WORKER", "1")
@@ -165,7 +165,10 @@ fn deep_linear_history_worker() {
     }
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
-    let tree = repo.treebuilder(None).unwrap().write().unwrap();
+    let blob = repo.blob(b"secret").unwrap();
+    let mut tree_builder = repo.treebuilder(None).unwrap();
+    tree_builder.insert("secret", blob, 0o100644).unwrap();
+    let tree = tree_builder.write().unwrap();
     let odb = repo.odb().unwrap();
     let mut parent = None;
     for index in 0..DEEP_LINEAR_HISTORY {
@@ -179,6 +182,43 @@ fn deep_linear_history_worker() {
     repo.reference("refs/heads/main", tip, true, "fixture").unwrap();
     repo.set_head("refs/heads/main").unwrap();
     let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"secret".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Keep,
+        dry_run: false,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+    let scanned = Cell::new(0);
+    let report = purge_history_with_checkpoint(
+        directory.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|completed, total| {
+            assert_eq!(total, DEEP_LINEAR_HISTORY);
+            scanned.set(completed);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(scanned.get(), DEEP_LINEAR_HISTORY);
+    assert_eq!(report.commits_scanned, DEEP_LINEAR_HISTORY);
+    assert_eq!(report.commits_rewritten, DEEP_LINEAR_HISTORY);
+    assert_eq!(git(directory.path(), &["ls-tree", "-r", "--name-only", "HEAD"]), "");
+}
+
+#[test]
+fn purge_refuses_a_path_unmatched_by_every_commit() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("readme"), b"safe").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "safe"]);
+    let request = PurgeRequest {
         paths: vec![PathMatcher::Exact { path: b"absent".to_vec() }],
         refs: RefScope::All,
         replace_text: Vec::new(),
@@ -187,20 +227,10 @@ fn deep_linear_history_worker() {
         add_to_gitignore: false,
         expected_plan_fingerprint: None,
     };
-    let mut scanned = 0;
-    let error = purge_history_with_checkpoint(
-        directory.path(),
-        &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        &|completed, total| {
-            assert_eq!(total, DEEP_LINEAR_HISTORY);
-            scanned = completed;
-            Ok(())
-        },
-    )
-    .unwrap_err();
-    assert_eq!(scanned, DEEP_LINEAR_HISTORY);
-    assert!(matches!(error, Error::HistoryPurgeRefused { .. }));
+
+    let result = purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited);
+
+    assert!(matches!(result, Err(Error::HistoryPurgeRefused { .. })));
 }
 
 #[test]

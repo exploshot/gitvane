@@ -10,7 +10,9 @@ use rmcp::model::{
 };
 use rmcp::service::{QuitReason, RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
-use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -39,6 +41,7 @@ const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_REJECTED: &str = "tool result rejected";
 const TOOL_CALL_METHOD: &str = "tools/call";
+const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
     ambiguous: bool,
@@ -46,8 +49,13 @@ struct RawMessage {
     id: Option<Value>,
 }
 
-struct RawParams {
-    duplicate: bool,
+struct RawValue {
+    value: Value,
+    ambiguous: bool,
+}
+
+struct RawValueSeed {
+    depth: usize,
 }
 
 impl<'de> Deserialize<'de> for RawMessage {
@@ -70,25 +78,20 @@ impl<'de> Deserialize<'de> for RawMessage {
                 while let Some(key) = map.next_key::<String>()? {
                     let duplicate = !seen.insert(key.clone());
                     message.ambiguous |= duplicate;
+                    let value = map.next_value_seed(RawValueSeed { depth: 1 })?;
+                    message.ambiguous |= value.ambiguous;
                     match key.as_str() {
                         "method" => {
-                            let value = map.next_value::<Value>()?;
-                            message.tool_call |= value.as_str() == Some(TOOL_CALL_METHOD);
-                        }
-                        "params" => {
-                            message.ambiguous |= map.next_value::<RawParams>()?.duplicate;
+                            message.tool_call |= value.value.as_str() == Some(TOOL_CALL_METHOD);
                         }
                         "id" => {
-                            let value = map.next_value::<Value>()?;
-                            if duplicate {
+                            if duplicate || value.ambiguous {
                                 message.id = None;
                             } else {
-                                message.id = Some(value);
+                                message.id = Some(value.value);
                             }
                         }
-                        _ => {
-                            map.next_value::<IgnoredAny>()?;
-                        }
+                        _ => {}
                     }
                 }
                 Ok(message)
@@ -99,15 +102,27 @@ impl<'de> Deserialize<'de> for RawMessage {
     }
 }
 
-impl<'de> Deserialize<'de> for RawParams {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct RawParamsVisitor;
+impl<'de> DeserializeSeed<'de> for RawValueSeed {
+    type Value = RawValue;
 
-        impl<'de> Visitor<'de> for RawParamsVisitor {
-            type Value = RawParams;
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        if self.depth > MAX_RAW_MESSAGE_DEPTH {
+            IgnoredAny::deserialize(deserializer)?;
+            return Ok(RawValue { value: Value::Null, ambiguous: true });
+        }
+
+        struct RawValueVisitor {
+            depth: usize,
+        }
+
+        impl<'de> Visitor<'de> for RawValueVisitor {
+            type Value = RawValue;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("JSON parameters")
+                formatter.write_str("a JSON value")
             }
 
             fn visit_map<M: MapAccess<'de>>(
@@ -115,61 +130,82 @@ impl<'de> Deserialize<'de> for RawParams {
                 mut map: M,
             ) -> std::result::Result<Self::Value, M::Error> {
                 let mut seen = HashSet::new();
-                let mut duplicate = false;
+                let mut ambiguous = false;
+                let mut values = serde_json::Map::new();
                 while let Some(key) = map.next_key::<String>()? {
-                    duplicate |= !seen.insert(key);
-                    map.next_value::<IgnoredAny>()?;
+                    ambiguous |= !seen.insert(key.clone());
+                    let value = map.next_value_seed(RawValueSeed { depth: self.depth + 1 })?;
+                    ambiguous |= value.ambiguous;
+                    values.insert(key, value.value);
                 }
-                Ok(RawParams { duplicate })
+                Ok(RawValue { value: Value::Object(values), ambiguous })
             }
 
             fn visit_seq<S: SeqAccess<'de>>(
                 self,
                 mut sequence: S,
             ) -> std::result::Result<Self::Value, S::Error> {
-                while sequence.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(RawParams { duplicate: false })
+                let mut values = Vec::new();
+                let mut ambiguous = false;
+                while let Some(value) =
+                    sequence.next_element_seed(RawValueSeed { depth: self.depth + 1 })?
+                {
+                    ambiguous |= value.ambiguous;
+                    values.push(value.value);
+                }
+                Ok(RawValue { value: Value::Array(values), ambiguous })
             }
 
             fn visit_bool<E: serde::de::Error>(
                 self,
-                _: bool,
+                value: bool,
             ) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+                Ok(RawValue { value: Value::Bool(value), ambiguous: false })
             }
 
-            fn visit_i64<E: serde::de::Error>(self, _: i64) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+            fn visit_i64<E: serde::de::Error>(
+                self,
+                value: i64,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::from(value), ambiguous: false })
             }
 
-            fn visit_u64<E: serde::de::Error>(self, _: u64) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+            fn visit_u64<E: serde::de::Error>(
+                self,
+                value: u64,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::from(value), ambiguous: false })
             }
 
-            fn visit_f64<E: serde::de::Error>(self, _: f64) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+            fn visit_f64<E: serde::de::Error>(
+                self,
+                value: f64,
+            ) -> std::result::Result<Self::Value, E> {
+                let number = serde_json::Number::from_f64(value)
+                    .ok_or_else(|| E::custom("non-finite JSON number"))?;
+                Ok(RawValue { value: Value::Number(number), ambiguous: false })
             }
 
             fn visit_str<E: serde::de::Error>(
                 self,
-                _: &str,
+                value: &str,
             ) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+                Ok(RawValue { value: Value::String(value.to_owned()), ambiguous: false })
             }
 
             fn visit_string<E: serde::de::Error>(
                 self,
-                _: String,
+                value: String,
             ) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+                Ok(RawValue { value: Value::String(value), ambiguous: false })
             }
 
             fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
-                Ok(RawParams { duplicate: false })
+                Ok(RawValue { value: Value::Null, ambiguous: false })
             }
         }
 
-        deserializer.deserialize_any(RawParamsVisitor)
+        deserializer.deserialize_any(RawValueVisitor { depth: self.depth })
     }
 }
 

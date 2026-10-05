@@ -530,11 +530,12 @@ async fn policy_change_and_revoked_approval_deny() {
         .await
         .expect("decision");
     assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
-    let mut state = source.0.lock().expect("state");
-    state.effective = effective(&[STATUS_NAME]);
-    assert_eq!(state.approvals.len(), 1);
-    state.approvals.clear();
-    drop(state);
+    {
+        let mut state = source.0.lock().expect("state");
+        state.effective = effective(&[STATUS_NAME]);
+        assert_eq!(state.approvals.len(), 1);
+        state.approvals.clear();
+    }
     let decision = tooling
         .authorize_tool_call(
             &grant,

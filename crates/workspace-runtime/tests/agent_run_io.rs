@@ -418,7 +418,7 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
 #[tokio::test]
 async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
     let fixture = fixture().await;
-    assert!(MAX_RETAINED_RUN_OUTPUTS > 0);
+    let mut settled = 0;
     for index in 1..=MAX_RETAINED_RUN_OUTPUTS {
         let seed = u8::try_from(index).expect("run seed");
         let path = additional_repository(&fixture, seed);
@@ -436,7 +436,10 @@ async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
         })
         .await
         .expect("settlement deadline");
+        settled += 1;
     }
+    assert!(settled > 0);
+    assert_eq!(settled, MAX_RETAINED_RUN_OUTPUTS);
     let overflow_seed = u8::try_from(MAX_RETAINED_RUN_OUTPUTS + 1).expect("overflow seed");
     let overflow_path = additional_repository(&fixture, overflow_seed);
     let overflow = request(&overflow_path, overflow_seed, SECOND_INSTRUCTIONS);

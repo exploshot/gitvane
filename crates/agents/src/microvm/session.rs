@@ -880,6 +880,7 @@ impl SessionServices {
 pub struct McpHostChannel {
     peer_session_id: MicroVmSessionId,
     peer_run_id: AgentRunId,
+    peer_nonce: [u8; HOST_NONCE_BYTES],
     stream: Arc<Mutex<Box<dyn VmStream>>>,
 }
 
@@ -890,6 +891,10 @@ impl McpHostChannel {
 
     pub fn peer_run_id(&self) -> AgentRunId {
         self.peer_run_id
+    }
+
+    pub fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES] {
+        self.peer_nonce
     }
 
     pub async fn write(&self, bytes: &[u8]) -> Result<()> {
@@ -1527,6 +1532,7 @@ impl MicroVmSession {
         Ok(McpHostChannel {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
+            peer_nonce: self.inner.nonce,
             stream: Arc::new(Mutex::new(stream)),
         })
     }

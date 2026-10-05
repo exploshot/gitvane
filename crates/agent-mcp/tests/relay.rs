@@ -1,0 +1,359 @@
+use agent_mcp::relay::{RelayAuthenticator, RelayChannel, RelayReader};
+use agent_mcp::server::{
+    GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority, ToolExecutor,
+};
+use agents::RepositoryLeaseFence;
+use serde_json::{Value, json};
+use shared_errors::{MicroVmSessionId, Result};
+use shared_types::AgentRunId;
+use shared_types::agent_tooling::{
+    GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
+    ToolDecisionSource, ToolResult,
+};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+const FENCE: u64 = 7;
+const NONCE: [u8; 32] = [42; 32];
+const VM_ID: &str = "0123456789abcdef0123456789abcdef";
+const OTHER_VM_ID: &str = "fedcba9876543210fedcba9876543210";
+const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+#[derive(Clone)]
+struct FakeChannel {
+    run: AgentRunId,
+    vm: MicroVmSessionId,
+    nonce: [u8; 32],
+    reads: Arc<Mutex<VecDeque<Vec<u8>>>>,
+    writes: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl FakeChannel {
+    fn new(run: AgentRunId, vm: MicroVmSessionId, bytes: Vec<u8>) -> Self {
+        Self {
+            run,
+            vm,
+            nonce: NONCE,
+            reads: Arc::new(Mutex::new(VecDeque::from([bytes]))),
+            writes: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    async fn replies(&self) -> Vec<Value> {
+        self.writes.lock().await.iter().map(|line| serde_json::from_slice(line).unwrap()).collect()
+    }
+}
+
+impl RelayChannel for FakeChannel {
+    fn peer_run_id(&self) -> AgentRunId {
+        self.run
+    }
+
+    fn peer_session_id(&self) -> &MicroVmSessionId {
+        &self.vm
+    }
+
+    fn peer_nonce(&self) -> [u8; 32] {
+        self.nonce
+    }
+
+    async fn read(&self, _max_bytes: usize) -> Result<Vec<u8>> {
+        Ok(self.reads.lock().await.pop_front().unwrap_or_default())
+    }
+
+    async fn write(&self, bytes: &[u8]) -> Result<()> {
+        self.writes.lock().await.push(bytes.to_vec());
+        Ok(())
+    }
+}
+
+fn run() -> AgentRunId {
+    AgentRunId::from_bytes([5; 16])
+}
+
+fn vm() -> MicroVmSessionId {
+    MicroVmSessionId::try_from(VM_ID.to_owned()).unwrap()
+}
+
+fn fence() -> RepositoryLeaseFence {
+    RepositoryLeaseFence::new(FENCE).unwrap()
+}
+
+fn grant(tools: Vec<GitVaneTool>) -> RunToolGrant {
+    RunToolGrant::new(run(), FENCE, DIGEST.to_owned(), tools, i64::MAX).unwrap()
+}
+
+fn wire(messages: &[Value]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for message in messages {
+        bytes.extend(serde_json::to_vec(message).unwrap());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+fn hello(run: AgentRunId, fence: u64, vm: &str, nonce: [u8; 32]) -> Value {
+    json!({"runId":run,"fence":fence,"vmId":vm,"nonce":nonce})
+}
+
+fn init(version: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":version}})
+}
+
+#[derive(Clone)]
+struct FakeAuthority {
+    decision: ToolDecision,
+    calls: Arc<Mutex<Vec<GitVaneTool>>>,
+}
+
+impl FakeAuthority {
+    fn new(decision: ToolDecision) -> Self {
+        Self { decision, calls: Arc::new(Mutex::new(Vec::new())) }
+    }
+}
+
+impl ToolAuthority for FakeAuthority {
+    async fn authorize(
+        &self,
+        _grant: &RunToolGrant,
+        _fence: RepositoryLeaseFence,
+        tool: GitVaneTool,
+        _now_ms: i64,
+    ) -> Result<ToolDecision> {
+        self.calls.lock().await.push(tool);
+        Ok(self.decision)
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeExecutor(Arc<Mutex<Vec<ToolCallInput>>>);
+
+impl ToolExecutor for FakeExecutor {
+    async fn execute(&self, input: ToolCallInput) -> Result<ToolCallOutput> {
+        self.0.lock().await.push(input);
+        ToolCallOutput::new(ToolResult::RepositoryStatus { clean: true }, false)
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeAudit(Arc<Mutex<Vec<ToolCallRecord>>>);
+
+impl ToolAudit for FakeAudit {
+    async fn append(&self, record: &ToolCallRecord) -> Result<()> {
+        self.0.lock().await.push(record.clone());
+        Ok(())
+    }
+}
+
+fn server(
+    authority: FakeAuthority,
+    executor: FakeExecutor,
+    audit: FakeAudit,
+) -> GitVaneToolServer<FakeAuthority, FakeExecutor, FakeAudit> {
+    GitVaneToolServer::new(authority, executor, audit)
+}
+
+#[test]
+fn host_transport_has_no_tcp_listener_or_http_server_feature() {
+    let manifest = include_str!("../Cargo.toml");
+    let relay = include_str!("../src/relay.rs");
+    let server = include_str!("../src/server.rs");
+    assert!(manifest.contains("name = \"agent-mcp\""));
+    for forbidden in ["TcpListener", "tokio::net", "axum", "hyper", "http-server"] {
+        assert!(!manifest.contains(forbidden));
+        assert!(!relay.contains(forbidden));
+        assert!(!server.contains(forbidden));
+    }
+}
+
+#[tokio::test]
+async fn relay_rejects_replayed_nonce() {
+    let authenticator = RelayAuthenticator::new();
+    let bytes = wire(&[hello(run(), FENCE, VM_ID, NONCE)]);
+    let mut first = RelayReader::new(FakeChannel::new(run(), vm(), bytes.clone()));
+    authenticator.authenticate_relay(&mut first, run(), fence(), &vm(), NONCE).await.unwrap();
+    let mut replay = RelayReader::new(FakeChannel::new(run(), vm(), bytes));
+    assert!(
+        authenticator.authenticate_relay(&mut replay, run(), fence(), &vm(), NONCE).await.is_err()
+    );
+}
+
+#[tokio::test]
+async fn relay_rejects_wrong_vm_and_nonce() {
+    for message in [hello(run(), FENCE, OTHER_VM_ID, NONCE), hello(run(), FENCE, VM_ID, [9; 32])] {
+        let authenticator = RelayAuthenticator::new();
+        let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), wire(&[message])));
+        assert!(
+            authenticator
+                .authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE)
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn relay_rejects_stale_fence_and_peer_run() {
+    let authenticator = RelayAuthenticator::new();
+    let mut stale = RelayReader::new(FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(run(), FENCE + 1, VM_ID, NONCE)]),
+    ));
+    assert!(
+        authenticator.authenticate_relay(&mut stale, run(), fence(), &vm(), NONCE).await.is_err()
+    );
+    let other = AgentRunId::from_bytes([6; 16]);
+    let mut peer =
+        RelayReader::new(FakeChannel::new(other, vm(), wire(&[hello(run(), FENCE, VM_ID, NONCE)])));
+    assert!(
+        authenticator.authenticate_relay(&mut peer, run(), fence(), &vm(), NONCE).await.is_err()
+    );
+}
+
+#[tokio::test]
+async fn unsupported_mcp_protocol_is_rejected() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(run(), FENCE, VM_ID, NONCE), init("2024-11-05")]),
+    );
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .await;
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn closed_tool_list_uses_the_grant_and_duplex_only() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(replies[1]["result"]["tools"][0]["name"], "commit_diff");
+}
+
+#[tokio::test]
+async fn tool_list_filters_revoked_grants() {
+    let authority =
+        FakeAuthority::new(ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(authority.clone(), FakeExecutor::default(), FakeAudit::default())
+        .serve_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+        .await
+        .unwrap();
+    assert_eq!(authority.calls.lock().await.len(), 1);
+    assert!(observed.replies().await[1]["result"]["tools"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unknown_tool_is_denied_and_audited() {
+    let authority = FakeAuthority::new(ToolDecision::Allowed);
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell_exec","arguments":{}}}),
+        ]),
+    );
+    server(authority.clone(), executor.clone(), audit.clone())
+        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert!(authority.calls.lock().await.is_empty());
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "shell_exec");
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
+}
+
+#[tokio::test]
+async fn denied_call_is_audited_before_arguments_are_decoded() {
+    let authority =
+        FakeAuthority::new(ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","arguments":42}}),
+        ]),
+    );
+    server(authority.clone(), executor.clone(), audit.clone())
+        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert_eq!(authority.calls.lock().await.len(), 1);
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::RunFence }
+    );
+}
+
+#[tokio::test]
+async fn allowed_call_reaches_executor_and_is_audited() {
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","arguments":{}}}),
+        ]),
+    );
+    server(FakeAuthority::new(ToolDecision::Allowed), executor.clone(), audit.clone())
+        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert_eq!(executor.0.lock().await.len(), 1);
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].decision(), ToolDecision::Allowed);
+}

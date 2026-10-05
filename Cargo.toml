@@ -12,6 +12,7 @@ members = [
     "crates/store",
     "crates/workspace-runtime",
     "crates/agents",
+    "crates/agent-mcp",
     "crates/providers",
     "crates/providers/remote",
     "crates/daemon-binding",
@@ -46,6 +47,7 @@ dependency-insights = { path = "crates/dependency-insights" }
 store = { path = "crates/store" }
 workspace-runtime = { path = "crates/workspace-runtime" }
 agents = { path = "crates/agents" }
+agent-mcp = { path = "crates/agent-mcp" }
 providers = { path = "crates/providers" }
 providers-remote = { path = "crates/providers/remote" }
 

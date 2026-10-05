@@ -691,6 +691,40 @@ pub struct ToolCallRecord {
 }
 
 impl ToolCallRecord {
+    pub fn new(
+        run_id: AgentRunId,
+        fence: u64,
+        sequence: u64,
+        server: String,
+        tool: String,
+        decision: ToolDecision,
+        argument_sha256: String,
+        result_sha256: Option<String>,
+        elapsed_ms: u64,
+    ) -> Result<Self> {
+        if fence == 0
+            || sequence == 0
+            || !valid_identifier(&server, MAX_TOOL_IDENTIFIER_BYTES)
+            || !valid_identifier(&tool, MAX_TOOL_IDENTIFIER_BYTES)
+            || !valid_digest(&argument_sha256)
+            || result_sha256.as_deref().is_some_and(|value| !valid_digest(value))
+            || elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS
+        {
+            return Err(invalid("tool call record"));
+        }
+        Ok(Self {
+            run_id,
+            fence,
+            sequence,
+            server,
+            tool,
+            decision,
+            argument_sha256,
+            result_sha256,
+            elapsed_ms,
+        })
+    }
+
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
     }

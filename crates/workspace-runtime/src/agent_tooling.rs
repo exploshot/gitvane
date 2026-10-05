@@ -308,6 +308,17 @@ impl<S: ToolingSource> RunTooling<S> {
         call: &ToolCallInput,
         now_ms: i64,
     ) -> Result<ToolDecision> {
+        self.authorize_tool_name(grant, fence, effective, call_tool(call), now_ms).await
+    }
+
+    pub async fn authorize_tool_name(
+        &self,
+        grant: &RunToolGrant,
+        fence: RepositoryLeaseFence,
+        effective: &EffectiveConfiguration,
+        tool: GitVaneTool,
+        now_ms: i64,
+    ) -> Result<ToolDecision> {
         let context = self.source.context(grant.run_id()).await?;
         let issued_valid = {
             let issued = self.grants.lock().await;
@@ -328,7 +339,6 @@ impl<S: ToolingSource> RunTooling<S> {
         {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::RunFence });
         }
-        let tool = call_tool(call);
         if !RoleToolTemplate::new(context.role).tools().contains(&tool) {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::Role });
         }

@@ -56,8 +56,7 @@ interface TabController {
 
 // see NGG-240
 function createTabController(
-  store: RepositoryStore, tabId: TabId, listenerFailed: () => boolean,
-  remoteConnections: RemoteConnectionsStore,
+  store: RepositoryStore, tabId: TabId, remoteConnections: RemoteConnectionsStore,
 ): TabController {
   let alive = true
   let generation = 0
@@ -194,6 +193,12 @@ function createTabController(
         const tab = store.resolveTab(tabId)
         if (tab !== null) {
           const failure = refreshError(reason)
+          if (remote && failure.code === 'repository_not_in_session') {
+            pendingInvalidation = false
+            closedEndpoint = path
+            settleUnavailable(failure.message)
+            return
+          }
           tab.state.refreshError = failure
           tab.state.refreshState = 'error'
           useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message, retryAlways(() => { void poll('manual') }))
@@ -241,7 +246,12 @@ function createTabController(
       }
     }
   }
-  function notificationsUnavailable(): void { settleUnavailable(REMOTE_REFRESH_COPY.unavailable) }
+  function notificationsUnavailable(): void {
+    const tab = store.resolveTab(tabId)
+    if (tab === null || !isRemoteRepository(tab.state.repoPath)) return
+    tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable }
+    tab.state.refreshState = 'error'
+  }
   function remoteEvent(value: RemoteRepositoryEvent): void {
     const path = repoPath.value
     if (!alive || path !== value.endpoint) return
@@ -287,7 +297,6 @@ function createTabController(
     pendingFocus = false
     pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
     boundPath = repoPath.value
-    if (listenerFailed()) notificationsUnavailable()
     seedAcceptedToken()
     clearTimer()
     void poll('restart')
@@ -343,7 +352,6 @@ export function useRepositoryAutoRefresh() {
   const remoteConnections = useRemoteConnectionsStore()
   const controllers = new Map<TabId, TabController>()
   let alive = true
-  let remoteListenerFailed = false
   let unlistenRemote: (() => void) | undefined
 
   function liveTabIds(): TabId[] {
@@ -361,7 +369,7 @@ export function useRepositoryAutoRefresh() {
     }
     for (const tabId of live) {
       if (!controllers.has(tabId)) {
-        controllers.set(tabId, createTabController(store, tabId, () => remoteListenerFailed, remoteConnections))
+        controllers.set(tabId, createTabController(store, tabId, remoteConnections))
       }
     }
   }
@@ -384,7 +392,6 @@ export function useRepositoryAutoRefresh() {
         else unlistenRemote = unlisten
       }).catch(() => {
         if (!alive) return
-        remoteListenerFailed = true
         for (const controller of controllers.values()) controller.notificationsUnavailable()
       })
     }

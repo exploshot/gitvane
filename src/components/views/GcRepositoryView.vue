@@ -46,6 +46,7 @@ import { useClock } from '@/composables/useClock'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -100,10 +101,12 @@ const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
 const recentRepositories = useRecentRepositories()
 const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
+const remoteRepository = computed(() => isRemoteRepository(repoPath.value))
 const repositoryUnavailable = computed(() => {
   const failure = repository.loadState === 'error' ? repository.error
     : repository.refreshState === 'error' ? repository.refreshError : null
-  return failure !== null && failure !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)
+  return (remoteRepository.value && sessionGrantRequired.value)
+    || (failure !== null && failure !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code))
 })
 async function removeUnavailableRepository(): Promise<void> {
   const path = repoPath.value
@@ -982,7 +985,7 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div v-if="sessionGrantRequired" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+  <div v-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <p role="alert">{{ repository.error?.message }}</p>
     <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
     <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
@@ -991,8 +994,9 @@ watch(tab, async value => {
     <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
     <p role="alert">{{ repository.refreshError?.message ?? repository.error?.message ?? REPOSITORY_COPY.unavailableDetail }}</p>
     <p class="break-all">{{ repoPath }}</p>
+    <GcRemoteConnectionBanner :repo-path="repoPath" />
     <div class="flex gap-gc-8">
-      <button type="button" data-ui="repo.locate" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</button>
+      <button v-if="!remoteRepository" type="button" data-ui="repo.locate" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</button>
       <button type="button" data-ui="repo.remove-unavailable" class="gc-settings-button" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</button>
     </div>
     <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>

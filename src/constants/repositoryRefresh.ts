@@ -33,5 +33,5 @@ export const REFRESH_COPY = {
 } as const
 
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'repository_not_found', 'repository_path_unavailable',
+  'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session',
 ])

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
-import { isRemoteRepositoryEvent } from '@/composables/remoteRepositoryEvents'
+import { isRemoteRepositoryEvent, REMOTE_REFRESH_COPY } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
@@ -108,15 +108,15 @@ describe('remote invalidation settles the connection pill', () => {
     expect(store.remoteEntriesLoaded).toBe(false)
   })
 
-  it('settles pending branch and remote reads when the event listener is unavailable', async () => {
+  it('keeps a remote repository available when notifications cannot be registered', async () => {
     mocks.listen.mockRejectedValueOnce(new Error('listener unavailable'))
     const { store } = setup()
-    const generation = store.loadGeneration
     await flushPromises()
-    expect(store.loadGeneration).toBeGreaterThan(generation)
-    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
-    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
-    expect(store.refreshError?.code).toBe('repository_not_in_session')
+    expect(store.loadState).toBe('ready')
+    expect(store.branchLoadError).toBeNull()
+    expect(store.remoteEntriesError).toBeNull()
+    expect(store.refreshError).toEqual({ code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable })
+    expect(store.refreshState).toBe('error')
   })
 
   it('shows syncing while the triggered refresh is in flight, then settles to connected once it resolves', async () => {

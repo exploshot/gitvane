@@ -143,42 +143,7 @@ impl StackRepository {
             }));
         }
         let validated = validate_stack(stack, self)?;
-        let ref_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{}", stack.trunk_branch);
-        if !git2::Reference::is_valid_name(&ref_name) {
-            return Err(rejected(StackRejection::LandTrunkUnavailable {
-                remote: remote.to_string(),
-                trunk_branch: stack.trunk_branch.clone(),
-            }));
-        }
-        match self.repository.find_remote(remote) {
-            Ok(_) => {}
-            Err(error) if error.code() == ErrorCode::NotFound => {
-                return Err(rejected(StackRejection::LandTrunkUnavailable {
-                    remote: remote.to_string(),
-                    trunk_branch: stack.trunk_branch.clone(),
-                }));
-            }
-            Err(error) => return Err(git_err(OPERATION, error)),
-        }
-        let reference = match self.repository.find_reference(&ref_name) {
-            Ok(reference) => reference,
-            Err(error) if error.code() == ErrorCode::NotFound => {
-                return Err(rejected(StackRejection::LandTrunkUnavailable {
-                    remote: remote.to_string(),
-                    trunk_branch: stack.trunk_branch.clone(),
-                }));
-            }
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        let trunk_tip = reference
-            .target()
-            .ok_or_else(|| {
-                rejected(StackRejection::LandTrunkUnavailable {
-                    remote: remote.to_string(),
-                    trunk_branch: stack.trunk_branch.clone(),
-                })
-            })?
-            .to_string();
+        let trunk_tip = self.remote_trunk_tip(remote, &stack.trunk_branch)?;
         let mut branches = Vec::new();
         for node in validated.ordered_nodes() {
             let observed_oid = self.branch_tip(&node.branch_name)?;
@@ -202,6 +167,78 @@ impl StackRepository {
             }));
         }
         Ok(trunk_tip)
+    }
+
+    fn remote_trunk_tip(&self, remote: &str, trunk_branch: &str) -> Result<String, Error> {
+        let ref_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{trunk_branch}");
+        if !git2::Reference::is_valid_name(&ref_name) {
+            return Err(rejected(StackRejection::LandTrunkUnavailable {
+                remote: remote.to_string(),
+                trunk_branch: trunk_branch.to_owned(),
+            }));
+        }
+        match self.repository.find_remote(remote) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_string(),
+                    trunk_branch: trunk_branch.to_owned(),
+                }));
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+        let reference = match self.repository.find_reference(&ref_name) {
+            Ok(reference) => reference,
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_string(),
+                    trunk_branch: trunk_branch.to_owned(),
+                }));
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        let trunk_tip = reference
+            .target()
+            .ok_or_else(|| {
+                rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_string(),
+                    trunk_branch: trunk_branch.to_owned(),
+                })
+            })?
+            .to_string();
+        Ok(trunk_tip)
+    }
+
+    pub fn land_head_containment(
+        &self,
+        remote: &str,
+        trunk_branch: &str,
+        trunk_tip_oid: &str,
+        heads: &[(&str, &str)],
+    ) -> Result<String, Error> {
+        let observed_trunk_tip = self.remote_trunk_tip(remote, trunk_branch)?;
+        let mut branches = Vec::new();
+        for (branch_name, head_oid) in heads {
+            let observed_oid = self.branch_tip(branch_name)?;
+            if observed_oid != *head_oid {
+                return Err(rejected(StackRejection::ExpectedTipMismatch {
+                    branch_name: (*branch_name).to_owned(),
+                    expected_oid: (*head_oid).to_owned(),
+                    observed_oid,
+                }));
+            }
+            if self.merge_base(head_oid, trunk_tip_oid)?.as_deref() != Some(*head_oid) {
+                branches.push((*branch_name).to_owned());
+            }
+        }
+        if !branches.is_empty() {
+            return Err(rejected(StackRejection::LandHeadsOutsideTrunk {
+                remote: remote.to_owned(),
+                trunk_branch: trunk_branch.to_owned(),
+                branches,
+            }));
+        }
+        Ok(observed_trunk_tip)
     }
 
     pub fn merge_base(&self, one_oid: &str, two_oid: &str) -> Result<Option<String>, Error> {

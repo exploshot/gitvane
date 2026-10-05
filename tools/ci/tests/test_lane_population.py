@@ -20,13 +20,13 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1941))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1940)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
-        self.assertEqual(module.ADDITIONAL_TESTS, (('gitvane-core', 'stack_land', 13),))
+        self.assertEqual(module.ADDITIONAL_TESTS, (('gitvane-core', 'stack_land', 16),))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
         names = re.findall(
             r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
             source.read_text(),
         )
-        self.assertEqual(len(names), 13)
+        self.assertEqual(len(names), 16)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],

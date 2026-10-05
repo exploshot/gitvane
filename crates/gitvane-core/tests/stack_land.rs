@@ -27,6 +27,7 @@ const SECOND_NUMBER: u64 = 12;
 const NATIVE_STACK_NUMBER: u64 = 7;
 const REPOSITORY_ID: &str = "repository-1";
 const TIMESTAMP: i64 = 1_700_000_000;
+const FIRST_REQUEST_WRITE_COUNT: usize = 2;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -161,6 +162,7 @@ struct FakeProvider {
     uncertain_retarget: Option<u64>,
     leave_open: bool,
     live_trunk_tip: String,
+    trunk_tip_after_writes: Option<(usize, String)>,
     store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
 }
 
@@ -177,6 +179,7 @@ impl FakeProvider {
             uncertain_retarget,
             leave_open: false,
             live_trunk_tip: stack.nodes.get(1).unwrap().tip_oid.clone(),
+            trunk_tip_after_writes: None,
             store_after_write: None,
         }
     }
@@ -196,6 +199,11 @@ impl StackLandProvider for FakeProvider {
         _binding: &StackProviderBinding,
         _branch: &str,
     ) -> shared_errors::Result<String> {
+        if let Some((count, tip)) = &self.trunk_tip_after_writes {
+            if self.writes.lock().unwrap().len() >= *count {
+                return Ok(tip.clone());
+            }
+        }
         Ok(self.live_trunk_tip.clone())
     }
 
@@ -301,7 +309,10 @@ fn uncontained_head_is_named_before_any_provider_write() {
     let fixture = fixture();
     fixture
         .repository
-        .reference("refs/remotes/origin/main", fixture.first_oid, true, "old trunk")
+        .find_branch(&format!("{REMOTE}/{TRUNK}"), git2::BranchType::Remote)
+        .unwrap()
+        .get_mut()
+        .set_target(fixture.first_oid, "old trunk")
         .unwrap();
     let provider = FakeProvider::new(&fixture.stack, None);
     let error = preview_with_provider(
@@ -326,6 +337,68 @@ fn live_trunk_move_refuses_land_before_provider_writes() {
     let error = land_with_provider(&plan, &provider).unwrap_err();
     assert!(matches!(error, Error::Stack { reason: StackRejection::LandPreviewStale { .. } }));
     assert!(provider.writes().is_empty());
+}
+
+#[test]
+fn trunk_move_between_requests_stops_with_recoverable_receipt() {
+    let fixture = fixture();
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    let plan = preview(&fixture, &provider);
+    provider.trunk_tip_after_writes =
+        Some((FIRST_REQUEST_WRITE_COUNT, fixture.first_oid.to_string()));
+    let receipt = land_with_provider(&plan, &provider).unwrap();
+    assert!(receipt.recoverable);
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Merged);
+    assert_eq!(receipt.results_bottom_to_top[1].state, StackLandState::Uncertain);
+    assert!(
+        receipt.failure.as_deref().is_some_and(|failure| failure.contains("no longer matches"))
+    );
+    assert_eq!(provider.writes(), vec!["unstack:11", "retarget:11"]);
+    assert_eq!(provider.writes().len(), FIRST_REQUEST_WRITE_COUNT);
+}
+
+#[test]
+fn recovery_refuses_uncontained_head_before_close() {
+    let fixture = fixture();
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    let mut plan = preview(&fixture, &provider);
+    for request in provider.requests.lock().unwrap().values_mut() {
+        request.native_stack = None;
+        request.target.ref_name = TRUNK.to_owned();
+    }
+    fixture
+        .repository
+        .find_branch(&format!("{REMOTE}/{TRUNK}"), git2::BranchType::Remote)
+        .unwrap()
+        .get_mut()
+        .set_target(fixture.first_oid, "old trunk")
+        .unwrap();
+    plan.trunk_tip_oid = fixture.first_oid.to_string();
+    provider.live_trunk_tip = fixture.first_oid.to_string();
+    let error = recover_with_provider(&plan, &provider).unwrap_err();
+    assert!(
+        matches!(error, Error::Stack { reason: StackRejection::LandHeadsOutsideTrunk { branches, .. } } if branches == vec![SECOND.to_owned()])
+    );
+    assert_eq!(provider.writes().len(), 0);
+}
+
+#[test]
+fn recovery_resumes_retarget_after_unstack_succeeded() {
+    let fixture = fixture();
+    let mut provider = FakeProvider::new(&fixture.stack, Some(SECOND_NUMBER));
+    provider.requests.lock().unwrap().get_mut(&FIRST_NUMBER).unwrap().state =
+        ChangeRequestState::Merged;
+    provider.leave_open = true;
+    let plan = preview(&fixture, &provider);
+    let receipt = land_with_provider(&plan, &provider).unwrap();
+    assert!(receipt.recoverable);
+    assert_eq!(receipt.results_bottom_to_top[1].state, StackLandState::Uncertain);
+    provider.uncertain_retarget = None;
+    let recovered = recover_with_provider(&plan, &provider).unwrap();
+    assert!(!recovered.recoverable);
+    assert_eq!(recovered.results_bottom_to_top[1].state, StackLandState::Closed);
+    assert_eq!(provider.writes(), vec!["unstack:12", "retarget:12", "retarget:12", "close:12"]);
+    assert_eq!(provider.writes().len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -405,7 +478,7 @@ async fn recovery_closes_open_pull_requests_already_retargeted_to_trunk() {
 #[test]
 fn partial_provider_failure_is_recoverable_by_readback() {
     let fixture = fixture();
-    let provider = FakeProvider::new(&fixture.stack, Some(SECOND_NUMBER));
+    let mut provider = FakeProvider::new(&fixture.stack, Some(SECOND_NUMBER));
     let plan = preview(&fixture, &provider);
     let receipt = land_with_provider(&plan, &provider).unwrap();
     assert!(receipt.recoverable);
@@ -413,10 +486,12 @@ fn partial_provider_failure_is_recoverable_by_readback() {
     assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Merged);
     assert_eq!(receipt.results_bottom_to_top[1].state, StackLandState::Uncertain);
     let writes = provider.writes();
+    provider.uncertain_retarget = None;
     let recovered = recover_with_provider(&plan, &provider).unwrap();
     assert_eq!(recovered.results_bottom_to_top[0].state, StackLandState::Merged);
-    assert_eq!(recovered.results_bottom_to_top[1].state, StackLandState::NotMerged);
-    assert_eq!(provider.writes(), writes);
+    assert_eq!(recovered.results_bottom_to_top[1].state, StackLandState::Merged);
+    assert_eq!(writes.len(), 4);
+    assert_eq!(provider.writes().len(), 5);
 }
 
 #[test]
@@ -430,6 +505,7 @@ fn empty_stack_is_refused() {
         uncertain_retarget: None,
         leave_open: false,
         live_trunk_tip: String::new(),
+        trunk_tip_after_writes: None,
         store_after_write: None,
     };
     let error = preview_with_provider(

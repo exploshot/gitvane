@@ -272,22 +272,23 @@ fn result(plan: &StackLandRequest, state: StackLandState) -> StackLandResult {
     }
 }
 
-fn write_failure<T>(outcome: Result<WriteOutcome<T>>) -> Option<String> {
+fn provider_uncertain(detail: String) -> Error {
+    Error::Provider { provider: ProviderKind::GitHub.to_string(), detail }
+}
+
+fn write_failure<T>(outcome: Result<WriteOutcome<T>>) -> Option<Error> {
     match outcome {
         Ok(WriteOutcome::Confirmed(_) | WriteOutcome::ConfirmedWithFault { .. }) => None,
-        Ok(WriteOutcome::Uncertain { detail }) => Some(detail),
-        Err(error) => Some(error.to_string()),
+        Ok(WriteOutcome::Uncertain { detail }) => Some(provider_uncertain(detail)),
+        Err(error) => Some(error),
     }
 }
 
-fn ensure_live_trunk(preview: &StackLandPreview, provider: &dyn StackLandProvider) -> Result<()> {
-    let binding = preview
-        .requests_bottom_to_top
-        .first()
-        .map(|request| &request.binding)
-        .ok_or_else(|| {
-            rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
-        })?;
+fn ensure_live_trunk(
+    preview: &StackLandPreview,
+    binding: &StackProviderBinding,
+    provider: &dyn StackLandProvider,
+) -> Result<()> {
     let live_tip = provider.trunk_tip(binding, &preview.trunk_branch).map_err(|_| {
         rejection(StackRejection::LandTrunkUnavailable {
             remote: preview.remote_name.clone(),
@@ -302,109 +303,140 @@ fn ensure_live_trunk(preview: &StackLandPreview, provider: &dyn StackLandProvide
     Ok(())
 }
 
-pub fn land_with_provider(
+fn ensure_local_containment(preview: &StackLandPreview) -> Result<()> {
+    let repository = git_engine::StackRepository::open(
+        &preview.repository_identity,
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )?;
+    let heads: Vec<_> = preview
+        .requests_bottom_to_top
+        .iter()
+        .map(|plan| (plan.branch_name.as_str(), plan.binding.last_seen_head_oid.as_str()))
+        .collect();
+    let observed_tip = repository.land_head_containment(
+        &preview.remote_name,
+        &preview.trunk_branch,
+        &preview.trunk_tip_oid,
+        &heads,
+    )?;
+    if observed_tip != preview.trunk_tip_oid {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    Ok(())
+}
+
+fn land_step(
+    preview: &StackLandPreview,
+    plan: &StackLandRequest,
+    provider: &dyn StackLandProvider,
+    recovering: bool,
+    completed: &mut StackLandResult,
+) -> Result<()> {
+    let request = provider.request(&plan.binding)?;
+    if !request_matches(plan, &request) {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    let native_stack_number = request.native_stack.as_ref().map(|stack| stack.number);
+    if !recovering
+        && (request.state != ChangeRequestState::Open
+            || request.target.ref_name != plan.current_base
+            || native_stack_number != plan.native_stack_number)
+    {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    if recovering
+        && (native_stack_number.is_some() && native_stack_number != plan.native_stack_number
+            || request.target.ref_name != plan.current_base
+                && request.target.ref_name != preview.trunk_branch)
+    {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    completed.unstacked = plan.native_stack_number.is_some() && native_stack_number.is_none();
+    completed.retargeted = plan.current_base != preview.trunk_branch
+        && request.target.ref_name == preview.trunk_branch;
+    if request.state == ChangeRequestState::Merged || request.state == ChangeRequestState::Closed {
+        completed.state = if request.state == ChangeRequestState::Merged {
+            StackLandState::Merged
+        } else {
+            StackLandState::Closed
+        };
+        return Ok(());
+    }
+    if request.state != ChangeRequestState::Open {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    if let Some(stack_number) = native_stack_number {
+        ensure_live_trunk(preview, &plan.binding, provider)?;
+        if let Some(error) = write_failure(provider.unstack(&plan.binding, stack_number)) {
+            return Err(error);
+        }
+        completed.unstacked = true;
+    }
+    if request.target.ref_name != preview.trunk_branch {
+        ensure_live_trunk(preview, &plan.binding, provider)?;
+        if let Some(error) = write_failure(provider.retarget(
+            &plan.binding,
+            &plan.binding.last_seen_head_oid,
+            &preview.trunk_branch,
+        )) {
+            return Err(error);
+        }
+        completed.retargeted = true;
+    }
+    let request = provider.request(&plan.binding)?;
+    if !request_matches(plan, &request) {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    let request = if request.state == ChangeRequestState::Open
+        && request.target.ref_name == preview.trunk_branch
+        && request.native_stack.is_none()
+    {
+        ensure_live_trunk(preview, &plan.binding, provider)?;
+        match provider.close(&plan.binding, &plan.binding.last_seen_head_oid, &preview.trunk_branch)
+        {
+            Ok(
+                WriteOutcome::Confirmed(closed)
+                | WriteOutcome::ConfirmedWithFault { value: closed, .. },
+            ) => closed,
+            Ok(WriteOutcome::Uncertain { detail }) => return Err(provider_uncertain(detail)),
+            Err(error) => return Err(error),
+        }
+    } else {
+        request
+    };
+    completed.state = match request.state {
+        ChangeRequestState::Merged => StackLandState::Merged,
+        ChangeRequestState::Closed => StackLandState::Closed,
+        _ => StackLandState::NotMerged,
+    };
+    Ok(())
+}
+
+fn run_land(
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
+    recovering: bool,
 ) -> Result<StackLandReceipt> {
-    ensure_live_trunk(preview, provider)?;
+    ensure_local_containment(preview)?;
+    let first = preview.requests_bottom_to_top.first().ok_or_else(|| {
+        rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
+    })?;
+    ensure_live_trunk(preview, &first.binding, provider)?;
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
     for plan in &preview.requests_bottom_to_top {
-        let mut completed = result(plan, StackLandState::Uncertain);
-        if plan.state == ProviderRequestState::Merged {
+        if !recovering && plan.state == ProviderRequestState::Merged {
             results_bottom_to_top.push(result(plan, StackLandState::Merged));
             continue;
         }
-        match provider.request(&plan.binding) {
-            Ok(request)
-                if request_matches(plan, &request)
-                    && request.state == ChangeRequestState::Open
-                    && request.target.ref_name == plan.current_base
-                    && request.native_stack.as_ref().map(|stack| stack.number)
-                        == plan.native_stack_number => {}
-            Ok(_) => {
+        let mut completed = result(plan, StackLandState::Uncertain);
+        match land_step(preview, plan, provider, recovering, &mut completed) {
+            Ok(()) => {
+                recoverable |= completed.state == StackLandState::NotMerged;
                 results_bottom_to_top.push(completed);
-                recoverable = true;
-                failure = Some(REQUEST_CHANGED.to_owned());
-                break;
-            }
-            Err(error) => {
-                results_bottom_to_top.push(completed);
-                recoverable = true;
-                failure = Some(error.to_string());
-                break;
-            }
-        }
-        if let Some(stack_number) = plan.native_stack_number {
-            if let Some(detail) = write_failure(provider.unstack(&plan.binding, stack_number)) {
-                results_bottom_to_top.push(completed);
-                recoverable = true;
-                failure = Some(detail);
-                break;
-            }
-            completed.unstacked = true;
-        }
-        if plan.current_base != preview.trunk_branch {
-            if let Some(detail) = write_failure(provider.retarget(
-                &plan.binding,
-                &plan.binding.last_seen_head_oid,
-                &preview.trunk_branch,
-            )) {
-                results_bottom_to_top.push(completed);
-                recoverable = true;
-                failure = Some(detail);
-                break;
-            }
-            completed.retargeted = true;
-        }
-        match provider.request(&plan.binding) {
-            Ok(request) if request_matches(plan, &request) => {
-                let request = if request.state == ChangeRequestState::Open
-                    && request.target.ref_name == preview.trunk_branch
-                    && request.head_oid == plan.binding.last_seen_head_oid
-                {
-                    match provider.close(
-                        &plan.binding,
-                        &plan.binding.last_seen_head_oid,
-                        &preview.trunk_branch,
-                    ) {
-                        Ok(
-                            WriteOutcome::Confirmed(closed)
-                            | WriteOutcome::ConfirmedWithFault { value: closed, .. },
-                        ) => closed,
-                        Ok(WriteOutcome::Uncertain { detail }) => {
-                            results_bottom_to_top.push(completed);
-                            recoverable = true;
-                            failure = Some(detail);
-                            break;
-                        }
-                        Err(error) => {
-                            results_bottom_to_top.push(completed);
-                            recoverable = true;
-                            failure = Some(error.to_string());
-                            break;
-                        }
-                    }
-                } else {
-                    request
-                };
-                let state = match request.state {
-                    ChangeRequestState::Merged => StackLandState::Merged,
-                    ChangeRequestState::Closed => StackLandState::Closed,
-                    _ => StackLandState::NotMerged,
-                };
-                if state == StackLandState::NotMerged {
-                    recoverable = true;
-                }
-                completed.state = state;
-                results_bottom_to_top.push(completed);
-            }
-            Ok(_) => {
-                results_bottom_to_top.push(completed);
-                recoverable = true;
-                failure = Some(REQUEST_CHANGED.to_owned());
-                break;
             }
             Err(error) => {
                 results_bottom_to_top.push(completed);
@@ -425,79 +457,18 @@ pub fn land_with_provider(
     })
 }
 
+pub fn land_with_provider(
+    preview: &StackLandPreview,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandReceipt> {
+    run_land(preview, provider, false)
+}
+
 pub fn recover_with_provider(
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandReceipt> {
-    ensure_live_trunk(preview, provider)?;
-    let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
-    let mut recoverable = false;
-    let mut failure = None;
-    for plan in &preview.requests_bottom_to_top {
-        match provider.request(&plan.binding) {
-            Ok(request) if request_matches(plan, &request) => {
-                let request = if request.state == ChangeRequestState::Open
-                    && request.target.ref_name == preview.trunk_branch
-                    && request.head_oid == plan.binding.last_seen_head_oid
-                {
-                    match provider.close(
-                        &plan.binding,
-                        &plan.binding.last_seen_head_oid,
-                        &preview.trunk_branch,
-                    ) {
-                        Ok(
-                            WriteOutcome::Confirmed(closed)
-                            | WriteOutcome::ConfirmedWithFault { value: closed, .. },
-                        ) => closed,
-                        Ok(WriteOutcome::Uncertain { detail }) => {
-                            results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
-                            recoverable = true;
-                            failure = Some(detail);
-                            continue;
-                        }
-                        Err(error) => {
-                            results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
-                            recoverable = true;
-                            failure = Some(error.to_string());
-                            continue;
-                        }
-                    }
-                } else {
-                    request
-                };
-                let state = match request.state {
-                    ChangeRequestState::Merged => StackLandState::Merged,
-                    ChangeRequestState::Closed => StackLandState::Closed,
-                    _ => StackLandState::NotMerged,
-                };
-                if state == StackLandState::NotMerged {
-                    recoverable = true;
-                }
-                let mut observed = result(plan, state);
-                observed.unstacked =
-                    plan.native_stack_number.is_some() && request.native_stack.is_none();
-                observed.retargeted = plan.current_base != preview.trunk_branch
-                    && request.target.ref_name == preview.trunk_branch;
-                results_bottom_to_top.push(observed);
-            }
-            Ok(_) => {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
-                recoverable = true;
-                failure = Some(REQUEST_CHANGED.to_owned());
-            }
-            Err(error) => {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
-                recoverable = true;
-                failure = Some(error.to_string());
-            }
-        }
-    }
-    Ok(StackLandReceipt {
-        stack_id: preview.stack_id.clone(),
-        results_bottom_to_top,
-        recoverable,
-        failure,
-    })
+    run_land(preview, provider, true)
 }
 
 fn persist_landed(

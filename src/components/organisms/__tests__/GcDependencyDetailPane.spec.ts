@@ -7,7 +7,7 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import * as api from '@/api/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
+import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
 import { DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DiffHunk, DiffLine } from '@/types/generated/bindings'
@@ -43,6 +43,39 @@ describe('GcDependencyDetailPane', () => {
     expect(second.get('[data-definition-value="corpusFreshness"]').text()).toBe('Fresh')
     first.unmount()
     second.unmount()
+  })
+  it('keeps manual corpus retry available after a scheduled failure and a status response', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    const store = useDependencyInsightsStore()
+    const wrapper = mount(GcDependencyDetailPane)
+    await flushPromises()
+    store.receiveScheduledCorpus(scheduledCorpusSnapshot(null))
+    await flushPromises()
+    expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('failed')
+    const retry = wrapper.get('[data-sync-corpus]')
+    expect(retry.attributes('disabled')).toBeUndefined()
+    const status = advisoryCorpusStatus()
+    const statusPending = deferred<AdvisoryCorpusStatus>()
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(statusPending.promise)
+    const statusRequest = store.loadCorpus()
+    await flushPromises()
+    expect(retry.attributes('disabled')).toBeUndefined()
+    statusPending.resolve(status)
+    await statusRequest
+    await flushPromises()
+    expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('failed')
+    expect(retry.attributes('disabled')).toBeUndefined()
+    const pending = deferred<AdvisoryCorpusStatus>()
+    vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(pending.promise)
+    await retry.trigger('click')
+    expect(api.syncAdvisoryCorpus).toHaveBeenCalledTimes(1)
+    await flushPromises()
+    expect(retry.attributes('disabled')).toBeDefined()
+    pending.resolve(status)
+    await flushPromises()
+    expect(retry.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
   })
   it('detail pane opens without losing the diff scroll position', async () => {
     const line: DiffLine = { origin: 'context', content: 'example', oldLineno: 1, newLineno: 1, rawContent: [] }

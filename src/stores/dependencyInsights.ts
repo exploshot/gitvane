@@ -51,6 +51,7 @@ interface DependencyState {
   corpusGeneration: number
   schedulerGeneration: number
   schedulerFailed: boolean
+  corpusSyncInFlight: boolean
   corpusSyncGeneration: number
   corpusSyncOutcome: CorpusSyncOutcome | null
   detail: DependencyLoad<DependencyInsight>
@@ -130,6 +131,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
     schedulerGeneration: DEPENDENCY_GENERATION_INITIAL,
     schedulerFailed: false,
+    corpusSyncInFlight: false,
     corpusSyncGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusSyncOutcome: null,
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
@@ -287,8 +289,10 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const runtime = this as typeof this & CorpusRuntime
         const pending = runtime[corpusSyncRequestKey]
         if (pending !== undefined) return pending
+        this.corpusSyncInFlight = true
         const sync = this.fetchCorpus(request).finally(() => {
           if (runtime[corpusSyncRequestKey] === sync) runtime[corpusSyncRequestKey] = undefined
+          this.corpusSyncInFlight = false
         })
         runtime[corpusSyncRequestKey] = sync
         return sync

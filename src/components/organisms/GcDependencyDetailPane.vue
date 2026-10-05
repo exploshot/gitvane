@@ -47,7 +47,7 @@ const advisoryState = computed(() => advisoryConfigurationState({
 const advisoryCopy = computed(() => ADVISORY_CONFIGURATION_COPY[advisoryState.value])
 const syncDisabled = computed(() => !settings.loaded
   || settings.settings.dependencyInsights.enabledEcosystems.length === 0
-  || store.corpus.status === 'loading')
+  || store.corpusSyncInFlight)
 const comparisonRows = computed<DefinitionEntry[]>(() => {
   const data = store.comparison.data
   if (data === null) return []
@@ -89,7 +89,7 @@ function evidenceEntries(bundle: AdvisoryBundleProvenance): DefinitionEntry[] {
   ]
 }
 function syncCorpus(): void {
-  if (!settings.loaded || store.corpus.status === 'loading') return
+  if (syncDisabled.value) return
   const configured = settings.settings.dependencyInsights
   void store.loadCorpus({ ecosystems: [...configured.enabledEcosystems], budgetBytes: configured.corpusBudgetBytes, force: false })
 }
@@ -183,7 +183,6 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         {{ advisoryCopy.body }}
       </p>
       <div
-        v-if="advisoryState !== 'failed'"
         data-advisory-actions
         :aria-label="ADVISORY_CONFIGURATION_ACTIONS_LABEL"
         role="group"

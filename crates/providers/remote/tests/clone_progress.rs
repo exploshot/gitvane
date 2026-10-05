@@ -711,3 +711,124 @@ async fn progress_invalidations_and_responses_share_one_connection() -> TestResu
     timeout(WAIT, task).await???;
     Ok(())
 }
+
+#[tokio::test]
+async fn invalidation_overflow_resyncs_once_and_keeps_session_live() -> TestResult {
+    let (event_sink, events) = invalidation_channel();
+    let fixtures = Arc::new(Fixtures::default());
+    *fixtures.events.lock().expect("fixture event lock") = Some(events);
+    let (stream, task) = pair(server(Arc::clone(&fixtures))?).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &secret(),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().ok_or("missing invalidations")?;
+    const PUBLISHED_EVENTS: u64 = 17;
+    for sequence in 1..=PUBLISHED_EVENTS {
+        event_sink.publish(PendingInvalidation::new(
+            notification(client.welcome(), sequence)?,
+            async { Ok(()) },
+            || Ok(()),
+        )?)?;
+    }
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), PUBLISHED_EVENTS);
+    let request = value(client.request(grant()?, Operation::Echo { value: 71 }).await?)?;
+    assert_eq!(request, 71);
+    event_sink.publish(PendingInvalidation::new(
+        notification(client.welcome(), PUBLISHED_EVENTS + 1)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.kind, InvalidationKind::Changed);
+    assert_eq!(changed.sequence.value(), PUBLISHED_EVENTS + 1);
+    client.shutdown().await?;
+    task.abort();
+    let _joined = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn watch_failure_sends_resync_without_closing_session() -> TestResult {
+    let (event_sink, events) = invalidation_channel();
+    let fixtures = Arc::new(Fixtures::default());
+    *fixtures.events.lock().expect("fixture event lock") = Some(events);
+    let (stream, task) = pair(server(Arc::clone(&fixtures))?).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &secret(),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().ok_or("missing invalidations")?;
+    event_sink.publish(PendingInvalidation::new(
+        notification(client.welcome(), 1)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    assert_eq!(timeout(WAIT, received.next()).await??.kind, InvalidationKind::Changed);
+    event_sink.discontinue();
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), 2);
+    assert_eq!(value(client.request(grant()?, Operation::Echo { value: 72 }).await?)?, 72);
+    event_sink.publish(PendingInvalidation::new(
+        notification(client.welcome(), 3)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.kind, InvalidationKind::Changed);
+    assert_eq!(changed.sequence.value(), 3);
+    client.shutdown().await?;
+    task.abort();
+    let _joined = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_invalidation_overflow_coalesces_to_resync() -> TestResult {
+    let (event_sink, events) = invalidation_channel();
+    let fixtures = Arc::new(Fixtures::default());
+    *fixtures.events.lock().expect("fixture event lock") = Some(events);
+    let (stream, task) = pair(server(Arc::clone(&fixtures))?).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &secret(),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().ok_or("missing invalidations")?;
+    const SENT_EVENTS: u64 = 40;
+    for sequence in 1..=SENT_EVENTS {
+        event_sink.publish(PendingInvalidation::new(
+            notification(client.welcome(), sequence)?,
+            async { Ok(()) },
+            || Ok(()),
+        )?)?;
+        tokio::task::yield_now().await;
+    }
+    let mut delivered_events = Vec::new();
+    while delivered_events.len() < 17 {
+        delivered_events.push(timeout(WAIT, received.next()).await??);
+    }
+    let resyncs = delivered_events
+        .iter()
+        .filter(|event| event.kind == InvalidationKind::ResyncRequired)
+        .count();
+    assert!(delivered_events.len() >= 2, "event count population must be non-empty");
+    assert_eq!(delivered_events.len(), 17);
+    assert_eq!(resyncs, 1);
+    assert_eq!(delivered_events.last().map(|event| event.sequence.value()), Some(SENT_EVENTS));
+    client.shutdown().await?;
+    task.abort();
+    let _joined = task.await;
+    Ok(())
+}

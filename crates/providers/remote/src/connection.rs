@@ -122,6 +122,10 @@ impl Cancellation {
         self.0.notify.notify_waiters();
     }
 
+    pub fn reset(&self) {
+        self.0.requested.store(false, Ordering::Release);
+    }
+
     pub async fn cancelled(&self) {
         loop {
             let notified = self.0.notify.notified();

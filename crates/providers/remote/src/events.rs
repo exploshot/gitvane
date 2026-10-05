@@ -8,12 +8,15 @@ use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneJobUpdate, CloneProgressFrame, CloneProgressMethod, CloneProgressOrder,
 };
-use shared_types::remote_events::{MAX_INVALIDATION_BYTES, RepositoryInvalidation};
+use shared_types::remote_events::{
+    InvalidationKind, MAX_INVALIDATION_BYTES, RepositoryInvalidation,
+};
 use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteCloneJobId, RemoteIncarnationId,
     RemoteSessionId, RequestId,
 };
 use shared_types::remote_workers::WorkerOutputFrame;
+use tokio::sync::Notify;
 use tokio::sync::mpsc;
 
 use crate::connection::{Cancellation, transport};
@@ -67,15 +70,49 @@ pub struct InvalidationSink {
     terminal: Arc<AtomicU8>,
     sender: mpsc::Sender<PendingInvalidation>,
     discontinuity: Cancellation,
+    overflow:
+        Arc<Mutex<BTreeMap<shared_types::remote_protocol::RemoteGrantId, RepositoryInvalidation>>>,
 }
 
 pub struct InvalidationReceiver {
     terminal: Arc<AtomicU8>,
     pub(crate) receiver: mpsc::Receiver<PendingInvalidation>,
     pub(crate) discontinuity: Cancellation,
+    overflow:
+        Arc<Mutex<BTreeMap<shared_types::remote_protocol::RemoteGrantId, RepositoryInvalidation>>>,
 }
 
 impl InvalidationReceiver {
+    pub fn rearm(&mut self) -> Result<Vec<RepositoryInvalidation>> {
+        if self.terminal.load(Ordering::Acquire) != RESYNC_REQUIRED {
+            return Err(transport("invalidation stream is not recoverable"));
+        }
+        let mut newest = BTreeMap::new();
+        loop {
+            match self.receiver.try_recv() {
+                Ok(pending) => insert_newest(&mut newest, pending.event),
+                Err(mpsc::error::TryRecvError::Empty | mpsc::error::TryRecvError::Disconnected) => {
+                    break;
+                }
+            }
+        }
+        let overflow = self
+            .overflow
+            .lock()
+            .map_err(|_| transport("invalidation overflow state unavailable"))?;
+        for event in overflow.values() {
+            insert_newest(&mut newest, event.clone());
+        }
+        drop(overflow);
+        self.overflow
+            .lock()
+            .map_err(|_| transport("invalidation overflow state unavailable"))?
+            .clear();
+        self.terminal.store(OPEN, Ordering::Release);
+        self.discontinuity.reset();
+        Ok(newest.into_values().collect())
+    }
+
     pub async fn next(&mut self) -> Result<RepositoryInvalidation> {
         let pending =
             self.receiver.recv().await.ok_or_else(|| transport("invalidation stream closed"))?;
@@ -83,6 +120,19 @@ impl InvalidationReceiver {
         pending.validate.await?;
         (pending.checkpoint)()?;
         Ok(pending.event)
+    }
+}
+
+fn insert_newest(
+    events: &mut BTreeMap<shared_types::remote_protocol::RemoteGrantId, RepositoryInvalidation>,
+    event: RepositoryInvalidation,
+) {
+    let update = events.get(&event.grant_id).is_none_or(|current| {
+        event.epoch > current.epoch
+            || (event.epoch == current.epoch && event.sequence.value() > current.sequence.value())
+    });
+    if update {
+        events.insert(event.grant_id.clone(), event);
     }
 }
 
@@ -98,23 +148,56 @@ pub fn invalidation_channel() -> (InvalidationSink, InvalidationReceiver) {
     let (sender, receiver) = mpsc::channel(MAX_PENDING_EVENTS);
     let discontinuity = Cancellation::default();
     let terminal = Arc::new(AtomicU8::new(OPEN));
+    let overflow = Arc::new(Mutex::new(BTreeMap::new()));
     (
         InvalidationSink {
             terminal: Arc::clone(&terminal),
             sender,
             discontinuity: discontinuity.clone(),
+            overflow: Arc::clone(&overflow),
         },
-        InvalidationReceiver { terminal, receiver, discontinuity },
+        InvalidationReceiver { terminal, receiver, discontinuity, overflow },
     )
 }
 
 impl InvalidationSink {
     pub fn publish(&self, event: PendingInvalidation) -> Result<()> {
         (event.checkpoint)()?;
-        if self.discontinuity.requested() || self.sender.try_send(event).is_err() {
-            self.discontinue();
-            return Err(transport("repository invalidations require resynchronization"));
+        if self.discontinuity.requested() {
+            if self.terminal.load(Ordering::Acquire) == CLOSED {
+                return Err(transport("invalidation stream closed"));
+            }
+            self.coalesce_resync(event.event)?;
+            return Ok(());
         }
+        match self.sender.try_send(event) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(mut event)) => {
+                self.coalesce_resync(event.event.clone())?;
+                eprintln!(
+                    "remote invalidation discontinuity source={} grant={}",
+                    InvalidationDiscontinuitySource::SinkOverflow,
+                    event.event.grant_id
+                );
+                self.discontinue();
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                Err(transport("invalidation stream closed"))
+            }
+        }
+    }
+
+    fn coalesce_resync(&self, mut event: RepositoryInvalidation) -> Result<()> {
+        event.kind = InvalidationKind::ResyncRequired;
+        event.head_oid = None;
+        event.updated_refs.clear();
+        event.dirty_worktrees.clear();
+        let mut overflow = self
+            .overflow
+            .lock()
+            .map_err(|_| transport("invalidation overflow state unavailable"))?;
+        insert_newest(&mut overflow, event);
         Ok(())
     }
     pub fn discontinue(&self) {
@@ -136,24 +219,117 @@ impl InvalidationSink {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum InvalidationDiscontinuitySource {
+    SinkOverflow,
+    ClientQueueOverflow,
+    WatchFailure,
+    WatchCleanupFailure,
+    WorkerStreamFailure,
+}
+
+impl std::fmt::Display for InvalidationDiscontinuitySource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let source = match self {
+            Self::SinkOverflow => "sink-overflow",
+            Self::ClientQueueOverflow => "client-queue-overflow",
+            Self::WatchFailure => "watch-failure",
+            Self::WatchCleanupFailure => "watch-cleanup-failure",
+            Self::WorkerStreamFailure => "worker-stream-failure",
+        };
+        formatter.write_str(source)
+    }
+}
+
 pub struct ClientInvalidations {
     receiver: mpsc::Receiver<RepositoryInvalidation>,
-    discontinuity: Cancellation,
+    pending:
+        Arc<Mutex<BTreeMap<shared_types::remote_protocol::RemoteGrantId, RepositoryInvalidation>>>,
+    pending_ready: Arc<Notify>,
 }
 impl ClientInvalidations {
     pub async fn next(&mut self) -> Result<RepositoryInvalidation> {
-        tokio::select! {
-            biased;
-            _ = self.discontinuity.cancelled() => Err(transport("invalidation connection ended; resynchronization required")),
-            event = self.receiver.recv() => event.ok_or_else(|| transport("invalidation connection ended; resynchronization required")),
+        loop {
+            match self.receiver.try_recv() {
+                Ok(event) => return Ok(event),
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    return self
+                        .pending_event()?
+                        .ok_or_else(|| transport("invalidation connection ended"));
+                }
+                Err(mpsc::error::TryRecvError::Empty) => {}
+            }
+            if let Some(event) = self.pending_event()? {
+                return Ok(event);
+            }
+            tokio::select! {
+                event = self.receiver.recv() => return event.ok_or_else(|| transport("invalidation connection ended")),
+                _ = self.pending_ready.notified() => {}
+            }
+        }
+    }
+
+    fn pending_event(&mut self) -> Result<Option<RepositoryInvalidation>> {
+        self.pending.lock().map_err(|_| transport("client invalidation state unavailable")).map(
+            |mut pending| {
+                let key = pending.keys().next().cloned();
+                key.and_then(|key| pending.remove(&key))
+            },
+        )
+    }
+}
+
+pub(crate) struct ClientInvalidationQueue {
+    sender: mpsc::Sender<RepositoryInvalidation>,
+    pending:
+        Arc<Mutex<BTreeMap<shared_types::remote_protocol::RemoteGrantId, RepositoryInvalidation>>>,
+    pending_ready: Arc<Notify>,
+}
+
+impl ClientInvalidationQueue {
+    pub fn publish(&self, mut event: RepositoryInvalidation) -> Result<()> {
+        match self.sender.try_send(event) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                Err(transport("invalidation connection ended"))
+            }
+            Err(mpsc::error::TrySendError::Full(returned)) => {
+                event = returned;
+                event.kind = InvalidationKind::ResyncRequired;
+                event.head_oid = None;
+                event.updated_refs.clear();
+                event.dirty_worktrees.clear();
+                eprintln!(
+                    "remote invalidation discontinuity source={} grant={}",
+                    InvalidationDiscontinuitySource::ClientQueueOverflow,
+                    event.grant_id
+                );
+                self.pending
+                    .lock()
+                    .map_err(|_| transport("client invalidation state unavailable"))?
+                    .insert(event.grant_id.clone(), event);
+                self.pending_ready.notify_one();
+                Ok(())
+            }
         }
     }
 }
+
 pub(crate) fn client_invalidation_channel()
--> (mpsc::Sender<RepositoryInvalidation>, Cancellation, ClientInvalidations) {
+-> (ClientInvalidationQueue, Cancellation, ClientInvalidations) {
     let (sender, receiver) = mpsc::channel(MAX_PENDING_EVENTS);
     let discontinuity = Cancellation::default();
-    (sender, discontinuity.clone(), ClientInvalidations { receiver, discontinuity })
+    let pending = Arc::new(Mutex::new(BTreeMap::new()));
+    let pending_ready = Arc::new(Notify::new());
+    (
+        ClientInvalidationQueue {
+            sender,
+            pending: Arc::clone(&pending),
+            pending_ready: Arc::clone(&pending_ready),
+        },
+        discontinuity.clone(),
+        ClientInvalidations { receiver, pending, pending_ready },
+    )
 }
 
 struct CloneProgressState {

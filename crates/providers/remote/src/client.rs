@@ -1,8 +1,8 @@
 use crate::events::{
     CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED, ClientCloneProgress,
-    ClientInvalidations, ClientWorkerOutput, WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT,
-    WORKER_OUTPUT_QUEUE_EXHAUSTED, client_clone_progress_channel, client_invalidation_channel,
-    client_worker_output_channel,
+    ClientInvalidationQueue, ClientInvalidations, ClientWorkerOutput,
+    WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT, WORKER_OUTPUT_QUEUE_EXHAUSTED,
+    client_clone_progress_channel, client_invalidation_channel, client_worker_output_channel,
 };
 use shared_types::remote_catalog::{MAX_GRANT_CATALOG_BYTES, RepositoryGrants};
 use shared_types::remote_clone::{
@@ -69,7 +69,7 @@ pub struct RemoteClient<P, R> {
 }
 
 struct ClientStreams {
-    invalidations: mpsc::Sender<RepositoryInvalidation>,
+    invalidations: ClientInvalidationQueue,
     progress: mpsc::Sender<CloneProgressFrame>,
     workers: mpsc::Sender<WorkerOutputFrame>,
 }
@@ -314,7 +314,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                                     if text.len() > MAX_INVALIDATION_BYTES { return Err(transport("invalidation frame exceeds limit")); }
                                     if !granted.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
                                     event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
-                                    streams.invalidations.try_send(event).map_err(|_| transport("client invalidations require resynchronization"))?;
+                                    streams.invalidations.publish(event)?;
                                     continue;
                                 }
                                 ServerMessage::Progress(frame) => {

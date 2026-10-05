@@ -40,9 +40,9 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
-    Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationReceiver, InvalidationSink,
-    ReadHandler, TerminalReceipt, WorkerFrameReceiver, WorkerFrameSink, clone_progress_channel,
-    invalidation_channel, worker_frame_channel,
+    Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,
+    InvalidationReceiver, InvalidationSink, ReadHandler, TerminalReceipt, WorkerFrameReceiver,
+    WorkerFrameSink, clone_progress_channel, invalidation_channel, worker_frame_channel,
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
@@ -573,6 +573,11 @@ impl DaemonReadBinding {
             }
             if result.is_err() {
                 lifecycle.watch_failed.store(true, Ordering::Release);
+                eprintln!(
+                    "remote invalidation discontinuity source={} grant={}",
+                    InvalidationDiscontinuitySource::WatchFailure,
+                    owner.grant
+                );
                 repository.session.invalidations.discontinue();
             }
             registration.completed = true;
@@ -1022,7 +1027,7 @@ impl DaemonReadBinding {
         workers.insert(
             key,
             WorkerEntry {
-                grant: grant_id,
+                grant: grant_id.clone(),
                 process: Arc::clone(&process),
                 activation: stream.as_ref().map(|_| activate),
             },
@@ -1207,6 +1212,11 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         if sent.is_err() {
             process.cancel();
             stream = None;
+            eprintln!(
+                "remote invalidation discontinuity source={} grant={}",
+                InvalidationDiscontinuitySource::WorkerStreamFailure,
+                grant_id
+            );
             bound.session.invalidations.discontinue();
         }
     }
@@ -1241,7 +1251,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);
     }
-    let receipt = slot_release(Arc::clone(&bound.session), key);
+    let receipt = slot_release(Arc::clone(&bound.session), key, grant_id.clone());
     match (stream.as_mut(), terminal) {
         (Some(active), Some(update)) => match active.frame(update) {
             Ok(frame) => sink.send_terminal(frame, receipt).await,
@@ -1329,7 +1339,7 @@ fn advisory_release_failure(error: &WorkerError) -> bool {
 }
 
 // see NGG-243
-fn slot_release(session: Arc<Session>, key: RequestId) -> TerminalReceipt {
+fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> TerminalReceipt {
     TerminalReceipt::new(move |written| {
         match cleanup_lock(&session.workers) {
             Ok(mut workers) => {
@@ -1338,6 +1348,11 @@ fn slot_release(session: Arc<Session>, key: RequestId) -> TerminalReceipt {
             Err(_) => session.cleanup_failed.store(true, Ordering::Release),
         }
         if !written {
+            eprintln!(
+                "remote invalidation discontinuity source={} grant={}",
+                InvalidationDiscontinuitySource::WorkerStreamFailure,
+                grant
+            );
             session.invalidations.discontinue();
         }
     })

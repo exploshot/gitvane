@@ -15,10 +15,10 @@ mod events;
 pub use events::{
     CLONE_PROGRESS_QUEUE_EXHAUSTED, CLONE_PROGRESS_STREAM_CLOSED, ClientCloneProgress,
     ClientInvalidations, ClientWorkerOutput, CloneProgressReceiver, CloneProgressSink,
-    InvalidationReceiver, InvalidationSink, MAX_PENDING_WORKER_FRAMES, PendingInvalidation,
-    TerminalReceipt, WORKER_OUTPUT_QUEUE_EXHAUSTED, WORKER_OUTPUT_STREAM_CLOSED,
-    WorkerFrameReceiver, WorkerFrameSink, clone_progress_channel, invalidation_channel,
-    worker_frame_channel,
+    InvalidationDiscontinuitySource, InvalidationReceiver, InvalidationSink,
+    MAX_PENDING_WORKER_FRAMES, PendingInvalidation, TerminalReceipt, WORKER_OUTPUT_QUEUE_EXHAUSTED,
+    WORKER_OUTPUT_STREAM_CLOSED, WorkerFrameReceiver, WorkerFrameSink, clone_progress_channel,
+    invalidation_channel, worker_frame_channel,
 };
 
 mod ssh_tunnel;

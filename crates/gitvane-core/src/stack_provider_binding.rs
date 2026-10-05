@@ -180,19 +180,18 @@ pub fn preview_stack_provider_binding_impl(
     }
     let bound = stacks.remove(0);
     for node in &bound.nodes {
-        if let Some(binding) = &node.provider_binding {
-            if binding
+        if let Some(binding) = &node.provider_binding
+            && binding
                 .source_repository_id
                 .as_ref()
                 .is_some_and(|source| source != &binding.remote_repository_id)
-            {
-                return Err(Error::Stack {
-                    reason: StackRejection::LandSourceRepositoryMismatch {
-                        branch_name: node.branch_name.clone(),
-                        number: binding.change_request_number,
-                    },
-                });
-            }
+        {
+            return Err(Error::Stack {
+                reason: StackRejection::LandSourceRepositoryMismatch {
+                    branch_name: node.branch_name.clone(),
+                    number: binding.change_request_number,
+                },
+            });
         }
     }
     git_engine::validate_stack(&bound, &repository)?;

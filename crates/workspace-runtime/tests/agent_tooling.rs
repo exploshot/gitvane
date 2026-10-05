@@ -1,6 +1,10 @@
-use agents::RepositoryLeaseFence;
+use agents::{RepositoryLeaseFence, RunTransition, apply_run_transition};
+use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentToolingRejection, Error, Result};
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    WorktreeDisposition, WorktreeId,
+};
 use shared_types::agent_tooling::{
     AgentRole, CommitDiffRequest, GitVaneTool, RepositoryStatusRequest, ToolApproval,
     ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource, ToolPath,
@@ -9,9 +13,17 @@ use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry,
     REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use workspace_runtime::agent_tooling::{
-    HOST_TOOL_SERVER, RunTooling, ToolingContext, ToolingSource,
+    HOST_TOOL_SERVER, RunTooling, ToolConfigurationSource, ToolingContext, ToolingSource,
+    WorkspaceToolingSource,
+};
+use workspace_runtime::repository_lease_admin::{
+    RepositoryLeaseHold, break_repository_lease, hold_repository_lease,
+};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
 
 const RUN_SEED: u8 = 42;
@@ -23,6 +35,132 @@ const STATUS_NAME: &str = "repository_status";
 const DIFF_NAME: &str = "commit_diff";
 const PROPOSAL_NAME: &str = "commit_proposal";
 const DIFF_PATH: &str = "README.md";
+const MAIN_DIRECTORY: &str = "a_main";
+const LINKED_DIRECTORY: &str = "z_linked";
+const WORKTREE_NAME: &str = "linked";
+const GROUP_ID: &str = "tooling-test";
+const TASK_REF: &str = "tooling-task";
+const OWNER: &str = "tooling-owner";
+const WORKTREE_SEED: u8 = 43;
+const RUN_CREATED_AT_MS: i64 = 1;
+const INITIAL_ATTEMPT: u64 = 0;
+const INITIAL_REVISION: u64 = 0;
+
+struct PathConfiguration {
+    main: PathBuf,
+    linked: PathBuf,
+}
+
+impl ToolConfigurationSource for PathConfiguration {
+    fn resolve(&self, admission: &RepositoryAdmission) -> Result<EffectiveConfiguration> {
+        if admission.canonical() == self.main {
+            Ok(effective(&[STATUS_NAME]))
+        } else if admission.canonical() == self.linked {
+            Ok(effective(&[DIFF_NAME]))
+        } else {
+            Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+        }
+    }
+}
+
+struct WorkspaceFixture {
+    _hold: RepositoryLeaseHold,
+    scope: Arc<RepositoryScope>,
+    store: Arc<store::SqlStore>,
+    main: PathBuf,
+    linked: PathBuf,
+    _scratch: tempfile::TempDir,
+}
+
+async fn workspace_fixture() -> WorkspaceFixture {
+    let scratch = tempfile::tempdir().expect("temporary root");
+    let root = scratch.path().canonicalize().expect("canonical temporary root");
+    let main = root.join(MAIN_DIRECTORY);
+    let linked = root.join(LINKED_DIRECTORY);
+    let repository = git2::Repository::init(&main).expect("main repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    repository.worktree(WORKTREE_NAME, &linked, None).expect("linked worktree");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&main).expect("main identity"),
+            &main,
+            GrantSource::UserDialog,
+        )
+        .expect("main grant");
+    let admission = Arc::new(scope.admit(&linked).expect("linked admission"));
+    let common = admission.common().to_str().expect("common path").to_owned();
+    let hold =
+        hold_repository_lease(Arc::clone(&scope), admission, OWNER, TASK_REF).expect("run lease");
+    let view = hold.view();
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("SQL store"));
+    let queued = store::AgentRunRecord {
+        run: AgentRun {
+            run_id: run_id(),
+            run_group_id: RunGroupId::new(GROUP_ID.to_owned()).expect("group ID"),
+            repository_id: common.clone(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Author,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::DirectProcess,
+            actual_isolation: None,
+            attempt: RunAttempt::new(INITIAL_ATTEMPT),
+            revision: INITIAL_REVISION,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            created_at_ms: RUN_CREATED_AT_MS,
+            updated_at_ms: RUN_CREATED_AT_MS,
+        },
+        task_ref: TASK_REF.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    store.insert_agent_run(queued.clone()).await.expect("queued record");
+    let transitions = [
+        RunTransition::Prepare {
+            lease_id: view.lease_id.clone(),
+            fence: RepositoryLeaseFence::new(view.fence).expect("fence"),
+            owner_instance_id: view.owner.clone(),
+        },
+        RunTransition::WorktreeCreated(AgentWorktreeIdentity {
+            repository_id: common,
+            worktree_id: WorktreeId::from_bytes([WORKTREE_SEED; 16]),
+            canonical_path: linked.clone(),
+            admin_identity: WORKTREE_NAME.to_owned(),
+        }),
+        RunTransition::Started(IsolationClass::DirectProcess),
+    ];
+    let mut current = queued;
+    for transition in transitions {
+        let (next, step) =
+            apply_run_transition(&current, &transition, RUN_CREATED_AT_MS).expect("transition");
+        store
+            .transition_agent_run(run_id(), current.run.revision, next.clone(), step)
+            .await
+            .expect("persist transition");
+        current = next;
+    }
+    assert_eq!(current.run.state, RunState::Running);
+    WorkspaceFixture { _hold: hold, scope, store, main, linked, _scratch: scratch }
+}
+
+fn workspace_source(fixture: &WorkspaceFixture) -> WorkspaceToolingSource {
+    let configuration =
+        PathConfiguration { main: fixture.main.clone(), linked: fixture.linked.clone() };
+    WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(configuration),
+    )
+}
 
 struct FakeState {
     run_id: AgentRunId,
@@ -145,6 +283,77 @@ fn diff_call() -> ToolCallInput {
 
 fn current_effective(source: &FakeSource) -> EffectiveConfiguration {
     source.0.lock().expect("state").effective.clone()
+}
+
+#[tokio::test]
+async fn broken_live_lease_refuses_running_record_grants_and_calls() {
+    let fixture = workspace_fixture().await;
+    let source = workspace_source(&fixture);
+    let tooling = RunTooling::new(source);
+    let grant = tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff])
+        .await
+        .expect("grant before break");
+    assert_eq!(
+        fixture.store.get_agent_run(run_id()).await.expect("record").run.state,
+        RunState::Running
+    );
+    let admission = Arc::new(fixture.scope.admit(&fixture.linked).expect("admission"));
+    break_repository_lease(
+        Arc::clone(&fixture.scope),
+        admission,
+        fixture._hold.view().lease_id.as_str(),
+    )
+    .expect("break lease");
+    assert!(matches!(
+        tooling.preview_run_tool_grant(run_id()).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    assert!(matches!(
+        tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff]).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
+    assert!(matches!(
+        tooling
+            .authorize_tool_call(
+                &grant,
+                fence,
+                &effective(&[DIFF_NAME]),
+                &diff_call(),
+                grant.expires_at_ms() - 1,
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+}
+
+#[tokio::test]
+async fn run_grant_uses_recorded_worktree_policy() {
+    let fixture = workspace_fixture().await;
+    let tooling = RunTooling::new(workspace_source(&fixture));
+    let admitted = fixture
+        .scope
+        .admitted_worktree_for_common_directory(
+            fixture.scope.admit(&fixture.linked).expect("admission").common(),
+        )
+        .expect("first admitted worktree");
+    assert_eq!(admitted, fixture.main);
+    let preview = tooling.preview_run_tool_grant(run_id()).await.expect("preview");
+    assert!(preview.policy_decisions().len() >= 2);
+    assert!(preview.policy_decisions().iter().any(|decision| {
+        decision.tool == GitVaneTool::CommitDiff && decision.decision == ToolDecision::Allowed
+    }));
+    assert!(preview.policy_decisions().iter().any(|decision| {
+        decision.tool == GitVaneTool::RepositoryStatus
+            && decision.decision
+                == ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy }
+    }));
+    let grant = tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff, GitVaneTool::RepositoryStatus])
+        .await
+        .expect("recorded worktree grant");
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::CommitDiff]);
 }
 
 #[tokio::test]

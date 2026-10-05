@@ -1,3 +1,4 @@
+use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
@@ -12,6 +13,7 @@ use shared_types::agent_tooling::{
 };
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -78,15 +80,15 @@ pub struct ToolingContext {
 }
 
 pub trait ToolingSource: Send + Sync {
-    async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext>;
-    async fn approval_scope(&self) -> Result<ToolApprovalScope>;
-    async fn put_approval(&self, approval: &ToolApproval) -> Result<()>;
-    async fn matching_approvals(
+    fn context(&self, run_id: AgentRunId) -> impl Future<Output = Result<ToolingContext>> + Send;
+    fn approval_scope(&self) -> impl Future<Output = Result<ToolApprovalScope>> + Send;
+    fn put_approval(&self, approval: &ToolApproval) -> impl Future<Output = Result<()>> + Send;
+    fn matching_approvals(
         &self,
         run_id: AgentRunId,
         repository_identity: &str,
         configuration_digest: &str,
-    ) -> Result<Vec<GitVaneTool>>;
+    ) -> impl Future<Output = Result<Vec<GitVaneTool>>> + Send;
 }
 
 pub trait ToolConfigurationSource: Send + Sync {
@@ -119,11 +121,33 @@ impl ToolingSource for WorkspaceToolingSource {
             record.lease_fence.ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
         let fence = RepositoryLeaseFence::new(fence)
             .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
-        let path = self
-            .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
-        let admission = self.scope.admit(&path)?;
-        if admission.common() != Path::new(&record.run.repository_id) {
+        let path = record
+            .run
+            .worktree_path
+            .as_deref()
+            .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let admission = Arc::new(
+            self.scope
+                .admit(Path::new(path))
+                .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?,
+        );
+        self.scope
+            .validate_repository_admission(&admission)
+            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+        if admission.canonical() != Path::new(path)
+            || admission.common() != Path::new(&record.run.repository_id)
+        {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        let lease = inspect_live_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))
+            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?
+            .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        if lease.state != RepositoryLeaseState::Active
+            || record.lease_id.as_deref() != Some(lease.lease_id.as_str())
+            || record.owner_instance_id.as_deref() != Some(lease.owner.as_str())
+            || lease.fence != fence.get()
+            || lease.worktree_path != admission.canonical()
+        {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
         let repository_identity =

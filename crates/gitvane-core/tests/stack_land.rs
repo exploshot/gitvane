@@ -610,7 +610,10 @@ impl SubmissionProvider for UnboundProvider {
 }
 
 fn linked_worktree_path(fixture: &Fixture) -> PathBuf {
-    let branch = fixture.repository.find_reference("refs/heads/main").unwrap();
+    let trunk =
+        fixture.repository.find_reference("refs/heads/main").unwrap().peel_to_commit().unwrap();
+    let branch =
+        fixture.repository.branch(LINKED_WORKTREE, &trunk, false).unwrap().into_reference();
     let mut options = git2::WorktreeAddOptions::new();
     options.reference(Some(&branch));
     let path = fixture.directory.path().join(LINKED_WORKTREE);

@@ -111,6 +111,7 @@
               inherit pkgs pkgsUnstable system;
               nixpkgsRevision = nixpkgs.rev;
             };
+            guest-image-report-python = pkgs.python3;
             cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
               inherit pkgs;
               name = "cloud-hypervisor";

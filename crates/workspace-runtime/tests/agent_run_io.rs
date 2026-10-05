@@ -262,6 +262,30 @@ async fn unread_prior_attempt_output_refuses_resume() {
 }
 
 #[tokio::test]
+async fn unread_prior_attempt_output_refuses_resume_after_restart() {
+    let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    let started = fixture.services.submit(run.clone()).await.expect("submit");
+    let paused = fixture.services.pause(run.run_id, started.revision).await.expect("pause");
+    let restarted = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::clone(&fixture.leases),
+        DEFAULT_RUN_CAPACITY,
+        fixture.launch.clone(),
+    )
+    .expect("restarted services")
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(Arc::clone(&fixture.leases))));
+    assert!(matches!(
+        restarted.resume(run.run_id, paused.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
+    ));
+    fixture.services.read_validated_output(run.run_id).await.expect("prior output");
+    assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("consumed marker"));
+}
+
+#[tokio::test]
 async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
     let fixture = fixture().await;
     assert!(MAX_RETAINED_RUN_OUTPUTS > 0);
@@ -287,8 +311,12 @@ async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
     let overflow_path = additional_repository(&fixture, overflow_seed);
     let overflow = request(&overflow_path, overflow_seed, SECOND_INSTRUCTIONS);
     assert!(matches!(
-        fixture.services.submit(overflow).await,
+        fixture.services.submit(overflow.clone()).await,
         Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(overflow.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
     let oldest = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
     let output = fixture.services.read_validated_output(oldest).await.expect("oldest output");

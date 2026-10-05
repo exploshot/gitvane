@@ -148,6 +148,12 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_run_unread_output (run_id) {
+        run_id -> Text,
+    }
+}
+
+diesel::table! {
     bus_clock_state (singleton) {
         singleton -> Integer,
         last_seen_ms -> BigInt,
@@ -942,6 +948,7 @@ diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
 diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
+diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
 diesel::joinable!(microvm_sessions -> agent_runs (run_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
@@ -963,6 +970,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_run_provenance,
     agent_tool_calls,
     mcp_server_activations,
+    agent_run_unread_output,
     bus_clock_state,
     bus_principals,
     bus_mailboxes,

@@ -158,6 +158,55 @@ fn agent_run_migration_up_down_preserves_rows() {
 }
 
 #[test]
+fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
+    const OUTPUT_CAPACITY: usize = 1;
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(1, REPOSITORY, 10);
+    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
+    AgentRunRepository::reserve_unread_output(&mut connection, initial.run.run_id, OUTPUT_CAPACITY)
+        .expect("output reserved");
+    let (mut next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
+    next.run.attempt = RunAttempt::new(1);
+    let mut step = step;
+    step.attempt = next.run.attempt;
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &next,
+        &step,
+    )
+    .expect("run transitioned");
+    drop(connection);
+
+    let mut reopened = open_in(directory.path());
+    assert!(
+        AgentRunRepository::has_unread_output(&mut reopened, initial.run.run_id)
+            .expect("unread marker")
+    );
+    assert_eq!(
+        AgentRunRepository::unread_output_count(&mut reopened).expect("marker count"),
+        OUTPUT_CAPACITY
+    );
+    assert!(matches!(
+        AgentRunRepository::reserve_unread_output(
+            &mut reopened,
+            initial.run.run_id,
+            OUTPUT_CAPACITY
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
+    ));
+    AgentRunRepository::consume_unread_output(&mut reopened, initial.run.run_id)
+        .expect("output consumed");
+    assert!(
+        !AgentRunRepository::has_unread_output(&mut reopened, initial.run.run_id)
+            .expect("cleared marker")
+    );
+    assert_eq!(AgentRunRepository::unread_output_count(&mut reopened).expect("empty markers"), 0);
+}
+
+#[test]
 fn agent_run_cas_rejects_stale_revision() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

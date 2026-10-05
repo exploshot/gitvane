@@ -342,6 +342,9 @@ impl RunServices {
                     scope.admit(&path)?;
                     return Ok(existing);
                 }
+                if block_on(store.unread_agent_run_output_count())? >= MAX_RETAINED_RUN_OUTPUTS {
+                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
+                }
                 scope.admit(&path)?;
                 job.checkpoint()?;
                 let run_id = request.run_id;
@@ -430,10 +433,10 @@ impl RunServices {
         {
             return Ok(run);
         }
-        if self.outputs.lock().await.contains_key(&run.run_id) {
+        if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
-        if self.outputs.lock().await.len() >= MAX_RETAINED_RUN_OUTPUTS {
+        if self.store.unread_agent_run_output_count().await? >= MAX_RETAINED_RUN_OUTPUTS {
             return Err(run_error(AgentRunError::OutputRetentionCapacity));
         }
         match self.dispatch(run.clone(), launch).await {
@@ -493,6 +496,7 @@ impl RunServices {
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
+        self.store.reserve_agent_run_unread_output(run_id, MAX_RETAINED_RUN_OUTPUTS).await?;
         let started = self.start_prepared(prepared.clone(), grant, launch).await;
         match started {
             Ok((running, handle)) => {
@@ -802,7 +806,10 @@ impl RunServices {
             let notified = slot.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if let Some(result) = slot.value.lock().await.take() {
+            let mut value = slot.value.lock().await;
+            if value.is_some() {
+                self.store.consume_agent_run_unread_output(run_id).await?;
+                let result = value.take().ok_or_else(persistence)?;
                 slot.consumed.store(true, Ordering::Release);
                 self.outputs.lock().await.remove(&run_id);
                 return result;
@@ -812,6 +819,7 @@ impl RunServices {
                     run_id: run_id.to_hex(),
                 }));
             }
+            drop(value);
             notified.await;
         }
     }
@@ -1009,10 +1017,10 @@ impl RunServices {
             .map_err(|_| launch_unavailable(record.run.required_isolation))?;
         self.validate_guest_launch(record.run.required_isolation)?;
         let _dispatch = self.dispatch_lock.lock().await;
-        if self.outputs.lock().await.contains_key(&run_id) {
+        if self.store.agent_run_has_unread_output(run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
-        if self.outputs.lock().await.len() >= MAX_RETAINED_RUN_OUTPUTS {
+        if self.store.unread_agent_run_output_count().await? >= MAX_RETAINED_RUN_OUTPUTS {
             return Err(run_error(AgentRunError::OutputRetentionCapacity));
         }
         if count_active(self.store.as_ref()).await? >= self.capacity {

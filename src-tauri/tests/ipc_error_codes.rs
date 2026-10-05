@@ -43,6 +43,24 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::RunnerLost { run_id: "run".into() }, IpcErrorCode::AgentRunRunnerLost),
         (
+            AgentRunError::InputUnavailable { run_id: "run".into() },
+            IpcErrorCode::AgentRunInputUnavailable,
+        ),
+        (
+            AgentRunError::ArtifactReferenceRequired { run_id: "run".into() },
+            IpcErrorCode::AgentRunArtifactReferenceRequired,
+        ),
+        (
+            AgentRunError::OutputTerminalMissing { run_id: "run".into() },
+            IpcErrorCode::AgentRunOutputTerminalMissing,
+        ),
+        (
+            AgentRunError::OutputInvalid { run_id: "run".into() },
+            IpcErrorCode::AgentRunOutputInvalid,
+        ),
+        (AgentRunError::OutputUnread { run_id: "run".into() }, IpcErrorCode::AgentRunOutputUnread),
+        (AgentRunError::OutputRetentionCapacity, IpcErrorCode::AgentRunOutputRetentionCapacity),
+        (
             AgentRunError::StopUnconfirmed { run_id: "run".into() },
             IpcErrorCode::AgentRunStopUnconfirmed,
         ),
@@ -51,7 +69,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped >= 15);
+    assert!(mapped >= 21);
     assert_eq!(cases.len(), mapped);
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };

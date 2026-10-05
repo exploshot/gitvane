@@ -5,6 +5,8 @@ pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
 mod agent_run;
 pub use agent_run::AgentRunError;
+mod agent_tooling;
+pub use agent_tooling::AgentToolingRejection;
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue};
@@ -121,6 +123,8 @@ pub enum Error {
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
+    #[error("agent tooling refused: {reason}")]
+    AgentTooling { reason: AgentToolingRejection },
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]

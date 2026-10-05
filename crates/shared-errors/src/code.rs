@@ -1,4 +1,4 @@
-use crate::{AgentRunError, Error, TransportCause};
+use crate::{AgentRunError, AgentToolingRejection, Error, TransportCause};
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
@@ -93,6 +93,18 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => "agent_run_stop_unconfirmed", Conflict,
     Error::AgentRun { reason: AgentRunError::Persistence } => "agent_run_persistence", Internal,
     Error::AgentRun { reason: AgentRunError::RandomUnavailable } => "agent_run_random_unavailable", Internal,
+    Error::AgentTooling { reason: AgentToolingRejection::Denied } => "agent_tooling_denied", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::StaleGrant } => "agent_tooling_stale_grant", Conflict,
+    Error::AgentTooling { reason: AgentToolingRejection::TimedOut } => "agent_tooling_timed_out", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::Cancelled } => "agent_tooling_cancelled", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::RejectedResult } => "agent_tooling_rejected_result", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::PathRejected } => "agent_tooling_path_rejected", InvalidInput,
+    Error::AgentTooling { reason: AgentToolingRejection::ModelRejected } => "agent_tooling_model_rejected", InvalidInput,
+    Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded } => "agent_tooling_limit_exceeded", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected } => "agent_tooling_protocol_rejected", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::StreamRejected } => "agent_tooling_stream_rejected", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected } => "agent_tooling_server_activation_rejected", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected } => "agent_tooling_server_launch_rejected", Refused,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

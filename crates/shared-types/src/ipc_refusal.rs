@@ -7,6 +7,9 @@ pub enum IpcRefusal {
     AgentRun {
         reason: IpcAgentRunRefusal,
     },
+    AgentTooling {
+        reason: IpcAgentToolingRefusal,
+    },
     Stash {
         reason: IpcStashRefusal,
     },
@@ -71,6 +74,7 @@ impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
             Self::AgentRun { reason } => code == reason.code(),
+            Self::AgentTooling { reason } => code == reason.code(),
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -160,6 +164,65 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::StopUnconfirmed { .. } => Self::StopUnconfirmed,
             shared_errors::AgentRunError::Persistence => Self::Persistence,
             shared_errors::AgentRunError::RandomUnavailable => Self::RandomUnavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcAgentToolingRefusal {
+    Denied,
+    StaleGrant,
+    TimedOut,
+    Cancelled,
+    RejectedResult,
+    PathRejected,
+    ModelRejected,
+    LimitExceeded,
+    ProtocolRejected,
+    StreamRejected,
+    ServerActivationRejected,
+    ServerLaunchRejected,
+}
+
+impl IpcAgentToolingRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Denied => "agent_tooling_denied",
+            Self::StaleGrant => "agent_tooling_stale_grant",
+            Self::TimedOut => "agent_tooling_timed_out",
+            Self::Cancelled => "agent_tooling_cancelled",
+            Self::RejectedResult => "agent_tooling_rejected_result",
+            Self::PathRejected => "agent_tooling_path_rejected",
+            Self::ModelRejected => "agent_tooling_model_rejected",
+            Self::LimitExceeded => "agent_tooling_limit_exceeded",
+            Self::ProtocolRejected => "agent_tooling_protocol_rejected",
+            Self::StreamRejected => "agent_tooling_stream_rejected",
+            Self::ServerActivationRejected => "agent_tooling_server_activation_rejected",
+            Self::ServerLaunchRejected => "agent_tooling_server_launch_rejected",
+        }
+    }
+}
+
+impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
+    fn from(reason: &shared_errors::AgentToolingRejection) -> Self {
+        match reason {
+            shared_errors::AgentToolingRejection::Denied => Self::Denied,
+            shared_errors::AgentToolingRejection::StaleGrant => Self::StaleGrant,
+            shared_errors::AgentToolingRejection::TimedOut => Self::TimedOut,
+            shared_errors::AgentToolingRejection::Cancelled => Self::Cancelled,
+            shared_errors::AgentToolingRejection::RejectedResult => Self::RejectedResult,
+            shared_errors::AgentToolingRejection::PathRejected => Self::PathRejected,
+            shared_errors::AgentToolingRejection::ModelRejected => Self::ModelRejected,
+            shared_errors::AgentToolingRejection::LimitExceeded => Self::LimitExceeded,
+            shared_errors::AgentToolingRejection::ProtocolRejected => Self::ProtocolRejected,
+            shared_errors::AgentToolingRejection::StreamRejected => Self::StreamRejected,
+            shared_errors::AgentToolingRejection::ServerActivationRejected => {
+                Self::ServerActivationRejected
+            }
+            shared_errors::AgentToolingRejection::ServerLaunchRejected => {
+                Self::ServerLaunchRejected
+            }
         }
     }
 }
@@ -1130,6 +1193,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
         shared_errors::Error::AgentRun { reason } => {
             Some(IpcRefusal::AgentRun { reason: reason.into() })
+        }
+        shared_errors::Error::AgentTooling { reason } => {
+            Some(IpcRefusal::AgentTooling { reason: reason.into() })
         }
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),

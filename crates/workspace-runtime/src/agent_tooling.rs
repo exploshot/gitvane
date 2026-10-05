@@ -1,0 +1,323 @@
+use crate::repository_scope::{
+    RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
+};
+use agents::RepositoryLeaseFence;
+use sha2::{Digest, Sha256};
+use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::agent_runtime::{AgentRunId, RunKind, RunState};
+use shared_types::agent_tooling::{
+    AgentRole, GitVaneTool, MAX_ROLE_TOOLS, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
+    ToolApproval, ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource,
+    ToolGrantPreviewDecision,
+};
+use shared_types::repository_configuration::EffectiveConfiguration;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use store::{SqlStore, get_tool_approval_scope, matching_tool_approvals, put_tool_approval};
+use tokio::sync::Mutex;
+
+pub const HOST_TOOL_SERVER: &str = "gitvane-mcp-server";
+pub const RUN_TOOL_GRANT_LIFETIME_MS: i64 = 3_600_000;
+
+fn rejected(reason: AgentToolingRejection) -> Error {
+    Error::AgentTooling { reason }
+}
+
+fn role(kind: RunKind) -> Result<AgentRole> {
+    match kind {
+        RunKind::Author => Ok(AgentRole::Author),
+        RunKind::Reviewer => Ok(AgentRole::Reviewer),
+        RunKind::Conflict => Ok(AgentRole::Conflict),
+        RunKind::LocalTask => Err(rejected(AgentToolingRejection::Denied)),
+    }
+}
+
+fn tool_name(tool: GitVaneTool) -> &'static str {
+    match tool {
+        GitVaneTool::RepositoryStatus => "repository_status",
+        GitVaneTool::CommitDiff => "commit_diff",
+        GitVaneTool::ReviewSuggestionDraft => "review_suggestion_draft",
+        GitVaneTool::CommitProposal => "commit_proposal",
+        GitVaneTool::ConflictProposal => "conflict_proposal",
+    }
+}
+
+fn call_tool(call: &ToolCallInput) -> GitVaneTool {
+    match call {
+        ToolCallInput::RepositoryStatus(_) => GitVaneTool::RepositoryStatus,
+        ToolCallInput::CommitDiff(_) => GitVaneTool::CommitDiff,
+        ToolCallInput::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
+        ToolCallInput::CommitProposal(_) => GitVaneTool::CommitProposal,
+        ToolCallInput::ConflictProposal(_) => GitVaneTool::ConflictProposal,
+    }
+}
+
+fn digest(effective: &EffectiveConfiguration) -> Result<String> {
+    let bytes = serde_json::to_vec(effective)
+        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    let _: EffectiveConfiguration = serde_json::from_slice(&bytes)
+        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn now_ms() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
+}
+
+pub struct ToolingContext {
+    pub run_id: AgentRunId,
+    pub fence: RepositoryLeaseFence,
+    pub role: AgentRole,
+    pub repository_identity: String,
+    pub effective: EffectiveConfiguration,
+}
+
+pub trait ToolingSource: Send + Sync {
+    async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext>;
+    async fn approval_scope(&self) -> Result<ToolApprovalScope>;
+    async fn put_approval(&self, approval: &ToolApproval) -> Result<()>;
+    async fn matching_approvals(
+        &self,
+        run_id: AgentRunId,
+        repository_identity: &str,
+        configuration_digest: &str,
+    ) -> Result<Vec<GitVaneTool>>;
+}
+
+pub trait ToolConfigurationSource: Send + Sync {
+    fn resolve(&self, admission: &RepositoryAdmission) -> Result<EffectiveConfiguration>;
+}
+
+pub struct WorkspaceToolingSource {
+    scope: Arc<RepositoryScope>,
+    store: Arc<SqlStore>,
+    configuration: Arc<dyn ToolConfigurationSource>,
+}
+
+impl WorkspaceToolingSource {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        configuration: Arc<dyn ToolConfigurationSource>,
+    ) -> Self {
+        Self { scope, store, configuration }
+    }
+}
+
+impl ToolingSource for WorkspaceToolingSource {
+    async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
+        let record = self.store.get_agent_run(run_id).await?;
+        if record.run.state != RunState::Running {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        let fence =
+            record.lease_fence.ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let fence = RepositoryLeaseFence::new(fence)
+            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+        let path = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let admission = self.scope.admit(&path)?;
+        if admission.common() != Path::new(&record.run.repository_id) {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        let repository_identity =
+            repository_identity_from_directory(admission.common())?.as_str().to_owned();
+        let effective = self.configuration.resolve(&admission)?;
+        Ok(ToolingContext {
+            run_id,
+            fence,
+            role: role(record.run.kind)?,
+            repository_identity,
+            effective,
+        })
+    }
+
+    async fn approval_scope(&self) -> Result<ToolApprovalScope> {
+        get_tool_approval_scope(&self.store).await
+    }
+
+    async fn put_approval(&self, approval: &ToolApproval) -> Result<()> {
+        put_tool_approval(&self.store, approval).await
+    }
+
+    async fn matching_approvals(
+        &self,
+        run_id: AgentRunId,
+        repository_identity: &str,
+        configuration_digest: &str,
+    ) -> Result<Vec<GitVaneTool>> {
+        matching_tool_approvals(&self.store, run_id, repository_identity, configuration_digest)
+            .await
+    }
+}
+
+pub struct RunTooling<S> {
+    source: S,
+    grants: Mutex<HashMap<AgentRunId, IssuedGrant>>,
+}
+
+struct IssuedGrant {
+    grant: RunToolGrant,
+    role: AgentRole,
+    repository_identity: String,
+}
+
+impl<S: ToolingSource> RunTooling<S> {
+    pub fn new(source: S) -> Self {
+        Self { source, grants: Mutex::new(HashMap::new()) }
+    }
+
+    pub async fn preview_run_tool_grant(&self, run_id: AgentRunId) -> Result<RunToolGrantPreview> {
+        let context = self.source.context(run_id).await?;
+        if context.run_id != run_id {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        let template = RoleToolTemplate::new(context.role);
+        let decisions = template
+            .tools()
+            .iter()
+            .copied()
+            .map(|tool| ToolGrantPreviewDecision {
+                tool,
+                decision: if context.effective.permits(HOST_TOOL_SERVER, tool_name(tool)) {
+                    ToolDecision::Allowed
+                } else {
+                    ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy }
+                },
+            })
+            .collect();
+        RunToolGrantPreview::new(
+            run_id,
+            context.fence.get(),
+            template,
+            decisions,
+            HOST_TOOL_SERVER.to_owned(),
+            digest(&context.effective)?,
+        )
+    }
+
+    pub async fn approve_run_tool_grant(
+        &self,
+        run_id: AgentRunId,
+        tools: &[GitVaneTool],
+    ) -> Result<RunToolGrant> {
+        if tools.len() > MAX_ROLE_TOOLS
+            || tools.iter().enumerate().any(|(index, tool)| tools[..index].contains(tool))
+        {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        let context = self.source.context(run_id).await?;
+        if context.run_id != run_id {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        let template = RoleToolTemplate::new(context.role);
+        let approved: Vec<_> = template
+            .tools()
+            .iter()
+            .copied()
+            .filter(|tool| {
+                tools.contains(tool)
+                    && context.effective.permits(HOST_TOOL_SERVER, tool_name(*tool))
+            })
+            .collect();
+        let configuration_digest = digest(&context.effective)?;
+        ToolApproval::validate_lookup(&context.repository_identity, &configuration_digest)?;
+        let scope = self.source.approval_scope().await?;
+        for tool in &approved {
+            let (approval_run, approval_repository) = match scope {
+                ToolApprovalScope::PerRun => {
+                    (Some(run_id), Some(context.repository_identity.clone()))
+                }
+                ToolApprovalScope::PerRepository => {
+                    (None, Some(context.repository_identity.clone()))
+                }
+                ToolApprovalScope::Global => (None, None),
+            };
+            let approval = ToolApproval::new(
+                scope,
+                approval_run,
+                approval_repository,
+                configuration_digest.clone(),
+                *tool,
+            )?;
+            self.source.put_approval(&approval).await?;
+        }
+        let issued_at_ms = now_ms()?;
+        let expires_at_ms = issued_at_ms
+            .checked_add(RUN_TOOL_GRANT_LIFETIME_MS)
+            .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let grant = RunToolGrant::new(
+            run_id,
+            context.fence.get(),
+            configuration_digest,
+            approved,
+            expires_at_ms,
+        )?;
+        let mut grants = self.grants.lock().await;
+        grants.retain(|_, issued| issued.grant.expires_at_ms() > issued_at_ms);
+        grants.insert(
+            run_id,
+            IssuedGrant {
+                grant: grant.clone(),
+                role: context.role,
+                repository_identity: context.repository_identity,
+            },
+        );
+        Ok(grant)
+    }
+
+    pub async fn authorize_tool_call(
+        &self,
+        grant: &RunToolGrant,
+        fence: RepositoryLeaseFence,
+        effective: &EffectiveConfiguration,
+        call: &ToolCallInput,
+        now_ms: i64,
+    ) -> Result<ToolDecision> {
+        let context = self.source.context(grant.run_id()).await?;
+        let issued_valid = {
+            let issued = self.grants.lock().await;
+            issued.get(&grant.run_id()).is_some_and(|stored| {
+                &stored.grant == grant
+                    && stored.role == context.role
+                    && stored.repository_identity == context.repository_identity
+            })
+        };
+        if context.run_id != grant.run_id()
+            || !issued_valid
+            || context.fence != fence
+            || grant.fence() != fence.get()
+            || now_ms <= 0
+            || now_ms >= grant.expires_at_ms()
+            || grant.configuration_digest() != digest(&context.effective)?
+            || grant.configuration_digest() != digest(effective)?
+        {
+            return Ok(ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+        }
+        let tool = call_tool(call);
+        if !RoleToolTemplate::new(context.role).tools().contains(&tool) {
+            return Ok(ToolDecision::Denied { source: ToolDecisionSource::Role });
+        }
+        if !context.effective.permits(HOST_TOOL_SERVER, tool_name(tool)) {
+            return Ok(ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });
+        }
+        let approvals = self
+            .source
+            .matching_approvals(
+                grant.run_id(),
+                &context.repository_identity,
+                grant.configuration_digest(),
+            )
+            .await?;
+        if !grant.approved_tools().contains(&tool) || !approvals.contains(&tool) {
+            return Ok(ToolDecision::Denied { source: ToolDecisionSource::UserApproval });
+        }
+        Ok(ToolDecision::Allowed)
+    }
+}

@@ -8,6 +8,8 @@ mod agent_run_io;
 mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
+#[path = "../agent_tooling.rs"]
+mod agent_tooling;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../clone_operation.rs"]

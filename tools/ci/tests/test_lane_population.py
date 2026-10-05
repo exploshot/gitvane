@@ -343,6 +343,9 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('cancelled_resume_after_transition_recovers_queued_reservation', names)
         self.assertIn('cancelled_resume_requeues_when_runner_has_no_recovery_record', names)
         self.assertIn('cancelled_submit_after_insert_keeps_queue_worker_alive', names)
+        self.assertIn('role_policy_and_user_choice_intersect_with_populated_fixture', names)
+        self.assertIn('policy_change_and_revoked_approval_deny', names)
+        self.assertIn('global_approval_does_not_expand_the_run_catalog', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

@@ -178,10 +178,18 @@ fn malformed_terminal_and_output_bounds_are_rejected() {
 fn secret_bearing_run_text_is_rejected_on_both_wire_boundaries() {
     let secrets = [
         "{\"apiKey\":\"secret-value\"}",
-        "authorization: Bearer secret-value",
-        "token=secret-value",
+        "GITHUB_TOKEN=secret-value",
+        "X-Api-Key: secret-value",
+        "--private-key=secret-value",
+        "Authorization: Bearer secret-value",
+        "export service_PASSWD=secret-value",
+        "user_PASSWORD=secret-value",
+        "client_SECRET=secret-value",
+        "account_CREDENTIAL=secret-value",
+        "internal_AUTH=secret-value",
+        "note: export GITHUB_TOKEN=secret-value",
     ];
-    assert!(!secrets.is_empty());
+    assert!(secrets.len() >= 5);
     for secret in secrets {
         assert!(shared_types::agent_tooling::ToolText::new(secret.to_owned()).is_err());
         assert!(BoundedText::new(secret.to_owned()).is_err());

@@ -18,6 +18,17 @@ pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_B
 pub const SHA1_OID_HEX_BYTES: usize = 40;
 pub const SHA256_OID_HEX_BYTES: usize = 64;
 pub const MAX_PROPOSAL_DRAFT_REF_BYTES: usize = 256;
+const CREDENTIAL_MARKERS: &[&str] = &[
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "APIKEY",
+    "PRIVATE_KEY",
+    "CREDENTIAL",
+    "AUTH",
+];
 
 fn invalid(field: &'static str) -> Error {
     Error::Validation { reason: format!("invalid agent tooling {field}") }
@@ -51,7 +62,12 @@ impl TryFrom<String> for AgentProposalDraftRef {
     type Error = Error;
 
     fn try_from(value: String) -> Result<Self> {
-        if !valid_identifier(&value, MAX_PROPOSAL_DRAFT_REF_BYTES) {
+        if value.is_empty()
+            || value.len() > MAX_PROPOSAL_DRAFT_REF_BYTES
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
             return Err(invalid("proposal draft reference"));
         }
         Ok(Self(value))
@@ -257,22 +273,21 @@ fn valid_tool_path(value: &str) -> bool {
 
 fn contains_secret_assignment(value: &str) -> bool {
     value.split([',', '\n', '{', '}']).any(|field| {
-        let Some((key, assigned)) = field.split_once([':', '=']) else {
-            return false;
-        };
-        let normalized: String =
-            key.chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).collect();
-        matches!(
-            normalized.as_str(),
-            "secret"
-                | "token"
-                | "password"
-                | "credential"
-                | "authorization"
-                | "apikey"
-                | "privatekey"
-                | "cookie"
-        ) && !assigned.trim().trim_matches(['"', '\'', '}', ',']).is_empty()
+        let mut start = 0;
+        field.match_indices([':', '=']).any(|(index, delimiter)| {
+            let key = &field[start..index];
+            start = index + delimiter.len();
+            let normalized_key: String = key
+                .bytes()
+                .filter(u8::is_ascii_alphanumeric)
+                .map(|byte| char::from(byte.to_ascii_uppercase()))
+                .collect();
+            CREDENTIAL_MARKERS.iter().any(|marker| {
+                let normalized_marker: String =
+                    marker.bytes().filter(u8::is_ascii_alphanumeric).map(char::from).collect();
+                normalized_key.contains(normalized_marker.as_str())
+            })
+        })
     })
 }
 
@@ -630,15 +645,15 @@ pub enum ToolResult {
     },
     ReviewSuggestionDraft {
         #[serde(rename = "draftId")]
-        draft_id: ToolText,
+        draft_id: AgentProposalDraftRef,
     },
     CommitProposal {
         #[serde(rename = "proposalId")]
-        proposal_id: ToolText,
+        proposal_id: AgentProposalDraftRef,
     },
     ConflictProposal {
         #[serde(rename = "proposalId")]
-        proposal_id: ToolText,
+        proposal_id: AgentProposalDraftRef,
     },
     Rejected {
         reason: ToolText,

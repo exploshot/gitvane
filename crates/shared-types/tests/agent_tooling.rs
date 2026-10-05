@@ -1,8 +1,10 @@
 use serde_json::{Value, json};
+use shared_types::agent_tooling::MAX_PROPOSAL_DRAFT_REF_BYTES;
 use shared_types::{
-    AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal, McpServerActivation,
-    ModelProvenance, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallInput, ToolCallOutput, ToolCallRecord, agent_tooling::MAX_ROLE_TOOLS,
+    AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal,
+    McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
+    ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
+    agent_tooling::MAX_ROLE_TOOLS,
 };
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -232,6 +234,39 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
     assert!(serde_json::from_str::<ToolCallOutput>(&oversized.to_string()).is_err());
     let oversized_input = json!({"name": "review_suggestion_draft", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "x".repeat(shared_types::agent_tooling::MAX_TOOL_TEXT_BYTES + 1)}});
     assert!(serde_json::from_str::<ToolCallInput>(&oversized_input.to_string()).is_err());
+}
+
+#[test]
+fn proposal_and_draft_result_ids_reject_non_reference_text() {
+    let valid_id = "a_Z-09";
+    let valid = AgentProposalDraftRef::new(valid_id.to_owned()).unwrap();
+    assert_eq!(serde_json::to_value(&valid).unwrap(), json!(valid_id));
+    assert_eq!(serde_json::from_value::<AgentProposalDraftRef>(json!(valid_id)).unwrap(), valid);
+    let invalid_ids = [
+        "../draft".to_owned(),
+        "draft.value".to_owned(),
+        "draft/value".to_owned(),
+        "".to_owned(),
+        "x".repeat(MAX_PROPOSAL_DRAFT_REF_BYTES + 1),
+    ];
+    assert!(invalid_ids.len() >= 4);
+    let variants = [
+        ("review_suggestion_draft", "draft_id"),
+        ("commit_proposal", "proposal_id"),
+        ("conflict_proposal", "proposal_id"),
+    ];
+    assert!(variants.len() >= 3);
+    for (kind, field) in variants {
+        let mut wire = json!({"content": {"kind": kind, "data": {}}, "isError": false});
+        wire["content"]["data"][field] = json!(valid_id);
+        let parsed: ToolCallOutput = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), wire);
+        for invalid_id in &invalid_ids {
+            wire["content"]["data"][field] = json!(invalid_id);
+            assert!(serde_json::from_value::<ToolCallOutput>(wire.clone()).is_err());
+            assert!(AgentProposalDraftRef::new(invalid_id.clone()).is_err());
+        }
+    }
 }
 
 #[test]

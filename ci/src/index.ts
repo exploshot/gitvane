@@ -961,7 +961,7 @@ export class Ci {
         .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_MACOS_BUILD_VOLUME_PREFIX)),
       runId,
     )
-      .withExec(['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
       .stdout()
   }
 

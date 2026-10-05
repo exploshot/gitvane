@@ -394,7 +394,7 @@ impl RootPin {
                 match mkdirat(
                     &common_handle,
                     AGENT_WORKTREE_DIRECTORY,
-                    Mode::from_raw_mode(PRIVATE_ROOT_MODE),
+                    Mode::from_raw_mode(PRIVATE_ROOT_MODE as _),
                 ) {
                     Ok(()) | Err(Errno::EXIST) => {}
                     Err(_) => return Err(root_refused(&path, ROOT_CHANGED)),
@@ -431,7 +431,7 @@ impl RootPin {
 
         let path = self.run_path(run_id);
         let name = run_id.to_hex();
-        mkdirat(&self.handle, name.as_str(), Mode::from_raw_mode(PRIVATE_ROOT_MODE))
+        mkdirat(&self.handle, name.as_str(), Mode::from_raw_mode(PRIVATE_ROOT_MODE as _))
             .map_err(|_| root_refused(&path, ROOT_CHANGED))?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let handle = match openat(&self.handle, name.as_str(), flags, Mode::empty()) {
@@ -550,7 +550,7 @@ impl RootPin {
 }
 
 #[cfg(unix)]
-const PRIVATE_ROOT_MODE: u32 = 0o700;
+const PRIVATE_ROOT_MODE: rustix::fs::RawMode = 0o700;
 
 #[cfg(unix)]
 fn root_refused(path: &Path, reason: &'static str) -> Error {

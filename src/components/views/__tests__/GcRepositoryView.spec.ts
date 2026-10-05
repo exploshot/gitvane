@@ -193,7 +193,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_COPY.unavailableDetail)
     expect(wrapper.find('[data-ui="repo.locate"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.grant-action"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
   })
 
   it('offers remote reconnect when the unavailable reason is typed but connection health is connected', async () => {
@@ -208,9 +208,9 @@ describe('GcRepositoryView', () => {
     } } })
     await nextTick()
 
-    expect(wrapper.get('[data-ui="repo.unavailable"]').exists()).toBe(true)
-    expect(wrapper.get('[data-ui="remote-connection.banner"]').exists()).toBe(true)
-    expect(wrapper.get('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
   })
 
   it('shows a way out when an open repository disappears during refresh', async () => {

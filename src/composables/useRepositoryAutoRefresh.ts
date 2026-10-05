@@ -56,7 +56,7 @@ interface TabController {
 
 // see NGG-240
 function createTabController(
-  store: RepositoryStore, tabId: TabId, remoteConnections: RemoteConnectionsStore,
+  store: RepositoryStore, tabId: TabId, listenerFailed: () => boolean, remoteConnections: RemoteConnectionsStore,
 ): TabController {
   let alive = true
   let generation = 0
@@ -194,6 +194,10 @@ function createTabController(
       if (alive && current === generation && path === repoPath.value) {
         const tab = store.resolveTab(tabId)
         if (tab !== null) {
+          if (remote && listenerFailed()) {
+            notificationsUnavailable()
+            return
+          }
           const failure = refreshError(reason)
           if (remote && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
             pendingInvalidation = false
@@ -308,6 +312,7 @@ function createTabController(
     pendingFocus = false
     pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
     boundPath = repoPath.value
+    if (listenerFailed()) notificationsUnavailable()
     seedAcceptedToken()
     clearTimer()
     void poll('restart')
@@ -363,6 +368,7 @@ export function useRepositoryAutoRefresh() {
   const remoteConnections = useRemoteConnectionsStore()
   const controllers = new Map<TabId, TabController>()
   let alive = true
+  let remoteListenerFailed = false
   let unlistenRemote: (() => void) | undefined
 
   function liveTabIds(): TabId[] {
@@ -380,7 +386,7 @@ export function useRepositoryAutoRefresh() {
     }
     for (const tabId of live) {
       if (!controllers.has(tabId)) {
-        controllers.set(tabId, createTabController(store, tabId, remoteConnections))
+        controllers.set(tabId, createTabController(store, tabId, () => remoteListenerFailed, remoteConnections))
       }
     }
   }
@@ -403,6 +409,7 @@ export function useRepositoryAutoRefresh() {
         else unlistenRemote = unlisten
       }).catch(() => {
         if (!alive) return
+        remoteListenerFailed = true
         for (const controller of controllers.values()) controller.notificationsUnavailable()
       })
     }

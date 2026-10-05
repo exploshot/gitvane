@@ -52,7 +52,7 @@ async function panel(openRepository = false) {
   const repository = useRepositoryStore(pinia)
   if (openRepository) {
     repository.$patch({
-      repoPath: '/repo', loadState: 'ready',
+      repoPath: '/repo', loadState: 'ready', branchesLoaded: true,
       status: { head: 'main', headSha: head, detached: false, entries: [] },
       branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: head, isHead: true, upstream: null, ahead: 0, behind: 0 }],
     })

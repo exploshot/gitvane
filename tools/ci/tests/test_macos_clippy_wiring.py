@@ -82,7 +82,7 @@ class MacosClippyWiringTests(unittest.TestCase):
         self.assertIn("CLI_MACOS_ZIG_CC", lane)
         self.assertIn("CC_${CLI_MACOS_TARGET.replaceAll('-', '_')}", lane)
         self.assertIn("CARGO_TARGET_${CLI_MACOS_TARGET.replaceAll('-', '_').toUpperCase()}_LINKER", lane)
-        self.assertIn("['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings']", lane)
+        self.assertIn("[...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings']", lane)
         self.assertIn('include: RUST_SOURCE', lane)
         self.assertIn('withLaneRunId(', lane)
         module = (ROOT / 'crates/agents/src/microvm/mod.rs').read_text()

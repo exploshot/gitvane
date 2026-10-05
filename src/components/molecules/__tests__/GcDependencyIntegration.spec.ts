@@ -159,6 +159,48 @@ describe('dependency integration', () => {
     expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
     expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
   })
+  it('keeps invalid sync refusals non-green after reading an older fresh corpus', async () => {
+    const wrapper = history()
+    await flushPromises()
+    const store = useDependencyInsightsStore()
+    store.failCorpusSync({ code: 'dependency_insights_rejected', message: 'invalid advisory record',
+      refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } })
+    await flushPromises()
+    expect(store.corpus.status).toBe('invalid')
+    await store.loadCorpus()
+    await flushPromises()
+    expect(store.corpus.data?.provenance.freshness).toBe('fresh')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('invalid')
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('invalid')
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+    await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
+  })
+  it('preserves a startup sync failure before the first dependency diff mounts', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorHandler: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      if (eventName === ADVISORY_CORPUS_ERROR_EVENT) errorHandler = handler
+      return Promise.resolve(vi.fn())
+    })
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await flushPromises()
+    if (errorHandler === undefined) throw new Error('Corpus error listener required')
+    errorHandler({ payload: new Error('startup sync failed') })
+    const wrapper = history()
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
+    wrapper.unmount()
+    store.$dispose()
+  })
   it('does not replay corpus syncs from periods when the consumer was ineligible', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
       path: 'README.md', hunks: historyFile.hunks, surface: 'history' }

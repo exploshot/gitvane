@@ -445,12 +445,22 @@ fn emit_scheduled_sync_result(
     }
 }
 
-pub async fn run_advisory_corpus_scheduler(mut stop: tokio::sync::watch::Receiver<bool>) {
+pub async fn run_advisory_corpus_scheduler(stop: tokio::sync::watch::Receiver<bool>) {
+    run_advisory_corpus_scheduler_with(stop, sync_advisory_corpus_if_due).await;
+}
+
+pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
+    mut stop: tokio::sync::watch::Receiver<bool>,
+    mut sync: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<AdvisoryCorpusStatus>, IpcError>>,
+{
     loop {
         if *stop.borrow() {
             return;
         }
-        let result = sync_advisory_corpus_if_due().await;
+        let result = sync().await;
         if *stop.borrow() {
             return;
         }

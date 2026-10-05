@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 
 import App from '@/App.vue'
+import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT } from '@/constants/dependencyInsights'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -13,6 +14,7 @@ import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 
 const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), changed: null as null | ((value: { payload: unknown }) => void) }))
 const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
+const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT]
 
 vi.mock('@/types/generated/bindings', () => ({
   commands: { getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }) },
@@ -74,7 +76,20 @@ it('reloads a selected repository PR view while the inbox is unmounted', async (
     expect(views.matchCounts[view.id]?.matched).toBe(dashboard.items.length)
   } finally {
     wrapper.unmount()
-    expect(event.unlisten).toHaveBeenCalledTimes(1)
+    expect(event.unlisten).toHaveBeenCalledTimes(APP_EVENT_NAMES.length)
     vi.restoreAllMocks()
+  }
+})
+
+it('starts corpus event listeners when the app mounts without a dependency diff', async () => {
+  event.listen.mockClear().mockResolvedValue(event.unlisten)
+  const wrapper = shallowMount(App, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const corpusEvents = event.listen.mock.calls.map(call => call[0]).filter(name =>
+      name === ADVISORY_CORPUS_STATUS_EVENT || name === ADVISORY_CORPUS_ERROR_EVENT)
+    expect(corpusEvents).toEqual([ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT])
+  } finally {
+    wrapper.unmount()
   }
 })

@@ -12,7 +12,7 @@ import {
 import type { DefinitionEntry } from '@/constants/definitionList'
 import type { AdvisoryBundleProvenance } from '@/types/generated/bindings'
 import { useSettingsStore } from '@/stores/settings'
-import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { corpusSyncRefusalStatus, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 
 const props = withDefaults(defineProps<{ returnFocusTo?: HTMLElement | null }>(), { returnFocusTo: null })
 const emit = defineEmits<{ close: [] }>()
@@ -24,8 +24,9 @@ const identity = computed(() => insight.value?.identity ?? store.selection?.iden
 const onlineEnabled = computed(() => settings.loaded && !settings.busy
   && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
 const refreshDisabled = computed(() => store.selection === null || store.detail.status === 'loading')
+const syncRefusal = computed(() => corpusSyncRefusalStatus(store.corpusSyncOutcome))
 const security = computed(() => {
-  if (store.corpus.status === 'failed') return 'failed'
+  if (syncRefusal.value !== null) return syncRefusal.value
   const data = insight.value
   if (store.detail.status !== 'clear') return store.detail.status
   if (data === null) return 'absent'
@@ -39,7 +40,7 @@ const sections = computed(() => {
   return selected === null ? null : dependencyDefinitionSections(selected, insight.value)
 })
 const advisoryState = computed(() => advisoryConfigurationState({
-  detailStatus: store.corpus.status === 'failed' ? 'failed' : store.detail.status,
+  detailStatus: syncRefusal.value ?? store.detail.status,
   corpusFreshness: store.corpus.data?.provenance.freshness ?? null,
   onlineScanEnabled: onlineEnabled.value,
 }))

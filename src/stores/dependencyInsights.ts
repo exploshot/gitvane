@@ -17,6 +17,19 @@ import type {
 import { errorMessage } from '@/utils/ipcError'
 
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
+type CorpusSyncRefusalStatus = Exclude<DependencyViewStatus, 'clear' | 'vulnerable' | 'unknown' | 'loading'>
+type CorpusSyncOutcome = { kind: 'succeeded' } | { kind: 'refused'; status: CorpusSyncRefusalStatus }
+export function corpusSyncRefusalStatus(outcome: CorpusSyncOutcome | null): CorpusSyncRefusalStatus | null {
+  if (outcome === null) return null
+  switch (outcome.kind) {
+    case 'succeeded': return null
+    case 'refused': return outcome.status
+    default: {
+      const exhaustive: never = outcome
+      return exhaustive
+    }
+  }
+}
 export interface DependencySelection {
   target: api.DependencyRepositoryTarget
   scope: DependencyAnalysisScope
@@ -37,6 +50,7 @@ interface DependencyState {
   reportGeneration: number
   corpusGeneration: number
   corpusSyncGeneration: number
+  corpusSyncOutcome: CorpusSyncOutcome | null
   detail: DependencyLoad<DependencyInsight>
   comparison: DependencyLoad<DependencyComparison>
   report: DependencyLoad<DependencyInsightReport>
@@ -45,12 +59,12 @@ interface DependencyState {
 function empty<T>(status: DependencyViewStatus = 'absent'): DependencyLoad<T> {
   return { status, data: null, message: null, refusal: null }
 }
-function failed<T>(reason: unknown): DependencyLoad<T> {
+function failed<T>(reason: unknown): DependencyLoad<T> & { status: CorpusSyncRefusalStatus } {
   const ipcError: IpcError | null = reason instanceof api.DependencyInsightsApiError ? reason.ipcError
     : reason !== null && typeof reason === 'object' && 'code' in reason && 'refusal' in reason
       ? reason as IpcError : null
   const refusal = ipcError?.refusal?.kind === 'dependencyInsights' ? ipcError.refusal.reason : null
-  let status: DependencyViewStatus = 'failed'
+  let status: CorpusSyncRefusalStatus = 'failed'
   if (refusal === 'corpusAbsent' || refusal === 'advisorySourceUnconfigured') status = 'absent'
   if (refusal === 'corpusStaleBeyondHorizon') status = 'stale'
   if (refusal === 'onlineScanDisabled') status = 'offline'
@@ -113,6 +127,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     comparisonGeneration: DEPENDENCY_GENERATION_INITIAL, reportGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusSyncGeneration: DEPENDENCY_GENERATION_INITIAL,
+    corpusSyncOutcome: null,
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
@@ -286,21 +301,24 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
           this.corpus = failed(reason)
         } else if (request !== null) {
           if (generation === this.corpusGeneration) {
-            this.completeCorpusSync()
-            this.corpus = failed(reason)
+            const failure = failed<AdvisoryCorpusStatus>(reason)
+            this.completeCorpusSync({ kind: 'refused', status: failure.status })
+            this.corpus = failure
           }
         }
       }
     },
     failCorpusSync(reason: unknown): void {
       const runtime = this as typeof this & CorpusRuntime
-      this.completeCorpusSync()
+      const failure = failed<AdvisoryCorpusStatus>(reason)
+      this.completeCorpusSync({ kind: 'refused', status: failure.status })
       runtime[corpusStatusRequestKey] = undefined
-      this.corpus = failed(reason)
+      this.corpus = failure
     },
-    completeCorpusSync(): void {
+    completeCorpusSync(outcome: CorpusSyncOutcome = { kind: 'succeeded' }): void {
       this.corpusGeneration += DEPENDENCY_GENERATION_STEP
       this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
+      this.corpusSyncOutcome = outcome
     },
   },
 })

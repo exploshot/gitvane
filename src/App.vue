@@ -29,6 +29,7 @@ import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
@@ -38,6 +39,8 @@ useLocalCloneWindow()
 useCredentialWarnings()
 useSessionPersistence()
 usePullRequestInboxAutoRefresh()
+const dependencyInsights = useDependencyInsightsStore()
+dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const settings = useSettingsStore()
@@ -98,6 +101,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  dependencyInsights.stopCorpusEvents()
   mounted = false
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('contextmenu', onContextMenu)

@@ -29,7 +29,7 @@ pub const ADVISORY_CORPUS_STATUS_EVENT: &str = "advisory-corpus-status-updated";
 pub const ADVISORY_CORPUS_ERROR_EVENT: &str = "advisory-corpus-sync-failed";
 pub const MAX_REQUEST_SELECTIONS: usize = 4096;
 
-type CorpusEventSink = Arc<dyn Fn(&Result<AdvisoryCorpusStatus, IpcError>) + Send + Sync>;
+pub type CorpusEventSink = Arc<dyn Fn(&Result<AdvisoryCorpusStatus, IpcError>) + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) enum DependencyRepositoryAccess {
@@ -49,7 +49,7 @@ static REQUESTS: OnceLock<RequestGenerations> = OnceLock::new();
 pub fn initialize(
     directory: PathBuf,
     settings: Arc<store::SqlStore>,
-    events: Arc<dyn Fn(&Result<AdvisoryCorpusStatus, IpcError>) + Send + Sync>,
+    events: CorpusEventSink,
 ) -> shared_errors::Result<()> {
     SERVICE
         .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()?, events })

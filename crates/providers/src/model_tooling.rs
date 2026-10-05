@@ -28,9 +28,20 @@ const SUMMARY_TEXT_TYPE: &str = "summary_text";
 const REASONING_TEXT_TYPE: &str = "reasoning_text";
 const OUTPUT_TEXT_TYPE: &str = "output_text";
 const REFUSAL_TYPE: &str = "refusal";
-const SPEND_CAP_CODES: [&str; 3] =
-    ["insufficient_quota", "billing_hard_limit_reached", "spend_cap_reached"];
-const QUOTA_CODES: [&str; 2] = ["quota_exceeded", "resource_exhausted"];
+const SPEND_CAP_CODES: [&str; 5] = [
+    "billing_hard_limit_reached",
+    "spend_cap_reached",
+    "enforced_spend_limit_reached",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+];
+const QUOTA_CODES: [&str; 5] = [
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "quota_exceeded",
+    "resource_exhausted",
+    "organization_usage_limit_exceeded",
+];
 const OPENAI_RESET: &str = "x-ratelimit-reset-requests";
 const ANTHROPIC_RESET: &str = "anthropic-ratelimit-requests-reset";
 const RETRY_AFTER_SECONDS_MAX: i64 = 86_400;
@@ -332,6 +343,16 @@ fn openai_duration_reset(raw: &str, observed_at_ms: i64) -> Result<ResetTime> {
     Ok(ResetTime::Estimated { at_ms })
 }
 
+fn stated_reset(seconds: i64) -> Result<ResetTime> {
+    if seconds <= 0 {
+        return Err(refused(AgentToolingRejection::ProtocolRejected));
+    }
+    let at_ms = seconds
+        .checked_mul(MILLIS_PER_SECOND)
+        .ok_or_else(|| refused(AgentToolingRejection::ProtocolRejected))?;
+    Ok(ResetTime::Stated { at_ms })
+}
+
 pub fn classify_limit(
     vendor: ModelVendor,
     headers: &HeaderMap,
@@ -373,24 +394,20 @@ pub fn classify_limit(
         if value.len() > MAX_LIMIT_EVENT_BYTES {
             return Err(refused(AgentToolingRejection::ProtocolRejected));
         }
-        if vendor == ModelVendor::OpenAi && !value.bytes().all(|byte| byte.is_ascii_digit()) {
-            openai_duration_reset(value, event.observed_at_ms)?
-        } else {
-            let seconds = match vendor {
-                ModelVendor::Anthropic => Timestamp::parse(value, "model reset")
+        match vendor {
+            ModelVendor::OpenAi => openai_duration_reset(value, event.observed_at_ms)?,
+            ModelVendor::Anthropic => {
+                let seconds = Timestamp::parse(value, "model reset")
                     .map_err(|_| refused(AgentToolingRejection::ProtocolRejected))?
-                    .epoch_seconds(),
-                ModelVendor::OpenAi | ModelVendor::Other => value
-                    .parse::<i64>()
-                    .map_err(|_| refused(AgentToolingRejection::ProtocolRejected))?,
-            };
-            if seconds <= 0 {
-                return Err(refused(AgentToolingRejection::ProtocolRejected));
+                    .epoch_seconds();
+                stated_reset(seconds)?
             }
-            let at_ms = seconds
-                .checked_mul(MILLIS_PER_SECOND)
-                .ok_or_else(|| refused(AgentToolingRejection::ProtocolRejected))?;
-            ResetTime::Stated { at_ms }
+            ModelVendor::Other => {
+                let seconds = value
+                    .parse::<i64>()
+                    .map_err(|_| refused(AgentToolingRejection::ProtocolRejected))?;
+                stated_reset(seconds)?
+            }
         }
     } else if let Some(raw) = headers.get(RETRY_AFTER) {
         if raw.as_bytes().len() > MAX_LIMIT_EVENT_BYTES {

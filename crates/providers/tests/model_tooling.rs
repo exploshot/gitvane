@@ -17,7 +17,7 @@ use shared_types::{LimitKind, ResetTime};
 const NOW_MS: i64 = 1_700_000_000_000;
 const EXPECTED_ENDPOINT_CASES: usize = 18;
 const EXPECTED_REFUSAL_CASES: usize = 18;
-const EXPECTED_LIMIT_CASES: usize = 5;
+const EXPECTED_LIMIT_CASES: usize = 10;
 const EXPECTED_MALFORMED_OUTPUT_CASES: usize = 5;
 const LOOPBACK_BIND: &str = "127.0.0.1:0";
 const PROBE_MODEL: &str = "local-model";
@@ -466,9 +466,9 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
         (
             StatusCode::TOO_MANY_REQUESTS,
             None,
-            vec![("x-ratelimit-reset-requests", "1700000100")],
+            vec![("x-ratelimit-reset-requests", "1s")],
             LimitKind::Rate,
-            ResetTime::Stated { at_ms: 1_700_000_100_000 },
+            ResetTime::Estimated { at_ms: NOW_MS + 1_000 },
             true,
         ),
         (
@@ -496,6 +496,46 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
             ResetTime::Absent,
             false,
         ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("insufficient_quota"),
+            vec![("retry-after", "5")],
+            LimitKind::Quota,
+            ResetTime::Absent,
+            false,
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("credit_balance_exhausted"),
+            vec![],
+            LimitKind::Quota,
+            ResetTime::Absent,
+            false,
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("organization_spend_limit_exceeded"),
+            vec![],
+            LimitKind::SpendCap,
+            ResetTime::Absent,
+            false,
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("project_spend_limit_exceeded"),
+            vec![],
+            LimitKind::SpendCap,
+            ResetTime::Absent,
+            false,
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("organization_usage_limit_exceeded"),
+            vec![],
+            LimitKind::Quota,
+            ResetTime::Absent,
+            false,
+        ),
     ];
     assert_eq!(cases.len(), EXPECTED_LIMIT_CASES);
     assert!(cases.len() > 0);
@@ -515,6 +555,16 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
     .expect("classify anthropic")
     .expect("anthropic signal");
     assert_eq!(anthropic.reset, ResetTime::Stated { at_ms: 1_700_000_100_000 });
+    let anthropic_spend_cap = classify_limit(
+        ModelVendor::Anthropic,
+        &headers(&[("retry-after", "5")]),
+        event(StatusCode::TOO_MANY_REQUESTS, Some("enforced_spend_limit_reached")),
+    )
+    .expect("classify anthropic spend cap")
+    .expect("anthropic spend cap signal");
+    assert_eq!(anthropic_spend_cap.kind, LimitKind::SpendCap);
+    assert_eq!(anthropic_spend_cap.reset, ResetTime::Absent);
+    assert!(!limit_may_retry(&anthropic_spend_cap));
     let openai = classify_limit(
         ModelVendor::OpenAi,
         &headers(&[("x-ratelimit-reset-requests", "1m5s")]),
@@ -523,6 +573,18 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
     .expect("classify openai")
     .expect("openai signal");
     assert_eq!(openai.reset, ResetTime::Estimated { at_ms: NOW_MS + 65_000 });
+    let duration_cases = [("6m0s", 360_000), ("20ms", 20)];
+    assert!(!duration_cases.is_empty());
+    for (value, delta_ms) in duration_cases {
+        let openai = classify_limit(
+            ModelVendor::OpenAi,
+            &headers(&[("x-ratelimit-reset-requests", value)]),
+            event(StatusCode::TOO_MANY_REQUESTS, None),
+        )
+        .expect("classify OpenAI duration")
+        .expect("OpenAI duration signal");
+        assert_eq!(openai.reset, ResetTime::Estimated { at_ms: NOW_MS + delta_ms });
+    }
 }
 
 #[test]
@@ -531,6 +593,22 @@ fn malformed_limit_header_is_rejected_and_non_limit_is_absent() {
     let error =
         classify_limit(ModelVendor::Other, &invalid, event(StatusCode::TOO_MANY_REQUESTS, None))
             .expect_err("invalid reset");
+    assert_eq!(error.code(), "agent_tooling_protocol_rejected");
+    let bare_openai = headers(&[("x-ratelimit-reset-requests", "1")]);
+    let error = classify_limit(
+        ModelVendor::OpenAi,
+        &bare_openai,
+        event(StatusCode::TOO_MANY_REQUESTS, None),
+    )
+    .expect_err("bare OpenAI reset is undocumented");
+    assert_eq!(error.code(), "agent_tooling_protocol_rejected");
+    let epoch_openai = headers(&[("x-ratelimit-reset-requests", "1700000100")]);
+    let error = classify_limit(
+        ModelVendor::OpenAi,
+        &epoch_openai,
+        event(StatusCode::TOO_MANY_REQUESTS, None),
+    )
+    .expect_err("OpenAI reset is not an epoch timestamp");
     assert_eq!(error.code(), "agent_tooling_protocol_rejected");
     let mut repeated = HeaderMap::new();
     repeated.append("retry-after", HeaderValue::from_static("1"));

@@ -274,7 +274,6 @@ fn cookie_headers_are_rejected_in_tool_wire_text() {
 fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
     const AUDITED_CREDENTIAL_NAMES: usize = 11;
     const QUOTE_STYLES: &[char] = &['\'', '"', '`'];
-    const SHORT_FLAG_CASES: &[char] = &['t', 'T'];
     const VALUE_FORMS: usize = 3;
     const BENIGN_PREFIXES: usize = 4;
     let cases = [

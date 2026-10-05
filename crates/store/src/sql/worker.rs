@@ -377,10 +377,10 @@ fn spawn_worker(
 impl Drop for SqlStore {
     fn drop(&mut self) {
         self.sender = None;
-        if let Some(worker) = self.worker.take() {
-            if worker.thread().id() != std::thread::current().id() {
-                drop(worker.join());
-            }
+        if let Some(worker) = self.worker.take()
+            && worker.thread().id() != std::thread::current().id()
+        {
+            drop(worker.join());
         }
     }
 }

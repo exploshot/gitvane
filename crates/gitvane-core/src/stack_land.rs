@@ -337,14 +337,11 @@ fn ensure_live_trunk(
             trunk_branch: preview.trunk_branch.clone(),
         })
     })?;
-    local_containment(preview, Some(&live_tip))?;
+    local_containment(preview, &live_tip)?;
     Ok(())
 }
 
-fn local_containment(
-    preview: &StackLandPreview,
-    live_trunk_tip_oid: Option<&str>,
-) -> Result<String> {
+fn local_containment(preview: &StackLandPreview, live_trunk_tip_oid: &str) -> Result<String> {
     let repository = git_engine::StackRepository::open(
         &preview.repository_identity,
         git_engine::STACK_ANCESTRY_MAX_COMMITS,
@@ -458,7 +455,6 @@ fn run_land(
     recovering: bool,
 ) -> Result<StackLandReceipt> {
     validate_preview_uniqueness(preview)?;
-    local_containment(preview, None)?;
     let first = preview.requests_bottom_to_top.first().ok_or_else(|| {
         rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
     })?;
@@ -516,8 +512,8 @@ fn persist_landed(
     receipt: &StackLandReceipt,
     expected: store::StackWithImport,
 ) -> Result<()> {
+    validate_preview_nodes(&stack_with_import_to_dto(expected.clone())?, preview)?;
     let mut replacement = expected.stack.clone();
-    validate_preview_nodes(&replacement, preview)?;
     let all_merged = receipt.results_bottom_to_top.len() == preview.requests_bottom_to_top.len()
         && receipt
             .results_bottom_to_top

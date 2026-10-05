@@ -215,11 +215,10 @@ impl StackRepository {
         remote: &str,
         trunk_branch: &str,
         trunk_tip_oid: &str,
-        live_trunk_tip_oid: Option<&str>,
+        live_trunk_tip_oid: &str,
         heads: &[(&str, &str)],
     ) -> Result<String, Error> {
-        let tracking_trunk_tip = self.remote_trunk_tip(remote, trunk_branch)?;
-        let observed_trunk_tip = live_trunk_tip_oid.unwrap_or(&tracking_trunk_tip).to_owned();
+        let observed_trunk_tip = live_trunk_tip_oid.to_owned();
         let observed_trunk_oid = canonical_oid(&observed_trunk_tip, NON_CANONICAL_OID_REASON)?;
         let preview_trunk_oid = canonical_oid(trunk_tip_oid, NON_CANONICAL_OID_REASON)?;
         match self.repository.find_commit(observed_trunk_oid) {

@@ -28,6 +28,7 @@ export const WORKBENCH_COPY = {
   agents: 'Agent accounts', rules: 'Rules, skills & MCP', access: 'Repository access', path: 'Repository path', branch: 'Current branch',
   submodules: 'Submodules & subtrees',
   detached: 'Detached HEAD', remotes: 'Remotes', noRemotes: 'No remotes configured',
+  repositoryLoading: 'Loading repository…', repositoryUnavailable: 'Repository unavailable',
   providerUnknown: 'Provider not available',
   providerGitHub: 'GitHub', providerGitLab: 'GitLab',
   providerNotConnected: 'Not connected',

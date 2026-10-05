@@ -27,6 +27,7 @@ export const EXPLORER_COPY = {
   revealHead: 'Scroll the graph to HEAD',
   headChip: (branch: string, status: string) => `Scroll the graph to HEAD, ${branch}, ${status}`,
   headLoading: 'Loading HEAD…',
+  repositoryUnavailable: 'Repository unavailable',
   providerUnknown: 'Provider unknown',
   providerGitHub: 'GitHub',
   remoteMetadataError: 'Remote details could not be loaded.',

@@ -25,6 +25,7 @@ export interface ExplorerTreeSources {
   query: () => string
   expansion: () => ExplorerExpansion
   repoPath: () => string | null
+  repositoryUnavailable: () => boolean
   remoteHost: () => ExplorerRemoteHost | null
   branches: () => readonly BranchRef[]
   branchesLoaded: () => boolean
@@ -101,12 +102,13 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function localSection(): ExplorerTreeSection {
     const error = sources.branchLoadError()
-    const loading = sources.repoPath() !== null && error === null && !sources.branchesLoaded()
-    const count = error !== null || loading ? null : sources.branches().length
+    const unavailable = sources.repositoryUnavailable() || error !== null
+    const loading = sources.repoPath() !== null && !unavailable && !sources.branchesLoaded()
+    const count = unavailable || loading ? null : sources.branches().length
     return {
-      id: 'local', count, defaultExpanded: error === null && count !== 0,
+      id: 'local', count, defaultExpanded: !unavailable && count !== 0,
       body: key => {
-        if (error !== null) return [note(key, 'error', 'muted', REPOSITORY_COPY.branchErrorHeading)]
+        if (unavailable) return [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)]
         if (loading) return [note(key, 'loading', 'status', EXPLORER_COPY.branchesLoading)]
         const rows = refTreeRows(sources.branches(), { scope: 'local', parentKey: key, depth: 0, strip: '', expansion: sources.expansion(), forceExpanded: hasQuery.value })
         return rows.length > 0 ? rows : [note(key, 'empty', 'muted', noMatchesOr(REPOSITORY_COPY.noBranches))]
@@ -116,14 +118,16 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function remotesSection(): ExplorerTreeSection {
     const metadataError = sources.remoteEntriesError()
-    const ready = sources.branchesLoaded() && (sources.remoteEntriesLoaded() || metadataError !== null)
     const open = sources.repoPath() !== null
-    const loading = open && sources.branchLoadError() === null && !ready
-    const count = !open ? 0 : ready ? sources.remotes().reduce((total, remote) => total + remote.branches.length, 0) : null
+    const unavailable = sources.repositoryUnavailable() || sources.branchLoadError() !== null || metadataError !== null
+    const ready = sources.branchesLoaded() && sources.remoteEntriesLoaded()
+    const loading = open && !unavailable && !ready
+    const count = !open ? 0 : unavailable || loading ? null : sources.remotes().reduce((total, remote) => total + remote.branches.length, 0)
     return {
       id: 'remotes', count, defaultExpanded: count !== 0,
       body: key => {
         if (loading) return [note(key, 'loading', 'status', EXPLORER_COPY.remotesLoading)]
+        if (unavailable) return [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)]
         if (open && !ready) return []
         const tree = remoteTreeRows(sources.remotes(), key, sources.expansion(), hasQuery.value)
         return tree.length > 0 || metadataError !== null ? tree : [note(key, 'empty', 'muted', noMatchesOr(REPOSITORY_COPY.noRemotes))]
@@ -133,7 +137,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function tagsSection(): ExplorerTreeSection {
     const open = sources.repoPath() !== null
-    const failed = open && sources.branchLoadError() !== null
+    const failed = open && (sources.repositoryUnavailable() || sources.branchLoadError() !== null)
     const loading = open && !sources.branchesLoaded() && !failed
     const count = loading || failed ? null : sources.filteredTags().length
     return {

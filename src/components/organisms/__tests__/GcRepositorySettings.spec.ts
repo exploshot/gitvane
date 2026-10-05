@@ -45,6 +45,24 @@ beforeEach(() => {
 })
 
 describe('GcRepositorySettings integrations', () => {
+  it('keeps unloaded repository metadata out of the detached and no-remotes states', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    repository.loadState = 'loading'
+    const wrapper = mountSettings()
+    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryLoading)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.detached)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
+
+    repository.loadState = 'error'
+    repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
+    repository.remoteEntriesError = { code: 'repository_not_in_session', message: 'Session lost' }
+    await flushPromises()
+    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.detached)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
+  })
+
   it.each(['/repo/main', '/repo/linked'])('shows the connected GitHub account and unconnected GitLab from %s', async path => {
     const repository = useRepositoryStore()
     repository.repoPath = path

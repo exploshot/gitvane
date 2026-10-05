@@ -144,7 +144,7 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const repositoryCommands = useRepositoryCommands()
 const { pending: fetchPending, error: fetchError } = repositoryCommands
-const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 const { entries: prViewEntries, loadState: prViewLoadState } = storeToRefs(useSavedPrViewsStore())
 const { accountId: prViewAccountId, failure: prViewAccountFailure } = useRepositoryProviderAccount(() => repoPath.value)
 const { query: explorerQuery, head, branches, divergence, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
@@ -300,6 +300,7 @@ const { rows, messages } = useExplorerTreeRows({
   query: () => explorerQuery.value,
   expansion: () => expansion.value,
   repoPath: () => repoPath.value,
+  repositoryUnavailable: () => loadState.value === 'error',
   remoteHost: () => remoteHostRecord.value === null || remoteHostSpecsState.value === null ? null : {
     daemonVersion: remoteHostRecord.value.daemonVersion, siblings: remoteHostSiblings.value, specs: remoteHostSpecsState.value,
   },
@@ -460,7 +461,8 @@ watch(() => [props.collapsed, pendingSectionReveal.value] as const, async ([coll
 }, { flush: 'post' })
 
 const headTarget = computed(() => head.value?.targetSha ?? (status.value?.detached === true ? status.value.headSha : null))
-const headLabel = computed(() => head.value?.name ?? (status.value?.detached === true ? REPOSITORY_COPY.detachedHead : null))
+const headLabel = computed(() => loadState.value === 'error' || branchLoadError.value !== null ? EXPLORER_COPY.repositoryUnavailable
+  : head.value?.name ?? (status.value?.detached === true ? REPOSITORY_COPY.detachedHead : null))
 const headStatus = computed(() => workingChanges.value === null ? EXPLORER_COPY.countUnknown
   : workingChanges.value === 0 ? SHELL_COPY.clean : SHELL_COPY.changes(workingChanges.value))
 function revealHead(): void {

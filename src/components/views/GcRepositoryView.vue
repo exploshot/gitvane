@@ -1012,7 +1012,7 @@ watch(tab, async value => {
         <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
           @rebase-interactive="modes.openInteractiveRebase()" @compare-with-current="modes.compareWithCurrent()" />
       </div>
-      <button v-if="!compactHeader" :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
+      <button v-if="!compactHeader" :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.loadState === 'error' || repository.branchLoadError || repository.remoteEntriesError ? copy.repositoryUnavailable : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
       <button v-if="repository.refreshError" data-ui="repo.refresh-retry" class="refresh-note text-red" :aria-describedby="refreshErrorId" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>

@@ -322,6 +322,26 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
   })
 
+  it('ends branch and remote loading indicators when the repository session is unavailable', async () => {
+    const { wrapper, store } = mountSidebar(true)
+    store.$patch({ branches: [], branchesLoaded: false, remoteEntriesLoaded: false, loadState: 'ready',
+      branchLoadError: { code: 'repository_not_in_session', message: 'Session lost' },
+      remoteEntriesError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    await nextTick()
+    expect(wrapper.text()).toContain(EXPLORER_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(EXPLORER_COPY.headLoading)
+    expect(wrapper.text()).not.toContain(EXPLORER_COPY.branchesLoading)
+    expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.detachedHead)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noRemotes)
+
+    store.$patch({ branchLoadError: null, remoteEntriesError: null, loadState: 'error' })
+    await nextTick()
+    expect(wrapper.text()).toContain(EXPLORER_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(EXPLORER_COPY.branchesLoading)
+    expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
+  })
+
   it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', async () => {
     const { wrapper } = mountSidebar()
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRepositoryOpen)

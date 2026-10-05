@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 import * as api from '@/api/dependencyInsights'
 import {
   ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
@@ -77,8 +78,12 @@ function snapshot(selection: DependencySelection): DependencySelection {
     identity: { ...selection.identity },
   }
 }
-const corpusSubscriptions = new WeakSet<object>()
+const corpusSubscriptions = new Map<object, () => void>()
 const corpusStatusRequests = new WeakMap<object, Promise<void>>()
+export function disposeDependencyInsightsEvents(): void {
+  for (const stop of corpusSubscriptions.values()) stop()
+}
+import.meta.hot?.dispose(disposeDependencyInsightsEvents)
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({
     selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
@@ -90,13 +95,32 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   actions: {
     startCorpusEvents(): void {
       if (!isTauri() || corpusSubscriptions.has(this)) return
-      corpusSubscriptions.add(this)
+      let active = true
+      const unlisteners: UnlistenFn[] = []
+      corpusSubscriptions.set(this, () => {
+        active = false
+        for (const unlisten of unlisteners) unlisten()
+        corpusSubscriptions.delete(this)
+      })
       void listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, () => {
-        void this.loadCorpus()
-      }).catch(reason => this.failCorpusSync(reason))
+        if (active) void this.loadCorpus()
+      }).then(unlisten => {
+        if (active) unlisteners.push(unlisten)
+        else unlisten()
+      }).catch(reason => {
+        if (active) this.failCorpusSync(reason)
+      })
       void listen<unknown>(ADVISORY_CORPUS_ERROR_EVENT, event => {
-        this.failCorpusSync(event.payload)
-      }).catch(reason => this.failCorpusSync(reason))
+        if (active) this.failCorpusSync(event.payload)
+      }).then(unlisten => {
+        if (active) unlisteners.push(unlisten)
+        else unlisten()
+      }).catch(reason => {
+        if (active) this.failCorpusSync(reason)
+      })
+    },
+    stopCorpusEvents(): void {
+      corpusSubscriptions.get(this)?.()
     },
     clearSelection(): void {
       this.requestGeneration += DEPENDENCY_GENERATION_STEP

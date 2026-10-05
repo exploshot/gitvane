@@ -1,18 +1,46 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
-import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { disposeDependencyInsightsEvents, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { dependencyInsight, dependencySelection, dependencyComparison, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
 import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal } from '@/types/generated/bindings'
 
+const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
+vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
+vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: tauri.listen }))
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
   analyzeDependencies: vi.fn(), scanDependenciesOnline: vi.fn(),
 }))
-beforeEach(() => { setActivePinia(createPinia()); vi.clearAllMocks() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  tauri.isTauri.mockReturnValue(false)
+})
 
 describe('dependencyInsights store', () => {
+  it('registers corpus listeners once after module disposal and removes old listeners', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const unlisten = vi.fn()
+    tauri.listen.mockResolvedValue(unlisten)
+    const store = useDependencyInsightsStore()
+
+    store.startCorpusEvents()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    expect(tauri.listen).toHaveBeenCalledTimes(2)
+
+    disposeDependencyInsightsEvents()
+    expect(unlisten).toHaveBeenCalledTimes(2)
+
+    store.startCorpusEvents()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    expect(tauri.listen).toHaveBeenCalledTimes(4)
+    store.stopCorpusEvents()
+    expect(unlisten).toHaveBeenCalledTimes(4)
+  })
   it('superseded_request_generation_never_writes_a_later_selection', async () => {
     const first = deferred<DependencyInsight>()
     vi.mocked(api.getDependencyInsight).mockReturnValueOnce(first.promise).mockResolvedValueOnce(dependencyInsight('later'))

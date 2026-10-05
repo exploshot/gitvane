@@ -49,7 +49,7 @@ static REQUESTS: OnceLock<RequestGenerations> = OnceLock::new();
 pub fn initialize(
     directory: PathBuf,
     settings: Arc<store::SqlStore>,
-    events: CorpusEventSink,
+    events: Arc<dyn Fn(&Result<AdvisoryCorpusStatus, IpcError>) + Send + Sync>,
 ) -> shared_errors::Result<()> {
     SERVICE
         .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()?, events })
@@ -362,6 +362,15 @@ pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, I
 pub async fn sync_advisory_corpus_impl(
     request: SyncAdvisoryCorpusRequest,
 ) -> Result<AdvisoryCorpusStatus, IpcError> {
+    let service = service()?;
+    let result = sync_advisory_corpus_request(request).await;
+    (service.events)(&result);
+    result
+}
+
+async fn sync_advisory_corpus_request(
+    request: SyncAdvisoryCorpusRequest,
+) -> Result<AdvisoryCorpusStatus, IpcError> {
     let configured = settings().await?;
     for ecosystem in &request.ecosystems {
         configured.ecosystem_enabled(*ecosystem)?;
@@ -369,9 +378,7 @@ pub async fn sync_advisory_corpus_impl(
     let service = service()?;
     let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
     let request = with_configured_corpus_budget(request, &configured);
-    let result = service.sync.sync(service.directory.clone(), request, &transport).await;
-    (service.events)(&result);
-    result
+    service.sync.sync(service.directory.clone(), request, &transport).await
 }
 
 pub fn advisory_corpus_sync_due(
@@ -385,7 +392,7 @@ pub fn advisory_corpus_sync_due(
     })
 }
 
-async fn sync_advisory_corpus_if_due() -> Result<(), IpcError> {
+async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusStatus>, IpcError> {
     let configured = settings().await?;
     let directory = service()?.directory.clone();
     let ecosystems = configured.enabled_ecosystems.clone();
@@ -400,26 +407,35 @@ async fn sync_advisory_corpus_if_due() -> Result<(), IpcError> {
     })
     .await?;
     if advisory_corpus_sync_due(&provenance, now()?, configured.sync_cadence_hours) {
-        sync_advisory_corpus_impl(SyncAdvisoryCorpusRequest {
+        let status = sync_advisory_corpus_request(SyncAdvisoryCorpusRequest {
             ecosystems: configured.enabled_ecosystems,
             budget_bytes: configured.corpus_budget_bytes,
             force: false,
         })
         .await?;
+        return Ok(Some(status));
     }
-    Ok(())
+    Ok(None)
+}
+
+fn emit_scheduled_sync_result(
+    result: Result<Option<AdvisoryCorpusStatus>, IpcError>,
+    events: &CorpusEventSink,
+) {
+    match result {
+        Ok(Some(status)) => events(&Ok(status)),
+        Ok(None) => {}
+        Err(error) => events(&Err(error)),
+    }
 }
 
 pub async fn run_advisory_corpus_scheduler() {
     loop {
-        if let Err(error) = sync_advisory_corpus_if_due().await {
-            match service() {
-                Ok(service) => (service.events)(&Err(error)),
-                Err(delivery_error) => {
-                    eprintln!(
-                        "advisory corpus sync failed: {error}; event delivery failed: {delivery_error}"
-                    )
-                }
+        let result = sync_advisory_corpus_if_due().await;
+        match service() {
+            Ok(service) => emit_scheduled_sync_result(result, &service.events),
+            Err(delivery_error) => {
+                eprintln!("advisory corpus event delivery failed: {delivery_error}")
             }
         }
         tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL).await;

@@ -4,7 +4,6 @@ use shared_types::{AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind};
 const NOW_MILLIS: i64 = 86_400_000;
 const MILLIS_PER_HOUR: i64 = 3_600_000;
 const CADENCE_HOURS: u32 = 24;
-const CASE_COUNT: usize = 3;
 
 fn provenance(freshness: AdvisoryFreshness, fetched_at_millis: Option<i64>) -> AdvisoryProvenance {
     AdvisoryProvenance {
@@ -16,14 +15,30 @@ fn provenance(freshness: AdvisoryFreshness, fetched_at_millis: Option<i64>) -> A
 }
 
 #[test]
-fn advisory_corpus_scheduler_syncs_absent_or_stale_and_skips_fresh() {
-    let cases = [
-        (provenance(AdvisoryFreshness::Absent, None), true),
-        (provenance(AdvisoryFreshness::Stale, Some(0)), true),
-        (provenance(AdvisoryFreshness::Fresh, Some(NOW_MILLIS - MILLIS_PER_HOUR)), false),
-    ];
-    assert!(cases.len() >= CASE_COUNT);
-    for (state, expected) in cases {
-        assert_eq!(advisory_corpus_sync_due(&[state], NOW_MILLIS, CADENCE_HOURS), expected);
-    }
+fn advisory_corpus_scheduler_syncs_absent_stale_invalid_and_aged_fresh_but_skips_recent_fresh() {
+    assert!(advisory_corpus_sync_due(
+        &[provenance(AdvisoryFreshness::Absent, None)],
+        NOW_MILLIS,
+        CADENCE_HOURS
+    ));
+    assert!(advisory_corpus_sync_due(
+        &[provenance(AdvisoryFreshness::Stale, Some(0))],
+        NOW_MILLIS,
+        CADENCE_HOURS
+    ));
+    assert!(advisory_corpus_sync_due(
+        &[provenance(AdvisoryFreshness::Invalid, Some(0))],
+        NOW_MILLIS,
+        CADENCE_HOURS
+    ));
+    assert!(advisory_corpus_sync_due(
+        &[provenance(AdvisoryFreshness::Fresh, Some(0))],
+        NOW_MILLIS,
+        CADENCE_HOURS
+    ));
+    assert!(!advisory_corpus_sync_due(
+        &[provenance(AdvisoryFreshness::Fresh, Some(NOW_MILLIS - MILLIS_PER_HOUR))],
+        NOW_MILLIS,
+        CADENCE_HOURS
+    ));
 }

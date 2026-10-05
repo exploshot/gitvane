@@ -702,18 +702,37 @@ fn nearest_branch_parents<'a>(
         .filter(|(other_name, _)| **other_name != branch_name)
         .filter_map(|(other_name, other)| branch_fork_in(other_name, other, candidate))
         .collect();
-    let mut nearest: Vec<(&'a str, Oid)> = Vec::new();
+    let mut parents_by_fork: BTreeMap<Oid, Vec<&'a str>> = BTreeMap::new();
     for (parent, fork) in &ancestors {
         let shadowed = ancestors.iter().any(|(other_name, other_fork)| {
             other_fork != fork
                 && candidates.get(other_name).is_some_and(|other| other.own_commits.contains(fork))
         });
-        let same_fork_listed = nearest.iter().any(|(_, listed_fork)| listed_fork == fork);
-        if !shadowed && !same_fork_listed {
-            nearest.push((*parent, *fork));
+        if !shadowed {
+            parents_by_fork.entry(*fork).or_default().push(*parent);
         }
     }
-    nearest
+    parents_by_fork
+        .into_iter()
+        .filter_map(|(fork, parents)| {
+            let current: Vec<&str> = parents
+                .iter()
+                .copied()
+                .filter(|parent| {
+                    candidates.get(parent).is_some_and(|candidate| candidate.tip == fork)
+                })
+                .collect();
+            let chosen = match current.as_slice() {
+                [parent] => Some(*parent),
+                [] => match parents.as_slice() {
+                    [parent] => Some(*parent),
+                    _ => None,
+                },
+                _ => None,
+            };
+            chosen.map(|parent| (parent, fork))
+        })
+        .collect()
 }
 
 fn rooted_branches<'a>(

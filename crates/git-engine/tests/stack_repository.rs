@@ -20,6 +20,7 @@ const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
 const BRANCH_C: &str = "stack/c";
 const BRANCH_D: &str = "stack/d";
+const LATE_PARENT_BRANCH: &str = "stack/z";
 const OTHER_BOTTOM_BRANCH: &str = "other/bottom";
 const OTHER_TOP_BRANCH: &str = "other/top";
 const AMENDED_LABEL: &str = "stack/a-amended";
@@ -233,6 +234,71 @@ fn join_is_discovered_with_the_first_parent_line_as_primary() {
     assert_eq!(node_names(&validated).last().copied(), Some(BRANCH_D));
     assert!(stacks.is_ancestor(&c_tip.to_string(), &integration.to_string()).unwrap());
     assert!(!stacks.is_ancestor(&c_tip.to_string(), &b_tip.to_string()).unwrap());
+}
+
+#[test]
+fn rejoined_siblings_use_the_live_fork_parent_and_keep_other_stacks() {
+    let fixture = BareRemoteFixture::new("stack-rejoined-siblings");
+    let repo = &fixture.local;
+    let fork = branch_commit(repo, LATE_PARENT_BRANCH, &[main_tip(repo)]);
+    set_branch(repo, BRANCH_B, fork);
+    set_branch(repo, BRANCH_C, fork);
+    let b_tip = branch_commit(repo, BRANCH_B, &[fork]);
+    let c_tip = branch_commit(repo, BRANCH_C, &[fork]);
+    branch_commit(repo, BRANCH_D, &[b_tip, c_tip]);
+    let other_bottom = branch_commit(repo, OTHER_BOTTOM_BRANCH, &[main_tip(repo)]);
+    branch_commit(repo, OTHER_TOP_BRANCH, &[other_bottom]);
+    let stacks = open(&fixture);
+
+    assert!(!stacks.is_ancestor(&b_tip.to_string(), &c_tip.to_string()).unwrap());
+    assert!(!stacks.is_ancestor(&c_tip.to_string(), &b_tip.to_string()).unwrap());
+    let discovery = stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert!(discovery.rejected.is_empty());
+    assert_eq!(discovery.stacks.len(), 2);
+    let joined = discovery
+        .stacks
+        .iter()
+        .find(|stack| stack.stack().nodes.iter().any(|node| node.branch_name == BRANCH_D))
+        .unwrap();
+    assert_eq!(joined.stack().nodes.len(), 4);
+    assert!(edge_of(joined, BRANCH_B, LATE_PARENT_BRANCH).primary);
+    assert!(edge_of(joined, BRANCH_C, LATE_PARENT_BRANCH).primary);
+    assert!(edge_of(joined, BRANCH_D, BRANCH_B).primary);
+    assert!(!edge_of(joined, BRANCH_D, BRANCH_C).primary);
+    assert!(!joined.stack().edges.iter().any(|edge| {
+        (edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_C)
+            || (edge.child_branch == BRANCH_C && edge.parent_branch == BRANCH_B)
+    }));
+    let other = discovery
+        .stacks
+        .iter()
+        .find(|stack| stack.stack().nodes.iter().any(|node| node.branch_name == OTHER_TOP_BRANCH))
+        .unwrap();
+    assert_eq!(other.stack().nodes.len(), 2);
+    assert!(edge_of(other, OTHER_TOP_BRANCH, OTHER_BOTTOM_BRANCH).primary);
+}
+
+#[test]
+fn ambiguous_historical_fork_positions_do_not_create_a_cycle() {
+    let fixture = BareRemoteFixture::new("stack-ambiguous-siblings");
+    let repo = &fixture.local;
+    let fork = branch_commit(repo, LATE_PARENT_BRANCH, &[main_tip(repo)]);
+    set_branch(repo, BRANCH_B, fork);
+    set_branch(repo, BRANCH_C, fork);
+    let b_tip = branch_commit(repo, BRANCH_B, &[fork]);
+    let c_tip = branch_commit(repo, BRANCH_C, &[fork]);
+    branch_commit(repo, LATE_PARENT_BRANCH, &[fork]);
+    branch_commit(repo, BRANCH_D, &[b_tip, c_tip]);
+    let stacks = open(&fixture);
+
+    let discovery = stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert!(discovery.rejected.is_empty());
+    let joined = only_stack(discovery);
+    assert_eq!(joined.stack().nodes.len(), 3);
+    assert!(edge_of(&joined, BRANCH_B, MAIN_BRANCH).primary);
+    assert!(edge_of(&joined, BRANCH_C, MAIN_BRANCH).primary);
+    assert!(edge_of(&joined, BRANCH_D, BRANCH_B).primary);
+    assert!(!edge_of(&joined, BRANCH_D, BRANCH_C).primary);
 }
 
 #[test]

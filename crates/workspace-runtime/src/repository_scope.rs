@@ -734,6 +734,9 @@ impl RepositoryAdmission {
     pub fn canonical(&self) -> &Path {
         &self.canonical
     }
+    pub fn identity(&self) -> &RepositoryIdentity {
+        &self.grant.identity
+    }
     pub fn common(&self) -> &Path {
         self.metadata.common()
     }

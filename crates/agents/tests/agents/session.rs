@@ -2530,6 +2530,17 @@ async fn raw_guest_mcp_install_is_refused_before_transport() {
     let frames = Arc::clone(&fixture.profile_frames);
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    session
+        .exchange_guest_mcp_command(
+            run_id,
+            RepositoryLeaseFence::new(FENCE).expect("fence"),
+            &worktree_path,
+            b"mcp-revoke:server",
+            b"mcp-revoked:server",
+        )
+        .expect("admitted control exchange");
+    let prior_frames = frames.lock().expect("frames").len();
+    assert!(prior_frames > 0);
     let result = session.exchange_guest_mcp_command(
         run_id,
         RepositoryLeaseFence::new(FENCE).expect("fence"),
@@ -2541,7 +2552,7 @@ async fn raw_guest_mcp_install_is_refused_before_transport() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(frames.lock().expect("frames").is_empty());
+    assert_eq!(frames.lock().expect("frames").len(), prior_frames);
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

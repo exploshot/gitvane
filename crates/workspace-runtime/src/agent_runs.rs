@@ -686,6 +686,7 @@ impl RunServices {
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
+        let repository_identity = admission.identity().clone();
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
             admission,
@@ -700,7 +701,7 @@ impl RunServices {
         let guest_mcp = self
             .guest_mcp_admission(
                 run_id,
-                &identity.repository_id,
+                repository_identity.as_str(),
                 &repository_path,
                 permit.grant().record().fence().get(),
                 launch.limits.max_runtime,

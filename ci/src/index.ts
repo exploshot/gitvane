@@ -25,6 +25,8 @@ const GIT_CREDENTIAL_TEST = 'git_config_credentials'
 const TOOLCHAIN_PATH = '/toolchain'
 const TOOLCHAIN_FILE = 'rust-toolchain.toml'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
+const CLI_MACOS_ZIG_TARGET = 'aarch64-macos-none'
+const CLI_MACOS_ZIG_CC = '/opt/zig/zigcc-macos'
 const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64' }
 const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch64 unknown-linux-gnu targets'
 const CLI_PACKAGE = 'gitvane-cli'
@@ -943,6 +945,9 @@ export class Ci {
         .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
         .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
         .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+        .withExec(['sh', '-ec', `printf '%s\n' '#!/bin/sh' 'exec cargo-zigbuild zig cc -- -g -fno-sanitize=all -target ${CLI_MACOS_ZIG_TARGET} "$@"' > ${CLI_MACOS_ZIG_CC} && chmod +x ${CLI_MACOS_ZIG_CC}`])
+        .withEnvVariable(`CC_${CLI_MACOS_TARGET.replaceAll('-', '_')}`, CLI_MACOS_ZIG_CC)
+        .withEnvVariable(`CARGO_TARGET_${CLI_MACOS_TARGET.replaceAll('-', '_').toUpperCase()}_LINKER`, CLI_MACOS_ZIG_CC)
         .withEnvVariable('SDKROOT', '/opt/macos-sdk')
         .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
         .withEnvVariable('OPENSSL_STATIC', '1')
@@ -956,7 +961,7 @@ export class Ci {
         .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_MACOS_BUILD_VOLUME_PREFIX)),
       runId,
     )
-      .withExec(['cargo', 'zigbuild', 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
+      .withExec(['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
       .stdout()
   }
 

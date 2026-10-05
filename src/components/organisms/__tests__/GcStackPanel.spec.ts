@@ -1515,6 +1515,7 @@ describe('GcStackPanel', () => {
     const offered: StackOperationStateKind[] = []
 
     for (const kind of declaredKinds) {
+      mockCommands.applyStackRestack.mockClear()
       const { wrapper } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
       expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
       if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)

@@ -78,6 +78,17 @@ function failure(path: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
 }
 
+function unavailableRemoteSession(): void {
+  generation += 1
+  repository = null
+  issues.value = []
+  mentionedProviderIssues.value = new Map()
+  mentioned.value = new Set()
+  nextCursor.value = null
+  loading.value = false
+  state.value = { kind: 'notLinked', reason: 'unavailable' }
+}
+
 function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
   toasts.show({ key: trackerIssueToastKey(path, connectionId),
     kind: 'error', message: copy.trackerFailed,
@@ -255,7 +266,8 @@ async function loadMentions(path: string, owner: number): Promise<void> {
       const unavailable = isRemoteRepository(path)
         ? isUnavailableRemoteSessionError(branches.error)
         : isUnavailableRepositoryError(branches.error)
-      if (!unavailable) failure(path)
+      if (unavailable && isRemoteRepository(path)) unavailableRemoteSession()
+      else if (!unavailable) failure(path)
       return
     }
     const references = new Set<string>()
@@ -271,7 +283,10 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     void loadMentionedIssues(path, owner)
   } catch (error) {
     const unavailable = isRemoteRepository(path) && isUnavailableRemoteSessionError(error)
-    if (owner === generation && requestId === mentionRequest && !unavailable) failure(path)
+    if (owner === generation && requestId === mentionRequest) {
+      if (unavailable) unavailableRemoteSession()
+      else failure(path)
+    }
   }
 }
 
@@ -343,7 +358,7 @@ async function resolve(path: string | null): Promise<void> {
   trackerOffsets.value = new Map()
   mentioned.value = new Set()
   void loadTrackers(path, owner)
-  void loadMentions(path, owner)
+  if (!isRemoteRepository(path)) void loadMentions(path, owner)
   state.value = { kind: 'loading' }
   try {
     const link = await resolveRepositoryIssueProviderLink(path)
@@ -370,6 +385,7 @@ async function resolve(path: string | null): Promise<void> {
     providerLogin.value = account?.login ?? null
     state.value = { kind: 'ready' }
     await loadPage(null, owner)
+    if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
   } catch {
     if (owner === generation) {
       state.value = { kind: 'error', message: copy.loadFailed }

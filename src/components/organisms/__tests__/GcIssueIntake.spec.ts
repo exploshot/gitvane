@@ -129,6 +129,7 @@ it('shows an unavailable remote session without a provider error toast', async (
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
+  expect(ipc.listBranches).not.toHaveBeenCalled()
   expect(ipc.mapProviderRepository).not.toHaveBeenCalled()
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(ipc.getIssueTrackerBindings).not.toHaveBeenCalled()
@@ -138,10 +139,12 @@ it('suppresses a rejected unavailable remote branch session', async () => {
   const endpoint = 'remote://session/grant'
   ipc.listBranches.mockRejectedValueOnce({ code: 'repository_not_in_session', message: 'session closed' })
 
-  mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })
   await flushPromises()
 
   expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
 })
 

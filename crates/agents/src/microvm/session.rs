@@ -2982,8 +2982,7 @@ impl GuestTransport for NativeGuestTransport {
             .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
         let timeval = libc::timeval {
             tv_sec: timeout.as_secs().try_into().map_err(|_| failed(MicroVmStage::Stream, &id))?,
-            tv_usec: timeout
-                .subsec_micros()
+            tv_usec: u64::from(timeout.subsec_micros())
                 .try_into()
                 .map_err(|_| failed(MicroVmStage::Stream, &id))?,
         };

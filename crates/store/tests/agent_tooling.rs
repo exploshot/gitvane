@@ -14,9 +14,9 @@ use shared_types::repository_configuration::{
     ConfigurationScope, RepositoryConfiguration, SCOPE_KEY_SEPARATOR,
 };
 use store::{
-    AgentRunRecord, AgentRunRepository, MIGRATIONS, append_tool_call, list_tool_calls,
-    open_app_sql_store, open_migrated, put_model_provenance, set_server_activation,
-    sql_database_path,
+    AgentRunRecord, AgentRunRepository, MAX_TOOL_CALLS_PER_RUN, MIGRATIONS, append_tool_call,
+    list_tool_calls, open_app_sql_store, open_migrated, put_model_provenance,
+    set_server_activation, sql_database_path,
 };
 
 use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
@@ -24,8 +24,12 @@ use crate::sql_support::{applied_migration_versions, open_in, scratch, user_tabl
 const MIGRATION_VERSION: &str = "00000000000071";
 const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
 const MIGRATION_COUNT: usize = 71;
-const ADDED_TABLES: [&str; 3] =
-    ["agent_run_provenance", "agent_tool_calls", "mcp_server_activations"];
+const ADDED_TABLES: [&str; 4] = [
+    "agent_run_provenance",
+    "agent_tool_calls",
+    "mcp_server_activations",
+    "repository_configuration_legacy_keys",
+];
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
 const SERVER: &str = "gitvane";
 const TOOL: &str = "commit_diff";
@@ -39,6 +43,8 @@ const TOOL_SEQUENCE: u64 = 1;
 const TOOL_FENCE: u64 = 1;
 const TOOL_ELAPSED_MS: u64 = 12;
 const EXPECTED_SINGLE_ROW: i64 = 1;
+const FIRST_SEQUENCE: i64 = 1;
+const NEXT_SEQUENCE: i64 = MAX_TOOL_CALLS_PER_RUN + 1;
 
 #[derive(QueryableByName)]
 struct PayloadRow {
@@ -78,6 +84,27 @@ fn legacy_configuration() -> Vec<u8> {
     });
     let mut bytes = vec![1];
     bytes.extend(serde_json::to_vec(&payload).expect("legacy configuration fixture"));
+    bytes
+}
+
+fn schema_two_configuration(include_server: bool) -> Vec<u8> {
+    let mut payload: Value =
+        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
+    payload["schemaVersion"] = json!(2);
+    payload["mcpServers"] = if include_server {
+        json!([{
+            "id": SERVER,
+            "transport": "guestStdio",
+            "executable": "gitvane",
+            "args": [],
+            "envRefs": [],
+            "workdir": null
+        }])
+    } else {
+        json!([])
+    };
+    let mut bytes = vec![2];
+    bytes.extend(serde_json::to_vec(&payload).expect("schema two configuration fixture"));
     bytes
 }
 
@@ -128,10 +155,14 @@ fn run_record() -> AgentRunRecord {
 }
 
 fn call_record(decision: Value, digest: &str) -> ToolCallRecord {
+    call_record_with_sequence(decision, digest, TOOL_SEQUENCE)
+}
+
+fn call_record_with_sequence(decision: Value, digest: &str, sequence: u64) -> ToolCallRecord {
     serde_json::from_value(json!({
         "runId": run_record().run.run_id.to_hex(),
         "fence": TOOL_FENCE,
-        "sequence": TOOL_SEQUENCE,
+        "sequence": sequence,
         "server": SERVER,
         "tool": TOOL,
         "decision": decision,
@@ -140,6 +171,80 @@ fn call_record(decision: Value, digest: &str) -> ToolCallRecord {
         "elapsedMs": TOOL_ELAPSED_MS
     }))
     .expect("tool call fixture")
+}
+
+#[test]
+fn tooling_migration_rejects_unknown_field_in_prefix_one_payload() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
+    let key = configuration_key();
+    let mut payload: Value =
+        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
+    payload["scope"]["unexpected"] = json!(true);
+    let mut invalid = vec![1];
+    invalid.extend(serde_json::to_vec(&payload).expect("unknown field fixture"));
+    insert_configuration(&mut connection, &key, &invalid);
+    assert!(connection.run_next_migration(MIGRATIONS).is_err());
+    assert_eq!(stored_configuration(&mut connection, &key), invalid);
+    let versions = applied_migration_versions(&mut connection);
+    assert!(!versions.is_empty());
+    assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
+}
+
+#[test]
+fn tooling_migration_preserves_schema_two_payload_on_downgrade() {
+    for include_server in [false, true] {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
+        let key = configuration_key();
+        let original = schema_two_configuration(include_server);
+        insert_configuration(&mut connection, &key, &original);
+        connection.run_next_migration(MIGRATIONS).expect("apply tooling");
+        assert_eq!(stored_configuration(&mut connection, &key), original);
+        connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
+        assert_eq!(stored_configuration(&mut connection, &key), original);
+    }
+}
+
+#[test]
+fn tool_call_cap_accepts_boundary_and_rejects_next_append() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let run = run_record();
+    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
+    let first = call_record(json!("allowed"), DIGEST);
+    let record_json = serde_json::to_string(&first).expect("tool call JSON");
+    diesel::sql_query(
+        "WITH RECURSIVE sequence(number) AS (
+            SELECT ? UNION ALL SELECT number + 1 FROM sequence WHERE number < ?
+        )
+        INSERT INTO agent_tool_calls (run_id, sequence, fence, record_json)
+        SELECT ?, number, ?, json_set(?, '$.sequence', number) FROM sequence",
+    )
+    .bind::<BigInt, _>(FIRST_SEQUENCE)
+    .bind::<BigInt, _>(MAX_TOOL_CALLS_PER_RUN - 1)
+    .bind::<Text, _>(run.run.run_id.to_hex())
+    .bind::<BigInt, _>(TOOL_FENCE as i64)
+    .bind::<Text, _>(record_json)
+    .execute(&mut connection)
+    .expect("seed tool calls");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    let boundary =
+        call_record_with_sequence(json!("allowed"), DIGEST, MAX_TOOL_CALLS_PER_RUN as u64);
+    runtime.block_on(append_tool_call(&store, &boundary)).expect("boundary append");
+    runtime.block_on(append_tool_call(&store, &boundary)).expect("boundary replay");
+    let overflow = call_record_with_sequence(json!("allowed"), DIGEST, NEXT_SEQUENCE as u64);
+    assert!(matches!(
+        runtime.block_on(append_tool_call(&store, &overflow)),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded })
+    ));
+    let calls = runtime.block_on(list_tool_calls(&store, &run.run.run_id)).expect("bounded list");
+    assert_eq!(calls.len(), MAX_TOOL_CALLS_PER_RUN as usize);
+    assert_eq!(calls.last(), Some(&boundary));
 }
 
 fn provenance(model: &str) -> ModelProvenance {

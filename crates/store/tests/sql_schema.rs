@@ -14,8 +14,8 @@ use store::sql_schema::{
     pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
     pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
     pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_provider_link, review_analysis, review_analysis_chunk,
-    review_analysis_configured_teammate, review_analysis_file_index,
+    repository_configuration_legacy_keys, repository_provider_link, review_analysis,
+    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
@@ -115,6 +115,13 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64, String)>(&mut connection)
         .expect("agent run provenance projection");
     assert!(provenance_rows.is_empty());
+    covered += 1;
+    let legacy_keys = repository_configuration_legacy_keys::table
+        .select(repository_configuration_legacy_keys::record_key)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("repository configuration legacy keys projection");
+    assert!(legacy_keys.is_empty());
     covered += 1;
     let tool_call_rows = agent_tool_calls::table
         .select((

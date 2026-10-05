@@ -9,6 +9,12 @@ diesel::table! {
 }
 
 diesel::table! {
+    repository_configuration_legacy_keys (record_key) {
+        record_key -> Text,
+    }
+}
+
+diesel::table! {
     agent_tool_calls (run_id, sequence) {
         run_id -> Text,
         sequence -> BigInt,
@@ -911,6 +917,7 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    repository_configuration_legacy_keys,
     agent_runs,
     agent_run_steps,
     agent_run_provenance,

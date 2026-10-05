@@ -71,13 +71,14 @@ pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
 pub const DURABLE_AUTHORIZED_REPOSITORIES_TABLE: &str = "durable_authorized_repositories";
 pub const DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE: &str = "durable_remote_deployment_consent";
 pub const DURABLE_REPOSITORY_CONFIGURATION_TABLE: &str = "durable_repository_configuration";
+pub const REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE: &str = "repository_configuration_legacy_keys";
 pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
 pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
 pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 76] = [
+pub const SQL_TABLE_NAMES: [&str; 77] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
@@ -102,6 +103,7 @@ pub const SQL_TABLE_NAMES: [&str; 76] = [
     DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
     DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
     DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+    REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE,
     DURABLE_ACCOUNT_REGISTRY_TABLE,
     DURABLE_TRACKER_CONNECTIONS_TABLE,
     DURABLE_TRACKER_BINDINGS_TABLE,

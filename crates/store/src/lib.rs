@@ -130,7 +130,8 @@ pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage, AgentRunRepository,
 };
 pub use sql::agent_tooling::{
-    append_tool_call, list_tool_calls, put_model_provenance, set_server_activation,
+    MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
+    set_server_activation,
 };
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{

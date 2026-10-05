@@ -5,7 +5,7 @@ use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCallRecord};
 
-use crate::sql::error::{list_limit_exceeded, map_backend_error, sql_failure};
+use crate::sql::error::{list_limit_exceeded, map_backend_error, sql_failure, write_transaction};
 use crate::sql::limits::LIST_OVERFLOW_PROBE_ROWS;
 use crate::sql::schema::{
     agent_run_provenance, agent_runs, agent_tool_calls, mcp_server_activations,
@@ -100,24 +100,37 @@ fn append(connection: &mut SqliteConnection, record: &ToolCallRecord) -> Result<
             .map_err(|_| invalid(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE))?,
         record_json: encode(record, APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE)?,
     };
-    diesel::insert_into(agent_tool_calls::table)
-        .values(&row)
-        .on_conflict_do_nothing()
-        .execute(connection)
-        .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-    let stored: DbToolCall = agent_tool_calls::table
-        .filter(agent_tool_calls::run_id.eq(&row.run_id))
-        .filter(agent_tool_calls::sequence.eq(row.sequence))
-        .select(DbToolCall::as_select())
-        .first(connection)
-        .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-    if stored.run_id != row.run_id
-        || stored.fence != row.fence
-        || stored.record_json != row.record_json
-    {
-        return Err(stale());
-    }
-    Ok(())
+    write_transaction(connection, APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, |connection| {
+        let existing = agent_tool_calls::table
+            .filter(agent_tool_calls::run_id.eq(&row.run_id))
+            .filter(agent_tool_calls::sequence.eq(row.sequence))
+            .select(DbToolCall::as_select())
+            .first::<DbToolCall>(connection)
+            .optional()
+            .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
+        if let Some(stored) = existing {
+            if stored.run_id == row.run_id
+                && stored.fence == row.fence
+                && stored.record_json == row.record_json
+            {
+                return Ok(());
+            }
+            return Err(stale());
+        }
+        let count = agent_tool_calls::table
+            .filter(agent_tool_calls::run_id.eq(&row.run_id))
+            .count()
+            .get_result::<i64>(connection)
+            .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
+        if count >= MAX_TOOL_CALLS_PER_RUN {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded });
+        }
+        diesel::insert_into(agent_tool_calls::table)
+            .values(&row)
+            .execute(connection)
+            .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
+        Ok(())
+    })
 }
 
 fn put_provenance(connection: &mut SqliteConnection, provenance: &ModelProvenance) -> Result<()> {

@@ -36,14 +36,37 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 681))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 425))
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 426))
+        self.assertEqual(
+            module.CONSOLIDATED_TESTS['shared-errors'],
+            ('shared_errors_integration', 19),
+        )
+        shared_errors_main = Path(__file__).resolve().parents[3] / 'crates/shared-errors/tests/main.rs'
+        shared_errors_modules = re.findall(
+            r'^#\[path = "([^"]+)"\]\s*mod\s+\w+;',
+            shared_errors_main.read_text(),
+            re.MULTILINE,
+        )
+        shared_errors_names = []
+        for relative in shared_errors_modules:
+            source = (shared_errors_main.parent / relative).read_text()
+            shared_errors_names.extend(re.findall(
+                r'(?m)^\s*#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*\n'
+                r'(?:\s*#\[[^\n]*\]\s*\n)*\s*(?:async\s+)?fn\s+(\w+)',
+                source,
+            ))
+        self.assertEqual(len(shared_errors_names), 19)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(shared_errors_names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['shared-errors'],
+        )
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 733))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'a405c26b22c89df096546bb5a6102d21e3e5de5a061a2ebc3987608fcb54defa')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 12)
+        self.assertEqual(discovered.call_count, 13)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('git-engine', 'git_engine_integration', 1954),

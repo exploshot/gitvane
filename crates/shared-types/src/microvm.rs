@@ -217,6 +217,9 @@ pub enum SessionEvent {
         #[serde(rename = "droppedBytes")]
         dropped_bytes: u64,
     },
+    OutputFrameLimitExceeded {
+        sequence: u64,
+    },
     EgressDenied {
         sequence: u64,
         host: EgressHost,

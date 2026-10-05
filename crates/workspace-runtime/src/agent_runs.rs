@@ -1725,6 +1725,9 @@ pub async fn validate_runner_output(
             RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { .. }) => {
                 invalid = true
             }
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded) => {
+                invalid = true
+            }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { .. }) => invalid = true,
             RunnerOutputFrame::Terminal(status) => break status,
         }

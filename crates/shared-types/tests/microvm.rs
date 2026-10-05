@@ -10,7 +10,7 @@ use shared_types::{AgentRunId, IsolationClass};
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const TRUNCATED_BYTES: u64 = 4096;
-const EVENT_VARIANTS: usize = 5;
+const EVENT_VARIANTS: usize = 6;
 
 fn run_id() -> AgentRunId {
     AgentRunId::try_from(RUN_HEX.to_owned()).unwrap()
@@ -101,12 +101,13 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
         SessionEvent::Stdout { sequence: 1, bytes: EventBytes::try_from(bytes.clone()).unwrap() },
         SessionEvent::Stderr { sequence: 2, bytes: EventBytes::try_from(bytes).unwrap() },
         SessionEvent::OutputTruncated { sequence: 3, dropped_bytes: TRUNCATED_BYTES },
+        SessionEvent::OutputFrameLimitExceeded { sequence: 4 },
         SessionEvent::EgressDenied {
-            sequence: 4,
+            sequence: 5,
             host: EgressHost::try_from("example.invalid".to_owned()).unwrap(),
             reason: EgressDenyReason::HostNotAllowed,
         },
-        SessionEvent::Exited { sequence: 5, outcome: GuestExit::Code { code: 0 } },
+        SessionEvent::Exited { sequence: 6, outcome: GuestExit::Code { code: 0 } },
     ];
     assert_eq!(events.len(), EVENT_VARIANTS);
     assert!(events.iter().any(|event| matches!(event, SessionEvent::Stdout { .. })));

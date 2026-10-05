@@ -39,6 +39,7 @@ const OUTPUT_CAPACITY: usize = 4;
 const EXIT_CODE: i32 = 0;
 const OVERSIZE_INCREMENT: usize = 1;
 const MALFORMED_RUN_BYTE: u8 = 4;
+const FRAME_LIMIT_RUN_BYTE: u8 = 9;
 const DURATION: Duration = Duration::from_secs(10);
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const EXECUTABLE: &str = "/bin/sh";
@@ -366,6 +367,30 @@ async fn control_frames_and_terminal_exit_remain_observable() {
         ))))
     );
     assert_eq!(stream.recv().await.expect("closed"), None);
+}
+
+#[tokio::test]
+async fn empty_frame_limit_evidence_reaches_run_output() {
+    let (handle, sender) = fake_handle(FRAME_LIMIT_RUN_BYTE);
+    sender
+        .send(SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_SEQUENCE })
+        .await
+        .expect("send frame limit");
+    sender
+        .send(SessionEvent::Exited { sequence: SECOND_SEQUENCE, outcome: GuestExit::Lost })
+        .await
+        .expect("send exit");
+    let mut stream = handle.take_output().await.expect("take output");
+    assert_eq!(
+        stream.recv().await.expect("frame limit"),
+        Some(RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded))
+    );
+    assert_eq!(
+        stream.recv().await.expect("exit"),
+        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Lost
+        ))))
+    );
 }
 
 #[tokio::test]

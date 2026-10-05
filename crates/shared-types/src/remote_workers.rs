@@ -335,6 +335,7 @@ pub enum WorkerOutputUpdate {
         #[serde(rename = "droppedBytes")]
         dropped_bytes: WorkerDroppedBytes,
     },
+    FrameLimitExceeded {},
     Finished {
         outcome: WorkerOutcome,
     },

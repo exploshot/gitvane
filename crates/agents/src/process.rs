@@ -389,6 +389,7 @@ fn contained_events(
             SessionEvent::Stdout { sequence, .. }
             | SessionEvent::Stderr { sequence, .. }
             | SessionEvent::OutputTruncated { sequence, .. }
+            | SessionEvent::OutputFrameLimitExceeded { sequence }
             | SessionEvent::EgressDenied { sequence, .. }
             | SessionEvent::Exited { sequence, .. } => *sequence,
         };
@@ -422,6 +423,14 @@ fn contained_events(
                     runtime,
                     sender,
                     WorkerOutputUpdate::Truncated { dropped_bytes },
+                    task.limits().drain_deadline,
+                )?;
+            }
+            SessionEvent::OutputFrameLimitExceeded { .. } => {
+                send_contained_update(
+                    runtime,
+                    sender,
+                    WorkerOutputUpdate::FrameLimitExceeded {},
                     task.limits().drain_deadline,
                 )?;
             }

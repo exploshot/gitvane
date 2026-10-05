@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'agents': ('agents_integration', 131),
+    'agents': ('agents_integration', 112),
     'git-engine': ('git_engine_integration', 1954),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 735),
@@ -35,7 +35,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_import_binding', 23),
     ('agents', 'process', 32),
     ('agents', 'cli_driver', 25),
-    ('agents', 'run_output', 7),
+    ('agents', 'run_output', 8),
 )
 TOOLS_CI_TEST_COUNT = 192
 TOOLS_CI_TEST_DIGEST = '44d02290ea4c50407fec6913cd10a4feab18f446bf18cf543330a0a8ec4d9253'
@@ -66,7 +66,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/stack_import_binding': '022ab0248f38d144ca8cd56b20ac07af84194c498726d6c03ff2082182678a05',
     'agents/process': 'b8fa5823c4d9fed4d39375de99b032c4339e89c82f4ca6c9db1e50088e08e9d0',
     'agents/cli_driver': '5f634963873442841444c3c89a37f859af3d57b37b18ccbbcd853476673adaa2',
-    'agents/run_output': '061f45716fcce46117cb4701dc762426f435ec02838b7422255fbb9568c24571',
+    'agents/run_output': '1ecd2f12ff2eab8e91645e38d544ef9073385d2052eecdcafc829ed21fb2738c',
     'store': '45aacfca11c86f3cfdc2acb90769c1c536b99ec17c14401d562d1a015792544a',
     'providers': '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',

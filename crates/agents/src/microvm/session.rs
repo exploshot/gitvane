@@ -1358,9 +1358,14 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
         || (!frame.payload().is_empty() && inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION)
     {
         let sequence = inner.next_sequence()?;
+        let event = if frame.payload().is_empty() {
+            SessionEvent::OutputFrameLimitExceeded { sequence }
+        } else {
+            SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes }
+        };
         inner
             .event_tx
-            .try_send(SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes })
+            .try_send(event)
             .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
         return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
     }

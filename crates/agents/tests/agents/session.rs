@@ -628,6 +628,41 @@ async fn guest_output_and_exit_map_without_loss() {
 }
 
 #[tokio::test]
+async fn empty_frame_limit_evidence_reaches_contained_worker_output() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    sender
+        .send(SessionEvent::OutputFrameLimitExceeded { sequence: FIRST_EVENT_SEQUENCE })
+        .await
+        .expect("send frame limit");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EXIT_EVENT_SEQUENCE,
+            outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+        })
+        .await
+        .expect("send exit");
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, mut output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start");
+    assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::FrameLimitExceeded {})));
+    assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
+    assert_eq!(
+        worker.wait().await.expect("wait"),
+        WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
+    );
+}
+
+#[tokio::test]
 async fn setsid_descendant_blocks_release_until_vm_stop() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
@@ -2762,15 +2797,13 @@ async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
         .await
         .expect("terminal deadline")
         .expect("terminal event");
-    let SessionEvent::OutputTruncated { sequence: truncation_sequence, dropped_bytes } = truncated
-    else {
+    let SessionEvent::OutputFrameLimitExceeded { sequence: truncation_sequence } = truncated else {
         panic!("expected truncation");
     };
     let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
     else {
         panic!("expected lost exit");
     };
-    assert_eq!(dropped_bytes, 0);
     assert!(truncation_sequence < exit_sequence);
     session.stop(STOP_GRACE).await.expect("stop");
     assert!(events.try_recv().is_err());

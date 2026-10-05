@@ -47,7 +47,7 @@ use super::protocol::{
     FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
     StdioChannel,
 };
-use super::share::WorktreeShare;
+use super::share::{WorktreeShare, scan_held_tree};
 use super::task_protocol::{self, GuestTaskProtocol};
 
 const MIN_LIMIT: u64 = 1;
@@ -243,28 +243,45 @@ fn read_worker_events(
     sender: mpsc::Sender<Result<SessionEvent>>,
 ) {
     let mut protocol = GuestTaskProtocol::new();
+    forward_worker_events(
+        || {
+            let frame = lock(&stream, &id)
+                .and_then(|mut stream| task_protocol::read_event_frame(&mut *stream))?;
+            protocol.decode_event(&frame)
+        },
+        || {
+            lock(&state, &id)?.guest_residue = true;
+            Ok(())
+        },
+        sender,
+    );
+}
+
+pub fn forward_worker_events(
+    mut read: impl FnMut() -> Result<(SessionEvent, bool)>,
+    mut mark_residue: impl FnMut() -> Result<()>,
+    sender: mpsc::Sender<Result<SessionEvent>>,
+) {
     loop {
-        let frame =
-            lock(&stream, &id).and_then(|mut stream| task_protocol::read_event_frame(&mut *stream));
-        let decoded = frame.and_then(|frame| protocol.decode_event(&frame));
+        let decoded = read();
         let (event, residue) = match decoded {
             Ok(value) => value,
             Err(error) => {
-                let _ = sender.try_send(Err(error));
+                let _ = sender.blocking_send(Err(error));
                 break;
             }
         };
         if residue {
-            match lock(&state, &id) {
-                Ok(mut state) => state.guest_residue = true,
+            match mark_residue() {
+                Ok(()) => {}
                 Err(error) => {
-                    let _ = sender.try_send(Err(error));
+                    let _ = sender.blocking_send(Err(error));
                     break;
                 }
             }
         }
         let terminal = matches!(event, SessionEvent::Exited { .. });
-        if sender.try_send(Ok(event)).is_err() || terminal {
+        if sender.blocking_send(Ok(event)).is_err() || terminal {
             break;
         }
     }
@@ -368,26 +385,7 @@ fn launch_worker_vm(
     launch: &ContainedVmLaunch,
     state: &Arc<Mutex<WorkerVmState>>,
 ) -> Result<Box<dyn VmStream>> {
-    let held = launch
-        .directory()
-        .metadata()
-        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-    let current = std::fs::symlink_metadata(launch.worktree())
-        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-    let git_marker = std::fs::symlink_metadata(launch.worktree().join(LINKED_WORKTREE_GIT_MARKER))
-        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-    if !held.is_dir()
-        || !current.is_dir()
-        || current.file_type().is_symlink()
-        || !git_marker.is_file()
-        || git_marker.file_type().is_symlink()
-        || held.dev() != current.dev()
-        || held.ino() != current.ino()
-        || launch.worktree() == launch.common()
-        || launch.fence() == 0
-    {
-        return Err(refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
-    }
+    validate_worker_mount(launch.directory(), launch.worktree(), launch.common(), launch.fence())?;
     let scratch = ScratchLayer::create(
         id,
         &config.scratch_root,
@@ -430,6 +428,35 @@ fn launch_worker_vm(
     let backend = Arc::new(backend);
     lock(state, id)?.backend = Some(Arc::clone(&backend));
     connect_worker_stream(&backend, id)
+}
+
+pub fn validate_worker_mount(
+    directory: &std::fs::File,
+    worktree: &Path,
+    common: &Path,
+    fence: u64,
+) -> Result<()> {
+    let held = directory
+        .metadata()
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let current = std::fs::symlink_metadata(worktree)
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let git_marker = std::fs::symlink_metadata(worktree.join(LINKED_WORKTREE_GIT_MARKER))
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    if !held.is_dir()
+        || !current.is_dir()
+        || current.file_type().is_symlink()
+        || !git_marker.is_file()
+        || git_marker.file_type().is_symlink()
+        || held.dev() != current.dev()
+        || held.ino() != current.ino()
+        || worktree == common
+        || fence == 0
+    {
+        return Err(refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+    }
+    scan_held_tree(directory, held.dev(), MicroVmStage::Mount)?;
+    Ok(())
 }
 
 fn connect_worker_stream(

@@ -5,6 +5,45 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(10);
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const PRIVATE_FILE_MODE: u32 = 0o600;
+const TOKEN_LENGTH: usize = 32;
+const CONFIG_VERSION: u8 = 1;
+
+#[test]
+fn next_claim_succeeds_after_vm_data_is_written_outside_owned_runtime() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parent = temporary.path().canonicalize().unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
+    let runtime = parent.join("runtime");
+    let repository = parent.join("repository");
+    fs::create_dir(&repository).unwrap();
+    fs::write(repository.join("populated"), b"fixture").unwrap();
+    assert_eq!(fs::read_dir(&repository).unwrap().count(), 1);
+    let config = serde_json::to_vec(&serde_json::json!({
+        "version": CONFIG_VERSION,
+        "repositories": [{"label": "Held worker", "path": repository}]
+    }))
+    .unwrap();
+    for _ in 0..2 {
+        fs::create_dir(&runtime).unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
+        fs::write(runtime.join("config.json"), &config).unwrap();
+        fs::write(runtime.join("token"), [71; TOKEN_LENGTH]).unwrap();
+        for name in ["config.json", "token"] {
+            fs::set_permissions(runtime.join(name), fs::Permissions::from_mode(PRIVATE_FILE_MODE))
+                .unwrap();
+        }
+        assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
+        let claimed = owned_runtime::Runtime::claim(&runtime, true).unwrap();
+        let data = parent.join("gitvane-data");
+        fs::create_dir_all(data.join("microvm-runtime")).unwrap();
+        fs::create_dir_all(data.join("microvm-scratch")).unwrap();
+        fs::write(data.join("microvm-runtime/rootfs.img"), b"vm disk").unwrap();
+        claimed.finish(Ok(())).unwrap();
+        assert!(!runtime.exists());
+    }
+}
 struct ShutdownStarted(mpsc::Sender<()>);
 impl Drop for ShutdownStarted {
     fn drop(&mut self) {

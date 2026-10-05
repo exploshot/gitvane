@@ -6,7 +6,13 @@
       "binaries/virtiofsd"
     ],
     "resources": {
-      "resources/sidecar-manifest.json": "sidecar-manifest.json"
+      "resources/sidecar-manifest.json": "sidecar-manifest.json",
+      "resources/guest-image/kernel": "guest-image/kernel",
+      "resources/guest-image/rootfs.img.gz": "guest-image/rootfs.img.gz",
+      "resources/guest-image/manifest.json": "guest-image/manifest.json",
+      "resources/sidecars/cloud-hypervisor": "sidecars/cloud-hypervisor",
+      "resources/sidecars/virtiofsd": "sidecars/virtiofsd",
+      "resources/sidecars/manifest.json": "sidecars/manifest.json"
     }
   }
 }

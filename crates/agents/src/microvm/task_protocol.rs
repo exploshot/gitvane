@@ -10,7 +10,6 @@ const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
 const HEADER_BYTES: usize = 11;
 const PREFIX_BYTES: usize = 4;
-const FIELD_PREFIX_BYTES: usize = 2;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
 const MAX_VALUE_BYTES: usize = 4096;

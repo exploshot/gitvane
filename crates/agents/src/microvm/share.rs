@@ -16,7 +16,7 @@ use std::time::SystemTime;
 mod scan;
 
 use super::protocol::MountIdentity;
-use scan::scan_held_tree;
+pub(crate) use scan::scan_held_tree;
 
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);

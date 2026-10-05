@@ -27,6 +27,7 @@ use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend,
     ResourceLimits, SelectedCliProfile, SessionArtifacts, SessionBackend, SessionCapacity,
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
+    forward_worker_events, validate_worker_mount,
 };
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
@@ -117,6 +118,8 @@ const MOUNT_OUTSIDE_FILE: &str = "README.md";
 const FIRST_EVENT_SEQUENCE: u64 = 1;
 const EXIT_EVENT_SEQUENCE: u64 = 2;
 const SUCCESS_EXIT_CODE: i32 = 0;
+const WORKER_EVENT_QUEUE_CAPACITY: usize = 32;
+const WORKER_EVENT_BURST: usize = WORKER_EVENT_QUEUE_CAPACITY + 8;
 const DESCENDANT_COMMAND: &str = "/bin/sleep";
 const DESCENDANT_SECONDS: &str = "30";
 #[cfg(target_os = "linux")]
@@ -1138,6 +1141,69 @@ fn outside_worktree_hardlink_refused() {
             reason: MicroVmRefusal::UnsafeWorktree,
         })
     ));
+}
+
+#[test]
+fn native_worker_mount_refuses_outside_hardlink() {
+    let fixture = Fixture::new(None);
+    let worktree = &fixture.worktree.canonical_path;
+    let held = fs::File::open(worktree).expect("held worktree");
+    let common = fixture._root.path().join("checkout");
+    assert!(validate_worker_mount(&held, worktree, &common, FENCE).is_ok());
+    let outside = fixture._root.path().join("outside-mount");
+    fs::write(&outside, b"outside").expect("outside file");
+    fs::hard_link(&outside, worktree.join("linked-mount")).expect("outside hardlink");
+    assert!(matches!(
+        validate_worker_mount(&held, worktree, &common, FENCE),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[tokio::test]
+async fn native_worker_event_burst_retains_exit() {
+    assert!(WORKER_EVENT_BURST > WORKER_EVENT_QUEUE_CAPACITY);
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    let reader = std::thread::spawn(move || {
+        let mut emitted = 0;
+        forward_worker_events(
+            || {
+                emitted += 1;
+                let sequence = u64::try_from(emitted).expect("event sequence");
+                if emitted <= WORKER_EVENT_BURST {
+                    Ok((
+                        SessionEvent::Stdout {
+                            sequence,
+                            bytes: EventBytes::try_from(vec![b'x']).expect("output bytes"),
+                        },
+                        false,
+                    ))
+                } else {
+                    Ok((
+                        SessionEvent::Exited {
+                            sequence,
+                            outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+                        },
+                        false,
+                    ))
+                }
+            },
+            || Ok(()),
+            sender,
+        );
+    });
+    let mut received = 0;
+    while let Some(event) = receiver.recv().await {
+        let event = event.expect("event");
+        received += 1;
+        if matches!(event, SessionEvent::Exited { .. }) {
+            break;
+        }
+    }
+    reader.join().expect("reader");
+    assert_eq!(received, WORKER_EVENT_BURST + 1);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

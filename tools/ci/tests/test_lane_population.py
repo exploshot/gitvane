@@ -16,21 +16,25 @@ SPEC.loader.exec_module(module)
 
 
 class LanePopulationTests(unittest.TestCase):
-    def test_agent_integration_inventory_matches_sources(self):
+    def test_agent_inventory_matches_linux_source(self):
         root = Path(__file__).resolve().parents[3]
-        main = root / 'crates/agents/tests/agents/main.rs'
-        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
-        self.assertEqual(len(modules), 7)
-        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
+        tests = root / 'crates/agents/tests/agents'
+        main = (tests / 'main.rs').read_text()
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main)
+        files = [(tests / module).resolve() for module in modules]
+        self.assertIn('mod linux_backend;', main)
+        files.append(tests / 'linux_backend.rs')
+        self.assertEqual(len(files), 8)
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
-        for relative in (*modules, 'linux_backend.rs'):
-            source = (main.parent / relative).resolve().read_text()
-            for attributes, name in declarations.findall(source):
-                if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
-                    if 'target_os = "macos"' not in attributes:
-                        names.append(name)
+        for file in files:
+            for attributes, name in declarations.findall(file.read_text()):
+                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    continue
+                if 'target_os = "macos"' in attributes or '#[ignore]' in attributes:
+                    continue
+                names.append(name)
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

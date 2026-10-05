@@ -409,7 +409,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         });
         if let Err(error) = self
             .authenticator
-            .authenticate_relay(&mut reader, grant.run_id(), fence, &vm_id, nonce)
+            .authenticate_relay(&mut reader, handler.grant.run_id(), fence, &vm_id, nonce)
             .await
         {
             if let Some(evidence) = reader.take_rejection_evidence() {

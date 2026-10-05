@@ -19,7 +19,7 @@ const ONE: i64 = 1;
 const ABSENT_PARENT_LENGTH: u64 = u64::MAX;
 const CLOCK_SINGLETON: i32 = 1;
 pub const BUS_DELIVERY_MAX_ATTEMPTS: u32 = 5;
-const BUS_CLAIM_EXPIRY_BATCH_SIZE: u32 = 256;
+pub(crate) const BUS_CLAIM_EXPIRY_BATCH_SIZE: u32 = 256;
 pub const BUS_MESSAGE_MAX_BODY_BYTES: usize = 1_000_000;
 
 pub trait BusClock: Send + Sync {
@@ -256,8 +256,10 @@ pub(crate) fn claim_bus_delivery(
             return Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into());
         }
         expire_in_transaction(connection, now_ms, BUS_CLAIM_EXPIRY_BATCH_SIZE)?;
-        let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND d.state = 'pending' AND (? IS NULL OR d.id = ?) ORDER BY d.message_seq LIMIT 1")
+        let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND (d.state = 'pending' OR (d.state = 'leased' AND d.leased_until_ms <= ? AND d.attempts < ?)) AND (? IS NULL OR d.id = ?) ORDER BY d.message_seq LIMIT 1")
             .bind::<Text, _>(&claim.recipient_id)
+            .bind::<BigInt, _>(now_ms)
+            .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
             .bind::<Nullable<Text>, _>(&claim.delivery_id)
             .bind::<Nullable<Text>, _>(&claim.delivery_id)
             .get_result::<ClaimRow>(connection)

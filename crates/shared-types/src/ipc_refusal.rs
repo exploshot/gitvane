@@ -128,6 +128,7 @@ pub enum IpcAgentBusRefusal {
     ClockRegression,
     CursorExpired,
     StorageUnavailable,
+    GuiOwnerBusy,
 }
 
 impl IpcAgentBusRefusal {
@@ -150,6 +151,7 @@ impl IpcAgentBusRefusal {
             Self::ClockRegression => "agent_bus_clock_regression",
             Self::CursorExpired => "agent_bus_cursor_expired",
             Self::StorageUnavailable => "agent_bus_storage_unavailable",
+            Self::GuiOwnerBusy => "agent_bus_gui_owner_busy",
         }
     }
 }
@@ -174,6 +176,7 @@ impl From<&shared_errors::AgentBusRejection> for IpcAgentBusRefusal {
             shared_errors::AgentBusRejection::ClockRegression => Self::ClockRegression,
             shared_errors::AgentBusRejection::CursorExpired => Self::CursorExpired,
             shared_errors::AgentBusRejection::StorageUnavailable => Self::StorageUnavailable,
+            shared_errors::AgentBusRejection::GuiOwnerBusy => Self::GuiOwnerBusy,
         }
     }
 }

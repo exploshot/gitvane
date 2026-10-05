@@ -13,6 +13,7 @@ use tempfile::TempDir;
 
 const SENDER_ID: &str = "sender";
 const RECIPIENT_ID: &str = "recipient";
+const RECIPIENT_TWO_ID: &str = "recipient-two";
 const MISSING_RECIPIENT_ID: &str = "zz-missing-recipient";
 const THREAD_ID: &str = "thread";
 const MESSAGE_ID: &str = "message";
@@ -31,6 +32,9 @@ const STALE_FENCE: u64 = 2;
 const EXPECTED_EXPIRY_INDEX: &str = "bus_deliveries_expiry";
 const COMPETING_GUI_DIRECTORY_ENV: &str = "NGG535_COMPETING_GUI_DIRECTORY";
 const INITIAL_CLOCK_FLOOR: i64 = 0;
+const CLAIM_EXPIRY_BATCH_SIZE: i64 = 256;
+const EXPIRED_BACKLOG_COUNT: i64 = CLAIM_EXPIRY_BATCH_SIZE + 1;
+const BACKLOG_LEASE_MILLIS: i64 = 1;
 
 struct TestClock(AtomicI64);
 
@@ -124,6 +128,30 @@ fn table_count(connection: &mut diesel::SqliteConnection, table: &str) -> i64 {
         .get_result::<CountRow>(connection)
         .expect("table population")
         .count
+}
+
+fn insert_expired_backlog(connection: &mut diesel::SqliteConnection) {
+    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'backlog-message-' || value, ?, ?, 'agent', 'note', 'body', 'digest', 'backlog-key-' || value, 0, ? FROM counter")
+        .bind::<diesel::sql_types::BigInt, _>(EXPIRED_BACKLOG_COUNT)
+        .bind::<diesel::sql_types::Text, _>(THREAD_ID)
+        .bind::<diesel::sql_types::Text, _>(SENDER_ID)
+        .bind::<diesel::sql_types::BigInt, _>(BASE_TIME)
+        .execute(connection)
+        .expect("insert backlog messages");
+    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, attempts, claim_generation, lease_owner, lease_fence, claimed_at_ms, leased_until_ms) SELECT 'backlog-delivery-' || seq, id, seq, ?, 'leased', 1, 1, ?, 1, ?, ? FROM bus_messages WHERE id LIKE 'backlog-message-%'")
+        .bind::<diesel::sql_types::Text, _>(RECIPIENT_TWO_ID)
+        .bind::<diesel::sql_types::Text, _>(OWNER_A)
+        .bind::<diesel::sql_types::BigInt, _>(BASE_TIME)
+        .bind::<diesel::sql_types::BigInt, _>(BASE_TIME + BACKLOG_LEASE_MILLIS)
+        .execute(connection)
+        .expect("insert backlog deliveries");
+    let inserted: i64 = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM bus_deliveries WHERE id LIKE 'backlog-delivery-%'",
+    )
+    .get_result::<CountRow>(connection)
+    .expect("backlog delivery population")
+    .count;
+    assert_eq!(inserted, EXPIRED_BACKLOG_COUNT);
 }
 
 #[test]
@@ -431,6 +459,8 @@ fn competing_gui_open_is_refused_until_owner_closes() {
         .output()
         .expect("competing process");
     assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
+    let stdout = String::from_utf8(child.stdout).expect("child test output");
+    assert_eq!(stdout.matches("test result: ok. 1 passed; 0 failed;").count(), 1, "{stdout}");
     runtime().block_on(owner.close()).expect("close GUI store");
     let successor = open_app_sql_store(directory.path()).expect("successor GUI store");
     runtime().block_on(successor.close()).expect("close successor");
@@ -539,6 +569,61 @@ fn expired_lease_is_reclaimed_with_new_generation() {
     assert!(second.claim_generation > first.claim_generation);
     assert_eq!(second.attempts, EXPECTED_RECLAIM_ATTEMPTS);
     runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn claim_reclaims_requested_lease_past_global_expiry_batch() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    let first = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+        .expect("first claim")
+        .expect("claimed delivery");
+    let mut connection = open(&directory);
+    insert_expired_backlog(&mut connection);
+    assert_eq!(
+        table_count(&mut connection, "bus_deliveries"),
+        EXPIRED_BACKLOG_COUNT + EXPECTED_ONE
+    );
+    drop(connection);
+    clock.set(AFTER_LEASE);
+    let mut requested = claim(RECIPIENT_ID, OWNER_A);
+    requested.delivery_id = Some(first.delivery_id.clone());
+    let reclaimed = runtime
+        .block_on(worker.claim_bus_delivery(requested))
+        .expect("reclaim requested delivery")
+        .expect("expired requested delivery remains claimable");
+    assert_eq!(reclaimed.delivery_id, first.delivery_id);
+    assert_eq!(reclaimed.attempts, EXPECTED_RECLAIM_ATTEMPTS);
+    assert!(reclaimed.claim_generation > first.claim_generation);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn public_expiry_sweep_clamps_oversized_batch() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    seed(&mut connection);
+    insert_expired_backlog(&mut connection);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPIRED_BACKLOG_COUNT);
+    drop(connection);
+    let clock = Arc::new(TestClock::new(AFTER_LEASE));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let expired = runtime.block_on(worker.expire_bus_leases(u32::MAX)).expect("bounded expiry");
+    assert_eq!(i64::from(expired), CLAIM_EXPIRY_BATCH_SIZE);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    let remaining: i64 =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'leased'")
+            .get_result::<CountRow>(&mut connection)
+            .expect("remaining leased population")
+            .count;
+    assert_eq!(remaining, EXPIRED_BACKLOG_COUNT - CLAIM_EXPIRY_BATCH_SIZE);
 }
 
 #[test]

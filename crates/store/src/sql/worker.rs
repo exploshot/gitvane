@@ -426,6 +426,7 @@ impl GuiBusStore {
 
     pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
         let clock = Arc::clone(&self.clock);
+        let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
         self.store
             .with_state(move |state| {
                 bus::expire_bus_leases(state.connection()?, batch_limit, clock.as_ref())

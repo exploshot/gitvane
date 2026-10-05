@@ -251,6 +251,31 @@ fn quoted_and_compound_credential_flags_are_rejected_on_run_wires() {
 }
 
 #[test]
+fn attached_short_credential_values_are_rejected_on_run_wires() {
+    let rejected = ["run -tx", "run -Tx", "run \"-tx\"", "run '-Tx'", "run `-tx`", "run -t'x'"];
+    assert!(!rejected.is_empty());
+    for text in rejected {
+        let mut input_wire = serde_json::to_value(input()).unwrap();
+        input_wire["instructions"] = json!(text);
+        assert!(serde_json::from_value::<AgentRunInput>(input_wire).is_err());
+        let mut output_wire = serde_json::to_value(output()).unwrap();
+        output_wire["text"] = json!(text);
+        assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_err());
+    }
+
+    let benign = ["run -qx", "run -Zx", "run '-qx'"];
+    assert!(!benign.is_empty());
+    for text in benign {
+        let mut input_wire = serde_json::to_value(input()).unwrap();
+        input_wire["instructions"] = json!(text);
+        assert!(serde_json::from_value::<AgentRunInput>(input_wire).is_ok());
+        let mut output_wire = serde_json::to_value(output()).unwrap();
+        output_wire["text"] = json!(text);
+        assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_ok());
+    }
+}
+
+#[test]
 fn benign_author_flags_deserialize_on_run_wires() {
     let cases = [
         "git commit --author Alice",

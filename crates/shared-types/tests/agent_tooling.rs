@@ -272,6 +272,29 @@ fn quoted_and_compound_credential_flags_are_rejected_on_tool_wires() {
 }
 
 #[test]
+fn attached_short_credential_values_are_rejected_on_tool_wires() {
+    let rejected = ["run -tx", "run -Tx", "run \"-tx\"", "run '-Tx'", "run `-tx`", "run -t'x'"];
+    assert!(!rejected.is_empty());
+    for text in rejected {
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_err());
+    }
+
+    let benign = ["run -qx", "run -Zx", "run '-qx'"];
+    assert!(!benign.is_empty());
+    for text in benign {
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_ok());
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_ok());
+    }
+}
+
+#[test]
 fn escaped_patch_wire_payload_is_bounded() {
     const JSON_NEWLINE_BYTES: usize = 2;
     let mut wire =

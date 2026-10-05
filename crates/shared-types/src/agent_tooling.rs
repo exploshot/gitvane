@@ -30,6 +30,7 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
     "AUTH",
     "COOKIE",
 ];
+const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
 
 fn invalid(field: &'static str) -> Error {
     Error::Validation { reason: format!("invalid agent tooling {field}") }
@@ -289,13 +290,21 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     let token = value.trim_matches(['\'', '"', '`']);
     let name = token.split_once('=').map_or(token, |(name, _)| name);
     let name = name.trim_matches(['\'', '"', '`']);
-    let flag = if let Some(flag) = name.strip_prefix("--") {
-        flag
+    let (flag, short) = if let Some(flag) = name.strip_prefix("--") {
+        (flag, false)
     } else if let Some(flag) = name.strip_prefix('-') {
-        flag
+        (flag, true)
     } else {
         return false;
     };
+    if short
+        && flag
+            .bytes()
+            .next()
+            .is_some_and(|byte| CREDENTIAL_SHORT_FLAGS.contains(&byte.to_ascii_lowercase()))
+    {
+        return true;
+    }
     let normalized = normalized_credential_name(flag);
     CREDENTIAL_MARKERS.contains(&normalized.as_str())
         || flag

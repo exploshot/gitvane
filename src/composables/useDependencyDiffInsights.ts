@@ -1,4 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import type { Ref } from 'vue'
 import * as api from '@/api/dependencyInsights'
 import { useDependencyPopover } from '@/composables/useDependencyPopover'
@@ -6,6 +8,7 @@ import {
   dependencyEvidenceStatus, DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_DIFF_LINE_LIMIT, DEPENDENCY_GENERATION_INITIAL,
   DEPENDENCY_GENERATION_STEP, DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_SOURCE_FILES,
   DEPENDENCY_SOURCE_POSITION_BASE, DEPENDENCY_PAYLOAD_LIMITS, dependencyLineKey, dependencySegments,
+  ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
 } from '@/constants/dependencyInsights'
 import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
 import { sameDependencyIdentity, useDependencyInsightsStore } from '@/stores/dependencyInsights'
@@ -132,12 +135,12 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     }
     return selected
   })
-  async function analyze(online = false): Promise<void> {
+  async function analyze(online = false, preserveDetails = false): Promise<void> {
     const token = generation + DEPENDENCY_GENERATION_STEP
     generation = token
     const current = () => token === generation
     popover.dismiss()
-    closeDetails()
+    if (!preserveDetails) closeDetails()
     report.value = null
     message.value = null
     repository.value = null
@@ -273,7 +276,29 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       returnFocusTo.value = null
     }
   })
-  watch(contextKey, () => { closeDetails(); void analyze() }, { immediate: true, flush: 'sync' })
-  onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
+  watch(contextKey, () => { closeDetails(); void analyze(onlineEnabled.value) }, { immediate: true, flush: 'sync' })
+  watch(() => store.corpusSyncGeneration, () => {
+    if (!eligible.value) return
+    const online = onlineEnabled.value
+    void analyze(online, true)
+    if (detailsOpen.value && store.selection !== null) void store.analyze(online)
+  })
+  let alive = true
+  const unlisten: (() => void)[] = []
+  if (isTauri()) {
+    for (const eventName of [ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT]) {
+      void listen<unknown>(eventName, event => {
+        if (!alive) return
+        if (eventName === ADVISORY_CORPUS_STATUS_EVENT) void store.loadCorpus()
+        else store.failCorpusSync(event.payload)
+      }).then(stop => {
+        if (alive) unlisten.push(stop)
+        else stop()
+      }).catch(reason => {
+        if (alive) store.failCorpusSync(reason)
+      })
+    }
+  }
+  onScopeDispose(() => { alive = false; unlisten.forEach(stop => stop()); generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
   return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }
 }

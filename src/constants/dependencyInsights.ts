@@ -188,6 +188,7 @@ export const DEPENDENCY_INTEGRATION_COPY = {
   onlineEnabled: 'Online release lookup is enabled for public registry dependencies only.',
   onlineDisabled: 'Online scan and release lookup are off. Advisory matching stays local.',
   onlineToggle: 'Allow online scan and release lookup',
+  openDependencySettings: 'Open dependency insights settings',
   onlineScan: 'Scan public dependencies online',
   repositoryUnavailable: 'Dependency analysis unavailable: an exact review repository or linked local repository is required.',
   spanUnavailable: 'Some dependency locations are unavailable; those lines are not decorated.',
@@ -198,6 +199,8 @@ export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
 export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000
 export const DEPENDENCY_SETTINGS_SECTION: SettingsSectionId = 'general'
+export const ADVISORY_CORPUS_STATUS_EVENT = 'advisory-corpus-status-updated'
+export const ADVISORY_CORPUS_ERROR_EVENT = 'advisory-corpus-sync-failed'
 
 export type DependencyDefinitionSectionId = 'manifest' | 'updates' | 'advisory'
 export const DEPENDENCY_DEFINITION_SECTION_IDS: readonly DependencyDefinitionSectionId[] = ['manifest', 'updates', 'advisory']
@@ -256,7 +259,7 @@ export interface AdvisoryConfiguration {
 export function advisoryConfigurationState(configuration: AdvisoryConfiguration): AdvisoryConfigurationState {
   if (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid') return 'failed'
   if (configuration.corpusFreshness === null || configuration.corpusFreshness === 'absent' || configuration.corpusFreshness === 'invalid') return 'notConfigured'
-  return configuration.onlineScanEnabled ? 'configured' : 'notConfigured'
+  return configuration.onlineScanEnabled || configuration.corpusFreshness === 'fresh' ? 'configured' : 'notConfigured'
 }
 
 export const ADVISORY_CONFIGURATION_COPY: Record<AdvisoryConfigurationState, { title: string; body: string }> = {

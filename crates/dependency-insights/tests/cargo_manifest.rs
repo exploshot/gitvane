@@ -28,6 +28,8 @@ const WORKSPACE: &str = include_str!("fixtures/cargo/workspace.toml");
 const MEMBER: &str = include_str!("fixtures/cargo/member.toml");
 const INHERITED_PACKAGE_VERSION: &str = include_str!("fixtures/cargo/inherited_member.toml");
 const ROOT_WORKSPACE: &str = include_str!("fixtures/cargo/inherited_workspace.toml");
+const VIRTUAL_WORKSPACE: &str = include_str!("fixtures/cargo/virtual_workspace.toml");
+const VIRTUAL_WORKSPACE_LOCK: &str = include_str!("fixtures/cargo/virtual_workspace.lock");
 
 fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<DependencyInsight>> {
     analyze_cargo(CargoAnalysisInput {
@@ -152,6 +154,26 @@ fn inherited_workspace_package_version_selects_the_matching_lockfile_root() {
     assert_eq!(insights.len(), 1);
     assert_eq!(insights[0].resolution_state, ResolutionState::Resolved);
     assert_eq!(insights[0].resolved.as_ref().expect("lockfile match").version, "1.0.219");
+}
+
+#[test]
+fn virtual_workspace_dependencies_resolve_every_matching_locked_version() {
+    let insights = analyze_cargo(CargoAnalysisInput {
+        manifest_path: "Cargo.toml",
+        manifest_text: VIRTUAL_WORKSPACE,
+        workspace_root: "",
+        workspace_manifest: None,
+        lockfile: Some(CargoLockfile { path: "Cargo.lock", text: VIRTUAL_WORKSPACE_LOCK }),
+    })
+    .expect("virtual workspace dependency resolution");
+    assert!(insights.len() >= 2);
+    assert_eq!(insights.len(), 2);
+    assert!(insights.iter().all(|insight| insight.resolution_state == ResolutionState::Resolved));
+    let versions: Vec<_> = insights
+        .iter()
+        .map(|insight| insight.resolved.as_ref().expect("locked version").version.as_str())
+        .collect();
+    assert_eq!(versions, ["1.0.219", "1.1.0"]);
 }
 
 #[test]

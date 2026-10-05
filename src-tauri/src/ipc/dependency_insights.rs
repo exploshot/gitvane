@@ -5,6 +5,7 @@ pub use corpus::AdvisoryCorpusSync;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
@@ -21,7 +22,14 @@ const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
 const REQUEST_SCAN_LOCK: &str = "dependency scan registry lock is poisoned";
 const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
+const SECONDS_PER_HOUR: u64 = 3_600;
+const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
+    Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+pub const ADVISORY_CORPUS_STATUS_EVENT: &str = "advisory-corpus-status-updated";
+pub const ADVISORY_CORPUS_ERROR_EVENT: &str = "advisory-corpus-sync-failed";
 pub const MAX_REQUEST_SELECTIONS: usize = 4096;
+
+type CorpusEventSink = Arc<dyn Fn(&Result<AdvisoryCorpusStatus, IpcError>) + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) enum DependencyRepositoryAccess {
@@ -33,13 +41,18 @@ struct Service {
     directory: PathBuf,
     settings: Arc<store::SqlStore>,
     sync: AdvisoryCorpusSync,
+    events: CorpusEventSink,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static REQUESTS: OnceLock<RequestGenerations> = OnceLock::new();
 
-pub fn initialize(directory: PathBuf, settings: Arc<store::SqlStore>) -> shared_errors::Result<()> {
+pub fn initialize(
+    directory: PathBuf,
+    settings: Arc<store::SqlStore>,
+    events: CorpusEventSink,
+) -> shared_errors::Result<()> {
     SERVICE
-        .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()? })
+        .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()?, events })
         .map_err(|_| invalid(SERVICE_DUPLICATE))
 }
 
@@ -356,7 +369,56 @@ pub async fn sync_advisory_corpus_impl(
     let service = service()?;
     let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
     let request = with_configured_corpus_budget(request, &configured);
-    service.sync.sync(service.directory.clone(), request, &transport).await
+    let result = service.sync.sync(service.directory.clone(), request, &transport).await;
+    (service.events)(&result);
+    result
+}
+
+pub fn advisory_corpus_sync_due(
+    provenance: &[AdvisoryProvenance],
+    now_millis: i64,
+    cadence_hours: u32,
+) -> bool {
+    provenance.iter().any(|bundle| {
+        bundle.freshness != AdvisoryFreshness::Fresh
+            || bundle.freshness_at(now_millis, cadence_hours) != AdvisoryFreshness::Fresh
+    })
+}
+
+async fn sync_advisory_corpus_if_due() -> Result<(), IpcError> {
+    let configured = settings().await?;
+    let directory = service()?.directory.clone();
+    let ecosystems = configured.enabled_ecosystems.clone();
+    let budget = configured.corpus_budget_bytes;
+    let provenance = dispatch::run_git_operation(GitOperationKind::Read, move || {
+        let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?;
+        let checked_at = now()?;
+        ecosystems
+            .into_iter()
+            .map(|ecosystem| corpus.provenance(ecosystem, checked_at))
+            .collect::<shared_errors::Result<Vec<_>>>()
+    })
+    .await?;
+    if advisory_corpus_sync_due(&provenance, now()?, configured.sync_cadence_hours) {
+        sync_advisory_corpus_impl(SyncAdvisoryCorpusRequest {
+            ecosystems: configured.enabled_ecosystems,
+            budget_bytes: configured.corpus_budget_bytes,
+            force: false,
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn run_advisory_corpus_scheduler() {
+    loop {
+        if let Err(error) = sync_advisory_corpus_if_due().await {
+            if let Ok(service) = service() {
+                (service.events)(&Err(error));
+            }
+        }
+        tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL).await;
+    }
 }
 
 fn with_configured_corpus_budget(

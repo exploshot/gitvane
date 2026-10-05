@@ -11,7 +11,10 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
 import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
-import { DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsights'
+import {
+  advisoryConfigurationState, DEPENDENCY_INTEGRATION_COPY as COPY,
+  DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+} from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
@@ -19,11 +22,13 @@ import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useSettingsStore } from '@/stores/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useShellStore } from '@/stores/shell'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   analyzeDependencies: vi.fn(), getDependencyInsight: vi.fn(), scanDependenciesOnline: vi.fn(),
+  getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
   resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -35,6 +40,7 @@ const REPO = '/repo'
 const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
 const TAB = 'review-dependencies'
+const CORPUS_BUDGET_BYTES = 1_073_741_824
 const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
 const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
 const scope: DependencyAnalysisScope = { selectionId: 'test-selection', generation: 1, headRevision: HEAD, baseRevision: BASE, ecosystems: ['npm', 'cratesIo'] }
@@ -78,6 +84,54 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('fresh_local_corpus_is_configured_while_online_lookup_is_off', () => {
+    expect(advisoryConfigurationState({ detailStatus: 'unknown', corpusFreshness: 'fresh', onlineScanEnabled: false }))
+      .toBe('configured')
+  })
+  it('reruns_open_dependency_analysis_after_corpus_sync', async () => {
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    const initialAnalyses = commands.analyzeDependencies.mock.calls.length
+    expect(initialAnalyses).toBeGreaterThanOrEqual(1)
+    const store = useDependencyInsightsStore()
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: {
+      provenance: { source: 'osvBulkExport', bundleRevisionSha256: 'a'.repeat(64), fetchedAtMillis: 1, freshness: 'fresh' },
+      recordCount: 2, occupiedBytes: 2, budgetBytes: CORPUS_BUDGET_BYTES,
+      countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }],
+    } })
+    await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
+    wrapper.unmount()
+  })
+  it('enabling_online_lookup_scans_visible_dependencies_automatically', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    commands.scanDependenciesOnline.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+  it('online_lookup_off_banner_opens_general_dependency_settings', async () => {
+    const wrapper = mount(GcDependencyDiffInsights, {
+      props: { context: { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+        path: PATH, hunks: historyFile.hunks, surface: 'history' } },
+    })
+    await wrapper.get('[data-dependency-settings-link]').trigger('click')
+    const shell = useShellStore()
+    expect(shell.activeView).toBe('settings')
+    expect(shell.settingsSection).toBe('general')
+    wrapper.unmount()
+  })
   it('analyzes the exact loaded revisions when comparison controls have changed', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = REPO

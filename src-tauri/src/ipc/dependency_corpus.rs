@@ -15,7 +15,6 @@ use tokio::sync::Mutex;
 use super::{GitOperationKind, IpcError, dispatch, invalid, now};
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
-const SYNC_BUSY: &str = "an advisory corpus sync is already running";
 const EMPTY_SYNC: &str = "advisory sync requires a bounded ecosystem selection";
 const INVALID_INSTALL: &str = "advisory sync has no valid revision or timestamp";
 
@@ -53,8 +52,7 @@ impl AdvisoryCorpusSync {
             ..DependencyInsightSettings::default()
         }
         .validated()?;
-        let mut session =
-            Arc::clone(&self.state).try_lock_owned().map_err(|_| invalid(SYNC_BUSY))?;
+        let mut session = Arc::clone(&self.state).lock_owned().await;
         let budget = request.budget_bytes;
         for ecosystem in request.ecosystems {
             let root = directory.clone();

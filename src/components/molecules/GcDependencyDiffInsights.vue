@@ -7,7 +7,11 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import { useDependencyDiffInsights } from '@/composables/useDependencyDiffInsights'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
-import { DEPENDENCY_DETAIL_ICONS, DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
+import {
+  DEPENDENCY_DETAIL_ICONS, DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_SETTINGS_SECTION,
+  DEPENDENCY_STATUS_COPY,
+} from '@/constants/dependencyInsights'
+import { useShellStore } from '@/stores/shell'
 import type { DependencyIdentity } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -17,6 +21,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ details: [anchor: HTMLElement | null] }>()
 const insights = useDependencyDiffInsights(computed(() => props.context), () => props.embeddedPane === true)
+const shell = useShellStore()
 const { popover } = insights
 async function details(identity: DependencyIdentity): Promise<void> {
   if (await insights.openDetails(identity)) emit('details', insights.returnFocusTo.value)
@@ -51,6 +56,14 @@ async function details(identity: DependencyIdentity): Promise<void> {
     <p data-dependency-online-status>
       {{ insights.onlineEnabled.value ? COPY.onlineEnabled : COPY.onlineDisabled }}
     </p>
+    <button
+      v-if="!insights.onlineEnabled.value"
+      type="button"
+      data-dependency-settings-link
+      @click="shell.openSettings(DEPENDENCY_SETTINGS_SECTION)"
+    >
+      {{ COPY.openDependencySettings }}
+    </button>
     <button
       v-if="insights.onlineEnabled.value"
       type="button"

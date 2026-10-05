@@ -128,6 +128,7 @@ async fn sync_installs_both_osv_corpora_publishes_pointer_and_status_command_rea
     initialize(
         directory.path().to_owned(),
         Arc::new(store::open_app_sql_store(directory.path()).expect("settings")),
+        Arc::new(|_| {}),
     )
     .expect("initialize");
     assert_eq!(get_advisory_corpus_status_impl().await.expect("status command"), installed);

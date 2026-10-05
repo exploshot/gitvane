@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
@@ -38,7 +38,7 @@ const sections = computed(() => {
   return selected === null ? null : dependencyDefinitionSections(selected, insight.value)
 })
 const advisoryState = computed(() => advisoryConfigurationState({
-  detailStatus: store.detail.status,
+  detailStatus: store.corpus.status === 'failed' ? 'failed' : store.detail.status,
   corpusFreshness: store.corpus.data?.provenance.freshness ?? null,
   onlineScanEnabled: onlineEnabled.value,
 }))
@@ -103,6 +103,9 @@ function onKeydown(event: KeyboardEvent): void {
   close()
 }
 onMounted(() => header.value?.focus({ preventScroll: true }))
+watch(onlineEnabled, (enabled, wasEnabled) => {
+  if (enabled && !wasEnabled && store.selection !== null) void store.analyze(true)
+})
 </script>
 
 <template>

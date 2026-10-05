@@ -287,10 +287,29 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
     app.manage(workspace_runtime::agent_bus::BusService);
+    let corpus_event_app = app.handle().clone();
     ngg::dependency_insights_commands::implementation::initialize(
         app_data_dir.clone(),
         Arc::clone(&sql_store),
+        Arc::new(move |result| {
+            let emitted = match result {
+                Ok(status) => corpus_event_app.emit(
+                    ngg::dependency_insights_commands::implementation::ADVISORY_CORPUS_STATUS_EVENT,
+                    status,
+                ),
+                Err(error) => corpus_event_app.emit(
+                    ngg::dependency_insights_commands::implementation::ADVISORY_CORPUS_ERROR_EVENT,
+                    error,
+                ),
+            };
+            if let Err(error) = emitted {
+                eprintln!("advisory corpus event failed: {error}");
+            }
+        }),
     )?;
+    tauri::async_runtime::spawn(
+        ngg::dependency_insights_commands::implementation::run_advisory_corpus_scheduler(),
+    );
     let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
     app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store))));
     let providers = Arc::new(ngg::provider_commands::ProviderService::new(

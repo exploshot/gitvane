@@ -32,6 +32,7 @@ interface DependencyState {
   comparisonGeneration: number
   reportGeneration: number
   corpusGeneration: number
+  corpusSyncGeneration: number
   detail: DependencyLoad<DependencyInsight>
   comparison: DependencyLoad<DependencyComparison>
   report: DependencyLoad<DependencyInsightReport>
@@ -78,6 +79,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
     comparisonGeneration: DEPENDENCY_GENERATION_INITIAL, reportGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
+    corpusSyncGeneration: DEPENDENCY_GENERATION_INITIAL,
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
@@ -171,9 +173,18 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
         if (generation !== this.corpusGeneration) return
         this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
+        this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
       } catch (reason: unknown) {
-        if (generation === this.corpusGeneration) this.corpus = failed(reason)
+        if (generation === this.corpusGeneration) {
+          this.corpus = failed(reason)
+          this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
+        }
       }
+    },
+    failCorpusSync(reason: unknown): void {
+      this.corpusGeneration += DEPENDENCY_GENERATION_STEP
+      this.corpus = failed(reason)
+      this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
     },
   },
 })

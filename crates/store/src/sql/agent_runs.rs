@@ -5,9 +5,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunStep, IsolationClass, RunAttempt,
-    RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
-    WorktreeId, validate_repository_id,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunStep, IsolationClass,
+    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
+    WorktreeDisposition, WorktreeId, validate_repository_id,
 };
 
 use crate::sql::error::write_transaction;
@@ -32,6 +32,7 @@ const TRANSITION_OPERATION: &str = "agent_run_transition";
 pub struct AgentRunRecord {
     pub run: AgentRun,
     pub task_ref: String,
+    pub input: Option<AgentRunInput>,
     pub worktree_admin_identity: Option<String>,
     pub lease_id: Option<String>,
     pub lease_fence: Option<u64>,
@@ -56,6 +57,7 @@ struct DbAgentRun {
     worktree_admin_identity: Option<String>,
     kind: String,
     task_ref: String,
+    input_json: Option<String>,
     state: String,
     required_isolation: String,
     actual_isolation: Option<String>,
@@ -152,6 +154,9 @@ fn positive_u64(value: i64) -> Result<u64> {
 fn validate_record(record: &AgentRunRecord) -> Result<()> {
     let run = &record.run;
     run.validate()?;
+    if let Some(input) = &record.input {
+        input.validate()?;
+    }
     if record.task_ref.trim().is_empty()
         || record.task_ref.len() > MAX_TASK_REF_BYTES
         || record.task_ref.chars().any(char::is_control)
@@ -194,6 +199,12 @@ impl DbAgentRun {
             worktree_admin_identity: record.worktree_admin_identity.clone(),
             kind: encode(&run.kind)?,
             task_ref: record.task_ref.clone(),
+            input_json: record
+                .input
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| invalid_request())?,
             state: encode(&run.state)?,
             required_isolation: encode(&run.required_isolation)?,
             actual_isolation: encode_optional(&run.actual_isolation)?,
@@ -235,6 +246,10 @@ impl DbAgentRun {
         let record = AgentRunRecord {
             run,
             task_ref: self.task_ref,
+            input: self
+                .input_json
+                .map(|json| serde_json::from_str(&json).map_err(|_| persistence()))
+                .transpose()?,
             worktree_admin_identity: self.worktree_admin_identity,
             lease_id: self.lease_id,
             lease_fence: self.lease_fence.map(positive_u64).transpose()?,
@@ -467,6 +482,7 @@ impl AgentRunRepository {
                 || current.run.kind != next.run.kind
                 || current.run.required_isolation != next.run.required_isolation
                 || current.task_ref != next.task_ref
+                || current.input != next.input
                 || current.run.created_at_ms != next.run.created_at_ms
                 || next.run.updated_at_ms < current.run.updated_at_ms
                 || next.run.attempt.value() < current.run.attempt.value()

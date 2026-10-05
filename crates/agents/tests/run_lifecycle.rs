@@ -65,6 +65,7 @@ fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> 
             updated_at_ms: FIRST_TIME,
         },
         task_ref: TASK.to_owned(),
+        input: None,
         worktree_admin_identity: worktree_id.map(|_| admin_identity()),
         lease_id: if state == RunState::Queued { None } else { Some(LEASE_ID.to_owned()) },
         lease_fence: if state == RunState::Queued { None } else { Some(FIRST_FENCE) },

@@ -6,7 +6,10 @@ use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
-use agents::{AgentRunFuture, GuestMcpAdmission, RunnerLiveness};
+use agents::{
+    AgentRunFuture, GuestMcpAdmission, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, RunnerOutputStream,
+};
 use agents::{
     AgentRunner, LeaseError, LeaseService, RepositoryLeasePermit, RepositoryLeaseScope, RunContext,
     RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
@@ -19,15 +22,17 @@ use git_engine::{
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunReplay,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay,
     AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
     AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunFailure,
     RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
     validate_agent_run_repository_path,
 };
+use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, RoleToolTemplate, RunToolGrant};
+use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
-use shared_types::remote_workers::WorkerTaskInput;
+use shared_types::remote_workers::{WorkerOutcome, WorkerTaskInput};
 use shared_types::repository_configuration::{ResolutionContext, resolve_configuration};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -50,6 +55,8 @@ const FIRST_REVISION: u64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
+const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
+const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
@@ -73,6 +80,12 @@ struct LiveRun {
     handle: Arc<RunHandle>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_path: String,
+}
+
+struct OutputSlot {
+    value: AsyncMutex<Option<Result<AgentRunOutput>>>,
+    notify: Notify,
+    consumed: AtomicBool,
 }
 
 struct RunGrant {
@@ -166,6 +179,7 @@ pub struct RunServices {
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
+    outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
 }
 
@@ -221,6 +235,7 @@ impl RunServices {
             runner,
             runner_configured: cfg!(feature = "test-support"),
             live: Arc::new(AsyncMutex::new(HashMap::new())),
+            outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
         })
     }
@@ -349,6 +364,7 @@ impl RunServices {
                         updated_at_ms: now,
                     },
                     task_ref: request.task_ref.clone(),
+                    input: Some(request.input.clone()),
                     worktree_admin_identity: None,
                     lease_id: None,
                     lease_fence: None,
@@ -474,6 +490,22 @@ impl RunServices {
         match started {
             Ok((running, handle)) => {
                 let handle = Arc::new(handle);
+                let slot = Arc::new(OutputSlot {
+                    value: AsyncMutex::new(None),
+                    notify: Notify::new(),
+                    consumed: AtomicBool::new(false),
+                });
+                self.outputs.lock().await.insert(run_id, Arc::clone(&slot));
+                let output_handle = Arc::clone(&handle);
+                tokio::spawn(async move {
+                    let result = async {
+                        let mut stream = output_handle.take_output().await?;
+                        validate_runner_output(run_id, &mut stream).await
+                    }
+                    .await;
+                    *slot.value.lock().await = Some(result);
+                    slot.notify.notify_waiters();
+                });
                 self.live.lock().await.insert(
                     run_id,
                     LiveRun { handle: Arc::clone(&handle), permit, repository_path },
@@ -682,7 +714,6 @@ impl RunServices {
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
         launch.profile =
             Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
-        launch.input = Some(WorkerTaskInput::try_from(prepared.task_ref.clone())?);
         let common_directory = File::from(
             open(
                 admission.common(),
@@ -730,7 +761,9 @@ impl RunServices {
             worktree_handle,
             owner,
             task: prepared.task_ref.clone(),
-            input: AgentRunInput::new(BoundedText::new(prepared.task_ref.clone())?, Vec::new())?,
+            input: prepared.input.clone().ok_or_else(|| {
+                run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() })
+            })?,
             timing: self.launch.timing(),
             launch,
             guest_mcp,
@@ -750,6 +783,30 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        let slot = self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
+            run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
+        })?;
+        loop {
+            let notified = slot.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(result) = slot.value.lock().await.take() {
+                slot.consumed.store(true, Ordering::Release);
+                self.outputs.lock().await.remove(&run_id);
+                return result;
+            }
+            if slot.consumed.load(Ordering::Acquire) {
+                return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                    run_id: run_id.to_hex(),
+                }));
+            }
+            notified.await;
+        }
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
@@ -921,6 +978,9 @@ impl RunServices {
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
+        if record.input.is_none() {
+            return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
+        }
         self.select_runner(record.run.required_isolation)?;
         #[cfg(feature = "test-support")]
         if record.run.required_isolation == IsolationClass::DirectProcess
@@ -1197,6 +1257,10 @@ impl RunServices {
         }
         queued.sort_by_key(|record| (record.run.created_at_ms, record.run.run_id.to_hex()));
         for record in queued {
+            if record.input.is_none() {
+                self.fail_queued(record.run.run_id, RunFailure::Admission).await?;
+                continue;
+            }
             if self.admit_record(&record).is_err() {
                 self.fail_queued(record.run.run_id, RunFailure::WorktreeChanged).await?;
                 continue;
@@ -1528,6 +1592,67 @@ impl RunServices {
     }
 }
 
+pub async fn validate_runner_output(
+    run_id: AgentRunId,
+    stream: &mut RunnerOutputStream,
+) -> Result<AgentRunOutput> {
+    let mut bytes = Vec::new();
+    let mut invalid = false;
+    let terminal = loop {
+        let frame = match stream.recv().await {
+            Ok(Some(frame)) => frame,
+            Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }) => {
+                return Err(run_error(AgentRunError::OutputTerminalMissing {
+                    run_id: run_id.to_hex(),
+                }));
+            }
+            Err(error) => return Err(error),
+        };
+        match frame {
+            RunnerOutputFrame::Stdout(chunk) | RunnerOutputFrame::Stderr(chunk) => {
+                let length = bytes.len().checked_add(chunk.as_slice().len());
+                if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
+                    bytes.extend_from_slice(chunk.as_slice());
+                } else {
+                    invalid = true;
+                }
+            }
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { .. }) => {
+                invalid = true
+            }
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { .. }) => invalid = true,
+            RunnerOutputFrame::Terminal(status) => break status,
+        }
+    };
+    if invalid {
+        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+    }
+    let terminal = match terminal {
+        RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
+            code: SUCCESS_PROCESS_EXIT_CODE,
+        }))
+        | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+            code: SUCCESS_GUEST_EXIT_CODE,
+        })) => RunTerminal::Completed,
+        RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
+        | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
+        RunnerLiveness::Fenced => RunTerminal::Cancelled,
+        RunnerLiveness::Alive | RunnerLiveness::Unknown => {
+            return Err(run_error(AgentRunError::OutputTerminalMissing {
+                run_id: run_id.to_hex(),
+            }));
+        }
+    };
+    let text = String::from_utf8(bytes)
+        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+    AgentRunOutput::new(
+        BoundedText::new(text)
+            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?,
+        Vec::new(),
+        terminal,
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Control {
     Cancel,
@@ -1672,6 +1797,7 @@ fn existing_run(
             if record.run.repository_id != repository_id
                 || record.run.kind != request.kind
                 || record.task_ref != request.task_ref
+                || record.input.as_ref() != Some(&request.input)
                 || record.run.required_isolation != request.required_isolation
             {
                 return Err(run_error(AgentRunError::InvalidRequest));

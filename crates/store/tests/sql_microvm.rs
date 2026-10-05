@@ -51,6 +51,7 @@ fn agent_run(seed: u8) -> AgentRunRecord {
             updated_at_ms: 1,
         },
         task_ref: format!("microvm-{seed}"),
+        input: None,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,

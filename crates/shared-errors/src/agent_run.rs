@@ -24,6 +24,14 @@ pub enum AgentRunError {
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]
     RunnerLost { run_id: String },
+    #[error("agent run {run_id} has no durable input")]
+    InputUnavailable { run_id: String },
+    #[error("agent run {run_id} output requires a verified artifact reference")]
+    ArtifactReferenceRequired { run_id: String },
+    #[error("agent run {run_id} output has no verified terminal")]
+    OutputTerminalMissing { run_id: String },
+    #[error("agent run {run_id} output is invalid or truncated")]
+    OutputInvalid { run_id: String },
     #[error("agent run {run_id} runner stop is unconfirmed")]
     StopUnconfirmed { run_id: String },
     #[error("agent run persistence failed")]

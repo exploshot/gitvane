@@ -114,6 +114,7 @@ diesel::table! {
         worktree_admin_identity -> Nullable<Text>,
         kind -> Text,
         task_ref -> Text,
+        input_json -> Nullable<Text>,
         state -> Text,
         required_isolation -> Text,
         actual_isolation -> Nullable<Text>,

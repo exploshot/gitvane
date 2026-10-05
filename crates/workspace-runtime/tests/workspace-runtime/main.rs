@@ -2,6 +2,8 @@
 mod admitted_reads;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_run_io.rs"]
+mod agent_run_io;
 #[path = "../agent_run_microvm.rs"]
 mod agent_run_microvm;
 #[path = "../agent_runs.rs"]

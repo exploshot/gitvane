@@ -309,6 +309,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('poisoned_ref_change_lock_emits_terminal_error_and_retires_subscription', names)
         self.assertIn('retained_rebase_sequencer_resolves_merged_buffer_and_continues', names)
         self.assertIn('local_task_with_stored_approval_is_denied_guest_mcp_admission', names)
+        self.assertIn('distinct_submissions_preserve_each_durable_payload', names)
+        self.assertIn('restart_without_verified_artifact_reference_refuses_replay', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

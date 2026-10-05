@@ -60,6 +60,7 @@ fn queued() -> AgentRunRecord {
             updated_at_ms: FIRST_TIME,
         },
         task_ref: TASK.to_owned(),
+        input: None,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,

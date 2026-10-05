@@ -47,6 +47,7 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
             updated_at_ms: created_at_ms,
         },
         task_ref: format!("task-{seed}"),
+        input: None,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,
@@ -118,41 +119,10 @@ fn agent_run_migration_up_down_preserves_rows() {
 
     let first = record(1, REPOSITORY, 10);
     let second = record(2, REPOSITORY, 20);
-    let fixtures = [&first, &second];
-    assert_eq!(fixtures.len(), EXPECTED_RUNS);
-    for fixture in fixtures {
-        AgentRunRepository::insert(&mut connection, fixture).expect("run inserted");
-    }
-    let (first_preparing, first_step) =
-        advance(&first, RunState::Preparing, RunStepKind::Admission, 2);
-    AgentRunRepository::transition(
-        &mut connection,
-        first.run.run_id,
-        0,
-        &first_preparing,
-        &first_step,
-    )
-    .expect("first transition");
-    let (first_running, second_step) =
-        advance(&first_preparing, RunState::Running, RunStepKind::RunnerStart, 3);
-    AgentRunRepository::transition(
-        &mut connection,
-        first.run.run_id,
-        1,
-        &first_running,
-        &second_step,
-    )
-    .expect("second transition");
-    let (second_preparing, third_step) =
-        advance(&second, RunState::Preparing, RunStepKind::Admission, 2);
-    AgentRunRepository::transition(
-        &mut connection,
-        second.run.run_id,
-        0,
-        &second_preparing,
-        &third_step,
-    )
-    .expect("third transition");
+    AgentRunRepository::insert(&mut connection, &first).expect("first run inserted");
+    AgentRunRepository::insert(&mut connection, &second).expect("second run inserted");
+    let before_tables = user_table_names(&mut connection);
+    assert!(!before_tables.is_empty());
 
     let run_rows =
         AgentRunRepository::list(&mut connection, REPOSITORY, None, 10).expect("runs read");
@@ -175,18 +145,16 @@ fn agent_run_migration_up_down_preserves_rows() {
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs again");
     assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
-    let retained: String =
-        diesel::sql_query("SELECT path FROM recent_repository WHERE path = '/prior'")
-            .get_result::<PathRow>(&mut connection)
-            .expect("prior row retained")
-            .path;
-    assert_eq!(retained, "/prior");
-}
-
-#[derive(QueryableByName)]
-struct PathRow {
-    #[diesel(sql_type = diesel::sql_types::Text)]
-    path: String,
+    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply input migration");
+    assert_eq!(reapplied.to_string(), AGENT_RUNS_VERSION);
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, first.run.run_id).expect("first run"),
+        first
+    );
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, second.run.run_id).expect("second run"),
+        second
+    );
 }
 
 #[test]

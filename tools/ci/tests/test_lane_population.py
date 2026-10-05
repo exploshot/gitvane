@@ -172,6 +172,27 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 
+    def test_daemon_unit_inventory_matches_its_included_tests(self):
+        root = Path(__file__).resolve().parents[3]
+        target = root / 'crates/daemon/tests/daemon_unit.rs'
+        modules = re.findall(r'/tests/unit/([a-z_]+)\.rs', target.read_text())
+        self.assertEqual(len(modules), 6)
+        names = [
+            name
+            for module_name in modules
+            for name in re.findall(
+                r'#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)',
+                (target.parent / 'unit' / f'{module_name}.rs').read_text(),
+            )
+        ]
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), 28)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-daemon/daemon_unit'],
+        )
+
     def test_consolidated_population_uses_only_the_approved_targets(self):
         package, _, features, _ = module.FEATURE_TESTS
         identities = set(module.CONSOLIDATED_TESTS)

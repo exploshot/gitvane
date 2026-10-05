@@ -774,23 +774,15 @@ async fn leases(client: &Client, grant: &RemoteGrantId) -> Vec<AgentWorktreeLeas
     }
 }
 #[tokio::test]
-async fn configured_catalog_lists_profiles_and_refuses_launch_until_guest_activation() {
+async fn configured_catalog_lists_no_profiles_and_refuses_launch_until_guest_activation() {
     let workers = Workers::new();
     let catalog: serde_json::Value = serde_json::from_slice(&workers.catalog_bytes).unwrap();
     assert!(!catalog["profiles"].as_array().unwrap().is_empty());
     let (mut daemon, client) = workers.start().await;
     let main = grant(&client, MAIN_LABEL);
     let agent = grant(&client, AGENT_LABEL);
-    let expected_profiles = [(MARKER_PROFILE, MARKER_LABEL), (IDLE_PROFILE, IDLE_LABEL)]
-        .into_iter()
-        .map(|(id, label)| WorkerProfile {
-            profile_id: WorkerProfileId::try_from(id.to_owned()).unwrap(),
-            label: shared_types::remote_workers::WorkerProfileLabel::try_from(label.to_owned())
-                .unwrap(),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(profiles(&client, &agent).await, expected_profiles);
-    assert_eq!(profiles(&client, &main).await, expected_profiles);
+    assert!(profiles(&client, &agent).await.is_empty());
+    assert!(profiles(&client, &main).await.is_empty());
     let refused =
         failure(call(&client, &agent, launch(MARKER_PROFILE, "task-refused", "refused")).await);
     let expected = shared_errors::Error::MicroVmRefused {

@@ -286,11 +286,12 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('MUSL_GATED_TEST_SOURCE', body)
         self.assertIn(f"const MUSL_LINT_TARGET = '{MUSL_LINT_TARGET}'", self.text)
 
-    def test_native_lifecycle_omits_musl_only_binary_but_bundle_still_runs_it(self):
+    def test_native_lifecycle_runs_daemon_unit_and_omits_musl_only_binary(self):
         native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         bundle = re.search(r'async daemonBundle\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(native)
         self.assertIsNotNone(bundle)
+        self.assertIn("'--test', 'daemon_unit'", native.group(1))
         self.assertIn("'--test', 'dependency_boundary'", native.group(1))
         self.assertNotIn("'--test', MUSL_GATED_TEST", native.group(1))
         self.assertIn("'--test', MUSL_GATED_TEST", bundle.group(1))

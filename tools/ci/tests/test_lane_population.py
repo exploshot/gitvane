@@ -87,8 +87,10 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 442))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'aa9bfc408b62b89a7a76bd084034d455a4d333492fbfe12e619349a5c3fd98e1')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 733))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'a405c26b22c89df096546bb5a6102d21e3e5de5a061a2ebc3987608fcb54defa')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 747))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34')
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         package, _, features, _ = module.FEATURE_TESTS
@@ -98,7 +100,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 14)
+        self.assertEqual(discovered.call_count, 15)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('git-engine', 'git_engine_integration', 1954),
@@ -112,7 +114,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_shared_errors_and_providers_inventories_match_sources(self):
         root = Path(__file__).resolve().parents[3]
         cases = (
-            ('shared-errors', 'crates/shared-errors/tests/main.rs', 8),
+            ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
             ('providers', 'crates/providers/tests/providers/main.rs', 47),
         )
         for package, main_path, expected_modules in cases:

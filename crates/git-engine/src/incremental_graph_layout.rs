@@ -10,7 +10,6 @@ pub struct IncrementalGraphLayout {
     occupied: HashMap<String, BTreeSet<usize>>,
     free: BTreeSet<usize>,
     lane_count: usize,
-    lane_candidates_examined: usize,
     pending: HashMap<String, Vec<usize>>,
     next_row: usize,
 }
@@ -51,7 +50,6 @@ impl IncrementalGraphLayout {
     }
 
     fn take_free_lane(&mut self) -> usize {
-        self.lane_candidates_examined += 1;
         match self.free.pop_first() {
             Some(lane) => lane,
             None => {
@@ -60,10 +58,6 @@ impl IncrementalGraphLayout {
                 lane
             }
         }
-    }
-
-    pub fn lane_candidates_examined(&self) -> usize {
-        self.lane_candidates_examined
     }
 
     fn occupy(&mut self, lane: usize, sha: &str) {

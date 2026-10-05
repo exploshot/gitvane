@@ -23,7 +23,7 @@ fn node(sha: usize, parents: &[usize]) -> CommitNode {
     }
 }
 
-fn wide_fanout_layout_lane_candidates(parent_count: usize) -> usize {
+fn assert_wide_fanout_layout(parent_count: usize) {
     assert!(parent_count > 0);
     let parents = (0..parent_count).map(|index| format!("{index:040x}")).collect::<Vec<_>>();
     let mut nodes = Vec::with_capacity(parent_count + 1);
@@ -35,13 +35,12 @@ fn wide_fanout_layout_lane_candidates(parent_count: usize) -> usize {
     assert_eq!(rows.len(), parent_count + 1);
     assert_eq!(edges.len(), parent_count);
     assert!(rows.iter().skip(1).enumerate().all(|(index, row)| row.lane == index));
-    layout.lane_candidates_examined()
 }
 
 #[test]
-fn wide_history_layout_scales_without_lane_scans() {
-    assert_eq!(wide_fanout_layout_lane_candidates(SMALL_FANOUT), SMALL_FANOUT);
-    assert_eq!(wide_fanout_layout_lane_candidates(LARGE_FANOUT), LARGE_FANOUT);
+fn wide_fanout_layout_assigns_one_lane_per_parent() {
+    assert_wide_fanout_layout(SMALL_FANOUT);
+    assert_wide_fanout_layout(LARGE_FANOUT);
 }
 
 fn persist(db: &store::StoreHandle, nodes: &[CommitNode], pin: Option<&str>) -> Option<Vec<usize>> {

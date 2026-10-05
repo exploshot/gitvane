@@ -298,7 +298,6 @@ async fn lost_provider_recovery_handle_blocks_without_aborting_reconciliation() 
             |_| {
                 Ok(Some((
                     REPOSITORY.to_owned(),
-                    PathBuf::from("/repository/runs"),
                     Arc::clone(&grant),
                     ReconcileObservation::LostHandle,
                 )))

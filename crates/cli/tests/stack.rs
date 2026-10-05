@@ -1813,7 +1813,7 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
         BIND_OPEN_PR_NUMBER,
     );
     let land = gitvane_core::stack_land::preview_with_provider(
-        canonical.to_str().unwrap(),
+        stacked.fixture.path.to_str().unwrap(),
         &saved,
         BIND_LAND_REMOTE,
         &BoundLandPreviewProvider(land_request),

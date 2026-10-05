@@ -8,11 +8,21 @@ pub use account_registry::{
 
 pub mod agent_lease;
 pub mod agent_runtime;
+pub mod agent_tooling;
+#[cfg(test)]
+#[path = "../tests/agent_tooling.rs"]
+mod agent_tooling_tests;
 pub mod microvm;
 pub use agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,
     AgentWorktreeOwner, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+};
+pub use agent_tooling::{
+    AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind, LimitSignal,
+    McpServerActivation, ModelLane, ModelProvenance, ResetTime, RoleToolTemplate, RunToolGrant,
+    RunToolGrantPreview, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
+    ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,

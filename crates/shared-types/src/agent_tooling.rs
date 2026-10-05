@@ -1,0 +1,470 @@
+use crate::{AccountId, AccountToolKind, AgentRunId};
+use serde::de::Error as DeError;
+use serde::ser::{Error as SerError, SerializeStruct};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+use shared_errors::{Error, Result};
+use specta::Type;
+
+pub const MAX_TOOL_IDENTIFIER_BYTES: usize = 128;
+pub const MAX_CLI_SESSION_ID_BYTES: usize = 256;
+pub const MAX_MODEL_FIELD_BYTES: usize = 256;
+pub const MAX_REPOSITORY_IDENTITY_BYTES: usize = 4096;
+pub const MAX_TOOL_PAYLOAD_BYTES: usize = 65_536;
+pub const MAX_TOOL_CALL_ELAPSED_MS: u64 = 86_400_000;
+pub const TOOL_DIGEST_HEX_BYTES: usize = 64;
+pub const MAX_ROLE_TOOLS: usize = 5;
+
+fn invalid(field: &'static str) -> Error {
+    Error::Validation { reason: format!("invalid agent tooling {field}") }
+}
+
+fn valid_identifier(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_bytes
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn valid_text(value: &str, max_bytes: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == TOOL_DIGEST_HEX_BYTES
+        && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn de_identifier<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if !valid_identifier(&value, MAX_TOOL_IDENTIFIER_BYTES) {
+        return Err(D::Error::custom("invalid tooling identifier"));
+    }
+    Ok(value)
+}
+
+fn de_repository_identity<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if !valid_text(&value, MAX_REPOSITORY_IDENTITY_BYTES) {
+        return Err(D::Error::custom("invalid repository identity"));
+    }
+    Ok(value)
+}
+
+fn de_model_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if !valid_text(&value, MAX_MODEL_FIELD_BYTES) {
+        return Err(D::Error::custom("invalid model field"));
+    }
+    Ok(value)
+}
+
+fn de_digest<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if !valid_digest(&value) {
+        return Err(D::Error::custom("invalid SHA-256 digest"));
+    }
+    Ok(value)
+}
+
+fn de_optional_digest<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    if value.as_deref().is_some_and(|digest| !valid_digest(digest)) {
+        return Err(D::Error::custom("invalid SHA-256 digest"));
+    }
+    Ok(value)
+}
+
+fn de_fence<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<u64, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    if value == 0 {
+        return Err(D::Error::custom("zero run fence"));
+    }
+    Ok(value)
+}
+
+fn de_sequence<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<u64, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    if value == 0 {
+        return Err(D::Error::custom("zero tool sequence"));
+    }
+    Ok(value)
+}
+
+fn de_timestamp<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<i64, D::Error> {
+    let value = i64::deserialize(deserializer)?;
+    if value <= 0 {
+        return Err(D::Error::custom("invalid timestamp"));
+    }
+    Ok(value)
+}
+
+fn de_elapsed<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<u64, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    if value > MAX_TOOL_CALL_ELAPSED_MS {
+        return Err(D::Error::custom("tool call duration too large"));
+    }
+    Ok(value)
+}
+
+fn valid_tool_list(tools: &[GitVaneTool]) -> bool {
+    tools.len() <= MAX_ROLE_TOOLS
+        && tools.iter().enumerate().all(|(index, tool)| !tools[..index].contains(tool))
+}
+
+fn de_tools<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<GitVaneTool>, D::Error> {
+    let tools = Vec::<GitVaneTool>::deserialize(deserializer)?;
+    if !valid_tool_list(&tools) {
+        return Err(D::Error::custom("invalid tool set"));
+    }
+    Ok(tools)
+}
+
+fn sensitive_key(key: &str) -> bool {
+    let normalized: String =
+        key.chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).collect();
+    ["secret", "token", "password", "credential", "authorization", "apikey", "privatekey", "cookie"]
+        .iter()
+        .any(|needle| normalized.contains(needle))
+}
+
+fn valid_payload(value: &Value) -> bool {
+    let Ok(encoded) = serde_json::to_vec(value) else { return false };
+    if encoded.len() > MAX_TOOL_PAYLOAD_BYTES {
+        return false;
+    }
+    let mut pending = vec![value];
+    while let Some(current) = pending.pop() {
+        match current {
+            Value::Object(fields) => {
+                if fields.keys().any(|key| sensitive_key(key)) {
+                    return false;
+                }
+                pending.extend(fields.values());
+            }
+            Value::Array(values) => pending.extend(values),
+            _ => {}
+        }
+    }
+    true
+}
+
+fn de_payload<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Value, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if !valid_payload(&value) {
+        return Err(D::Error::custom("invalid tool payload"));
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentRole {
+    Author,
+    Reviewer,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitVaneTool {
+    RepositoryStatus,
+    CommitDiff,
+    ReviewSuggestionDraft,
+    CommitProposal,
+    ConflictProposal,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolApprovalScope {
+    PerRun,
+    PerRepository,
+    #[default]
+    Global,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoleToolTemplate {
+    pub role: AgentRole,
+    #[serde(deserialize_with = "de_tools")]
+    pub tools: Vec<GitVaneTool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunToolGrant {
+    pub run_id: AgentRunId,
+    #[serde(deserialize_with = "de_fence")]
+    pub fence: u64,
+    #[serde(deserialize_with = "de_digest")]
+    pub configuration_digest: String,
+    #[serde(deserialize_with = "de_tools")]
+    pub approved_tools: Vec<GitVaneTool>,
+    #[serde(deserialize_with = "de_timestamp")]
+    pub expires_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolDecisionSource {
+    Role,
+    RepositoryPolicy,
+    UserApproval,
+    RunFence,
+    Validation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolDecision {
+    Allowed,
+    Denied { source: ToolDecisionSource },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolCallRecord {
+    pub run_id: AgentRunId,
+    #[serde(deserialize_with = "de_fence")]
+    pub fence: u64,
+    #[serde(deserialize_with = "de_sequence")]
+    pub sequence: u64,
+    #[serde(deserialize_with = "de_identifier")]
+    pub server: String,
+    #[serde(deserialize_with = "de_identifier")]
+    pub tool: String,
+    pub decision: ToolDecision,
+    #[serde(deserialize_with = "de_digest")]
+    pub argument_sha256: String,
+    #[serde(deserialize_with = "de_optional_digest")]
+    pub result_sha256: Option<String>,
+    #[serde(deserialize_with = "de_elapsed")]
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelLane {
+    SubscriptionCli,
+    ApiKey,
+    LocalInference,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct CliSessionId(String);
+
+impl CliSessionId {
+    pub fn new(value: String) -> Result<Self> {
+        Self::try_from(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CliSessionId {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_identifier(&value, MAX_CLI_SESSION_ID_BYTES) {
+            return Err(invalid("CLI session id"));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<CliSessionId> for String {
+    fn from(value: CliSessionId) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitKind {
+    Rate,
+    SpendCap,
+    Quota,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum ResetTime {
+    Stated {
+        #[serde(deserialize_with = "de_timestamp")]
+        at_ms: i64,
+    },
+    Estimated {
+        #[serde(deserialize_with = "de_timestamp")]
+        at_ms: i64,
+    },
+    Absent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LimitSignal {
+    pub kind: LimitKind,
+    pub reset: ResetTime,
+    #[serde(deserialize_with = "de_identifier")]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelProvenance {
+    pub run_id: AgentRunId,
+    #[serde(deserialize_with = "de_fence")]
+    pub fence: u64,
+    pub lane: ModelLane,
+    #[specta(type = String)]
+    pub account_id: AccountId,
+    pub cli: AccountToolKind,
+    #[serde(deserialize_with = "de_model_field")]
+    pub cli_version: String,
+    #[serde(deserialize_with = "de_model_field")]
+    pub model_id: String,
+    #[serde(deserialize_with = "de_model_field")]
+    pub mcp_protocol_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Type)]
+pub struct ToolCallInput {
+    pub name: GitVaneTool,
+    pub arguments: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireToolCallInput {
+    name: GitVaneTool,
+    #[serde(deserialize_with = "de_payload")]
+    arguments: Value,
+}
+
+impl<'de> Deserialize<'de> for ToolCallInput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let wire = WireToolCallInput::deserialize(deserializer)?;
+        Ok(Self { name: wire.name, arguments: wire.arguments })
+    }
+}
+
+impl Serialize for ToolCallInput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        if !valid_payload(&self.arguments) {
+            return Err(S::Error::custom("invalid tool payload"));
+        }
+        let mut record = serializer.serialize_struct("ToolCallInput", 2)?;
+        record.serialize_field("name", &self.name)?;
+        record.serialize_field("arguments", &self.arguments)?;
+        record.end()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Type)]
+pub struct ToolCallOutput {
+    pub content: Value,
+    pub is_error: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireToolCallOutput {
+    #[serde(deserialize_with = "de_payload")]
+    content: Value,
+    is_error: bool,
+}
+
+impl<'de> Deserialize<'de> for ToolCallOutput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let wire = WireToolCallOutput::deserialize(deserializer)?;
+        Ok(Self { content: wire.content, is_error: wire.is_error })
+    }
+}
+
+impl Serialize for ToolCallOutput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        if !valid_payload(&self.content) {
+            return Err(S::Error::custom("invalid tool payload"));
+        }
+        let mut record = serializer.serialize_struct("ToolCallOutput", 2)?;
+        record.serialize_field("content", &self.content)?;
+        record.serialize_field("isError", &self.is_error)?;
+        record.end()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpServerActivation {
+    #[serde(deserialize_with = "de_repository_identity")]
+    pub repository_identity: String,
+    #[serde(deserialize_with = "de_identifier")]
+    pub server_id: String,
+    #[serde(deserialize_with = "de_digest")]
+    pub definition_digest: String,
+    pub active: bool,
+    #[serde(deserialize_with = "de_timestamp")]
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolGrantPreviewDecision {
+    pub tool: GitVaneTool,
+    pub decision: ToolDecision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunToolGrantPreview {
+    pub run_id: AgentRunId,
+    #[serde(deserialize_with = "de_fence")]
+    pub fence: u64,
+    pub role_template: RoleToolTemplate,
+    pub policy_decisions: Vec<ToolGrantPreviewDecision>,
+    #[serde(deserialize_with = "de_identifier")]
+    pub server: String,
+    #[serde(deserialize_with = "de_digest")]
+    pub configuration_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum AgentStreamEvent {
+    Started {
+        #[serde(deserialize_with = "de_model_field")]
+        model_id: String,
+        #[serde(deserialize_with = "de_model_field")]
+        cli_version: String,
+        session_id: CliSessionId,
+    },
+    ToolUse {
+        #[serde(deserialize_with = "de_identifier")]
+        server: String,
+        #[serde(deserialize_with = "de_identifier")]
+        tool: String,
+    },
+    Limit(LimitSignal),
+    Completed {
+        success: bool,
+    },
+}

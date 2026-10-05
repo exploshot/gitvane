@@ -104,7 +104,7 @@ pub fn validate_agent_worktree_directory(
 fn matches_backlink(file: File, expected: &str, run_id: AgentRunId) -> Result<bool, Error> {
     let bytes = read_bounded(file, MAX_BACKLINK_BYTES, run_id)?;
     let value = std::str::from_utf8(&bytes).map_err(|_| changed(run_id))?;
-    Ok(value.trim_end_matches(|ch| ch == '\n' || ch == '/') == expected)
+    Ok(value.trim_end_matches(['\n', '/']) == expected)
 }
 
 fn read_bounded(file: File, limit: u64, run_id: AgentRunId) -> Result<Vec<u8>, Error> {

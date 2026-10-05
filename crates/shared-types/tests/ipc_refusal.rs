@@ -29,6 +29,11 @@ fn expected(reason: AgentToolingRejection) -> (IpcAgentToolingRefusal, &'static 
         AgentToolingRejection::PathRejected => {
             (IpcAgentToolingRefusal::PathRejected, "agent_tooling_path_rejected", "pathRejected")
         }
+        AgentToolingRejection::ModelUnavailable => (
+            IpcAgentToolingRefusal::ModelUnavailable,
+            "agent_tooling_model_unavailable",
+            "modelUnavailable",
+        ),
         AgentToolingRejection::ModelRejected => {
             (IpcAgentToolingRefusal::ModelRejected, "agent_tooling_model_rejected", "modelRejected")
         }

@@ -76,6 +76,7 @@ fn bundle_locates_verified_fixture() {
     let app_data = resource.join("app-data");
     fixture(&resource, &app_data);
     assert!(MicroVmBundle::locate(&resource, &app_data).is_ok());
+    assert!(MicroVmBundle::locate(&resource, &app_data).is_ok());
     assert_eq!(
         fs::read(app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES))))
             .expect("unpacked disk"),

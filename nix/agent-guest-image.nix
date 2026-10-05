@@ -47,7 +47,6 @@ let
   sourceDateEpoch = "1";
   filesystemBlockBytes = 4096;
   filesystemHeadroomBytes = 134217728;
-  previousFilesystemCapacityFactor = 2;
   inodeHeadroom = 4096;
   runtimes = [
     { name = "busybox"; package = busybox; }
@@ -153,11 +152,8 @@ import json
 import sys
 
 staged, raw, shipped = map(int, sys.argv[1:])
-block = ${toString filesystemBlockBytes}
-headroom = ${toString filesystemHeadroomBytes}
-before = ((staged * ${toString previousFilesystemCapacityFactor} + headroom + block - 1) // block) * block
-print(json.dumps({'stagedBytes': staged, 'previousCapacityBytes': before,
-                  'rootfsBytes': raw, 'shippedBytes': shipped}, sort_keys=True))
+print(json.dumps({'stagedBytes': staged, 'rootfsBytes': raw,
+                  'shippedBytes': shipped}, sort_keys=True))
 PY
     '';
     installPhase = ''

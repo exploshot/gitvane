@@ -91,13 +91,12 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('nix build --rebuild --no-link', source)
         self.assertIn("'path-info', '-rS', '--json'", source)
         self.assertIn('topContributors', source)
-        self.assertIn('previousCapacityBytes', DEFINITION.read_text())
+        self.assertNotIn('previousCapacityBytes', DEFINITION.read_text())
         self.assertNotIn('binfmt', source)
         self.assertNotIn('qemu', source)
         workflow = WORKFLOW.read_text()
-        self.assertIn('rootfs.img.gz', workflow)
-        self.assertIn("if digest != manifest[key]:", workflow)
-        self.assertIn("if manifest['arch'] != os.environ['GUEST_IMAGE_ARCH']:", workflow)
+        self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
+        self.assertIn('tools/ci/validate_guest_image.py', workflow)
 
 
 if __name__ == '__main__':

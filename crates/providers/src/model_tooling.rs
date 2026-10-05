@@ -186,19 +186,22 @@ pub async fn probe_local_model(
         .and_then(|object| object.get("output"))
         .and_then(Value::as_array)
         .ok_or_else(|| refused(AgentToolingRejection::ModelUnavailable))?;
-    if !output.iter().any(|item| {
-        item.as_object().is_some_and(|object| {
-            object.get("type").and_then(Value::as_str) == Some("function_call")
-                && object.get("name").and_then(Value::as_str) == Some(PROBE_TOOL)
-                && object
-                    .get("call_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|call_id| !call_id.is_empty())
-                && object.get("arguments").and_then(Value::as_str).is_some_and(|arguments| {
-                    serde_json::from_str::<Value>(arguments).is_ok_and(|value| value.is_object())
-                })
+    if output.is_empty()
+        || !output.iter().all(|item| {
+            item.as_object().is_some_and(|object| {
+                object.get("type").and_then(Value::as_str) == Some("function_call")
+                    && object.get("name").and_then(Value::as_str) == Some(PROBE_TOOL)
+                    && object
+                        .get("call_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|call_id| !call_id.is_empty())
+                    && object.get("arguments").and_then(Value::as_str).is_some_and(|arguments| {
+                        serde_json::from_str::<Value>(arguments)
+                            .is_ok_and(|value| value.is_object())
+                    })
+            })
         })
-    }) {
+    {
         return Err(refused(AgentToolingRejection::ModelUnavailable));
     }
     Ok(ModelCapability { responses: true, tool_calls: true })

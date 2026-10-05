@@ -109,6 +109,30 @@ class LanePopulationTests(unittest.TestCase):
             ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
         )
 
+    def test_shared_errors_and_providers_inventories_match_sources(self):
+        root = Path(__file__).resolve().parents[3]
+        cases = (
+            ('shared-errors', 'crates/shared-errors/tests/main.rs', 8),
+            ('providers', 'crates/providers/tests/providers/main.rs', 47),
+        )
+        for package, main_path, expected_modules in cases:
+            main = root / main_path
+            modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+            self.assertEqual(len(modules), expected_modules)
+            names = []
+            for relative in modules:
+                source = (main.parent / relative).resolve()
+                names.extend(re.findall(
+                    r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+                    source.read_text(),
+                ))
+            self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
+            self.assertEqual(len(set(names)), len(names))
+            self.assertEqual(
+                hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+                module.EXPECTED_NAME_DIGESTS[package],
+            )
+
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
             module.assert_restored_commit_row_tests([])

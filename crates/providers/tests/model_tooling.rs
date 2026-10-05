@@ -1,17 +1,31 @@
-use std::sync::Mutex;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use providers::model_tooling::{
     LimitEvent, LocalModelEndpoint, ModelProbeTransport, ModelVendor, ProbeFuture, ProbeReply,
-    classify_limit, limit_may_retry, probe_local_model,
+    ReqwestModelProbeTransport, classify_limit, limit_may_retry, probe_local_model,
 };
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use serde_json::{Value, json};
 use shared_types::{LimitKind, ResetTime};
 
 const NOW_MS: i64 = 1_700_000_000_000;
 const EXPECTED_ENDPOINT_CASES: usize = 18;
-const EXPECTED_REFUSAL_CASES: usize = 14;
+const EXPECTED_REFUSAL_CASES: usize = 17;
 const EXPECTED_LIMIT_CASES: usize = 5;
+const LOOPBACK_BIND: &str = "127.0.0.1:0";
+const PROBE_MODEL: &str = "local-model";
+const PROBE_TOOL_NAME: &str = "gitvane_capability_probe";
+const VALID_RESPONSE: &str = r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#;
+const MAX_PROBE_RESPONSE_BYTES: usize = 65_536;
+const HTTP_READ_BUFFER_BYTES: usize = 4_096;
+const HTTP_SEPARATOR: &[u8] = b"\r\n\r\n";
+const LOOPBACK_TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const STREAM_HOLD_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct FakeTransport {
     reply: Mutex<Option<ProbeReply>>,
@@ -51,6 +65,58 @@ fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
 
 fn event(status: StatusCode, code: Option<&str>) -> LimitEvent<'_> {
     LimitEvent { status, code, observed_at_ms: NOW_MS }
+}
+
+fn loopback_listener() -> (TcpListener, LocalModelEndpoint) {
+    let listener = TcpListener::bind(LOOPBACK_BIND).expect("loopback listener");
+    let endpoint = LocalModelEndpoint::parse(&format!(
+        "http://{}",
+        listener.local_addr().expect("listener address")
+    ))
+    .expect("endpoint");
+    (listener, endpoint)
+}
+
+fn read_http_request(stream: &mut TcpStream) -> (String, Value) {
+    stream.set_read_timeout(Some(LOOPBACK_TEST_TIMEOUT)).expect("read timeout");
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; HTTP_READ_BUFFER_BYTES];
+    let header_end = loop {
+        if let Some(offset) =
+            bytes.windows(HTTP_SEPARATOR.len()).position(|part| part == HTTP_SEPARATOR)
+        {
+            break offset;
+        }
+        let count = stream.read(&mut buffer).expect("request bytes");
+        assert!(count > 0, "request ended before headers");
+        bytes.extend_from_slice(&buffer[..count]);
+    };
+    let header = String::from_utf8(bytes[..header_end].to_vec()).expect("request headers");
+    let content_length = header
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().expect("content length"))
+        })
+        .expect("content length header");
+    let body_start = header_end + HTTP_SEPARATOR.len();
+    while bytes.len() - body_start < content_length {
+        let count = stream.read(&mut buffer).expect("request body");
+        assert!(count > 0, "request body ended early");
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    let body = serde_json::from_slice(&bytes[body_start..body_start + content_length])
+        .expect("request JSON");
+    (header, body)
+}
+
+fn send_response(stream: &mut TcpStream, status: &str, extra_headers: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes()).expect("response write");
 }
 
 #[test]
@@ -143,6 +209,18 @@ async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
             StatusCode::OK,
             r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"null"}]}"#,
         ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"},{"type":"function_call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"not json"},{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"},null]}"#,
+        ),
     ];
     assert_eq!(cases.len(), EXPECTED_REFUSAL_CASES);
     assert!(cases.len() > 0);
@@ -155,9 +233,102 @@ async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
 }
 
 #[tokio::test]
+async fn loopback_probe_sends_explicit_json_body() {
+    let (listener, endpoint) = loopback_listener();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("probe connection");
+        let (headers, body) = read_http_request(&mut stream);
+        assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
+        assert!(
+            headers.lines().any(|line| line.eq_ignore_ascii_case("content-type: application/json"))
+        );
+        assert_eq!(
+            body,
+            json!({
+                "model": PROBE_MODEL,
+                "input": "Call the capability probe tool.",
+                "tools": [{"type": "function", "name": PROBE_TOOL_NAME, "description": "Capability probe", "parameters": {"type": "object", "properties": {}}}],
+                "tool_choice": {"type": "function", "name": PROBE_TOOL_NAME}
+            })
+        );
+        send_response(&mut stream, "200 OK", "Content-Type: application/json\r\n", VALID_RESPONSE);
+    });
+    let transport = ReqwestModelProbeTransport::new().expect("transport");
+    let capability = tokio::time::timeout(
+        LOOPBACK_TEST_TIMEOUT,
+        probe_local_model(&endpoint, PROBE_MODEL, &transport),
+    )
+    .await
+    .expect("probe timeout")
+    .expect("capability");
+    assert!(capability.responses && capability.tool_calls);
+    server.join().expect("server thread");
+}
+
+#[tokio::test]
+async fn loopback_probe_refuses_redirect_without_following_it() {
+    let (listener, endpoint) = loopback_listener();
+    let (redirect_listener, _) = loopback_listener();
+    redirect_listener.set_nonblocking(true).expect("redirect listener mode");
+    let redirect_address = redirect_listener.local_addr().expect("redirect address");
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("probe connection");
+        read_http_request(&mut stream);
+        send_response(
+            &mut stream,
+            "302 Found",
+            &format!("Location: http://{redirect_address}/leak\r\n"),
+            "",
+        );
+    });
+    let transport = ReqwestModelProbeTransport::new().expect("transport");
+    let error = tokio::time::timeout(
+        LOOPBACK_TEST_TIMEOUT,
+        probe_local_model(&endpoint, PROBE_MODEL, &transport),
+    )
+    .await
+    .expect("probe timeout")
+    .expect_err("redirect refused");
+    assert_eq!(error.code(), "agent_tooling_model_unavailable");
+    server.join().expect("server thread");
+    let redirect_error = redirect_listener.accept().expect_err("redirect must not connect");
+    assert_eq!(redirect_error.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[tokio::test]
+async fn loopback_probe_stops_reading_oversized_chunked_stream() {
+    let (listener, endpoint) = loopback_listener();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("probe connection");
+        read_http_request(&mut stream);
+        let oversized = vec![b' '; MAX_PROBE_RESPONSE_BYTES + 1];
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n{:x}\r\n",
+            oversized.len()
+        );
+        stream.write_all(header.as_bytes()).expect("response headers");
+        stream.write_all(&oversized).expect("oversized chunk");
+        stream.write_all(b"\r\n").expect("chunk suffix");
+        release_rx.recv_timeout(STREAM_HOLD_TIMEOUT).expect("stream release");
+    });
+    let transport = ReqwestModelProbeTransport::new().expect("transport");
+    let error = tokio::time::timeout(
+        LOOPBACK_TEST_TIMEOUT,
+        probe_local_model(&endpoint, PROBE_MODEL, &transport),
+    )
+    .await
+    .expect("bounded probe timeout")
+    .expect_err("oversized stream refused");
+    assert_eq!(error.code(), "agent_tooling_model_unavailable");
+    release_tx.send(()).expect("release stream");
+    server.join().expect("server thread");
+}
+
+#[tokio::test]
 async fn oversized_probe_reply_is_refused() {
     let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
-    let body = " ".repeat(65_537);
+    let body = " ".repeat(MAX_PROBE_RESPONSE_BYTES + 1);
     let fake = FakeTransport::new(StatusCode::OK, &body);
     let error =
         probe_local_model(&endpoint, "local-model", &fake).await.expect_err("oversized reply");

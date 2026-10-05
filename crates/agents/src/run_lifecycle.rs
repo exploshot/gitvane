@@ -1,6 +1,7 @@
 use crate::{
-    LeaseService, OwnedProcess, PublicationPermit, RepositoryLeaseFence, RepositoryLeasePermit,
-    WorkerOutputReceiver, WorkerProcessLaunch, WorkerTiming, WorktreeHandle, start_owned_process,
+    LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
+    RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
+    start_owned_process_raw,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
@@ -20,7 +21,7 @@ use shared_types::microvm::{
     TeardownReport, TeardownResidue,
 };
 use shared_types::remote_workers::WorkerOutcome;
-use shared_types::remote_workers::{WorkerOutputUpdate, WorkerStream, WorkerTaskInput};
+use shared_types::remote_workers::{WorkerStream, WorkerTaskInput};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -53,7 +54,7 @@ pub struct RunnerOutputStream {
 }
 
 enum RunnerOutputSource {
-    Direct(WorkerOutputReceiver),
+    Direct(RawOutputReceiver),
     MicroVm(mpsc::Receiver<SessionEvent>, watch::Receiver<RunnerLiveness>),
 }
 
@@ -66,19 +67,16 @@ impl RunnerOutputStream {
             RunnerOutputSource::Direct(output) => {
                 let update = output.recv().await.ok_or_else(|| runner_lost(self.run_id))?;
                 match update {
-                    WorkerOutputUpdate::Chunk { stream, text } => {
-                        let bytes = EventBytes::try_from(text.as_str().as_bytes().to_vec())?;
-                        match stream {
-                            WorkerStream::Stdout => RunnerOutputFrame::Stdout(bytes),
-                            WorkerStream::Stderr => RunnerOutputFrame::Stderr(bytes),
-                        }
-                    }
-                    WorkerOutputUpdate::Truncated { dropped_bytes } => {
+                    RawOutputUpdate::Chunk { stream, bytes } => match stream {
+                        WorkerStream::Stdout => RunnerOutputFrame::Stdout(bytes),
+                        WorkerStream::Stderr => RunnerOutputFrame::Stderr(bytes),
+                    },
+                    RawOutputUpdate::Truncated { dropped_bytes } => {
                         RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated {
-                            dropped_bytes: dropped_bytes.value(),
+                            dropped_bytes,
                         })
                     }
-                    WorkerOutputUpdate::Finished { outcome } => {
+                    RawOutputUpdate::Finished { outcome } => {
                         let status = match outcome {
                             WorkerOutcome::Fenced {} => RunnerLiveness::Fenced,
                             outcome => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
@@ -459,7 +457,6 @@ fn observed_liveness(isolation: IsolationClass, status: RunnerLiveness) -> Runne
             RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost)),
         )
         | (IsolationClass::MicroVm, RunnerLiveness::Exited(RunnerExitEvidence::Process(_)))
-        | (IsolationClass::MicroVm, RunnerLiveness::Fenced)
         | (IsolationClass::DirectProcess, RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_))) => {
             RunnerLiveness::Unknown
         }
@@ -545,7 +542,7 @@ impl AgentRunner for DirectProcessRunner {
                 .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
             launch.input = Some(WorkerTaskInput::try_from(input)?);
             let (process, output) = tokio::task::spawn_blocking(move || {
-                start_owned_process(
+                start_owned_process_raw(
                     leases,
                     context.worktree_handle,
                     &context.owner,

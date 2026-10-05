@@ -11,7 +11,7 @@ use rustix::process::{
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
-use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
+use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
     MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerDroppedBytes, WorkerOutcome, WorkerOutputText,
     WorkerOutputUpdate, WorkerSignal, WorkerStream, WorkerTaskInput,
@@ -80,6 +80,13 @@ const LEADER_UNREAPED: &str = "worker process leader exit status was not collect
 const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
+pub type RawOutputReceiver = Receiver<RawOutputUpdate>;
+
+pub enum RawOutputUpdate {
+    Chunk { stream: WorkerStream, bytes: EventBytes },
+    Truncated { dropped_bytes: u64 },
+    Finished { outcome: WorkerOutcome },
+}
 
 pub struct GuestTask {
     launch: WorkerProcessLaunch,
@@ -635,10 +642,51 @@ pub fn start_owned_process(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
+    let (process, output, _) =
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, false)?;
+    Ok((process, output))
+}
+
+pub fn start_owned_process_raw(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
+    let (process, _, raw) =
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, true)?;
+    Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
+}
+
+fn start_owned_process_inner(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+    raw: bool,
+) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
     launch.limits.validate()?;
     let (sender, receiver) = mpsc::channel(launch.limits.output_updates);
     let terminal = reserve(&sender)?;
-    let sink = OutputSink { notice: reserve(&sender)?, sender, dropped: 0, closed: false };
+    let (raw_sink, raw_terminal, raw_receiver) = if raw {
+        let (raw_sender, raw_receiver) = mpsc::channel(launch.limits.output_updates);
+        let raw_terminal = reserve_raw(&raw_sender)?;
+        let raw_sink = RawOutputSink {
+            notice: reserve_raw(&raw_sender)?,
+            sender: raw_sender,
+            dropped: 0,
+            closed: false,
+        };
+        (Some(raw_sink), Some(raw_terminal), Some(raw_receiver))
+    } else {
+        (None, None, None)
+    };
+    let sink =
+        OutputSink { notice: reserve(&sender)?, sender, dropped: 0, closed: false, raw: raw_sink };
     let outcome = Arc::new(OnceLock::new());
     let recorded = Arc::clone(&outcome);
     let finished = Arc::clone(&outcome);
@@ -659,10 +707,13 @@ pub fn start_owned_process(
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
                 let _sender = terminal.send(WorkerOutputUpdate::Finished { outcome });
+                if let Some(raw_terminal) = raw_terminal {
+                    let _raw_sender = raw_terminal.send(RawOutputUpdate::Finished { outcome });
+                }
             }
         },
     )?;
-    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver))
+    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver, raw_receiver))
 }
 
 fn run(
@@ -1193,15 +1244,20 @@ impl<R: Read> Pipe<R> {
             match reader.read(&mut buffer) {
                 Ok(0) => {
                     self.reader = None;
-                    let rest = std::mem::take(&mut self.pending);
-                    sink.text(self.stream, String::from_utf8_lossy(&rest).into_owned())?;
+                    if sink.raw.is_none() {
+                        let rest = std::mem::take(&mut self.pending);
+                        sink.text(self.stream, String::from_utf8_lossy(&rest).into_owned())?;
+                    }
                 }
                 Ok(count) => {
-                    self.pending.extend_from_slice(&buffer[..count]);
-                    let complete = complete_len(&self.pending);
-                    let text = String::from_utf8_lossy(&self.pending[..complete]).into_owned();
-                    self.pending.drain(..complete);
-                    sink.text(self.stream, text)?;
+                    sink.bytes(self.stream, &buffer[..count])?;
+                    if sink.raw.is_none() {
+                        self.pending.extend_from_slice(&buffer[..count]);
+                        let complete = complete_len(&self.pending);
+                        let text = String::from_utf8_lossy(&self.pending[..complete]).into_owned();
+                        self.pending.drain(..complete);
+                        sink.text(self.stream, text)?;
+                    }
                     progressed = true;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
@@ -1218,10 +1274,20 @@ struct OutputSink {
     notice: OwnedPermit<WorkerOutputUpdate>,
     dropped: u64,
     closed: bool,
+    raw: Option<RawOutputSink>,
 }
 impl OutputSink {
+    fn bytes(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
+        if let Some(raw) = &mut self.raw {
+            raw.send(stream, bytes)?;
+        }
+        Ok(())
+    }
     fn detached(&self) -> bool {
-        self.closed || self.sender.is_closed()
+        match &self.raw {
+            Some(raw) => raw.closed || raw.sender.is_closed(),
+            None => self.closed || self.sender.is_closed(),
+        }
     }
     fn text(&mut self, stream: WorkerStream, text: String) -> WorkerResult<()> {
         if text.is_empty() || self.closed {
@@ -1267,11 +1333,79 @@ impl OutputSink {
         Ok(())
     }
     fn close(mut self) -> WorkerResult<()> {
+        if let Some(raw) = self.raw.take() {
+            raw.close()?;
+        }
         if self.flush()? || self.closed {
             return Ok(());
         }
         let dropped_bytes = WorkerDroppedBytes::new(self.dropped)?;
         let _sender = self.notice.send(WorkerOutputUpdate::Truncated { dropped_bytes });
+        Ok(())
+    }
+}
+
+struct RawOutputSink {
+    sender: Sender<RawOutputUpdate>,
+    notice: OwnedPermit<RawOutputUpdate>,
+    dropped: u64,
+    closed: bool,
+}
+
+impl RawOutputSink {
+    fn send(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
+        if bytes.is_empty() || self.closed {
+            return Ok(());
+        }
+        let size = u64::try_from(bytes.len())
+            .map_err(|error| fault(WORKER_PROCESS_OUTPUT_OPERATION, error))?;
+        let update = RawOutputUpdate::Chunk {
+            stream,
+            bytes: EventBytes::try_from(bytes.to_vec()).map_err(WorkerError::Operation)?,
+        };
+        if !self.flush()? {
+            return self.count(size);
+        }
+        match self.sender.try_send(update) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => self.count(size),
+            Err(TrySendError::Closed(_)) => {
+                self.closed = true;
+                Ok(())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> WorkerResult<bool> {
+        if self.dropped == 0 {
+            return Ok(true);
+        }
+        match self.sender.try_send(RawOutputUpdate::Truncated { dropped_bytes: self.dropped }) {
+            Ok(()) => {
+                self.dropped = 0;
+                Ok(true)
+            }
+            Err(TrySendError::Full(_)) => Ok(false),
+            Err(TrySendError::Closed(_)) => {
+                self.closed = true;
+                Ok(false)
+            }
+        }
+    }
+
+    fn count(&mut self, size: u64) -> WorkerResult<()> {
+        self.dropped = self
+            .dropped
+            .checked_add(size)
+            .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, COUNTER_EXHAUSTED))?;
+        Ok(())
+    }
+
+    fn close(mut self) -> WorkerResult<()> {
+        if self.flush()? || self.closed {
+            return Ok(());
+        }
+        let _sender = self.notice.send(RawOutputUpdate::Truncated { dropped_bytes: self.dropped });
         Ok(())
     }
 }
@@ -1336,6 +1470,13 @@ fn nonblocking(pipe: impl AsFd, operation: &'static str) -> WorkerResult<()> {
 }
 
 fn reserve(sender: &Sender<WorkerOutputUpdate>) -> WorkerResult<OwnedPermit<WorkerOutputUpdate>> {
+    sender
+        .clone()
+        .try_reserve_owned()
+        .map_err(|_| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))
+}
+
+fn reserve_raw(sender: &Sender<RawOutputUpdate>) -> WorkerResult<OwnedPermit<RawOutputUpdate>> {
     sender
         .clone()
         .try_reserve_owned()

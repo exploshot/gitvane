@@ -1334,31 +1334,26 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
         *recorded = Some(exit);
         return Ok(());
     }
-    if inner.event_tx.capacity() <= 2 {
+    let bytes = u64::try_from(frame.payload().len())
+        .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    let previous = inner
+        .output_bytes
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| total.checked_add(bytes))
+        .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    let total = previous
+        .checked_add(bytes)
+        .ok_or_else(|| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    if total > inner.limits.output_bytes {
         if inner.event_tx.capacity() > 1 {
             let sequence = inner.next_sequence()?;
             inner
                 .event_tx
-                .try_send(SessionEvent::OutputTruncated {
-                    sequence,
-                    dropped_bytes: frame.payload().len() as u64,
-                })
+                .try_send(SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes })
                 .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
         }
-        return Ok(());
+        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
     }
-    let bytes = frame.payload().len() as u64;
-    let total = inner
-        .output_bytes
-        .fetch_add(bytes, Ordering::AcqRel)
-        .checked_add(bytes)
-        .ok_or_else(|| failed(MicroVmStage::Stream, &inner.description.session_id))?;
-    if total > inner.limits.output_bytes {
-        let sequence = inner.next_sequence()?;
-        inner
-            .event_tx
-            .try_send(SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes })
-            .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    if inner.event_tx.capacity() <= 1 {
         return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
     }
     let event_bytes = EventBytes::try_from(frame.payload().to_vec())?;
@@ -1372,12 +1367,10 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
         }
         _ => return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)),
     };
-    match inner.event_tx.try_send(event) {
-        Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
-        Err(mpsc::error::TrySendError::Closed(_)) => {
-            Err(failed(MicroVmStage::Stream, &inner.description.session_id))
-        }
-    }
+    inner
+        .event_tx
+        .try_send(event)
+        .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))
 }
 
 fn bounded_guest_mcp_exchange(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<GuestFrame> {

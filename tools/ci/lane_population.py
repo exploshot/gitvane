@@ -35,7 +35,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_import_binding', 23),
     ('agents', 'process', 32),
     ('agents', 'cli_driver', 25),
-    ('agents', 'run_output', 6),
+    ('agents', 'run_output', 7),
 )
 TOOLS_CI_TEST_COUNT = 191
 TOOLS_CI_TEST_DIGEST = '5c3dd0eabf5aaa8b81823d323bc27bd1d114d3f2187627e6f8ac9df94943c247'
@@ -66,7 +66,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/stack_import_binding': '022ab0248f38d144ca8cd56b20ac07af84194c498726d6c03ff2082182678a05',
     'agents/process': 'b8fa5823c4d9fed4d39375de99b032c4339e89c82f4ca6c9db1e50088e08e9d0',
     'agents/cli_driver': '5f634963873442841444c3c89a37f859af3d57b37b18ccbbcd853476673adaa2',
-    'agents/run_output': '37865daee8c83bd4e7ac633aaa35d815b3b42f56bc583606a9425a99e5a3bea0',
+    'agents/run_output': '061f45716fcce46117cb4701dc762426f435ec02838b7422255fbb9568c24571',
     'store': '45aacfca11c86f3cfdc2acb90769c1c536b99ec17c14401d562d1a015792544a',
     'providers': '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',

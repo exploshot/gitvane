@@ -68,8 +68,8 @@ class LanePopulationTests(unittest.TestCase):
             source.read_text(),
         )
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 6)
-        self.assertIn(('agents', 'run_output', 6), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), 7)
+        self.assertIn(('agents', 'run_output', 7), module.ADDITIONAL_TESTS)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/run_output'],
@@ -88,7 +88,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 32),
                 ('agents', 'cli_driver', 25),
-                ('agents', 'run_output', 6),
+                ('agents', 'run_output', 7),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'

@@ -2,10 +2,10 @@ use agents::microvm::protocol::{
     FrameLimits, GuestChannel, GuestFrame, HOST_NONCE_BYTES, StdioChannel,
 };
 use agents::{
-    AgentRunFuture, AgentRunner, LeaseResult, LeaseService, MicroVmBackendHandle,
-    RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame, RunnerExitEvidence,
-    RunnerLiveness, RunnerOutputFrame, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseResult, LeaseService,
+    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, RunnerStopVerdict,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority,
 };
 use git_engine::AgentWorktreeIdentity;
@@ -25,6 +25,9 @@ const FIRST_INPUT: &str = "review one";
 const SECOND_INPUT: &str = "review two";
 const STDOUT: &[u8] = b"output survives";
 const STDERR: &[u8] = b"diagnostic";
+const INVALID_DIRECT_OUTPUT: &[u8] = &[0xff, 0xfe];
+const INVALID_DIRECT_SCRIPT: &str = "printf '\\377\\376'; cat >/dev/null";
+const SHELL_COMMAND: &str = "-c";
 const FIRST_SEQUENCE: u64 = 1;
 const SECOND_SEQUENCE: u64 = 2;
 const THIRD_SEQUENCE: u64 = 3;
@@ -291,6 +294,41 @@ async fn cancellation_closes_stream_with_terminal_evidence() {
         stream.recv().await.expect("terminal"),
         Some(RunnerOutputFrame::Terminal(RunnerLiveness::Fenced))
     );
+    assert_eq!(stream.recv().await.expect("closed"), None);
+}
+
+#[tokio::test]
+async fn direct_run_preserves_invalid_utf8_output_bytes() {
+    let directory = tempfile::tempdir().expect("worktree");
+    let path = directory.path().canonicalize().expect("canonical worktree");
+    let service = Arc::new(
+        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let mut context = context(&path, FIRST_INPUT, 8);
+    context.worktree_handle =
+        service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+    context.required_isolation = IsolationClass::DirectProcess;
+    context.launch.profile = Arc::new(
+        WorkerProcessProfile::new(
+            PathBuf::from(EXECUTABLE),
+            vec![SHELL_COMMAND.into(), INVALID_DIRECT_SCRIPT.into()],
+            Vec::new(),
+        )
+        .expect("profile"),
+    );
+    let runner = DirectProcessRunner::new(service);
+    let handle = runner.start(context).await.expect("direct run");
+    let mut stream = handle.take_output().await.expect("take output");
+    let mut bytes = Vec::new();
+    loop {
+        match stream.recv().await.expect("output") {
+            Some(RunnerOutputFrame::Stdout(chunk)) => bytes.extend_from_slice(chunk.as_slice()),
+            Some(RunnerOutputFrame::Terminal(_)) => break,
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    }
+    assert_eq!(bytes.as_slice(), INVALID_DIRECT_OUTPUT);
     assert_eq!(stream.recv().await.expect("closed"), None);
 }
 

@@ -86,6 +86,9 @@ const GUEST_MCP_FILE_MODE: u32 = 0o700;
 const DIGEST_BYTES: usize = 32;
 const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
+const SESSION_EVENT_QUEUE_CAPACITY: usize = 32;
+const TERMINAL_EVENT_RESERVATION: usize = 1;
+const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
 const NO_REPLY_DELAY: Duration = Duration::from_secs(3);
 const CONTAINED_OUTPUT_CAPACITY: usize = 8;
 const CONTAINED_WAIT: Duration = Duration::from_secs(2);
@@ -2626,15 +2629,27 @@ async fn run_handle_exposes_bounded_session_events_once() {
 }
 
 #[tokio::test]
-async fn untaken_event_receiver_does_not_stop_vm_at_queue_capacity() {
+async fn saturated_event_queue_fails_session_with_terminal_evidence() {
     let fixture = Fixture::new_with_stream(None, UNCONSUMED_EVENT_COUNT);
-    let records = Arc::clone(&fixture.records);
-    let frames = Arc::clone(&fixture.frames);
-    let (session, _events) =
+    let (session, mut events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(frames.lock().expect("frames").is_empty());
-    assert_eq!(records.lock().expect("records")[0].session.state, MicroVmState::Ready);
+    tokio::time::sleep(QUEUE_FILL_WAIT).await;
+    let mut output_count = 0;
+    loop {
+        let event = tokio::time::timeout(CONTAINED_WAIT, events.recv())
+            .await
+            .expect("event deadline")
+            .expect("event");
+        match event {
+            SessionEvent::Stdout { bytes, .. } => {
+                assert_eq!(bytes.as_slice().len(), STREAM_FRAME_BYTES);
+                output_count += 1;
+            }
+            SessionEvent::Exited { outcome: GuestExit::Lost, .. } => break,
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(output_count, SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION);
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

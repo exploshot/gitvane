@@ -9,12 +9,13 @@ use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
     remove_clean_agent_worktree,
 };
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
     AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunFailure, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
 };
+use shared_types::agent_tooling::McpServerActivation;
 use shared_types::remote_workers::WorkerOutcome;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -34,6 +35,9 @@ use workspace_runtime::repository_scope::{
 };
 
 const AGENT_WORKERS: usize = 4;
+const ACTIVATED_SERVER_ID: &str = "activated-server";
+const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ACTIVATION_TIMESTAMP_MS: i64 = 1;
 const FIRST_EVENT_SEQUENCE: u64 = 0;
 const PAGE_LIMIT: u32 = 10;
 const TASK_REF: &str = "fixture-task";
@@ -308,6 +312,28 @@ fn restart_with_proof(
     .expect("restarted services")
     .with_runner_for_test(runner);
     (scratch, path, restarted, reopened)
+}
+
+#[tokio::test]
+async fn activated_server_without_resolvable_configuration_refuses_run_start() {
+    let fixture = live_fixture().await;
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
+        "repositoryIdentity": identity.as_str(),
+        "serverId": ACTIVATED_SERVER_ID,
+        "definitionDigest": ACTIVATION_DIGEST,
+        "active": true,
+        "updatedAtMs": ACTIVATION_TIMESTAMP_MS,
+    }))
+    .expect("activation");
+    store::set_server_activation(fixture.store.as_ref(), &activation)
+        .await
+        .expect("store activation");
+    let result = fixture.services.submit(request(&fixture.path)).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
 }
 
 #[tokio::test]

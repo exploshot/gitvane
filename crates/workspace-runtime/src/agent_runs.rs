@@ -4,8 +4,9 @@ use crate::lease_gate::LeaseMutationAdmission;
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
-use crate::repository_scope::RepositoryScope;
-use agents::{AgentRunFuture, RunnerLiveness};
+use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
+use agents::guest_mcp::effective_configuration_digest;
+use agents::{AgentRunFuture, GuestMcpAdmission, RunnerLiveness};
 use agents::{
     AgentRunner, LeaseError, LeaseService, RepositoryLeasePermit, RepositoryLeaseScope, RunContext,
     RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
@@ -16,15 +17,17 @@ use git_engine::{
     inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
     AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
     RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
 };
+use shared_types::agent_tooling::RunToolGrant;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerTaskInput;
+use shared_types::repository_configuration::{ResolutionContext, resolve_configuration};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::ErrorKind;
@@ -32,7 +35,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
+use store::{
+    AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore, list_server_activations,
+    matching_tool_approvals,
+};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::RepositoryLocalLeasePermit;
@@ -566,6 +572,67 @@ impl RunServices {
         }
     }
 
+    async fn guest_mcp_admission(
+        &self,
+        run_id: AgentRunId,
+        repository_identity: &str,
+        repository_path: &str,
+        fence: u64,
+        max_runtime: std::time::Duration,
+    ) -> Result<Option<GuestMcpAdmission>> {
+        let activations = list_server_activations(self.store.as_ref(), repository_identity)
+            .await?
+            .into_iter()
+            .filter(|activation| activation.active())
+            .collect::<Vec<_>>();
+        if activations.is_empty() {
+            return Ok(None);
+        }
+        let worktree = list_worktrees(repository_path)?
+            .into_iter()
+            .find(|worktree| worktree.path == repository_path)
+            .ok_or_else(|| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let layers = self.store.list_repository_configurations(repository_identity).await?;
+        let worktree_identity = repository_identity_from_directory(Path::new(repository_path))?;
+        let effective = resolve_configuration(
+            &layers,
+            &ResolutionContext {
+                branch_name: worktree.branch_name,
+                worktree_identity: Some(worktree_identity.as_str().to_owned()),
+            },
+        )
+        .map_err(|_| Error::AgentTooling {
+            reason: AgentToolingRejection::ServerActivationRejected,
+        })?;
+        if activations.iter().any(|activation| {
+            !effective.mcp_servers.iter().any(|server| server.id == activation.server_id())
+        }) {
+            return Err(Error::AgentTooling {
+                reason: AgentToolingRejection::ServerActivationRejected,
+            });
+        }
+        let configuration_digest = effective_configuration_digest(&effective)?;
+        let approved_tools = matching_tool_approvals(
+            self.store.as_ref(),
+            run_id,
+            repository_identity,
+            &configuration_digest,
+        )
+        .await?;
+        if approved_tools.is_empty() {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
+        }
+        let runtime_ms = i64::try_from(max_runtime.as_millis())
+            .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
+        let expires_at_ms = now_ms()?
+            .checked_add(runtime_ms)
+            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+        let grant =
+            RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
+                .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
+        Ok(Some(GuestMcpAdmission { effective, activations, grant }))
+    }
+
     async fn start_prepared(
         &self,
         prepared: AgentRunRecord,
@@ -630,6 +697,15 @@ impl RunServices {
             .leases
             .register_worktree(authority)
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let guest_mcp = self
+            .guest_mcp_admission(
+                run_id,
+                &identity.repository_id,
+                &repository_path,
+                permit.grant().record().fence().get(),
+                launch.limits.max_runtime,
+            )
+            .await?;
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -642,7 +718,7 @@ impl RunServices {
             task: prepared.task_ref.clone(),
             timing: self.launch.timing(),
             launch,
-            guest_mcp: None,
+            guest_mcp,
         };
         self.lifecycle
             .start(

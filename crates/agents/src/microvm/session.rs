@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::Read;
 use std::io::Write;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
@@ -26,7 +27,7 @@ use shared_types::microvm::{
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
 use tokio::sync::{mpsc, watch};
 
-use crate::guest_mcp::{GuestMcpRun, GuestMcpVm, prepare_guest_servers, stop_guest_servers};
+use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
     AgentRunFuture, AgentRunner, MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle,
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
@@ -61,6 +62,7 @@ const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
 const CONTROL_STOP_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const GUEST_MCP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
+const GUEST_MCP_INSTALL_COMMAND: &[u8] = b"mcp-install:";
 const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
@@ -432,6 +434,10 @@ pub trait GuestTransport: Send + Sync {
     ) -> Result<GuestHandshake>;
     fn send(&self, frame: GuestFrame) -> Result<()>;
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame>;
+    fn exchange_bounded(&self, frame: GuestFrame, timeout: Duration) -> Result<GuestFrame>;
+    fn abort_exchange(&self) -> Result<()> {
+        Ok(())
+    }
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>>;
     fn close_stdin(&self, sequence: u64) -> Result<()>;
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>>;
@@ -1126,7 +1132,38 @@ impl MicroVmSession {
         })
     }
 
+    pub(crate) fn install_guest_mcp_server(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        repository_root: &Path,
+        launch: &GuestMcpLaunch,
+    ) -> Result<()> {
+        let (payload, reply) = launch.install_command()?;
+        self.exchange_guest_mcp_command_unchecked(run_id, fence, repository_root, &payload, &reply)
+    }
+
     pub fn exchange_guest_mcp_command(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        repository_root: &Path,
+        payload: &[u8],
+        expected_reply: &[u8],
+    ) -> Result<()> {
+        if payload.starts_with(GUEST_MCP_INSTALL_COMMAND) {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected });
+        }
+        self.exchange_guest_mcp_command_unchecked(
+            run_id,
+            fence,
+            repository_root,
+            payload,
+            expected_reply,
+        )
+    }
+
+    fn exchange_guest_mcp_command_unchecked(
         &self,
         run_id: AgentRunId,
         fence: RepositoryLeaseFence,
@@ -1346,15 +1383,20 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
 fn bounded_guest_mcp_exchange(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<GuestFrame> {
     let transport = Arc::clone(&inner.services.transport);
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    let _exchange = std::thread::Builder::new()
+    let exchange = std::thread::Builder::new()
         .spawn(move || {
-            let _ = sender.send(transport.exchange(frame));
+            let _ = sender.send(transport.exchange_bounded(frame, GUEST_MCP_EXCHANGE_TIMEOUT));
         })
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })?;
-    receiver.recv_timeout(GUEST_MCP_EXCHANGE_TIMEOUT).map_err(|_| {
+    let result = receiver.recv_timeout(GUEST_MCP_EXCHANGE_TIMEOUT);
+    if result.is_err() {
         inner.stopping.store(true, Ordering::Release);
-        Error::AgentTooling { reason: AgentToolingRejection::TimedOut }
-    })?
+        let _ = inner.services.transport.abort_exchange();
+    }
+    exchange
+        .join()
+        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })?;
+    result.map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::TimedOut })?
 }
 
 fn revoke_guest_mcp_server(inner: &Arc<SessionInner>, server_id: &str) -> Result<()> {
@@ -2092,6 +2134,7 @@ fn valid_artifact_metadata(metadata: &std::fs::Metadata, max_bytes: u64) -> bool
 
 pub struct NativeGuestTransport {
     control: Mutex<Option<Box<dyn VmStream>>>,
+    control_abort: Mutex<Option<OwnedFd>>,
     peer: Mutex<Option<(MicroVmSessionId, [u8; HOST_NONCE_BYTES])>>,
     output_tx: mpsc::Sender<Result<GuestFrame>>,
     output_rx: tokio::sync::Mutex<mpsc::Receiver<Result<GuestFrame>>>,
@@ -2103,6 +2146,7 @@ impl NativeGuestTransport {
         let (output_tx, output_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         Self {
             control: Mutex::new(None),
+            control_abort: Mutex::new(None),
             peer: Mutex::new(None),
             output_tx,
             output_rx: tokio::sync::Mutex::new(output_rx),
@@ -2210,11 +2254,15 @@ impl MicroVmBackendHandle for RunnerVmHandle {
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let inner = Arc::clone(&self.session.inner);
-        let revoked = self.guest_mcp.as_ref().map(stop_guest_servers).transpose();
+        let guest_mcp = self.guest_mcp.clone();
         Box::pin(async move {
-            let report = stop_inner(&inner, DEFAULT_STOP_GRACE).await?;
-            revoked?;
-            Ok(report)
+            let report = stop_inner(&inner, DEFAULT_STOP_GRACE).await;
+            if lock(&inner.report, &inner.description.session_id)?.is_some() {
+                if let Some(run) = guest_mcp {
+                    run.clear_after_teardown()?;
+                }
+            }
+            report
         })
     }
 }
@@ -2412,6 +2460,14 @@ impl AgentRunner for MicroVmRunner {
     }
 }
 
+fn guest_stream_descriptor(stream: &dyn VmStream) -> Option<RawFd> {
+    if let Some(socket) = stream.as_any().downcast_ref::<std::os::unix::net::UnixStream>() {
+        Some(socket.as_raw_fd())
+    } else {
+        stream.as_any().downcast_ref::<std::fs::File>().map(|file| file.as_raw_fd())
+    }
+}
+
 impl GuestTransport for NativeGuestTransport {
     fn handshake(
         &self,
@@ -2440,6 +2496,15 @@ impl GuestTransport for NativeGuestTransport {
             return Err(refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol));
         }
         let handshake = GuestHandshake::decode(reply.payload())?;
+        let descriptor = guest_stream_descriptor(control.as_ref())
+            .ok_or_else(|| failed(MicroVmStage::Handshake, &description.session_id))?;
+        let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
+        let abort = rustix::io::dup(borrowed)
+            .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
+        *self
+            .control_abort
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))? = Some(abort);
         *self
             .control
             .lock()
@@ -2498,6 +2563,45 @@ impl GuestTransport for NativeGuestTransport {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         Ok(reply)
+    }
+
+    fn exchange_bounded(&self, frame: GuestFrame, timeout: Duration) -> Result<GuestFrame> {
+        let (id, _) = self.peer()?;
+        let control = self.control.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
+        let stream = control.as_ref().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+        let descriptor = guest_stream_descriptor(stream.as_ref())
+            .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+        let timeval = libc::timeval {
+            tv_sec: timeout.as_secs() as libc::time_t,
+            tv_usec: timeout.subsec_micros() as libc::suseconds_t,
+        };
+        for option in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
+            let result = unsafe {
+                libc::setsockopt(
+                    descriptor,
+                    libc::SOL_SOCKET,
+                    option,
+                    (&raw const timeval).cast(),
+                    std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+                )
+            };
+            if result != 0 {
+                return Err(failed(MicroVmStage::Stream, &id));
+            }
+        }
+        drop(control);
+        self.exchange(frame)
+    }
+
+    fn abort_exchange(&self) -> Result<()> {
+        let (id, _) = self.peer()?;
+        let abort = self.control_abort.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
+        let descriptor = abort.as_ref().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+        let result = unsafe { libc::shutdown(descriptor.as_raw_fd(), libc::SHUT_RDWR) };
+        if result != 0 {
+            return Err(failed(MicroVmStage::Stream, &id));
+        }
+        Ok(())
     }
 
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {

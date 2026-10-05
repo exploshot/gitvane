@@ -15,8 +15,8 @@ use shared_types::repository_configuration::{
 };
 use store::{
     AgentRunRecord, AgentRunRepository, MAX_TOOL_CALLS_PER_RUN, MIGRATIONS, append_tool_call,
-    list_tool_calls, open_app_sql_store, open_migrated, put_model_provenance,
-    set_server_activation, sql_database_path,
+    list_server_activations, list_tool_calls, open_app_sql_store, open_migrated,
+    put_model_provenance, set_server_activation, sql_database_path,
 };
 
 use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
@@ -559,4 +559,34 @@ fn server_activation_persists_only_validated_definition_identity() {
     .expect("activation count")
     .count;
     assert_eq!(count, EXPECTED_SINGLE_ROW);
+}
+
+#[test]
+fn activated_servers_and_repository_configuration_are_loaded_for_admission() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    insert_configuration(&mut connection, &configuration_key(), &schema_two_configuration(true));
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let activation: McpServerActivation = serde_json::from_value(json!({
+        "repositoryIdentity": REPOSITORY_IDENTITY,
+        "serverId": SERVER,
+        "definitionDigest": DIGEST,
+        "active": true,
+        "updatedAtMs": RUN_TIMESTAMP,
+    }))
+    .expect("activation");
+    let runtime = runtime();
+    runtime.block_on(set_server_activation(&store, &activation)).expect("activation stored");
+    let activations = runtime
+        .block_on(list_server_activations(&store, REPOSITORY_IDENTITY))
+        .expect("activations");
+    assert_eq!(activations.len(), EXPECTED_SINGLE_ROW as usize);
+    assert_eq!(activations[0], activation);
+    let layers = runtime
+        .block_on(store.list_repository_configurations(REPOSITORY_IDENTITY))
+        .expect("configuration layers");
+    assert_eq!(layers.len(), EXPECTED_SINGLE_ROW as usize);
+    assert_eq!(layers[0].mcp_servers().len(), EXPECTED_SINGLE_ROW as usize);
+    assert_eq!(layers[0].mcp_servers()[0].id, SERVER);
 }

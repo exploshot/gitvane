@@ -64,7 +64,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 127))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 128))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -96,9 +96,9 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 730))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '9e943d1513a4074c82b13edaeea63ebe5aefad45fc04041382c819e5edf6366d')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 729))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 731))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '1f1703787bd537ce664d7ca372c23b0d83e5572e23056bbdbd877f20a1895cff')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 730))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 442))
@@ -119,7 +119,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 16)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('agents', 'agents_integration', 127),
+            ('agents', 'agents_integration', 128),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

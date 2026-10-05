@@ -7,6 +7,7 @@ use shared_types::agent_tooling::{
     GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, ModelProvenance, ToolApproval,
     ToolApprovalScope, ToolCallRecord,
 };
+use shared_types::repository_configuration::MAX_MCP_SERVERS;
 
 use crate::sql::error::{list_limit_exceeded, map_backend_error, sql_failure, write_transaction};
 use crate::sql::limits::LIST_OVERFLOW_PROBE_ROWS;
@@ -596,6 +597,48 @@ pub async fn put_model_provenance(store: &SqlStore, provenance: &ModelProvenance
 pub async fn list_tool_calls(store: &SqlStore, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {
     let run_id = *run_id;
     store.call(move |connection| list(connection, run_id)).await
+}
+
+pub async fn list_server_activations(
+    store: &SqlStore,
+    repository_identity: &str,
+) -> Result<Vec<McpServerActivation>> {
+    let repository_identity = repository_identity.to_owned();
+    store
+        .call(move |connection| {
+            let rows: Vec<(String, String, String, bool, i64)> = mcp_server_activations::table
+                .filter(mcp_server_activations::repository_identity.eq(&repository_identity))
+                .select((
+                    mcp_server_activations::repository_identity,
+                    mcp_server_activations::server_id,
+                    mcp_server_activations::definition_digest,
+                    mcp_server_activations::active,
+                    mcp_server_activations::updated_at_ms,
+                ))
+                .limit(MAX_MCP_SERVERS as i64 + LIST_OVERFLOW_PROBE_ROWS)
+                .load(connection)
+                .map_err(|error| {
+                    map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
+                })?;
+            if rows.len() > MAX_MCP_SERVERS {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded });
+            }
+            rows.into_iter()
+                .map(
+                    |(repository_identity, server_id, definition_digest, active, updated_at_ms)| {
+                        serde_json::from_value(serde_json::json!({
+                            "repositoryIdentity": repository_identity,
+                            "serverId": server_id,
+                            "definitionDigest": definition_digest,
+                            "active": active,
+                            "updatedAtMs": updated_at_ms,
+                        }))
+                        .map_err(|_| corrupt(MCP_SERVER_ACTIVATIONS_TABLE))
+                    },
+                )
+                .collect()
+        })
+        .await
 }
 
 pub async fn set_server_activation(

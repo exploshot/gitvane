@@ -652,7 +652,22 @@ impl McpServerDefinition {
         self.digest_with_resources(&mut resources)
     }
 
+    pub fn definition_digest_with_executable_bytes(&self, bytes: &[u8]) -> Result<String> {
+        if bytes.len() > MAX_MCP_EXECUTABLE_FILE_BYTES {
+            return Err(Rejection::ValueTooLarge { field: FIELD_MCP_EXECUTABLE });
+        }
+        self.digest_with_content(Some(bytes), None)
+    }
+
     fn digest_with_resources(&self, resources: &mut RepositoryResources) -> Result<String> {
+        self.digest_with_content(None, resources.executable.as_mut())
+    }
+
+    fn digest_with_content(
+        &self,
+        bytes: Option<&[u8]>,
+        file: Option<&mut std::fs::File>,
+    ) -> Result<String> {
         let mut hasher = Sha256::new();
         digest_part(&mut hasher, &self.id);
         digest_part(
@@ -678,12 +693,20 @@ impl McpServerDefinition {
             }
             None => hasher.update([0u8]),
         }
-        match &mut resources.executable {
-            Some(file) => {
+        match (bytes, file) {
+            (Some(bytes), None) => {
+                hasher.update([1u8]);
+                hasher.update(bytes);
+                hasher.update((bytes.len() as u64).to_be_bytes());
+            }
+            (None, Some(file)) => {
                 hasher.update([1u8]);
                 digest_executable_file(&mut hasher, file)?;
             }
-            None => hasher.update([0u8]),
+            (None, None) => hasher.update([0u8]),
+            (Some(_), Some(_)) => {
+                return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
+            }
         }
         Ok(format!("{:x}", hasher.finalize()))
     }

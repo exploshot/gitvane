@@ -872,6 +872,7 @@ struct FakeBackend {
     failure: Option<Failure>,
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    exit_notify: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     worktree_path: PathBuf,
     checkout_path: PathBuf,
@@ -1000,11 +1001,10 @@ impl BackendDriver for FakeDriver {
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
-            if self.early_exit.load(Ordering::Acquire) {
-                Ok(GuestExit::Code { code: 0 })
-            } else {
-                std::future::pending().await
+            while !self.early_exit.load(Ordering::Acquire) {
+                self.exit_notify.notified().await;
             }
+            Ok(GuestExit::Code { code: 0 })
         })
     }
 
@@ -1156,6 +1156,7 @@ struct FakeTransport {
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
+    exchange_active: Arc<AtomicBool>,
 }
 
 fn guest_mcp_reply(frame: &GuestFrame, payload: Vec<u8>) -> Result<GuestFrame> {
@@ -1225,7 +1226,9 @@ impl GuestTransport for FakeTransport {
         if frame.payload().starts_with(b"mcp-revoke:")
             && self.failure == Some(Failure::SlowGuestMcp)
         {
+            self.exchange_active.store(true, Ordering::Release);
             std::thread::sleep(SLOW_GUEST_MCP_EXCHANGE);
+            self.exchange_active.store(false, Ordering::Release);
         }
         if let Some(server_id) = frame.payload().strip_prefix(b"mcp-revoke:") {
             self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
@@ -1312,6 +1315,18 @@ impl GuestTransport for FakeTransport {
         )
     }
 
+    fn exchange_bounded(&self, frame: GuestFrame, timeout: Duration) -> Result<GuestFrame> {
+        if frame.payload().starts_with(b"mcp-revoke:")
+            && self.failure == Some(Failure::SlowGuestMcp)
+        {
+            self.exchange_active.store(true, Ordering::Release);
+            std::thread::sleep(timeout);
+            self.exchange_active.store(false, Ordering::Release);
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::TimedOut });
+        }
+        self.exchange(frame)
+    }
+
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         Box::pin(async move {
             tokio::task::yield_now().await;
@@ -1380,6 +1395,8 @@ struct Fixture {
     resume_record: Arc<Notify>,
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    exit_notify: Arc<Notify>,
+    exchange_active: Arc<AtomicBool>,
     services: SessionServices,
     backend_service: Arc<dyn SessionBackend>,
     record_service: Arc<dyn SessionRecords>,
@@ -1470,12 +1487,15 @@ impl Fixture {
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
+        let exit_notify = Arc::new(Notify::new());
+        let exchange_active = Arc::new(AtomicBool::new(false));
         let mounted_root = Arc::new(Mutex::new(None));
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
             stop_fails: Arc::clone(&stop_fails),
             early_exit: Arc::clone(&early_exit),
+            exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
             worktree_path: worktree.canonical_path.clone(),
             checkout_path: checkout.clone(),
@@ -1497,6 +1517,7 @@ impl Fixture {
             frames: Arc::clone(&frames),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
+            exchange_active: Arc::clone(&exchange_active),
         });
         let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
         let services = SessionServices::new(
@@ -1517,6 +1538,8 @@ impl Fixture {
             resume_record,
             stop_fails,
             early_exit,
+            exit_notify,
+            exchange_active,
             services,
             backend_service,
             record_service,
@@ -2255,6 +2278,8 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     .expect("grant");
     let (_lease, worktree_handle) = contained_service(&fixture);
     let frames = Arc::clone(&fixture.profile_frames);
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let exit_notify = Arc::clone(&fixture.exit_notify);
     let context = RunContext {
         run_id,
         attempt: RunAttempt::new(1),
@@ -2299,8 +2324,28 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     .expect("runner");
     let handle = runner.start(context).await.expect("run start");
     assert!(frames.lock().expect("frames").iter().any(|frame| frame.starts_with(b"mcp-install:")));
-    runner.stop(&handle).await.expect("run stop");
-    assert!(frames.lock().expect("frames").iter().any(|frame| frame == b"mcp-revoke:server"));
+    early_exit.store(true, Ordering::Release);
+    exit_notify.notify_one();
+    tokio::time::timeout(GUEST_MCP_TEST_DEADLINE, async {
+        loop {
+            if frames.lock().expect("frames").iter().any(|frame| frame == b"mcp-revoke:server") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("monitor teardown");
+    runner.stop(&handle).await.expect("run stop after teardown");
+    assert_eq!(
+        frames
+            .lock()
+            .expect("frames")
+            .iter()
+            .filter(|frame| frame.as_slice() == b"mcp-revoke:server")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -2478,6 +2523,29 @@ async fn dropping_session_revokes_registered_guest_server() {
 }
 
 #[tokio::test]
+async fn raw_guest_mcp_install_is_refused_before_transport() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let worktree_path = fixture.worktree.canonical_path.clone();
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let result = session.exchange_guest_mcp_command(
+        run_id,
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        &worktree_path,
+        b"mcp-install:{}",
+        b"mcp-installed:server",
+    );
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    assert!(frames.lock().expect("frames").is_empty());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn guest_mcp_exchange_times_out_and_closes_session() {
     let fixture = Fixture::new(Some(Failure::SlowGuestMcp));
     let run_id = fixture.spec.description().run_id;
@@ -2494,6 +2562,7 @@ async fn guest_mcp_exchange_times_out_and_closes_session() {
     );
     assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::TimedOut })));
     assert!(started.elapsed() < GUEST_MCP_TEST_DEADLINE);
+    assert!(!fixture.exchange_active.load(Ordering::Acquire));
     assert!(
         session
             .exchange_guest_mcp_command(

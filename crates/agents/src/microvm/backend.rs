@@ -310,8 +310,14 @@ fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
 
-pub trait VmStream: Read + Write + Send {}
-impl<T: Read + Write + Send> VmStream for T {}
+pub trait VmStream: Read + Write + Send + std::any::Any {
+    fn as_any(&self) -> &dyn std::any::Any;
+}
+impl<T: Read + Write + Send + std::any::Any> VmStream for T {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
 
 pub type GuestExitFuture<'a> = Pin<Box<dyn Future<Output = Result<GuestExit>> + Send + 'a>>;
 

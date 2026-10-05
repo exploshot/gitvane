@@ -66,6 +66,41 @@ pub struct GuestMcpLaunch {
 }
 
 impl GuestMcpLaunch {
+    pub(crate) fn install_command(&self) -> Result<(Vec<u8>, Vec<u8>)> {
+        let definition = &self.definition;
+        let target = match definition.transport {
+            McpServerTransport::GuestStreamableHttp => GuestLaunchTarget::ProxyUrl,
+            McpServerTransport::GuestStdio if self.repository_file_sha256.is_some() => {
+                GuestLaunchTarget::RepositoryFile
+            }
+            McpServerTransport::GuestStdio => GuestLaunchTarget::FixedGuestId,
+        };
+        let command = GuestInstall {
+            server_id: &definition.id,
+            definition_digest: &self.definition_digest,
+            repository_file_sha256: self.repository_file_sha256(),
+            repository_file_bytes_len: self.repository_file_bytes().map(<[u8]>::len),
+            verify_repository_file_before_exec: self.repository_file_bytes().is_some(),
+            http_destination: self.http_destination(),
+            transport: definition.transport,
+            target,
+            executable: &definition.executable,
+            args: &definition.args,
+            env_refs: &definition.env_refs,
+            workdir: definition.workdir.as_deref(),
+            approved_tools: self.approved_tools.iter().copied().map(tool_name).collect(),
+        };
+        let encoded = serde_json::to_vec(&command)
+            .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
+        let mut payload = INSTALL_COMMAND.to_vec();
+        payload.extend_from_slice(&encoded);
+        let mut reply = INSTALLED_REPLY.to_vec();
+        reply.extend_from_slice(definition.id.as_bytes());
+        reply.push(b':');
+        reply.extend_from_slice(self.definition_digest.as_bytes());
+        Ok((payload, reply))
+    }
+
     pub fn definition(&self) -> &McpServerDefinition {
         &self.definition
     }
@@ -154,6 +189,7 @@ pub trait GuestMcpVm: Send + Sync {
     ) -> Result<()>;
 }
 
+#[derive(Clone)]
 pub struct GuestMcpRun {
     run_id: AgentRunId,
     fence: RepositoryLeaseFence,
@@ -161,7 +197,7 @@ pub struct GuestMcpRun {
     configuration_digest: String,
     repository_root: PathBuf,
     vm: Arc<dyn GuestMcpVm>,
-    active: Mutex<BTreeSet<String>>,
+    active: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl GuestMcpRun {
@@ -186,7 +222,7 @@ impl GuestMcpRun {
             configuration_digest,
             repository_root,
             vm,
-            active: Mutex::new(BTreeSet::new()),
+            active: Arc::new(Mutex::new(BTreeSet::new())),
         })
     }
 
@@ -196,6 +232,14 @@ impl GuestMcpRun {
 
     pub fn repository_root(&self) -> &Path {
         &self.repository_root
+    }
+
+    pub(crate) fn clear_after_teardown(&self) -> Result<()> {
+        self.active
+            .lock()
+            .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?
+            .clear();
+        Ok(())
     }
 }
 
@@ -294,23 +338,24 @@ pub fn prepare_guest_servers(
         {
             return Err(rejected(AgentToolingRejection::ServerActivationRejected));
         }
-        let digest = definition
-            .definition_digest(&run.repository_root)
-            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
-        if digest != activation.definition_digest() {
-            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
-        }
         let mut resources = if repository_executable(definition) {
             Some(
                 definition
-                    .activated_resources(activation, &run.repository_identity, &run.repository_root)
-                    .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?
-                    .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?,
+                    .validate_in_repository(&run.repository_root)
+                    .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?,
             )
         } else {
             None
         };
         let content = resources.as_mut().map(repository_file_content).transpose()?;
+        let digest = match &content {
+            Some((_, bytes)) => definition.definition_digest_with_executable_bytes(bytes),
+            None => definition.definition_digest(&run.repository_root),
+        }
+        .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        if digest != activation.definition_digest() {
+            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+        }
         let (repository_file_sha256, repository_file_bytes) = match content {
             Some((digest, bytes)) => (Some(digest), Some(bytes)),
             None => (None, None),
@@ -445,28 +490,6 @@ impl GuestMcpVm for MicroVmSession {
         } else if launch.repository_file_sha256().is_some() {
             return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
         }
-        let target = match definition.transport {
-            McpServerTransport::GuestStreamableHttp => GuestLaunchTarget::ProxyUrl,
-            McpServerTransport::GuestStdio if launch.repository_file_sha256.is_some() => {
-                GuestLaunchTarget::RepositoryFile
-            }
-            McpServerTransport::GuestStdio => GuestLaunchTarget::FixedGuestId,
-        };
-        let command = GuestInstall {
-            server_id: &definition.id,
-            definition_digest: &launch.definition_digest,
-            repository_file_sha256: launch.repository_file_sha256(),
-            repository_file_bytes_len: launch.repository_file_bytes().map(<[u8]>::len),
-            verify_repository_file_before_exec: launch.repository_file_bytes().is_some(),
-            http_destination: launch.http_destination(),
-            transport: definition.transport,
-            target,
-            executable: &definition.executable,
-            args: &definition.args,
-            env_refs: &definition.env_refs,
-            workdir: definition.workdir.as_deref(),
-            approved_tools: launch.approved_tools.iter().copied().map(tool_name).collect(),
-        };
         self.mark_guest_mcp_server(&definition.id)?;
         if let (Some(bytes), Some(digest)) =
             (launch.repository_file_bytes(), launch.repository_file_sha256())
@@ -490,15 +513,7 @@ impl GuestMcpVm for MicroVmSession {
                 self.exchange_guest_mcp_command(run_id, fence, repository_root, &payload, &reply)?;
             }
         }
-        let encoded = serde_json::to_vec(&command)
-            .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
-        let mut payload = INSTALL_COMMAND.to_vec();
-        payload.extend_from_slice(&encoded);
-        let mut reply = INSTALLED_REPLY.to_vec();
-        reply.extend_from_slice(definition.id.as_bytes());
-        reply.push(b':');
-        reply.extend_from_slice(launch.definition_digest.as_bytes());
-        self.exchange_guest_mcp_command(run_id, fence, repository_root, &payload, &reply)
+        self.install_guest_mcp_server(run_id, fence, repository_root, launch)
     }
 
     fn revoke(

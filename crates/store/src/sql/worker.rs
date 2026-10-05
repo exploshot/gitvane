@@ -31,6 +31,7 @@ use crate::sql::bus::{
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::dropped_entity_change;
+use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
@@ -77,12 +78,13 @@ use crate::sql::stack_records::{
 };
 use crate::sql::stack_resolution;
 use crate::sql::store;
-use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
     StoredProviderKind, StoredStackStepState,
 };
+use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
 
@@ -1694,6 +1696,27 @@ impl SqlStore {
                 })?
                 .clear();
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn list_repository_configurations(
+        &self,
+        repository_identity: &str,
+    ) -> Result<Vec<RepositoryConfiguration>> {
+        let identity = repository_identity.to_owned();
+        self.call(move |connection| {
+            let prefix = format!("{identity}{SCOPE_KEY_SEPARATOR}");
+            durable_records::list_prefix(
+                connection,
+                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                &prefix,
+            )?
+            .into_iter()
+            .map(|row| {
+                crate::repository_configuration::decode(&identity, &row.record_key, &row.payload)
+            })
+            .collect()
         })
         .await
     }

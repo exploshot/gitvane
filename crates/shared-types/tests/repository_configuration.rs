@@ -1087,3 +1087,26 @@ fn opening_configuration_only_parses_server_definitions() {
     assert!(effective.permits(SERVER, TOOL));
     assert!(!marker.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn executable_definition_digest_uses_the_exact_transferred_bytes() {
+    let root = tempfile::tempdir().expect("repository root");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    let original = b"\x7fELForiginal executable";
+    let changed = b"\x7fELFchanged executable";
+    let executable = root.path().join("tools/server");
+    std::fs::write(&executable, original).expect("executable bytes");
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("executable permissions");
+    let definition = stdio_server();
+    let activation_digest = definition.definition_digest(root.path()).expect("activation digest");
+    assert_eq!(
+        definition.definition_digest_with_executable_bytes(original).expect("original digest"),
+        activation_digest
+    );
+    assert_ne!(
+        definition.definition_digest_with_executable_bytes(changed).expect("changed digest"),
+        activation_digest
+    );
+}

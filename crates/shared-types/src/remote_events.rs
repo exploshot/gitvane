@@ -105,7 +105,9 @@ impl InvalidationOrder {
                         && (event.kind == InvalidationKind::ResyncRequired
                             || sequence.value().checked_add(1) == Some(event.sequence.value()))
                 } else {
-                    event.epoch > *epoch && event.sequence.value() == 1
+                    event.epoch > *epoch
+                        && (event.sequence.value() == 1
+                            || event.kind == InvalidationKind::ResyncRequired)
                 };
                 if !valid {
                     return Err(Error::Validation {

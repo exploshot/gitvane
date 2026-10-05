@@ -13,6 +13,7 @@ use providers_remote::{
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_codec::{decode_welcome, encode_hello};
+use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
@@ -1028,35 +1029,30 @@ async fn slow_grant_validation_keeps_reads_responsive_and_overflow_requires_resy
         value(timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 19 })).await??)?,
         19
     );
-    let mut overflow = false;
     for sequence in 2..=18 {
-        match sink.publish(providers_remote::PendingInvalidation::new(
+        sink.publish(providers_remote::PendingInvalidation::new(
             notification(client.welcome(), sequence)?,
             async { Ok(()) },
             || Ok(()),
-        )?) {
-            Ok(()) => {}
-            Err(Error::RemoteTransport { reason }) => {
-                assert_eq!(reason, "repository invalidations require resynchronization");
-                overflow = true;
-                break;
-            }
-            Err(other) => panic!("expected RemoteTransport overflow error, got {other:?}"),
-        }
+        )?)?;
     }
-    assert!(overflow, "bounded receiver must refuse excess events");
-    let overflowed = timeout(WAIT, task).await??;
-    let Err(error) = overflowed else { panic!("an overflowed invalidation queue must be refused") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "repository invalidations require resynchronization");
-    let closed = timeout(WAIT, received.next()).await?;
-    let Err(error) = closed else { panic!("a closed invalidation channel must be refused") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), 19);
+    assert_eq!(
+        value(timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 20 })).await??)?,
+        20
+    );
+    sink.publish(providers_remote::PendingInvalidation::new(
+        notification(client.welcome(), 19)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.kind, InvalidationKind::Changed);
+    assert_eq!(changed.sequence.value(), 20);
+    client.close().await?;
+    timeout(WAIT, task).await???;
     Ok(())
 }
 

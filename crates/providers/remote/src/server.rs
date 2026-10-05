@@ -22,9 +22,7 @@ use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
     ProtocolBinding, RequestReplayGuard, decode_hello, encode_welcome,
 };
-use shared_types::remote_events::{
-    InvalidationKind, InvalidationMethod, InvalidationOrder, RepositoryInvalidation,
-};
+use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
 use shared_types::remote_leases::RemoteOccupiedRefusal;
 use shared_types::remote_protocol::{
     ClientMessage, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGitExit,
@@ -144,48 +142,6 @@ struct Completion {
     response: Result<Vec<u8>>,
     _slot: OwnedSemaphorePermit,
     _bytes: OwnedSemaphorePermit,
-}
-
-fn resync_event(
-    welcome: &ServerWelcome,
-    grant_id: &RemoteGrantId,
-    previous: Option<&RepositoryInvalidation>,
-) -> Result<RepositoryInvalidation> {
-    let (epoch, generation, sequence, timestamp) = match previous {
-        Some(previous) => (
-            previous.epoch,
-            previous.generation,
-            previous
-                .sequence
-                .value()
-                .checked_add(1)
-                .ok_or_else(|| transport("invalidation sequence exhausted"))?,
-            previous
-                .timestamp
-                .value()
-                .checked_add(1)
-                .ok_or_else(|| transport("invalidation timestamp exhausted"))?,
-        ),
-        None => (RequestId::new(1)?, RequestId::new(1)?, 1, 1),
-    };
-    let event = RepositoryInvalidation {
-        jsonrpc: JsonRpcVersion::V2,
-        protocol_version: REMOTE_PROTOCOL_VERSION,
-        method: InvalidationMethod::RepositoryInvalidated,
-        session_id: welcome.session_id.clone(),
-        incarnation: welcome.incarnation.clone(),
-        grant_id: grant_id.clone(),
-        epoch,
-        sequence: RequestId::new(sequence)?,
-        generation,
-        kind: InvalidationKind::ResyncRequired,
-        head_oid: None,
-        updated_refs: Vec::new(),
-        dirty_worktrees: Vec::new(),
-        timestamp: RequestId::new(timestamp)?,
-    };
-    event.validate()?;
-    Ok(event)
 }
 
 #[derive(Default)]
@@ -369,7 +325,6 @@ impl<H: ReadHandler> RemoteServer<H> {
         let mut worker_receiver = workers;
         let mut validating: Option<BoxFuture<'static, Result<Validated>>> = None;
         let mut event_order = InvalidationOrder::default();
-        let mut last_events = BTreeMap::new();
         let mut replay = RequestReplayGuard::new(binding.clone());
         let (completed, mut completions) = mpsc::channel::<Completion>(self.limits.pending);
         let mut active = ActiveRequests::default();
@@ -380,33 +335,15 @@ impl<H: ReadHandler> RemoteServer<H> {
                 tokio::select! {
                     _ = event_failure.cancelled() => {
                         let Some(events) = event_receiver.as_mut() else { return Err(transport("invalidation stream closed")); };
-                        let mut pending_resyncs = BTreeMap::new();
-                        for event in events.rearm()? {
-                            if event.kind == InvalidationKind::ResyncRequired {
-                                pending_resyncs.insert(event.grant_id.clone(), event.clone());
-                            }
-                            let update = last_events.get(&event.grant_id).is_none_or(|previous: &RepositoryInvalidation| {
-                                event.epoch > previous.epoch
-                                    || (event.epoch == previous.epoch && event.sequence.value() > previous.sequence.value())
-                            });
-                            if update {
-                                last_events.insert(event.grant_id.clone(), event);
-                            }
-                        }
                         validating = None;
-                        for repository in &catalog.repositories {
-                            let event = match pending_resyncs.remove(&repository.grant_id) {
-                                Some(event) => event,
-                                None => resync_event(&welcome, &repository.grant_id, last_events.get(&repository.grant_id))?,
-                            };
+                        for event in events.rearm(&welcome, &catalog.repositories)? {
                             event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                             let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
                             send(&mut socket, connection::message(bytes)?).await?;
-                            last_events.insert(repository.grant_id.clone(), event);
                         }
                     }
-                    event = async { match &mut event_receiver { Some(events) => events.receiver.recv().await, None => std::future::pending().await } }, if validating.is_none() => {
-                        let PendingInvalidation { event, validate, checkpoint } = event.ok_or_else(|| transport("invalidation stream closed"))?;
+                    event = async { match &mut event_receiver { Some(events) => events.recv().await, None => std::future::pending().await } }, if validating.is_none() => {
+                        let PendingInvalidation { event, validate, checkpoint } = event?.ok_or_else(|| transport("invalidation stream closed"))?;
                         validating = Some(Box::pin(async move {
                             timeout(HANDSHAKE_TIMEOUT, validate).await.map_err(|_| transport("invalidation grant validation timed out"))??;
                             Ok((event, checkpoint))
@@ -417,7 +354,6 @@ impl<H: ReadHandler> RemoteServer<H> {
                         validating = None;
                         checkpoint()?;
                         event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
-                        last_events.insert(event.grant_id.clone(), event.clone());
                         let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
                         send(&mut socket, connection::message(bytes)?).await?;
                     }

@@ -578,7 +578,9 @@ impl DaemonReadBinding {
                     InvalidationDiscontinuitySource::WatchFailure,
                     owner.grant
                 );
-                repository.session.invalidations.discontinue();
+                if repository.session.invalidations.discontinue().is_err() {
+                    lifecycle.cleanup_failed.store(true, Ordering::Release);
+                }
             }
             registration.completed = true;
         });
@@ -1217,7 +1219,9 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
                 InvalidationDiscontinuitySource::WorkerStreamFailure,
                 grant_id
             );
-            bound.session.invalidations.discontinue();
+            if bound.session.invalidations.discontinue().is_err() {
+                lifecycle.cleanup_failed.store(true, Ordering::Release);
+            }
         }
     }
     let waited = process.wait().await;
@@ -1353,7 +1357,9 @@ fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> 
                 InvalidationDiscontinuitySource::WorkerStreamFailure,
                 grant
             );
-            session.invalidations.discontinue();
+            if session.invalidations.discontinue().is_err() {
+                session.cleanup_failed.store(true, Ordering::Release);
+            }
         }
     })
 }
@@ -1406,7 +1412,7 @@ impl DaemonReadBinding {
         if let Some(session) = sessions.remove(id) {
             session.active.store(false, Ordering::Release);
             session.closed.request();
-            session.invalidations.close();
+            session.invalidations.close()?;
             let owned = session_owner_scope(id, &session.incarnation);
             let mut cleanup_error = None;
             match cleanup_lock(&session.grants) {

@@ -216,7 +216,7 @@ impl DaemonWatchHub {
                 })
                 .and_then(|pending| sink.publish(pending));
                 if enqueued.is_err()
-                    && (event_cancelled.load(Ordering::Acquire) || sink.closure_requested())
+                    && (event_cancelled.load(Ordering::Acquire) || sink.closure_requested()?)
                 {
                     cancelled.store(true, Ordering::Release);
                 }
@@ -255,7 +255,7 @@ impl DaemonWatchHub {
             );
         }
         if watch_failed || cleanup_failed {
-            sink.discontinue();
+            sink.discontinue()?;
         }
         cleanup?;
         route_removed?;

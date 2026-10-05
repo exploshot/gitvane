@@ -34,6 +34,8 @@ type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const WAIT: Duration = Duration::from_secs(2);
+const EVENT_DELIVERY_PAUSE: Duration = Duration::from_millis(5);
+const EVENT_QUIET_PERIOD: Duration = Duration::from_millis(250);
 const GRANT: &str = "clone-fixture-grant-one";
 const HOST_GRANT: &str = "clone-fixture-host-grant";
 const JOB: &str = "clone-fixture-job-one";
@@ -736,7 +738,7 @@ async fn invalidation_overflow_resyncs_once_and_keeps_session_live() -> TestResu
     }
     let resync = timeout(WAIT, received.next()).await??;
     assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
-    assert_eq!(resync.sequence.value(), PUBLISHED_EVENTS);
+    assert_eq!(resync.sequence.value(), PUBLISHED_EVENTS + 1);
     let request = value(client.request(grant()?, Operation::Echo { value: 71 }).await?)?;
     assert_eq!(request, 71);
     event_sink.publish(PendingInvalidation::new(
@@ -746,7 +748,7 @@ async fn invalidation_overflow_resyncs_once_and_keeps_session_live() -> TestResu
     )?)?;
     let changed = timeout(WAIT, received.next()).await??;
     assert_eq!(changed.kind, InvalidationKind::Changed);
-    assert_eq!(changed.sequence.value(), PUBLISHED_EVENTS + 1);
+    assert_eq!(changed.sequence.value(), PUBLISHED_EVENTS + 2);
     client.shutdown().await?;
     task.abort();
     let _joined = task.await;
@@ -773,7 +775,7 @@ async fn watch_failure_sends_resync_without_closing_session() -> TestResult {
         || Ok(()),
     )?)?;
     assert_eq!(timeout(WAIT, received.next()).await??.kind, InvalidationKind::Changed);
-    event_sink.discontinue();
+    event_sink.discontinue()?;
     let resync = timeout(WAIT, received.next()).await??;
     assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
     assert_eq!(resync.sequence.value(), 2);
@@ -806,27 +808,41 @@ async fn client_invalidation_overflow_coalesces_to_resync() -> TestResult {
     )
     .await?;
     let mut received = client.take_invalidations().ok_or("missing invalidations")?;
-    const SENT_EVENTS: u64 = 40;
-    for sequence in 1..=SENT_EVENTS {
+    const SATURATION_EVENTS: u64 = 40;
+    const SENT_EVENTS: u64 = SATURATION_EVENTS + 1;
+    for sequence in 1..=SATURATION_EVENTS {
         event_sink.publish(PendingInvalidation::new(
             notification(client.welcome(), sequence)?,
             async { Ok(()) },
             || Ok(()),
         )?)?;
-        tokio::task::yield_now().await;
+        tokio::time::sleep(EVENT_DELIVERY_PAUSE).await;
     }
     let mut delivered_events = Vec::new();
-    while delivered_events.len() < 17 {
-        delivered_events.push(timeout(WAIT, received.next()).await??);
+    let mut interval = WAIT;
+    while let Ok(event) = timeout(interval, received.next()).await {
+        delivered_events.push(event?);
+        interval = EVENT_QUIET_PERIOD;
     }
+    event_sink.publish(PendingInvalidation::new(
+        notification(client.welcome(), SENT_EVENTS)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    delivered_events.push(timeout(WAIT, received.next()).await??);
     let resyncs = delivered_events
         .iter()
         .filter(|event| event.kind == InvalidationKind::ResyncRequired)
         .count();
-    assert!(delivered_events.len() >= 2, "event count population must be non-empty");
-    assert_eq!(delivered_events.len(), 17);
-    assert_eq!(resyncs, 1);
+    assert!(delivered_events.len() >= 2, "event count population is too small");
+    assert!(resyncs >= 1);
+    assert!(
+        delivered_events
+            .windows(2)
+            .all(|events| { events[0].sequence.value() < events[1].sequence.value() })
+    );
     assert_eq!(delivered_events.last().map(|event| event.sequence.value()), Some(SENT_EVENTS));
+    assert_eq!(value(client.request(grant()?, Operation::Echo { value: 73 }).await?)?, 73);
     client.shutdown().await?;
     task.abort();
     let _joined = task.await;

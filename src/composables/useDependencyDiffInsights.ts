@@ -1,6 +1,4 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { isTauri } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import type { Ref } from 'vue'
 import * as api from '@/api/dependencyInsights'
 import { useDependencyPopover } from '@/composables/useDependencyPopover'
@@ -8,7 +6,6 @@ import {
   dependencyEvidenceStatus, DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_DIFF_LINE_LIMIT, DEPENDENCY_GENERATION_INITIAL,
   DEPENDENCY_GENERATION_STEP, DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_SOURCE_FILES,
   DEPENDENCY_SOURCE_POSITION_BASE, DEPENDENCY_PAYLOAD_LIMITS, dependencyLineKey, dependencySegments,
-  ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
 } from '@/constants/dependencyInsights'
 import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
 import { sameDependencyIdentity, useDependencyInsightsStore } from '@/stores/dependencyInsights'
@@ -94,6 +91,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
   const store = useDependencyInsightsStore()
+  store.startCorpusEvents()
   const report = shallowRef<DependencyInsightReport | null>(null)
   const repository = shallowRef<api.DependencyRepositoryTarget | null>(null)
   const status = ref<DependencyViewStatus>('absent')
@@ -283,22 +281,6 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     void analyze(online, true)
     if (detailsOpen.value && store.selection !== null) void store.analyze(online)
   })
-  let alive = true
-  const unlisten: (() => void)[] = []
-  if (isTauri()) {
-    for (const eventName of [ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT]) {
-      void listen<unknown>(eventName, event => {
-        if (!alive) return
-        if (eventName === ADVISORY_CORPUS_STATUS_EVENT) void store.loadCorpus()
-        else store.failCorpusSync(event.payload)
-      }).then(stop => {
-        if (alive) unlisten.push(stop)
-        else stop()
-      }).catch(reason => {
-        if (alive) store.failCorpusSync(reason)
-      })
-    }
-  }
-  onScopeDispose(() => { alive = false; unlisten.forEach(stop => stop()); generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
+  onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
   return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }
 }

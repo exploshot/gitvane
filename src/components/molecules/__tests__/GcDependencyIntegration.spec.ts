@@ -13,7 +13,7 @@ import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
 import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
 import {
   advisoryConfigurationState, DEPENDENCY_INTEGRATION_COPY as COPY,
-  DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+  DEPENDENCY_INSIGHTS_SCHEMA_VERSION, ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
 } from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
@@ -24,14 +24,17 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
-import type { DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, AdvisoryFreshness, DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   analyzeDependencies: vi.fn(), getDependencyInsight: vi.fn(), scanDependenciesOnline: vi.fn(),
   getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
   resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(),
 }))
+const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
+vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: tauri.listen }))
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
@@ -43,6 +46,7 @@ const TAB = 'review-dependencies'
 const CORPUS_BUDGET_BYTES = 1_073_741_824
 const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
 const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
+let statusHandler: ((event: { payload: unknown }) => void) | undefined
 const scope: DependencyAnalysisScope = { selectionId: 'test-selection', generation: 1, headRevision: HEAD, baseRevision: BASE, ecosystems: ['npm', 'cratesIo'] }
 const providerFile: ProviderChangedFile = {
   path: PATH, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: PATCH,
@@ -62,6 +66,13 @@ function report(): DependencyInsightReport {
   insight.declared.span = { byteStart, byteEnd: byteStart + insight.declared.raw.length, line: 1, column: byteStart + 1 }
   return { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight], provenance: [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }], truncated: false }
 }
+function corpusStatus(): AdvisoryCorpusStatus {
+  return {
+    provenance: { source: 'osvBulkExport', bundleRevisionSha256: 'a'.repeat(64), fetchedAtMillis: 1, freshness: 'fresh' },
+    recordCount: 2, occupiedBytes: 2, budgetBytes: CORPUS_BUDGET_BYTES,
+    countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }],
+  }
+}
 function history() {
   return mount(GcRepositoryDiffPanel, {
     props: { file: historyFile, path: PATH, repoPath: REPO, comparison: 'fixture', focused: false },
@@ -73,6 +84,9 @@ beforeEach(() => {
   expect(historyFile.hunks.length).toBeGreaterThanOrEqual(1)
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  tauri.isTauri.mockReset().mockReturnValue(false)
+  tauri.listen.mockReset()
+  statusHandler = undefined
   commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.getDependencyInsight.mockResolvedValue({ status: 'ok', data: report().insights[0] })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
@@ -84,9 +98,22 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
-  it('fresh_local_corpus_is_configured_while_online_lookup_is_off', () => {
-    expect(advisoryConfigurationState({ detailStatus: 'unknown', corpusFreshness: 'fresh', onlineScanEnabled: false }))
-      .toBe('configured')
+  it('only_fresh_corpus_is_configured_for_every_freshness_and_online_toggle', () => {
+    const freshness: readonly (AdvisoryFreshness | null)[] = ['fresh', 'stale', 'absent', 'invalid', null]
+    const toggles = [false, true] as const
+    expect(freshness.length).toBeGreaterThan(0)
+    expect(toggles.length).toBeGreaterThan(0)
+    let checked = 0
+    for (const corpusFreshness of freshness) {
+      for (const onlineScanEnabled of toggles) {
+        const configuration = { detailStatus: 'unknown' as const, corpusFreshness, onlineScanEnabled }
+        expect(advisoryConfigurationState(configuration)).toBe(corpusFreshness === 'fresh' ? 'configured' : 'notConfigured')
+        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'failed' })).toBe('failed')
+        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'invalid' })).toBe('failed')
+        checked += 1
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(freshness.length * toggles.length)
   })
   it('reruns_open_dependency_analysis_after_corpus_sync', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
@@ -96,15 +123,43 @@ describe('dependency integration', () => {
     const initialAnalyses = commands.analyzeDependencies.mock.calls.length
     expect(initialAnalyses).toBeGreaterThanOrEqual(1)
     const store = useDependencyInsightsStore()
-    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: {
-      provenance: { source: 'osvBulkExport', bundleRevisionSha256: 'a'.repeat(64), fetchedAtMillis: 1, freshness: 'fresh' },
-      recordCount: 2, occupiedBytes: 2, budgetBytes: CORPUS_BUDGET_BYTES,
-      countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }],
-    } })
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
     await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     wrapper.unmount()
+  })
+  it('one_corpus_sync_event_refreshes_status_once_and_reruns_each_mounted_consumer_once', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      if (eventName === ADVISORY_CORPUS_STATUS_EVENT) statusHandler = handler
+      return Promise.resolve(vi.fn())
+    })
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const consumers = [
+      mount(GcDependencyDiffInsights, { props: { context } }),
+      mount(GcDependencyDiffInsights, { props: { context } }),
+    ]
+    await flushPromises()
+    expect(consumers.length).toBeGreaterThan(1)
+    expect(tauri.listen.mock.calls.map(call => call[0])).toEqual([ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT])
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(consumers.length)
+    const initialSelectionIds = commands.analyzeDependencies.mock.calls.map(call => (call[1] as DependencyAnalysisScope).selectionId)
+    expect(new Set(initialSelectionIds).size).toBe(consumers.length)
+    const statusRequest = deferred<{ status: 'ok'; data: AdvisoryCorpusStatus }>()
+    commands.getAdvisoryCorpusStatus.mockReturnValue(statusRequest.promise)
+    if (statusHandler === undefined) throw new Error('Corpus status listener required')
+    statusHandler({ payload: corpusStatus() })
+    const sharedRefresh = useDependencyInsightsStore().loadCorpus()
+    expect(commands.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    statusRequest.resolve({ status: 'ok', data: corpusStatus() })
+    await sharedRefresh
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialSelectionIds.length + consumers.length)
+    const rerunSelectionIds = commands.analyzeDependencies.mock.calls.slice(initialSelectionIds.length)
+      .map(call => (call[1] as DependencyAnalysisScope).selectionId)
+    expect(rerunSelectionIds.sort()).toEqual(initialSelectionIds.sort())
   })
   it('enabling_online_lookup_scans_visible_dependencies_automatically', async () => {
     const settings = useSettingsStore()

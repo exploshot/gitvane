@@ -258,18 +258,17 @@ export interface AdvisoryConfiguration {
 
 export function advisoryConfigurationState(configuration: AdvisoryConfiguration): AdvisoryConfigurationState {
   if (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid') return 'failed'
-  if (configuration.corpusFreshness === null || configuration.corpusFreshness === 'absent' || configuration.corpusFreshness === 'invalid') return 'notConfigured'
-  return configuration.onlineScanEnabled || configuration.corpusFreshness === 'fresh' ? 'configured' : 'notConfigured'
+  return configuration.corpusFreshness === 'fresh' ? 'configured' : 'notConfigured'
 }
 
 export const ADVISORY_CONFIGURATION_COPY: Record<AdvisoryConfigurationState, { title: string; body: string }> = {
   configured: {
     title: 'Advisory matching is configured',
-    body: 'Local matching uses the synced corpus. Online lookup is permitted for public registry dependencies only.',
+    body: 'Local matching uses the fresh synced corpus. Online lookup for public registry dependencies is controlled separately in settings.',
   },
   notConfigured: {
     title: 'Advisory matching is not configured yet',
-    body: 'No local advisory corpus is present, or online lookup is switched off. Both are settings you can change; neither is a failure.',
+    body: 'Local advisory matching requires a fresh corpus. Sync the corpus to restore trustworthy results.',
   },
   failed: {
     title: 'Advisory analysis failed',

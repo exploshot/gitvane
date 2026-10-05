@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import * as api from '@/api/dependencyInsights'
 import {
+  ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
   dependencyEvidenceStatus, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY,
   DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP, DEPENDENCY_EXACT_MATCH_COUNT,
 } from '@/constants/dependencyInsights'
@@ -74,6 +77,8 @@ function snapshot(selection: DependencySelection): DependencySelection {
     identity: { ...selection.identity },
   }
 }
+const corpusSubscriptions = new WeakSet<object>()
+const corpusStatusRequests = new WeakMap<object, Promise<void>>()
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({
     selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
@@ -83,6 +88,16 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
+    startCorpusEvents(): void {
+      if (!isTauri() || corpusSubscriptions.has(this)) return
+      corpusSubscriptions.add(this)
+      void listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, () => {
+        void this.loadCorpus()
+      }).catch(reason => this.failCorpusSync(reason))
+      void listen<unknown>(ADVISORY_CORPUS_ERROR_EVENT, event => {
+        this.failCorpusSync(event.payload)
+      }).catch(reason => this.failCorpusSync(reason))
+    },
     clearSelection(): void {
       this.requestGeneration += DEPENDENCY_GENERATION_STEP
       this.comparisonGeneration += DEPENDENCY_GENERATION_STEP
@@ -165,7 +180,15 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         }
       }
     },
-    async loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {
+    loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {
+      if (request !== null) return this.fetchCorpus(request)
+      const pending = corpusStatusRequests.get(this)
+      if (pending !== undefined) return pending
+      const refresh = this.fetchCorpus(null).finally(() => corpusStatusRequests.delete(this))
+      corpusStatusRequests.set(this, refresh)
+      return refresh
+    },
+    async fetchCorpus(request: SyncAdvisoryCorpusRequest | null): Promise<void> {
       const generation = this.corpusGeneration + DEPENDENCY_GENERATION_STEP
       this.corpusGeneration = generation
       this.corpus = empty('loading')

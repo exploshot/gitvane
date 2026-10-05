@@ -413,8 +413,13 @@ async fn sync_advisory_corpus_if_due() -> Result<(), IpcError> {
 pub async fn run_advisory_corpus_scheduler() {
     loop {
         if let Err(error) = sync_advisory_corpus_if_due().await {
-            if let Ok(service) = service() {
-                (service.events)(&Err(error));
+            match service() {
+                Ok(service) => (service.events)(&Err(error)),
+                Err(delivery_error) => {
+                    eprintln!(
+                        "advisory corpus sync failed: {error}; event delivery failed: {delivery_error}"
+                    )
+                }
             }
         }
         tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL).await;

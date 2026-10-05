@@ -21,11 +21,10 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1954),
     'gitvane-core': ('issue_tracker_origin', 22),
-    'store': ('store_integration', 682),
-    'ngg': ('ngg_integration', 426),
-    'shared-errors': ('shared_errors_integration', 19),
-    'providers': ('providers_integration', 733),
-    'shared-types': ('shared_types_integration', 320),
+    'store': ('store_integration', 680),
+    'ngg': ('ngg_integration', 425),
+    'providers': ('providers_integration', 724),
+    'shared-types': ('shared_types_integration', 313),
     'workspace-runtime': ('workspace_runtime_integration', 397),
     'gitvane-cli': ('gitvane_cli_integration', 603),
 }

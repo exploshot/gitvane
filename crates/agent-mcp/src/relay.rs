@@ -195,14 +195,14 @@ impl RelayAuthenticator {
         vm_id: &MicroVmSessionId,
         nonce: [u8; HOST_NONCE_BYTES],
     ) -> Result<ToolContext> {
+        let line = channel.line().await?.ok_or_else(rejected)?;
+        channel.rejection_evidence = Some(line.clone());
         if channel.channel().peer_run_id() != run || channel.channel().peer_session_id() != vm_id {
             return Err(rejected());
         }
         if self.used.lock().await.contains(&nonce) {
             return Err(rejected());
         }
-        let line = channel.line().await?.ok_or_else(rejected)?;
-        channel.rejection_evidence = Some(line.clone());
         let hello: RelayHello = serde_json::from_slice(&line).map_err(|_| rejected())?;
         if hello.run_id != run
             || hello.fence != fence.get()

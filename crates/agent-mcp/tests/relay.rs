@@ -21,6 +21,7 @@ use tokio::sync::{Mutex, mpsc};
 
 const FENCE: u64 = 7;
 const NONCE: [u8; 32] = [42; 32];
+const OTHER_RUN_BYTES: [u8; 16] = [6; 16];
 const VM_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_VM_ID: &str = "fedcba9876543210fedcba9876543210";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -148,6 +149,23 @@ impl ToolAuthority for FakeAuthority {
         tokio::time::sleep(self.delay).await;
         self.calls.lock().await.push(tool);
         Ok(self.decision)
+    }
+}
+
+struct FailingAuthority(FakeAudit);
+
+impl ToolAuthority for FailingAuthority {
+    async fn authorize(
+        &self,
+        _grant: &RunToolGrant,
+        _fence: RepositoryLeaseFence,
+        _tool: GitVaneTool,
+        _now_ms: i64,
+    ) -> Result<ToolDecision> {
+        let records = self.0.0.lock().await;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].result_sha256(), None);
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     }
 }
 
@@ -305,12 +323,67 @@ async fn relay_rejects_stale_fence_and_peer_run() {
     assert!(
         authenticator.authenticate_relay(&mut stale, run(), fence(), &vm(), NONCE).await.is_err()
     );
-    let other = AgentRunId::from_bytes([6; 16]);
+    let other = AgentRunId::from_bytes(OTHER_RUN_BYTES);
     let mut peer =
         RelayReader::new(FakeChannel::new(other, vm(), wire(&[hello(run(), FENCE, VM_ID, NONCE)])));
     assert!(
         authenticator.authenticate_relay(&mut peer, run(), fence(), &vm(), NONCE).await.is_err()
     );
+}
+
+#[tokio::test]
+async fn wrong_peer_hello_is_audited_with_its_line() {
+    let raw = serde_json::to_vec(&hello(run(), FENCE, VM_ID, NONCE)).unwrap();
+    let audit = FakeAudit::default();
+    let other = AgentRunId::from_bytes(OTHER_RUN_BYTES);
+    let result =
+        server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+            .serve_bounded_channel(
+                FakeChannel::new(other, vm(), wire(&[hello(run(), FENCE, VM_ID, NONCE)])),
+                grant(vec![GitVaneTool::RepositoryStatus]),
+            )
+            .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "hello_line_rejected");
+    assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(&raw)));
+}
+
+#[tokio::test]
+async fn replayed_nonce_hello_is_audited_with_its_line() {
+    let audit = FakeAudit::default();
+    let server =
+        server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone());
+    server
+        .serve_bounded_channel(
+            FakeChannel::new(
+                run(),
+                vm(),
+                wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]),
+            ),
+            grant(vec![GitVaneTool::RepositoryStatus]),
+        )
+        .await
+        .unwrap();
+    let raw = serde_json::to_vec(&hello(run(), FENCE, VM_ID, NONCE)).unwrap();
+    let result = server
+        .serve_bounded_channel(
+            FakeChannel::new(run(), vm(), wire(&[hello(run(), FENCE, VM_ID, NONCE)])),
+            grant(vec![GitVaneTool::RepositoryStatus]),
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "hello_line_rejected");
+    assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(&raw)));
 }
 
 #[tokio::test]
@@ -399,10 +472,13 @@ async fn unknown_tool_is_denied_and_audited() {
     assert!(authority.calls.lock().await.is_empty());
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
     assert_eq!(records[0].tool(), "shell_exec");
+    assert_eq!(records[0].result_sha256(), None);
+    assert_eq!(records[0].sequence() + 1, records[1].sequence());
+    assert!(records[1].result_sha256().is_some());
     assert_eq!(
-        records[0].decision(),
+        records[1].decision(),
         ToolDecision::Denied { source: ToolDecisionSource::Validation }
     );
 }
@@ -430,10 +506,13 @@ async fn denied_call_is_audited_before_arguments_are_decoded() {
     assert_eq!(authority.calls.lock().await.len(), 1);
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
     assert!(observed.replies().await.iter().any(|reply| reply["id"] == 2));
+    assert_eq!(records[0].result_sha256(), None);
+    assert_eq!(records[0].sequence() + 1, records[1].sequence());
+    assert!(records[1].result_sha256().is_some());
     assert_eq!(
-        records[0].decision(),
+        records[1].decision(),
         ToolDecision::Denied { source: ToolDecisionSource::RunFence }
     );
 }
@@ -1187,6 +1266,34 @@ async fn executed_call_error_is_audited_after_persisted_attempt() {
 }
 
 #[tokio::test]
+async fn authorization_error_is_audited_after_persisted_attempt() {
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","arguments":{}}}),
+        ]),
+    );
+    let executor = FakeExecutor::default();
+    let observed = channel.clone();
+    let _result =
+        GitVaneToolServer::new(FailingAuthority(audit.clone()), executor.clone(), audit.clone())
+            .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+            .await;
+    assert_eq!(observed.replies().await.len(), 2);
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].sequence() + 1, records[1].sequence());
+    assert_eq!(records[0].result_sha256(), None);
+    assert!(records[1].result_sha256().is_some());
+    assert_eq!(records[1].tool(), "repository_status");
+}
+
+#[tokio::test]
 async fn ungranted_known_tool_is_denied_before_authority() {
     let authority = FakeAuthority::new(ToolDecision::Allowed);
     let executor = FakeExecutor::default();
@@ -1207,9 +1314,12 @@ async fn ungranted_known_tool_is_denied_before_authority() {
     assert!(authority.calls.lock().await.is_empty());
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].result_sha256(), None);
+    assert_eq!(records[0].sequence() + 1, records[1].sequence());
+    assert!(records[1].result_sha256().is_some());
     assert_eq!(
-        records[0].decision(),
+        records[1].decision(),
         ToolDecision::Denied { source: ToolDecisionSource::Validation }
     );
 }

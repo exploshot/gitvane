@@ -675,7 +675,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         Ok(result)
     }
 
-    async fn audit_failed_execution(
+    async fn audit_failed_call(
         &self,
         sequence: u64,
         name: &str,
@@ -714,36 +714,34 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let valid_payload = raw.len() <= MAX_TOOL_PAYLOAD_BYTES;
         let audit_name = if valid_tool_name(name) { name } else { UNKNOWN_TOOL };
         let tool = named_tool(name);
-        let mut decision = match tool {
-            Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
-                self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?
-            }
-            _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
-        };
-        let mut outcome_sequence = None;
-        let result: Result<CallToolResult> = if decision == ToolDecision::Allowed {
-            let input: std::result::Result<ToolCallInput, _> = serde_json::from_value(json!({
-                "name": name, "arguments": request.arguments
-            }));
-            match input {
-                Ok(input) => {
-                    let completion_sequence = self.next_sequence()?;
-                    let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
-                        .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
-                    let attempt = ToolCallRecord::new(
-                        self.grant.run_id(),
-                        self.fence.get(),
-                        sequence,
-                        HOST_TOOL_SERVER.to_owned(),
-                        audit_name.to_owned(),
-                        decision,
-                        digest.clone(),
-                        None,
-                        attempt_elapsed_ms,
-                    )?;
-                    self.audit.append(&attempt).await?;
-                    outcome_sequence = Some(completion_sequence);
-                    let executed = async {
+        let outcome_sequence = self.next_sequence()?;
+        let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let attempt = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            audit_name.to_owned(),
+            ToolDecision::Allowed,
+            digest.clone(),
+            None,
+            attempt_elapsed_ms,
+        )?;
+        self.audit.append(&attempt).await?;
+        let outcome: Result<(ToolDecision, CallToolResult)> = async {
+            let mut decision = match tool {
+                Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
+                    self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?
+                }
+                _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
+            };
+            let result = if decision == ToolDecision::Allowed {
+                let input: std::result::Result<ToolCallInput, _> = serde_json::from_value(json!({
+                    "name": name, "arguments": request.arguments
+                }));
+                match input {
+                    Ok(input) => {
                         let output = self.executor.execute(input).await?;
                         let encoded = serde_json::to_string(&output)
                             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
@@ -757,28 +755,27 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         {
                             decision =
                                 ToolDecision::Denied { source: ToolDecisionSource::Validation };
-                            Ok(CallToolResult::error(vec![ContentBlock::text(CALL_REJECTED)]))
+                            CallToolResult::error(vec![ContentBlock::text(CALL_REJECTED)])
                         } else {
-                            Ok(result)
+                            result
                         }
-                    };
-                    executed.await
+                    }
+                    Err(_) => {
+                        decision = ToolDecision::Denied { source: ToolDecisionSource::Validation };
+                        CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)])
+                    }
                 }
-                Err(_) => {
-                    decision = ToolDecision::Denied { source: ToolDecisionSource::Validation };
-                    Ok(CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)]))
-                }
-            }
-        } else {
-            Ok(CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)]))
-        };
-        let result = match result {
-            Ok(result) => result,
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)])
+            };
+            Ok((decision, result))
+        }
+        .await;
+        let (decision, result) = match outcome {
+            Ok(outcome) => outcome,
             Err(error) => {
-                if let Some(sequence) = outcome_sequence {
-                    self.audit_failed_execution(sequence, audit_name, &digest, start, &error)
-                        .await?;
-                }
+                self.audit_failed_call(outcome_sequence, audit_name, &digest, start, &error)
+                    .await?;
                 return Err(error);
             }
         };
@@ -795,21 +792,15 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let (result_digest, elapsed_ms) = match completion {
             Ok(completion) => completion,
             Err(error) => {
-                if let Some(sequence) = outcome_sequence {
-                    self.audit_failed_execution(sequence, audit_name, &digest, start, &error)
-                        .await?;
-                }
+                self.audit_failed_call(outcome_sequence, audit_name, &digest, start, &error)
+                    .await?;
                 return Err(error);
             }
-        };
-        let record_sequence = match outcome_sequence {
-            Some(sequence) => sequence,
-            None => sequence,
         };
         let record = ToolCallRecord::new(
             self.grant.run_id(),
             self.fence.get(),
-            record_sequence,
+            outcome_sequence,
             HOST_TOOL_SERVER.to_owned(),
             audit_name.to_owned(),
             decision,

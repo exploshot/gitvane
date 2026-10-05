@@ -27,6 +27,8 @@ use crate::{
     AgentRunFuture, AgentRunner, MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle,
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
 };
+use crate::{ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask};
+use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
     BackendHandle, BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MAX_MEMORY_BYTES,
@@ -90,6 +92,23 @@ const VIRTUALIZATION_ENTITLEMENT: &str = "com.apple.security.virtualization";
 
 pub type SessionEvents = mpsc::Receiver<SessionEvent>;
 pub type SessionFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
+
+pub struct MicroVmWorkerBackend;
+
+impl ContainedWorkerBackend for MicroVmWorkerBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Err(WorkerError::Operation(refused(
+            MicroVmStage::Preflight,
+            MicroVmRefusal::InvalidGuestProtocol,
+        )))
+    }
+
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        Box::pin(async {
+            Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct ResourceLimits {

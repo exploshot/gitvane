@@ -9,12 +9,15 @@ use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
 };
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
+use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
-    WorkerDroppedBytes, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerSignal,
-    WorkerStream, WorkerTaskInput,
+    MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerDroppedBytes, WorkerOutcome, WorkerOutputText,
+    WorkerOutputUpdate, WorkerSignal, WorkerStream, WorkerTaskInput,
 };
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
+use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::os::fd::AsRawFd;
@@ -22,6 +25,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
@@ -73,6 +77,322 @@ const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
 
+pub struct GuestTask {
+    launch: WorkerProcessLaunch,
+}
+
+pub type ContainedFuture<'a, T> =
+    Pin<Box<dyn Future<Output = shared_errors::Result<T>> + Send + 'a>>;
+
+impl GuestTask {
+    pub fn new(launch: WorkerProcessLaunch) -> WorkerResult<Self> {
+        launch.limits.validate()?;
+        Ok(Self { launch })
+    }
+
+    pub fn profile(&self) -> &WorkerProcessProfile {
+        &self.launch.profile
+    }
+
+    pub fn input(&self) -> Option<&WorkerTaskInput> {
+        self.launch.input.as_ref()
+    }
+
+    pub fn limits(&self) -> WorkerProcessLimits {
+        self.launch.limits
+    }
+}
+
+pub trait ContainedWorkerSession: Send {
+    fn session_id(&self) -> MicroVmSessionId;
+    fn acknowledge(&mut self, task: &GuestTask) -> WorkerResult<()>;
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>>;
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport>;
+}
+
+pub trait ContainedWorkerBackend: Send + Sync {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()>;
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>>;
+}
+
+pub struct OwnedContainedWorker {
+    worker: OwnedWorker,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+}
+
+impl OwnedContainedWorker {
+    pub fn id(&self) -> LeaseId {
+        self.worker.id()
+    }
+
+    pub fn cancel(&self) {
+        self.worker.cancel();
+    }
+
+    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
+        let completion = self.worker.wait().await;
+        let outcome = self.outcome.get().copied();
+        match (completion, outcome) {
+            (Ok(()), Some(outcome)) => Ok(outcome),
+            (Ok(()), None) => {
+                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            }
+            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
+        }
+    }
+}
+
+pub fn start_owned_contained_worker(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task_name: &str,
+    timing: WorkerTiming,
+    task: GuestTask,
+    backend: Arc<dyn ContainedWorkerBackend>,
+) -> WorkerResult<(OwnedContainedWorker, WorkerOutputReceiver)> {
+    backend.preflight(&task)?;
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
+        WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        })
+    })?;
+    let (sender, receiver) = mpsc::channel(task.limits().output_updates);
+    let terminal = reserve(&sender)?;
+    let outcome = Arc::new(OnceLock::new());
+    let recorded = Arc::clone(&outcome);
+    let finished = Arc::clone(&outcome);
+    let worker = spawn_owned(
+        service,
+        worktree,
+        owner,
+        task_name,
+        Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
+        move |context| contained_run(context, task, backend, runtime, sender, recorded),
+        move || {
+            if let Some(outcome) = finished.get() {
+                let _sent = terminal.send(WorkerOutputUpdate::Finished { outcome: *outcome });
+            }
+        },
+    )?;
+    Ok((OwnedContainedWorker { worker, outcome }, receiver))
+}
+
+fn contained_run(
+    context: WorkerContext,
+    task: GuestTask,
+    backend: Arc<dyn ContainedWorkerBackend>,
+    runtime: tokio::runtime::Handle,
+    sender: Sender<WorkerOutputUpdate>,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+) -> WorkerResult<()> {
+    match catch_unwind(AssertUnwindSafe(|| {
+        contained_run_inner(&context, task, backend, runtime, sender, outcome)
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            context.quarantine()?;
+            Err(WorkerError::JoinFailed)
+        }
+    }
+}
+
+fn contained_run_inner(
+    context: &WorkerContext,
+    task: GuestTask,
+    backend: Arc<dyn ContainedWorkerBackend>,
+    runtime: tokio::runtime::Handle,
+    sender: Sender<WorkerOutputUpdate>,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+) -> WorkerResult<()> {
+    let permit = context.begin_mutation()?;
+    let mut session = match runtime.block_on(backend.start()) {
+        Ok(session) => session,
+        Err(error) => {
+            context.quarantine()?;
+            return Err(WorkerError::Operation(error));
+        }
+    };
+    let id = session.session_id();
+    let mut result = context.checkpoint().and_then(|()| session.acknowledge(&task));
+    let mut observed = None;
+    if result.is_ok() {
+        result = contained_events(context, &task, &runtime, &sender, &mut *session)
+            .map(|exit| observed = Some(exit));
+    }
+    let teardown = runtime.block_on(async {
+        tokio::time::timeout(task.limits().drain_deadline, session.stop()).await
+    });
+    let clean = match teardown {
+        Ok(Ok(report))
+            if report.session_id == id
+                && report.guest_stopped
+                && report.sidecars_reaped
+                && report.mounts_released
+                && report.overlay_removed
+                && report.residue.is_empty() =>
+        {
+            true
+        }
+        Ok(Ok(report)) => {
+            result = Err(WorkerError::Operation(Error::MicroVmTeardown {
+                session_id: id,
+                residue: report.residue,
+            }));
+            false
+        }
+        Ok(Err(Error::MicroVmTeardown { session_id, residue })) => {
+            result = Err(WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }));
+            false
+        }
+        Ok(Err(_)) | Err(_) => {
+            result = Err(WorkerError::Operation(Error::MicroVmTeardown {
+                session_id: id,
+                residue: Vec::new(),
+            }));
+            false
+        }
+    };
+    if !clean {
+        context.quarantine()?;
+    }
+    drop(permit);
+    if clean && let Some(outcome_value) = observed {
+        outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
+    }
+    result
+}
+
+fn contained_events(
+    context: &WorkerContext,
+    task: &GuestTask,
+    runtime: &tokio::runtime::Handle,
+    sender: &Sender<WorkerOutputUpdate>,
+    session: &mut dyn ContainedWorkerSession,
+) -> WorkerResult<WorkerOutcome> {
+    let started = Instant::now();
+    let mut last_sequence = None;
+    loop {
+        context.checkpoint()?;
+        if started.elapsed() >= task.limits().max_runtime {
+            return Err(WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            }));
+        }
+        let event = runtime.block_on(async {
+            tokio::select! {
+                event = session.next_event() => Some(event),
+                _ = tokio::time::sleep(POLL_INTERVAL) => None,
+            }
+        });
+        let Some(event) = event else { continue };
+        let event = event.map_err(WorkerError::Operation)?.ok_or_else(protocol_refusal)?;
+        let sequence = match &event {
+            SessionEvent::Stdout { sequence, .. }
+            | SessionEvent::Stderr { sequence, .. }
+            | SessionEvent::OutputTruncated { sequence, .. }
+            | SessionEvent::EgressDenied { sequence, .. }
+            | SessionEvent::Exited { sequence, .. } => *sequence,
+        };
+        if sequence == 0 || last_sequence.is_some_and(|previous| sequence <= previous) {
+            return Err(protocol_refusal());
+        }
+        last_sequence = Some(sequence);
+        match event {
+            SessionEvent::Stdout { bytes, .. } => {
+                contained_output(
+                    runtime,
+                    sender,
+                    WorkerStream::Stdout,
+                    bytes.as_slice(),
+                    task.limits().drain_deadline,
+                )?;
+            }
+            SessionEvent::Stderr { bytes, .. } => {
+                contained_output(
+                    runtime,
+                    sender,
+                    WorkerStream::Stderr,
+                    bytes.as_slice(),
+                    task.limits().drain_deadline,
+                )?;
+            }
+            SessionEvent::OutputTruncated { dropped_bytes, .. } => {
+                let dropped_bytes =
+                    WorkerDroppedBytes::new(dropped_bytes).map_err(|_| protocol_refusal())?;
+                send_contained_update(
+                    runtime,
+                    sender,
+                    WorkerOutputUpdate::Truncated { dropped_bytes },
+                    task.limits().drain_deadline,
+                )?;
+            }
+            SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
+            SessionEvent::EgressDenied { .. } => return Err(protocol_refusal()),
+        }
+    }
+}
+
+fn contained_output(
+    runtime: &tokio::runtime::Handle,
+    sender: &Sender<WorkerOutputUpdate>,
+    stream: WorkerStream,
+    bytes: &[u8],
+    deadline: Duration,
+) -> WorkerResult<()> {
+    let mut text = std::str::from_utf8(bytes).map_err(|_| protocol_refusal())?;
+    while !text.is_empty() {
+        let mut end = text.len().min(MAX_WORKER_OUTPUT_CHUNK_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let chunk =
+            WorkerOutputText::try_from(text[..end].to_owned()).map_err(|_| protocol_refusal())?;
+        send_contained_update(
+            runtime,
+            sender,
+            WorkerOutputUpdate::Chunk { stream, text: chunk },
+            deadline,
+        )?;
+        text = &text[end..];
+    }
+    Ok(())
+}
+
+fn send_contained_update(
+    runtime: &tokio::runtime::Handle,
+    sender: &Sender<WorkerOutputUpdate>,
+    update: WorkerOutputUpdate,
+    deadline: Duration,
+) -> WorkerResult<()> {
+    runtime
+        .block_on(async { tokio::time::timeout(deadline, sender.send(update)).await })
+        .map_err(|_| protocol_refusal())?
+        .map_err(|_| protocol_refusal())
+}
+
+fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
+    match exit {
+        GuestExit::Code { code } => {
+            Ok(WorkerOutcome::Exited { code: u8::try_from(code).map_err(|_| protocol_refusal())? })
+        }
+        GuestExit::Signal { signal } => Ok(WorkerOutcome::Signaled {
+            signal: WorkerSignal::try_from(u8::try_from(signal).map_err(|_| protocol_refusal())?)
+                .map_err(|_| protocol_refusal())?,
+        }),
+        GuestExit::Lost => Err(protocol_refusal()),
+    }
+}
+
+fn protocol_refusal() -> WorkerError {
+    WorkerError::Operation(Error::MicroVmRefused {
+        stage: MicroVmStage::Stream,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct WorkerProcessProfile {
     executable: PathBuf,
@@ -82,6 +402,22 @@ pub struct WorkerProcessProfile {
     working_directory: Option<Arc<File>>,
 }
 impl WorkerProcessProfile {
+    pub fn executable(&self) -> &Path {
+        &self.executable
+    }
+
+    pub fn arguments(&self) -> &[OsString] {
+        &self.arguments
+    }
+
+    pub fn environment(&self) -> &[(OsString, OsString)] {
+        &self.environment
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.executable_descriptor.is_some()
+    }
+
     pub fn new(
         executable: PathBuf,
         arguments: Vec<OsString>,

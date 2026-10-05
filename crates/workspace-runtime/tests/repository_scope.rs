@@ -15,6 +15,11 @@ const REPLAY_STEP_COUNT: usize = 2;
 const EXPECTED_GRANTS: usize = 2;
 const SCOPE_ORDER_ATTEMPTS: usize = 64;
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
+const RESTART_SOURCE_ENV: &str = "NGG_1495_RESTART_SOURCE";
+const RESTART_SEQUENCER_ENV: &str = "NGG_1495_RESTART_SEQUENCER";
+const RESTART_REFUSE_ENV: &str = "NGG_1495_RESTART_REFUSE";
+const RESTART_WORKER_TEST: &str = "repository_scope::retained_sequencer_restart_worker";
+const RESTART_WORKER_MARKER: &str = "ngg-1495-restart-worker-ran";
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -147,6 +152,73 @@ fn admitted_repository_conflict_sequencer_is_admitted() {
         scope.validate_repository_admission(&admission),
         Err(Error::RepositoryNotInSession { .. })
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_sequencer_restart_worker() {
+    let Ok(source) = std::env::var(RESTART_SOURCE_ENV) else { return };
+    let sequencer = std::path::PathBuf::from(std::env::var(RESTART_SEQUENCER_ENV).unwrap());
+    let scope = RepositoryScope::default();
+    enroll(&scope, Path::new(&source));
+    if std::env::var_os(RESTART_REFUSE_ENV).is_some() {
+        assert!(matches!(
+            scope.admit(&sequencer),
+            Err(Error::RepositoryPathUnavailable { path }) if path == sequencer
+        ));
+        println!("{RESTART_WORKER_MARKER}");
+        return;
+    }
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
+    println!("{RESTART_WORKER_MARKER}");
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_sequencer_is_admitted_with_a_fresh_process_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+        .env(RESTART_SOURCE_ENV, &source)
+        .env(RESTART_SEQUENCER_ENV, &sequencer)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
+}
+
+#[cfg(unix)]
+#[test]
+fn byte_identical_sequencer_copy_is_refused_with_a_fresh_process_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let parked = root.path().join("original-sequencer");
+    std::fs::rename(&sequencer, &parked).unwrap();
+    copy_directory_contents(&parked, &sequencer);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+        .env(RESTART_SOURCE_ENV, &source)
+        .env(RESTART_SEQUENCER_ENV, &sequencer)
+        .env(RESTART_REFUSE_ENV, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
 }
 
 #[cfg(unix)]

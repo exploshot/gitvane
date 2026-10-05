@@ -1469,6 +1469,30 @@ fn malformed_and_temporary_registrations_do_not_hide_or_block_a_valid_session() 
 }
 
 #[test]
+fn recovery_registration_without_creation_identity_is_unavailable() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = journal_files(&fixture);
+    assert_eq!(journal.len(), 1);
+    let registration = &journal[0];
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(registration).unwrap()).unwrap();
+    assert_eq!(value["version"], 2);
+    assert!(value["sequencer_identity"].is_string());
+    value.as_object_mut().unwrap().remove("sequencer_identity");
+    fs::write(registration, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(
+        unavailable[0].reason,
+        shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid
+    );
+    assert!(available_recoveries(fixture.path()).unwrap().is_empty());
+    assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
+}
+
+#[test]
 fn repaired_registration_reappears_on_retry_while_other_session_can_continue() {
     let fixture = Fixture::new();
     let pause = fixture.pause();

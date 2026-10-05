@@ -51,7 +51,7 @@ const LEGACY_SESSION_VERSION: u32 = 1;
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
 const SEQUENCER_ROOT_DIRECTORY: &str = "ngg-rebase-sequencers";
 const EARLIER_LOCATION_DETAIL: &str = "earlier temporary session or different repository location requires explicit migration; retained files and journal were not modified";
-const RECOVERY_JOURNAL_VERSION: u32 = 1;
+const RECOVERY_JOURNAL_VERSION: u32 = 2;
 const MAX_RECOVERY_SESSIONS: usize = 64;
 const MAX_RECOVERY_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_SESSION_BYTES: u64 = 4 * 1024 * 1024;
@@ -128,20 +128,36 @@ fn register_sequencer_identity(path: &Path, directory: fs::File) -> Result<(), E
 
 #[cfg(unix)]
 pub fn verify_retained_rebase_sequencer_identity(
+    common: &Path,
     path: &Path,
     directory: &fs::File,
 ) -> Result<bool, Error> {
-    let metadata = directory.metadata().map_err(|_| invalid_sequencer_path())?;
+    let source = Repository::open(common)
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    let registration = read_recovery_registration(
+        &source,
+        &recovery_directory(&source)?.join(registration_name(path)?),
+    )?;
+    let identity = sequencer_identity(directory)?;
+    if registration.sequencer_identity != identity {
+        return Ok(false);
+    }
     let identities = sequencer_identities()
         .lock()
         .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
     match identities.get(path) {
-        Some(created) => {
-            let created = created.metadata().map_err(|_| invalid_sequencer_path())?;
-            Ok(created.dev() == metadata.dev() && created.ino() == metadata.ino())
-        }
-        None => Ok(false),
+        Some(created) => Ok(sequencer_identity(created)? == identity),
+        None => Ok(true),
     }
+}
+
+#[cfg(unix)]
+fn sequencer_identity(directory: &fs::File) -> Result<String, Error> {
+    let metadata = directory.metadata().map_err(|_| invalid_sequencer_path())?;
+    if !metadata.is_dir() {
+        return Err(invalid_sequencer_path());
+    }
+    Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
 }
 
 #[cfg(unix)]
@@ -291,6 +307,7 @@ struct RecoveryRegistration {
     version: u32,
     sequencer_path: String,
     source_git_dir: PathBuf,
+    sequencer_identity: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1391,9 +1408,10 @@ fn read_journal_entry(
 ) -> Result<RecoveryRegistration, Error> {
     validate_recovery_directory(&recovery_directory(source)?)?;
     let bytes = read_bounded_regular_file(path, MAX_RECOVERY_RECORD_BYTES)?;
-    let registration: RecoveryRegistration = serde_json::from_slice(&bytes)
-        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    let registration: RecoveryRegistration =
+        serde_json::from_slice(&bytes).map_err(|_| invalid_recovery())?;
     if registration.version != RECOVERY_JOURNAL_VERSION
+        || registration.sequencer_identity.is_empty()
         || registration.source_git_dir != canonical_repository_path(source)?
         || path.file_name()
             != Some(std::ffi::OsStr::new(&journal_entry_name(
@@ -1478,10 +1496,21 @@ fn register_recovery(source: &Repository, path: &Path) -> Result<(), Error> {
         Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
     }
     validate_recovery_directory(&directory)?;
+    #[cfg(unix)]
+    let sequencer_identity = {
+        let identities = sequencer_identities()
+            .lock()
+            .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
+        let created = identities.get(path).ok_or_else(invalid_recovery)?;
+        sequencer_identity(created)?
+    };
+    #[cfg(not(unix))]
+    let sequencer_identity = path_to_string(path)?;
     let entry = RecoveryRegistration {
         version: RECOVERY_JOURNAL_VERSION,
         sequencer_path: path_to_string(path)?,
         source_git_dir: canonical_repository_path(source)?,
+        sequencer_identity,
     };
     let bytes = serde_json::to_vec(&entry)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;

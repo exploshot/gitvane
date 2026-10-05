@@ -804,7 +804,7 @@ fn pin_authorized_directory(
     }
     git_engine::verify_retained_rebase_sequencer_directory(&directory)
         .map_err(|_| refuse_repository(path))?;
-    if !git_engine::verify_retained_rebase_sequencer_identity(path, &directory)
+    if !git_engine::verify_retained_rebase_sequencer_identity(common, path, &directory)
         .map_err(|_| shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
     {
         return Err(shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() });

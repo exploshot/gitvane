@@ -33,19 +33,23 @@ fn open(repository: &Repository) -> File {
 #[test]
 fn created_sequencer_descriptor_remains_bound_after_path_replacement() {
     let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path().join("sequencers");
+    let repository = Repository::init(scratch.path()).unwrap();
+    let root = sequencer_root(&repository).unwrap();
     std::fs::create_dir(&root).unwrap();
     let (path, descriptor) = create_sequencer_directory(&root).unwrap();
     let created = descriptor.metadata().unwrap();
     let opened = std::fs::metadata(&path).unwrap();
     assert_eq!((created.dev(), created.ino()), (opened.dev(), opened.ino()));
     register_sequencer_identity(&path, descriptor).unwrap();
+    register_recovery(&repository, &path).unwrap();
 
     let parked = scratch.path().join("parked");
     std::fs::rename(&path, &parked).unwrap();
     std::fs::create_dir(&path).unwrap();
     let replacement = File::open(&path).unwrap();
-    assert!(!verify_retained_rebase_sequencer_identity(&path, &replacement).unwrap());
+    assert!(
+        !verify_retained_rebase_sequencer_identity(repository.path(), &path, &replacement).unwrap()
+    );
     let identities = sequencer_identities().lock().unwrap();
     let pinned = identities.get(&path).unwrap().metadata().unwrap();
     assert_eq!((created.dev(), created.ino()), (pinned.dev(), pinned.ino()));
@@ -137,8 +141,12 @@ fn blocked_completion(repository: &Repository, name: &str) -> PathBuf {
     let root = sequencer_root(repository).unwrap();
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join(format!("{SEQUENCER_DIRECTORY_PREFIX}{name}"));
-    std::fs::write(&path, b"file instead of sequencer directory").unwrap();
+    std::fs::create_dir(&path).unwrap();
+    #[cfg(unix)]
+    register_sequencer_identity(&path, File::open(&path).unwrap()).unwrap();
     register_recovery(repository, &path).unwrap();
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"file instead of sequencer directory").unwrap();
     assert_eq!(recovery_registrations(repository).unwrap().len(), 1);
     let execution =
         RebaseExecution { sequencer_head_oid: String::new(), applied_step_count: 0, pause: None };

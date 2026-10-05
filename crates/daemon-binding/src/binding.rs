@@ -877,10 +877,9 @@ impl DaemonReadBinding {
             grant.revoked.request();
             grant
         };
-        cancel_workers(&session, Some(grant_id))?;
+        let workers = cancel_grant_workers(&session, grant_id)?;
         self.fence_history_owners(owner.key());
         grant.drain().await;
-        let workers = cancel_grant_workers(&session, grant_id)?;
         let mut teardown_error = None;
         for worker in workers {
             if let Err(error) = worker.wait().await

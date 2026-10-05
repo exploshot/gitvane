@@ -29,7 +29,7 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -1514,12 +1514,15 @@ const SESSION: &str = "0123456789abcdef0123456789abcdef";
 const GUEST_READY: &str = "guest ready\n";
 const REQUEST: u64 = 1;
 const PROFILE_REQUEST: u64 = 2;
+const BLOCKED_MUTATION_FILE: &str = "ignored.txt";
+const SINGLE_WORKER_COUNT: usize = 1;
 
 struct Fixture {
     _root: TempDir,
     worktree: PathBuf,
     scope: Arc<RepositoryScope>,
     binding: DaemonReadBinding,
+    scheduler: GitScheduler,
     leases: Arc<LeaseService>,
     welcome: ServerWelcome,
 }
@@ -1572,9 +1575,10 @@ fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
     }
     let leases =
         Arc::new(LeaseService::new(GUEST_LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let scheduler = GitScheduler::default();
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&scope),
-        GitScheduler::default(),
+        scheduler.clone(),
         ReadServices::default(),
         Arc::clone(&leases),
         vec![
@@ -1607,7 +1611,7 @@ fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
         response_bytes: PROTOCOL_LIMIT,
     };
     binding.session_opened(&welcome)?;
-    Ok(Fixture { _root: root, worktree, scope, binding, leases, welcome })
+    Ok(Fixture { _root: root, worktree, scope, binding, scheduler, leases, welcome })
 }
 
 impl Fixture {
@@ -1917,6 +1921,103 @@ async fn revocation_drains_contained_worker_while_output_queue_is_full() -> Test
     drop(frames);
     fixture.binding.close_session(&fixture.welcome.session_id)?;
     timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_drain() -> TestResult
+{
+    let (backend, _, stopping, stop_gate) = TestBackend::new(false)?;
+    let fixture = fixture(backend)?;
+    let grant = fixture.grant()?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let launched = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(REQUEST)?,
+        true,
+    )?;
+    assert!(matches!(
+        timeout(WAIT, frames.next()).await??.update(),
+        WorkerOutputUpdate::Chunk { .. }
+    ));
+    assert_eq!(fixture.binding.active_workers(&fixture.welcome.session_id)?, SINGLE_WORKER_COUNT);
+
+    let common = fixture.scope.admit(&fixture.worktree)?.common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let scheduler = fixture.scheduler.clone();
+    let held = tokio::spawn(async move {
+        scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
+                wait.recv_timeout(WAIT).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
+                Ok(())
+            })
+            .await
+    });
+    timeout(WAIT, started).await??;
+    let registered = fixture.scheduler.retained_sequence_count()?;
+    let params = RepositoryOperation::Mutation(MutationOperation::IgnoreFile {
+        file: BLOCKED_MUTATION_FILE.to_owned(),
+    });
+    let pending_request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: fixture.welcome.session_id.clone(),
+        incarnation: fixture.welcome.incarnation.clone(),
+        id: RequestId::new(PROFILE_REQUEST)?,
+        grant_id: grant.clone(),
+        method: params.method(),
+        params,
+    };
+    let binding = fixture.binding.clone();
+    let pending =
+        tokio::spawn(
+            async move { binding.execute(pending_request, Cancellation::default()).await },
+        );
+    timeout(WAIT, async {
+        while fixture.scheduler.retained_sequence_count()? <= registered {
+            tokio::time::sleep(POLL).await;
+        }
+        TestResult::Ok(())
+    })
+    .await??;
+    assert!(!pending.is_finished());
+
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    stopped(&stopping).await?;
+    stop_gate.notify_one();
+    let terminal = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(
+        terminal.update(),
+        WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} }
+    ));
+    timeout(WAIT, async {
+        while fixture.binding.active_workers(&fixture.welcome.session_id)? != 0 {
+            tokio::time::sleep(POLL).await;
+        }
+        TestResult::Ok(())
+    })
+    .await??;
+    assert!(!revocation.is_finished());
+    release.send(())?;
+    timeout(WAIT, held).await???;
+    assert!(timeout(WAIT, pending).await??.is_err());
+    let expected_session = session_id()?;
+    assert!(matches!(
+        timeout(WAIT, revocation).await??,
+        Err(Error::MicroVmTeardown { session_id, .. }) if session_id == expected_session
+    ));
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    assert!(timeout(WAIT, fixture.binding.shutdown_and_drain()).await?.is_err());
     Ok(())
 }
 

@@ -287,7 +287,7 @@ fn restart_with_proof(
     let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
     drop(services);
     drop(store);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let leases = Arc::new(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("restart lease service"),
@@ -914,7 +914,7 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     } = fixture;
     drop(original);
     drop(previous);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let restarted = RunServices::new(
         scope,
         reopened,
@@ -950,7 +950,7 @@ async fn unavailable_queued_task_does_not_block_later_run() {
     } = fixture;
     drop(original);
     drop(previous);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let restarted = RunServices::new(
         scope,
         reopened,
@@ -984,7 +984,7 @@ async fn missing_launch_profile_fails_persisted_queue() {
     } = fixture;
     drop(original);
     drop(previous);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
     let restarted = RunServices::new(

@@ -106,6 +106,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
         &[TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-8".to_owned() }],
     )
     .expect("residue before rollback");
+    let full_tables = user_table_names(&mut connection);
     revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let before_tables = user_table_names(&mut connection);
     assert_eq!(
@@ -139,7 +140,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
     assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
     connection.run_pending_migrations(MIGRATIONS).expect("restore later migrations");
-    assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_eq!(user_table_names(&mut connection), full_tables);
     assert!(
         MicroVmRepository::list_unsettled_microvms(&mut connection)
             .expect("no restored session")

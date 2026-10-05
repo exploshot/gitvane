@@ -63,13 +63,12 @@ fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBac
 fn worker_bundle(
     config_directory: &Path,
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
-    let resources = std::env::var_os(RESOURCE_DIRECTORY_ENV).ok_or_else(|| {
-        shared_errors::Error::MicroVmRefused {
+    let resources =
+        std::env::var_os(RESOURCE_DIRECTORY_ENV).ok_or(shared_errors::Error::MicroVmRefused {
             stage: shared_errors::MicroVmStage::Artifact,
             reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
-        }
-    })?;
-    let parent = config_directory.parent().ok_or_else(|| shared_errors::Error::MicroVmRefused {
+        })?;
+    let parent = config_directory.parent().ok_or(shared_errors::Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
     })?;

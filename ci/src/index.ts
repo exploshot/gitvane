@@ -930,12 +930,45 @@ export class Ci {
       .stdout()
   }
 
+  private async macosClippy(source: Directory, macosSdk: Directory, runId: string, cargoJobs: number): Promise<string> {
+    return this.withLaneRunId(
+      dag.container().from(RUST_IMAGE)
+        .withExec(['apt-get', 'update'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+        .withExec(['python3', '-m', 'venv', '/opt/zig'])
+        .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+        .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+        .withWorkdir(TOOLCHAIN_PATH)
+        .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--component', 'clippy', '--target', '${CLI_MACOS_TARGET}'], check=True)`])
+        .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+        .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+        .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+        .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+        .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
+        .withEnvVariable('OPENSSL_STATIC', '1')
+        .withEnvVariable('LIBZ_SYS_STATIC', '1')
+        .withMountedDirectory('/opt/macos-sdk', macosSdk)
+        .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+        .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+        .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+        .withWorkdir('/src')
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+        .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_MACOS_BUILD_VOLUME_PREFIX)),
+      runId,
+    )
+      .withExec(['cargo', 'zigbuild', 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
+      .stdout()
+  }
+
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
+    const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
       : VERIFY_LANE_NAMES.slice(0, 1)
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'> = macosSdk === undefined
+      ? baseLaneNames
+      : [...baseLaneNames, 'macosClippy']
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
@@ -988,10 +1021,15 @@ export class Ci {
       licenseAudit: () => this.licenseAudit(source, runId, sizing.cargoJobs),
       repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
+    const macosClippyRunner = macosSdk === undefined
+      ? undefined
+      : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
     const lanes = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
-        const output = await laneRunners[name]()
+        const runner = name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
+        if (runner === undefined) throw new Error('macOS Clippy requires a macOS SDK')
+        const output = await runner()
         return `${laneTiming(name, started)}\n${output}`
       } catch (error) {
         const timing = laneTiming(name, started)

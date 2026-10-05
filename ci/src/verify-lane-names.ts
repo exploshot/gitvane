@@ -16,9 +16,10 @@ export const VERIFY_LANE_NAMES = [
   'licenseAudit',
 ] as const
 
-export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number]>([
+export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'>([
   'rust',
   'muslClippy',
+  'macosClippy',
   'repositoryLeaseTests',
   'gitCredentialAttributes',
   'typecheck',

@@ -16,6 +16,8 @@ import {
   DEPENDENCY_INSIGHTS_SCHEMA_VERSION, ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
 } from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
+import * as dependencyInsightsApi from '@/api/dependencyInsights'
+import { advisoryCorpusStatus, FIRST_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
@@ -44,7 +46,6 @@ const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
 const TAB = 'review-dependencies'
 const CORPUS_BUDGET_BYTES = 1_073_741_824
-const SCHEDULER_GENERATION = 1
 const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
 const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
 let statusHandler: ((event: { payload: unknown }) => void) | undefined
@@ -68,11 +69,16 @@ function report(): DependencyInsightReport {
   return { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight], provenance: [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }], truncated: false }
 }
 function corpusStatus(): AdvisoryCorpusStatus {
+  const status = advisoryCorpusStatus(2)
   return {
-    provenance: { source: 'osvBulkExport', bundleRevisionSha256: 'a'.repeat(64), fetchedAtMillis: 1, freshness: 'fresh' },
-    recordCount: 2, occupiedBytes: 2, budgetBytes: CORPUS_BUDGET_BYTES,
+    ...status,
+    occupiedBytes: 2, budgetBytes: CORPUS_BUDGET_BYTES,
     countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }],
   }
+}
+function validatedSnapshot(snapshot: ReturnType<typeof scheduledCorpusSnapshot>): ReturnType<typeof scheduledCorpusSnapshot> {
+  expect(dependencyInsightsApi.validateScheduledCorpusSnapshot(snapshot)).toEqual(snapshot)
+  return snapshot
 }
 function history() {
   return mount(GcRepositoryDiffPanel, {
@@ -195,7 +201,8 @@ describe('dependency integration', () => {
     store.startCorpusEvents()
     await flushPromises()
     if (errorHandler === undefined) throw new Error('Corpus error listener required')
-    errorHandler({ payload: { generation: SCHEDULER_GENERATION, status: null, error: { code: 'provider', message: 'startup sync failed', refusal: null } } })
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'startup sync failed'))
+    errorHandler({ payload: snapshot })
     const wrapper = history()
     await flushPromises()
     expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
@@ -253,7 +260,8 @@ describe('dependency integration', () => {
     const store = useDependencyInsightsStore()
     const pending = store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
     if (errorHandler === undefined) throw new Error('Corpus error listener required')
-    errorHandler({ payload: { generation: SCHEDULER_GENERATION, status: null, error: { code: 'provider', message: 'background sync failed', refusal: null } } })
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'background sync failed'))
+    errorHandler({ payload: snapshot })
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     response.resolve({ status: 'ok', data: corpusStatus() })
@@ -284,7 +292,8 @@ describe('dependency integration', () => {
     expect(new Set(initialSelectionIds).size).toBe(consumers.length)
     const initialStatusReads = commands.getAdvisoryCorpusStatus.mock.calls.length
     if (statusHandler === undefined) throw new Error('Corpus status listener required')
-    statusHandler({ payload: { generation: SCHEDULER_GENERATION, status: corpusStatus(), error: null } })
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(corpusStatus(), FIRST_SCHEDULER_GENERATION))
+    statusHandler({ payload: snapshot })
     await flushPromises()
     expect(commands.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(initialStatusReads)
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialSelectionIds.length + consumers.length)

@@ -1,6 +1,8 @@
-import type { DependencyComparison, DependencyInsight, DependencyAnalysisScope } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyAnalysisScope, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
 import type { DependencySelection } from '@/stores/dependencyInsights'
 
+export const FIRST_SCHEDULER_GENERATION = 1
+export const NEXT_SCHEDULER_GENERATION = 2
 export const dependencyScope: DependencyAnalysisScope = { selectionId: 'test-selection', generation: 1, headRevision: 'head', baseRevision: 'base', ecosystems: ['npm'] }
 export function dependencyInsight(name = 'example'): DependencyInsight {
   return {
@@ -19,6 +21,24 @@ export function dependencySelection(name = 'example'): DependencySelection {
 export function dependencyComparison(): DependencyComparison {
   return { baseProvenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }],
     headProvenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], introduced: [{ primary: 'OSV-1', aliases: [] }], fixed: [], unchanged: [], added: [], removed: [], incomparable: [] }
+}
+export function advisoryCorpusStatus(recordCount = 1): AdvisoryCorpusStatus {
+  return {
+    provenance: dependencyInsight().provenance,
+    recordCount,
+    occupiedBytes: recordCount,
+    budgetBytes: 1024,
+    countsByEcosystem: [{ ecosystem: 'npm', count: recordCount }],
+  }
+}
+export function scheduledCorpusSnapshot(
+  status: AdvisoryCorpusStatus | null = advisoryCorpusStatus(),
+  generation = FIRST_SCHEDULER_GENERATION,
+  message = 'scheduled sync failed',
+): ScheduledCorpusSnapshot {
+  return status === null
+    ? { generation, status: null, error: { code: 'provider', message, refusal: null } }
+    : { generation, status, error: null }
 }
 export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve: (value: T) => void = () => { throw new Error('Deferred promise not initialized') }

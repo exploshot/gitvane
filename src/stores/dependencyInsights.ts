@@ -313,14 +313,14 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.corpus = empty('loading')
       try {
         const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
-        if (generation !== this.corpusGeneration || request === null && this.schedulerFailed) return
+        if (generation !== this.corpusGeneration) return
+        this.schedulerFailed = false
         if (request !== null) {
-          this.schedulerFailed = false
           this.completeCorpusSync()
         }
         this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
       } catch (reason: unknown) {
-        if (request === null && generation === this.corpusGeneration && !this.schedulerFailed) {
+        if (request === null && generation === this.corpusGeneration) {
           this.corpus = failed(reason)
         } else if (request !== null) {
           if (generation === this.corpusGeneration) {

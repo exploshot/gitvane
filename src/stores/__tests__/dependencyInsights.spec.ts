@@ -2,18 +2,15 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
 import { bindCorpusHotLifecycle, useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { dependencyInsight, dependencySelection, dependencyComparison, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
+import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, deferred,
+  FIRST_SCHEDULER_GENERATION, NEXT_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
 
 const STATUS_TIMESTAMP_STEP_MILLIS = 1
-const FIRST_SCHEDULER_GENERATION = 1
-const NEXT_SCHEDULER_GENERATION = 2
-function statusSnapshot(status: AdvisoryCorpusStatus, generation = FIRST_SCHEDULER_GENERATION): ScheduledCorpusSnapshot {
-  return { generation, status, error: null }
-}
-function errorSnapshot(message: string, generation = FIRST_SCHEDULER_GENERATION): ScheduledCorpusSnapshot {
-  return { generation, status: null, error: { code: 'provider', message, refusal: null } }
+function validatedSnapshot(snapshot: ScheduledCorpusSnapshot): ScheduledCorpusSnapshot {
+  expect(api.validateScheduledCorpusSnapshot(snapshot)).toEqual(snapshot)
+  return snapshot
 }
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
 vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
@@ -75,8 +72,9 @@ describe('dependencyInsights store', () => {
     next.startCorpusEvents()
     await Promise.resolve()
     expect(tauri.listen).toHaveBeenCalledTimes(4)
-    const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }] }
-    for (const handler of handlers) if (handler.active && handler.event === ADVISORY_CORPUS_STATUS_EVENT) handler.callback({ payload: statusSnapshot(data) })
+    const data = advisoryCorpusStatus()
+    const scheduled = validatedSnapshot(scheduledCorpusSnapshot(data))
+    for (const handler of handlers) if (handler.active && handler.event === ADVISORY_CORPUS_STATUS_EVENT) handler.callback({ payload: scheduled })
     await Promise.resolve()
     expect(api.getAdvisoryCorpusStatus).not.toHaveBeenCalled()
     expect(store.corpus.data).toBeNull()
@@ -113,10 +111,8 @@ describe('dependencyInsights store', () => {
   it('pulls a scheduled failure emitted before listeners registered', async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.listen.mockResolvedValue(vi.fn())
-    vi.mocked(api.getScheduledAdvisoryCorpusStatus).mockResolvedValue({
-      generation: 1, status: null,
-      error: { code: 'provider', message: 'scheduled sync failed', refusal: null },
-    })
+    const scheduled = validatedSnapshot(scheduledCorpusSnapshot(null))
+    vi.mocked(api.getScheduledAdvisoryCorpusStatus).mockResolvedValue(scheduled)
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     await Promise.resolve()
@@ -127,6 +123,34 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.status).toBe('failed')
     store.$dispose()
   })
+  it('settles an explicit status request after a scheduled failure and rejects stale events', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    let errorEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
+      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
+      if (event === ADVISORY_CORPUS_ERROR_EVENT) errorEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const recovered = advisoryCorpusStatus(3)
+    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(recovered)
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    if (errorEvent === undefined || statusEvent === undefined) throw new Error('Corpus listeners required')
+    errorEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'scheduled sync failed')) })
+    expect(store.corpus.status).toBe('failed')
+    await store.loadCorpus()
+    expect(store.corpus.status).toBe('unknown')
+    expect(store.corpus.data).toEqual(recovered)
+    expect(store.schedulerFailed).toBe(false)
+    vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(recovered)
+    await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: recovered.budgetBytes, force: false })
+    expect(api.syncAdvisoryCorpus).toHaveBeenCalledOnce()
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(advisoryCorpusStatus(2), FIRST_SCHEDULER_GENERATION)) })
+    expect(store.corpus.data).toEqual(recovered)
+    store.$dispose()
+  })
   it('drops a pre sync status response when a newer scheduled snapshot arrives', async () => {
     tauri.isTauri.mockReturnValue(true)
     let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
@@ -135,16 +159,16 @@ describe('dependencyInsights store', () => {
       return Promise.resolve(vi.fn())
     })
     const old = deferred<AdvisoryCorpusStatus>()
-    const previous = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const previous = advisoryCorpusStatus()
     const fetchedAtMillis = previous.provenance.fetchedAtMillis
     if (fetchedAtMillis === null) throw new Error('Timestamp required')
-    const current = { ...previous, recordCount: 2, provenance: { ...previous.provenance, fetchedAtMillis: fetchedAtMillis + STATUS_TIMESTAMP_STEP_MILLIS } }
+    const current = { ...advisoryCorpusStatus(2), provenance: { ...previous.provenance, fetchedAtMillis: fetchedAtMillis + STATUS_TIMESTAMP_STEP_MILLIS } }
     vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(old.promise)
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     const pending = store.loadCorpus()
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: statusSnapshot(current) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(current)) })
     await Promise.resolve()
     old.resolve(previous)
     await pending
@@ -154,7 +178,7 @@ describe('dependencyInsights store', () => {
     store.$dispose()
   })
   it('counts an explicit sync response once', async () => {
-    const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const data = advisoryCorpusStatus()
     vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
     const store = useDependencyInsightsStore()
     const initial = store.corpusSyncGeneration
@@ -184,7 +208,7 @@ describe('dependencyInsights store', () => {
       return Promise.resolve(vi.fn())
     })
     const response = deferred<AdvisoryCorpusStatus>()
-    const base = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const base = advisoryCorpusStatus()
     const fetchedAtMillis = base.provenance.fetchedAtMillis
     if (fetchedAtMillis === null) throw new Error('Timestamp required')
     const background = { ...base, provenance: { ...base.provenance, fetchedAtMillis: fetchedAtMillis + STATUS_TIMESTAMP_STEP_MILLIS } }
@@ -197,7 +221,7 @@ describe('dependencyInsights store', () => {
     const initial = store.corpusSyncGeneration
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: base.budgetBytes, force: false })
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: statusSnapshot(background) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(background)) })
     response.resolve(explicit)
     await pending
     expect(store.corpusSyncGeneration).toBe(initial + DEPENDENCY_GENERATION_STEP)
@@ -211,8 +235,8 @@ describe('dependencyInsights store', () => {
       return Promise.resolve(vi.fn())
     })
     const response = deferred<AdvisoryCorpusStatus>()
-    const stale = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
-    const current = { ...stale, recordCount: 2 }
+    const stale = advisoryCorpusStatus()
+    const current = advisoryCorpusStatus(2)
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
     vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(current)
     const store = useDependencyInsightsStore()
@@ -220,7 +244,7 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: stale.budgetBytes, force: false })
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: statusSnapshot(current) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(current)) })
     await store.loadCorpus()
     expect(store.corpus.data).toEqual(current)
     response.resolve(stale)
@@ -235,13 +259,13 @@ describe('dependencyInsights store', () => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
-    const status = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const status = advisoryCorpusStatus()
     vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(status)
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     await store.loadCorpus()
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: statusSnapshot(status) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(status)) })
     await Promise.resolve()
     expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
@@ -256,14 +280,14 @@ describe('dependencyInsights store', () => {
     })
     const read = deferred<AdvisoryCorpusStatus>()
     vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(read.promise)
-    const status = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const status = advisoryCorpusStatus()
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     const initial = store.loadCorpus()
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: statusSnapshot(status) })
-    statusEvent({ payload: statusSnapshot({ ...status, recordCount: 3 }, NEXT_SCHEDULER_GENERATION) })
-    statusEvent({ payload: statusSnapshot({ ...status, recordCount: 2 }) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(status)) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(advisoryCorpusStatus(3), NEXT_SCHEDULER_GENERATION)) })
+    statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(advisoryCorpusStatus(2))) })
     expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
     read.resolve(status)
     await initial
@@ -285,7 +309,7 @@ describe('dependencyInsights store', () => {
     await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: errorSnapshot('background sync failed') })
+    errorEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(null, undefined, 'background sync failed')) })
     expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
@@ -303,7 +327,7 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: errorSnapshot('background sync failed') })
+    errorEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(null, undefined, 'background sync failed')) })
     response.reject(new Error('explicit sync failed'))
     await pending
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
@@ -318,14 +342,14 @@ describe('dependencyInsights store', () => {
       return Promise.resolve(vi.fn())
     })
     const response = deferred<AdvisoryCorpusStatus>()
-    const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const data = advisoryCorpusStatus()
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: errorSnapshot('background sync failed') })
+    errorEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(null, undefined, 'background sync failed')) })
     expect(store.corpus.status).toBe('failed')
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     response.resolve(data)

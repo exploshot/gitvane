@@ -33,7 +33,7 @@ const ROOT_WRITABLE_BY_OTHERS: &str = "writable by group or others";
 const ROOT_CHANGED: &str = "directory identity changed";
 const IDENTITY_PATH_MISMATCH: &str = "identity path does not match run directory";
 #[cfg(unix)]
-const OTHER_WRITE_BITS: u32 = (libc::S_IWGRP | libc::S_IWOTH) as u32;
+const OTHER_WRITE_BITS: u32 = 0o022;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorktreeIdentity {

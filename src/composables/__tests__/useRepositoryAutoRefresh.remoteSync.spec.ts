@@ -154,6 +154,29 @@ describe('remote invalidation settles the connection pill', () => {
     expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
   })
 
+  it('settles typed unavailable refresh failures and clears branch and remote availability', async () => {
+    const { store, remoteConnections } = setup()
+    await flushPromises()
+    store.$patch({ branchesLoaded: true, remoteEntriesLoaded: true,
+      refreshState: 'ready', refreshError: null })
+    vi.spyOn(store, 'refreshRepository').mockImplementation(async () => {
+      store.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session ended.' } })
+      return false
+    })
+
+    const event = invalidatedEvent('1')
+    remoteConnections.applyEvent(event)
+    callback({ payload: event })
+    await flushPromises()
+
+    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
+    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+    expect(store.branchesLoaded).toBe(false)
+    expect(store.remoteEntriesLoaded).toBe(false)
+    expect(store.refreshError?.code).toBe('repository_not_in_session')
+    expect(store.refreshState).toBe('error')
+  })
+
   it('never resurrects a disconnected endpoint that disconnected while the settling refresh was in flight', async () => {
     let resolveRefresh!: (value: boolean) => void
     const { store, remoteConnections } = setup()

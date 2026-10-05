@@ -11,7 +11,7 @@ import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -142,6 +142,7 @@ function createTabController(
           }
         }
         if (!refreshed && alive && current === generation && path === repoPath.value) {
+          if (settleUnavailableRefresh()) return
           pendingInvalidation = true
           deferred = !unblockedWhileRunning
         }
@@ -179,6 +180,7 @@ function createTabController(
             stackChecked = true
           }
         } else if (!refreshed && alive && current === generation && path === repoPath.value) {
+          if (settleUnavailableRefresh()) return
           pendingInvalidation = true
           deferred = !unblockedWhileRunning
         }
@@ -193,7 +195,7 @@ function createTabController(
         const tab = store.resolveTab(tabId)
         if (tab !== null) {
           const failure = refreshError(reason)
-          if (remote && failure.code === 'repository_not_in_session') {
+          if (remote && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
             pendingInvalidation = false
             closedEndpoint = path
             settleUnavailable(failure.message)
@@ -238,6 +240,8 @@ function createTabController(
       }
       tab.state.branchLoadError = unavailable
       tab.state.remoteEntriesError = unavailable
+      tab.state.branchesLoaded = false
+      tab.state.remoteEntriesLoaded = false
       tab.state.refreshError = unavailable
       tab.state.refreshState = 'error'
       if (tab.state.loadState === 'loading') {
@@ -245,6 +249,13 @@ function createTabController(
         tab.state.loadState = 'error'
       }
     }
+  }
+  function settleUnavailableRefresh(): boolean {
+    const failure = store.resolveTab(tabId)?.state.refreshError
+    if (failure === null || failure === undefined || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) return false
+    closedEndpoint = repoPath.value
+    settleUnavailable(failure.message)
+    return true
   }
   function notificationsUnavailable(): void {
     const tab = store.resolveTab(tabId)

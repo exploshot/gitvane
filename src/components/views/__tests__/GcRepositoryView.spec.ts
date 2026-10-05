@@ -196,6 +196,23 @@ describe('GcRepositoryView', () => {
     expect(wrapper.get('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
   })
 
+  it('offers remote reconnect when the unavailable reason is typed but connection health is connected', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const remoteConnections = useRemoteConnectionsStore(pinia)
+    store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: REPOSITORY_COPY.unavailableDetail } })
+    remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
+      endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      health: { status: 'connected' },
+    } } })
+    await nextTick()
+
+    expect(wrapper.get('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="remote-connection.banner"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
+  })
+
   it('shows a way out when an open repository disappears during refresh', async () => {
     const { store, wrapper, pinia } = mountView()
     const workspace = useWorkspaceStore(pinia)

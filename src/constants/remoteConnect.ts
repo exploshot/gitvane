@@ -297,6 +297,7 @@ export const REMOTE_CONNECTION_BANNER_COPY = {
   reconnecting: (host: string) => `Reconnecting to ${host}… Your unsent changes remain in this tab.`,
   transportLost: (host: string) => `Lost connection to ${host}. Data already loaded is kept - start a new connection to resume.`,
   requested: (host: string) => `Disconnected from ${host}. Data already loaded is kept.`,
+  repositoryUnavailable: (host: string) => `Repository access on ${host} is unavailable. Start a new connection to resume.`,
   connectAgain: 'Connect again',
   connectAgainPending: 'Connecting...',
 } as const

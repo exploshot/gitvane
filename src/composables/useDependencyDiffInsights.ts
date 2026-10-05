@@ -100,6 +100,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   const returnFocusTo = shallowRef<HTMLElement | null>(null)
   let selectionGeneration: number | null = null
   let generation = DEPENDENCY_GENERATION_INITIAL
+  let observedCorpusSyncGeneration = store.corpusSyncGeneration
   const eligible = computed(() => DEPENDENCY_SOURCE_FILES.some(name => input.value.path === name || input.value.path.endsWith(`/${name}`)))
   const scope = computed<DependencyAnalysisScope | null>(() => input.value.headRevision === null ? null : {
     selectionId, generation: DEPENDENCY_GENERATION_STEP,
@@ -278,8 +279,11 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   watch(() => store.corpusSyncGeneration, () => {
     if (!eligible.value) return
     const online = onlineEnabled.value
-    void analyze(online, true)
-    if (detailsOpen.value && store.selection !== null) void store.analyze(online)
+    while (observedCorpusSyncGeneration < store.corpusSyncGeneration) {
+      observedCorpusSyncGeneration += DEPENDENCY_GENERATION_STEP
+      void analyze(online, true)
+      if (detailsOpen.value && store.selection !== null) void store.analyze(online)
+    }
   })
   onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
   return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }

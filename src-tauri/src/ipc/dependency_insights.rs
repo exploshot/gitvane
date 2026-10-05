@@ -349,12 +349,11 @@ pub(crate) async fn scan_dependencies_online_impl(
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {
     let configured = settings().await?;
     let directory = service()?.directory.clone();
+    let ecosystems = configured.enabled_ecosystems;
+    let budget = configured.corpus_budget_bytes;
     dispatch::run_git_operation(GitOperationKind::Read, move || {
-        store::advisory::AdvisoryStore::open_with_budget(
-            &directory,
-            configured.corpus_budget_bytes,
-        )?
-        .status(now()?)
+        store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?
+            .status_for_ecosystems(now()?, &ecosystems)
     })
     .await
 }

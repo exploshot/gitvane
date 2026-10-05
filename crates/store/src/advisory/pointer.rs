@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
-use shared_types::{AdvisoryFreshness, AdvisorySourceKind, DEPENDENCY_ECOSYSTEMS};
+use shared_types::{AdvisoryFreshness, AdvisorySourceKind, DEPENDENCY_ECOSYSTEMS, Ecosystem};
 
 use super::{
     ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, StateConnection,
@@ -58,12 +58,19 @@ const POINTER_IDENTITY_DOMAIN: &[u8] = b"gitvane-advisory-pointer-v1";
 pub(super) fn corpus_identity(
     connection: &mut SqliteConnection,
 ) -> Result<(Option<String>, Option<i64>)> {
+    corpus_identity_for_ecosystems(connection, &DEPENDENCY_ECOSYSTEMS)
+}
+
+pub(super) fn corpus_identity_for_ecosystems(
+    connection: &mut SqliteConnection,
+    ecosystems: &[Ecosystem],
+) -> Result<(Option<String>, Option<i64>)> {
     let mut hasher = Sha256::new();
     hasher.update(POINTER_IDENTITY_DOMAIN);
     let mut revisions = Vec::new();
-    for ecosystem in DEPENDENCY_ECOSYSTEMS {
+    for ecosystem in ecosystems {
         hasher.update(ecosystem.name().as_bytes());
-        match queries::provenance(connection, ecosystem)? {
+        match queries::provenance(connection, *ecosystem)? {
             Some(row) => {
                 super::records::revision(&row.revision)?;
                 hasher.update(row.revision.as_bytes());

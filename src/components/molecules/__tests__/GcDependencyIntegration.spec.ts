@@ -102,6 +102,11 @@ describe('dependency integration', () => {
   it('only_fresh_corpus_is_configured_for_every_freshness_and_online_toggle', () => {
     const freshness: readonly (AdvisoryFreshness | null)[] = ['fresh', 'stale', 'absent', 'invalid', null]
     const toggles = [false, true] as const
+    const expectedCases = [
+      'fresh:false', 'fresh:true', 'stale:false', 'stale:true',
+      'absent:false', 'absent:true', 'invalid:false', 'invalid:true',
+      'null:false', 'null:true',
+    ]
     const checked: string[] = []
     for (const corpusFreshness of freshness) {
       for (const onlineScanEnabled of toggles) {
@@ -112,11 +117,8 @@ describe('dependency integration', () => {
         checked.push(`${corpusFreshness}:${onlineScanEnabled}`)
       }
     }
-    expect(checked).toEqual([
-      'fresh:false', 'fresh:true', 'stale:false', 'stale:true',
-      'absent:false', 'absent:true', 'invalid:false', 'invalid:true',
-      'null:false', 'null:true',
-    ])
+    expect(checked.length).toBeGreaterThanOrEqual(expectedCases.length)
+    expect(checked).toEqual(expectedCases)
   })
   it('reruns_open_dependency_analysis_after_corpus_sync', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,

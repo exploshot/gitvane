@@ -52,9 +52,10 @@ impl AdvisoryCorpusSync {
             ..DependencyInsightSettings::default()
         }
         .validated()?;
+        let ecosystems = request.ecosystems.clone();
         let mut session = Arc::clone(&self.state).lock_owned().await;
         let budget = request.budget_bytes;
-        for ecosystem in request.ecosystems {
+        for ecosystem in ecosystems.iter().copied() {
             let root = directory.clone();
             let previous = dispatch::run_git_operation(GitOperationKind::Read, move || {
                 store::advisory::AdvisoryStore::open_with_budget(&root, budget)?
@@ -134,7 +135,7 @@ impl AdvisoryCorpusSync {
         }
         dispatch::run_git_operation(GitOperationKind::Read, move || {
             let result = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?
-                .status(now()?);
+                .status_for_ecosystems(now()?, &ecosystems);
             drop(session);
             result
         })

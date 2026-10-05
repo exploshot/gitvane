@@ -510,6 +510,26 @@ fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
 }
 
 #[test]
+fn corpus_status_uses_only_enabled_ecosystems() {
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(2, false),
+        )
+        .expect("npm");
+    let status =
+        store.status_for_ecosystems(FETCHED_AT, &[Ecosystem::Npm]).expect("enabled npm snapshot");
+    assert_eq!(status.provenance.freshness, AdvisoryFreshness::Fresh);
+    assert_eq!(status.record_count, 2);
+    assert_eq!(status.counts_by_ecosystem.len(), 1);
+    assert_eq!(status.counts_by_ecosystem[0].ecosystem, Ecosystem::Npm);
+}
+
+#[test]
 fn conditional_revalidation_requires_the_installed_revision_and_preserves_records() {
     let dir = TempDir::new().expect("directory");
     let mut store = AdvisoryStore::open(dir.path()).expect("open");

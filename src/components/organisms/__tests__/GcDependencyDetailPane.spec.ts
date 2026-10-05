@@ -13,6 +13,7 @@ import type { DependencyTokenInteraction, DependencyDecorations } from '@/consta
 import type { AdvisoryCorpusStatus, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
 const LOCAL_TARGET: api.DependencyRepositoryTarget = { repoPath: '/repo', review: null }
+const EXPECTED_SCANS_AFTER_AUTOMATIC_AND_MANUAL = 2
 
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
@@ -256,7 +257,7 @@ it('refreshes selected details explicitly and keeps online scan gated by setting
   await flushPromises()
   await wrapper.get('[data-scan-dependency]').trigger('click')
   await flushPromises()
-  expect(api.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+  expect(api.scanDependenciesOnline).toHaveBeenCalledTimes(EXPECTED_SCANS_AFTER_AUTOMATIC_AND_MANUAL)
   expect(wrapper.text()).toContain('1.8.0')
   expect(wrapper.text()).toContain('Major upgrade available')
   expect(wrapper.get('[data-definition-section="manifest"]').text()).toContain('package.json')

@@ -859,8 +859,74 @@ async fn duplicate_non_tool_params_are_refused_without_forwarding() {
         .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
-    assert!(audit.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
     assert_eq!(observed.replies().await.len(), 1);
+}
+
+#[tokio::test]
+async fn batch_tool_calls_are_each_audited_once() {
+    const BATCH: &[u8] = br#"[{"id":2,"method":"tools/call","method":"ping","params":{"name":"repository_status","name":"commit_diff"}},{"id":3,"method":"tools/list"},{"id":4,"method":"tools/call","params":{"name":"repository_status"}}]"#;
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(BATCH));
+    let observed = channel.clone();
+    server(FakeAuthority::new(ToolDecision::Allowed), executor.clone(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|record| record.tool() == "unknown_tool"));
+    assert_eq!(observed.replies().await.len(), 1);
+}
+
+#[tokio::test]
+async fn batch_without_tool_calls_has_one_malformed_audit() {
+    const BATCH: &[u8] = br#"[{"id":2,"method":"tools/list"},42]"#;
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(BATCH));
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+}
+
+#[tokio::test]
+async fn parse_error_before_tool_method_has_one_malformed_audit() {
+    const INVALID_CALL: &[u8] = br#"{"jsonrpc":"2.0","id":2,"broken":[1,],"method":"tools/call","params":{"name":"repository_status"}}"#;
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(INVALID_CALL));
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
+}
+
+#[tokio::test]
+async fn parse_error_without_method_has_one_malformed_audit() {
+    const INVALID_MESSAGE: &[u8] = br#"{"jsonrpc":"2.0","id":2,"broken":[1,]}"#;
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(INVALID_MESSAGE));
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
 }
 
 #[tokio::test]

@@ -21,6 +21,7 @@ export default [
         before: 'readonly',
         after: 'readonly',
         beforeEach: 'readonly',
+        afterEach: 'readonly',
         document: 'readonly',
         window: 'readonly',
         Element: 'readonly',

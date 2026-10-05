@@ -60,7 +60,9 @@ pub enum RebaseCommand {
 pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
-        RebaseCommand::Run { upstream, onto } => run_rebase(target, &upstream, onto.as_deref()).await,
+        RebaseCommand::Run { upstream, onto } => {
+            run_rebase(target, &upstream, onto.as_deref()).await
+        }
         RebaseCommand::Continue => continue_rebase(target).await,
         RebaseCommand::Skip => skip_rebase(target).await,
         RebaseCommand::Abort => abort_rebase(target).await,
@@ -79,7 +81,11 @@ async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
     Output::new(PLAN_COMMAND, &result, text)
 }
 
-async fn run_rebase(target: &Target, upstream: &str, onto: Option<&str>) -> Result<Output, Failure> {
+async fn run_rebase(
+    target: &Target,
+    upstream: &str,
+    onto: Option<&str>,
+) -> Result<Output, Failure> {
     let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
     let newbase_oid = match onto {
         Some(revision) => Some(resolve_revision(target, RUN_COMMAND, revision).await?),

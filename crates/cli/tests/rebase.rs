@@ -289,7 +289,14 @@ fn rebase_run_onto_rewritten_base_replays_only_topic_commits() {
     let signature = signature();
     let rewritten_base = fixture
         .repo
-        .commit(None, &signature, &signature, REWRITTEN_BASE_MESSAGE, &upstream.tree().unwrap(), &[])
+        .commit(
+            None,
+            &signature,
+            &signature,
+            REWRITTEN_BASE_MESSAGE,
+            &upstream.tree().unwrap(),
+            &[],
+        )
         .unwrap();
     fixture.repo.reference(UPSTREAM_REF, rewritten_base, true, "rewrite upstream").unwrap();
 

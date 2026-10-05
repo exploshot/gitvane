@@ -1,4 +1,4 @@
-import type { IpcError, TrackerIssueListFailure, TrackerUnavailableReason } from '@/types/generated/bindings'
+import type { TrackerIssueListFailure, TrackerUnavailableReason } from '@/types/generated/bindings'
 import {
   REMOTE_SESSION_UNAVAILABLE_ERROR_CODES,
   REPOSITORY_ISSUES_COPY as copy,

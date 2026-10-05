@@ -269,6 +269,11 @@ fn de_tools<'de, D: Deserializer<'de>>(
     deserializer.deserialize_seq(ToolListVisitor)
 }
 
+fn valid_tool_list(tools: &[GitVaneTool]) -> bool {
+    tools.len() <= MAX_ROLE_TOOLS
+        && tools.iter().enumerate().all(|(index, tool)| !tools[..index].contains(tool))
+}
+
 fn valid_tool_path(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_TOOL_PATH_BYTES

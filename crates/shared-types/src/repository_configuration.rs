@@ -55,7 +55,6 @@ const HTTP_PROXY_PREFIX: &str = "http://127.0.0.1:";
 const IPV6_HTTP_PROXY_PREFIX: &str = "http://[::1]:";
 const LEGACY_REPOSITORY_CONFIGURATION_SCHEMA_VERSION: u16 = 1;
 const DIGEST_READ_CHUNK_BYTES: usize = 8192;
-const USER_EXECUTABLE_MODE_BIT: u32 = 0o100;
 const FIELD_LAYERS: &str = "layers";
 const FIELD_BRANCH_NAME: &str = "branchName";
 
@@ -518,7 +517,7 @@ fn open_repository_file(root: &OwnedFd, value: &str) -> Result<std::fs::File> {
     let stat = rustix::fs::fstat(&opened)
         .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
     if !rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file()
-        || stat.st_mode & USER_EXECUTABLE_MODE_BIT == 0
+        || !Mode::from_raw_mode(stat.st_mode).contains(Mode::XUSR)
     {
         return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
     }
@@ -700,15 +699,15 @@ impl McpServerDefinition {
         {
             return Ok(None);
         }
-        if !activation.active
-            || activation.repository_identity != repository_identity
-            || activation.server_id != self.id
+        if !activation.active()
+            || activation.repository_identity() != repository_identity
+            || activation.server_id() != self.id
         {
             return Ok(None);
         }
         let mut resources = self.open_repository_resources(root)?;
         let digest = self.digest_with_resources(&mut resources)?;
-        if activation.definition_digest != digest {
+        if activation.definition_digest() != digest {
             return Ok(None);
         }
         Ok(Some(resources))

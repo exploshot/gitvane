@@ -1182,7 +1182,7 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     std::fs::create_dir_all(&root).expect("worktree root");
     let identity = create_agent_worktree(
         fixture.path.to_str().expect("repository path"),
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1213,14 +1213,14 @@ async fn ambiguous_orphan_administrative_identity_is_refused() {
     let repository_path = fixture.path.to_str().expect("repository path");
     create_agent_worktree(
         repository_path,
-        &first_root,
+        &first_root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("first worktree ID"),
     )
     .expect("first orphan");
     create_agent_worktree(
         repository_path,
-        &second_root,
+        &second_root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("second worktree ID"),
     )
@@ -1244,7 +1244,7 @@ async fn reused_worktree_path_never_reattaches_old_run() {
     let repository_path = fixture.path.to_str().expect("repository path");
     let old = create_agent_worktree(
         repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("old worktree ID"),
     )
@@ -1260,10 +1260,11 @@ async fn reused_worktree_path_never_reattaches_old_run() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
         .await
         .expect("persist old identity");
-    remove_clean_agent_worktree(repository_path, &root, &old).expect("remove old worktree");
+    remove_clean_agent_worktree(repository_path, &root.join(prepared.run.run_id.to_hex()), &old)
+        .expect("remove old worktree");
     let replacement = create_agent_worktree(
         repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("replacement worktree ID"),
     )
@@ -1290,7 +1291,7 @@ async fn restored_exact_worktree_settles_previously_blocked_attempt() {
     let repository_path = fixture.path.to_str().expect("repository path");
     let identity = create_agent_worktree(
         repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1344,7 +1345,7 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     std::fs::remove_dir(&orphan_path).expect("remove unmatched directory");
     let identity = create_agent_worktree(
         path.to_str().expect("repository path"),
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1372,7 +1373,7 @@ async fn ownership_lists_verified_run_and_unowned_repository_worktree() {
     let repository_path = fixture.path.to_str().expect("repository path");
     let identity = create_agent_worktree(
         repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1420,7 +1421,7 @@ async fn ownership_rejects_reused_path_with_old_run_record() {
     let repository_path = fixture.path.to_str().expect("repository path");
     let old = create_agent_worktree(
         repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("old worktree ID"),
     )
@@ -1436,10 +1437,11 @@ async fn ownership_rejects_reused_path_with_old_run_record() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
         .await
         .expect("persist old identity");
-    remove_clean_agent_worktree(repository_path, &root, &old).expect("remove old worktree");
+    remove_clean_agent_worktree(repository_path, &root.join(prepared.run.run_id.to_hex()), &old)
+        .expect("remove old worktree");
     let replacement = create_agent_worktree(
         repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("replacement worktree ID"),
     )
@@ -1472,7 +1474,7 @@ async fn ownership_reports_vanished_worktree_and_repository() {
     let repository_path = fixture.path.to_str().expect("repository path").to_owned();
     let identity = create_agent_worktree(
         &repository_path,
-        &root,
+        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )

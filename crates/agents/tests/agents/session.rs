@@ -553,7 +553,7 @@ impl Fixture {
         repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT, &tree, &[]).expect("commit");
         let worktree = git_engine::create_agent_worktree(
             checkout.to_str().expect("checkout"),
-            &leased,
+            &leased.join(AgentRunId::from_bytes(RUN_BYTES).to_hex()),
             AgentRunId::from_bytes(RUN_BYTES),
             WorktreeId::from_bytes(WORKTREE_BYTES),
         )

@@ -9,6 +9,9 @@ license.workspace = true
 name = "git_engine"
 path = "src/lib.rs"
 
+[features]
+test-support = []
+
 [[bin]]
 name = "gitvane-structural-helper"
 path = "src/bin/gitvane-structural-helper.rs"
@@ -38,6 +41,7 @@ libc = { workspace = true }
 git2 = { workspace = true, features = ["vendored-openssl"] }
 
 [dev-dependencies]
+git-engine = { path = ".", features = ["test-support"] }
 redb = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
 shared-errors = { workspace = true }

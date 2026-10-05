@@ -28,6 +28,7 @@ const OWNER: &str = "agent";
 const TASK: &str = "task";
 const REPOSITORY_ID: &str = "/repository/common";
 const WORKTREE_PATH: &str = "/repository/runs/00000000000000000000000000000001";
+const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([1; 16])
@@ -325,6 +326,45 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
 }
 
 #[tokio::test]
+async fn another_runs_lease_cannot_create_worktree() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = scratch.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let root = scratch.path().join("runs");
+    std::fs::create_dir(&root).expect("run root");
+    let other_run_id = AgentRunId::from_bytes(OTHER_RUN_ID_BYTES);
+    let other_path = root.join(other_run_id.to_hex());
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    let repository_id_text = repository_id.to_str().expect("repository identity");
+    store
+        .insert_agent_run(record(RunState::Queued, repository_id_text, None))
+        .await
+        .expect("insert run");
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare run");
+    let lease = Arc::new(permit(&repository_id, &other_path, FIRST_FENCE));
+    let lifecycle = lifecycle(Arc::clone(&store));
+    assert!(matches!(
+        lifecycle
+            .create_worktree(
+                run_id(),
+                prepared.run.revision,
+                RepositoryLeaseScope {
+                    repository_path: repository_path.to_str().expect("repository path"),
+                    permit: &lease,
+                },
+                worktree_id(),
+                NEXT_TIME,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    assert!(!root.join(run_id().to_hex()).exists());
+    assert!(!other_path.exists());
+}
+
+#[tokio::test]
 async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
     let scratch = tempfile::tempdir().expect("scratch");
     let repository_path = scratch.path().join("repository");
@@ -355,7 +395,6 @@ async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
             recorded,
             RepositoryLeaseScope {
                 repository_path: repository_path.to_str().expect("UTF-8 checkout"),
-                leased_root: &runs_root,
                 permit: &lease,
             },
             ReconcileObservation::LostHandle,
@@ -381,11 +420,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let blocked = lifecycle
         .reconcile_one(
             prepared.clone(),
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -396,11 +431,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let repeated = lifecycle
         .reconcile_one(
             blocked.clone(),
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -410,11 +441,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let failed = lifecycle
         .reconcile_one(
             blocked,
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -435,11 +462,7 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
     let failed = lifecycle
         .reconcile_one(
             prepared,
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -536,7 +559,6 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
                 prepared.run.revision,
                 RepositoryLeaseScope {
                     repository_path: repository_path.to_str().expect("UTF-8 checkout"),
-                    leased_root: &runs_root,
                     permit: &lease,
                 },
                 NEXT_TIME,
@@ -641,11 +663,7 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
         lifecycle
             .reconcile_one(
                 initial,
-                RepositoryLeaseScope {
-                    repository_path: REPOSITORY_ID,
-                    leased_root: Path::new("/repository/runs"),
-                    permit: &matching,
-                },
+                RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &matching },
                 ReconcileObservation::LiveOwner,
                 NEXT_TIME,
             )
@@ -657,11 +675,7 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
         lifecycle
             .reconcile_one(
                 prepared,
-                RepositoryLeaseScope {
-                    repository_path: REPOSITORY_ID,
-                    leased_root: Path::new("/repository/runs"),
-                    permit: &stale,
-                },
+                RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &stale },
                 ReconcileObservation::LiveOwner,
                 NEXT_TIME,
             )

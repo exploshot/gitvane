@@ -77,6 +77,8 @@ pub use agent_worktrees::{
     AgentWorktreeIdentity, AgentWorktreeInspection, create_agent_worktree, identify_agent_worktree,
     inspect_agent_worktree, remove_clean_agent_worktree,
 };
+#[cfg(feature = "test-support")]
+pub use agent_worktrees::{create_agent_worktree_with_hook, remove_clean_agent_worktree_with_hook};
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,

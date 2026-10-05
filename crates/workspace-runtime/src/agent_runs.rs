@@ -62,7 +62,6 @@ struct LiveRun {
     handle: Arc<RunHandle>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_path: String,
-    root: PathBuf,
 }
 
 struct RunGrant {
@@ -76,6 +75,7 @@ struct RunGrant {
 struct RunWorktreeAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
+    run_id: AgentRunId,
     identity: AgentWorktreeIdentity,
     repository_path: String,
     root: PathBuf,
@@ -122,7 +122,11 @@ impl WorktreeAuthority for RunWorktreeAuthority {
         self.scope
             .validate_repository_admission(&self.admission)
             .map_err(|_| LeaseError::AuthorityRefused)?;
-        inspect_agent_worktree(&self.repository_path, &self.root, &self.identity)
+        let lease_path = self.root.join(self.run_id.to_hex());
+        if self.identity.canonical_path != lease_path {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        inspect_agent_worktree(&self.repository_path, &lease_path, &self.identity)
             .map_err(|_| LeaseError::AuthorityRefused)?;
         Ok(())
     }
@@ -449,7 +453,6 @@ impl RunServices {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
-        let root = grant.root.clone();
         let prepared = self
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
@@ -460,7 +463,7 @@ impl RunServices {
                 let handle = Arc::new(handle);
                 self.live.lock().await.insert(
                     run_id,
-                    LiveRun { handle: Arc::clone(&handle), permit, repository_path, root },
+                    LiveRun { handle: Arc::clone(&handle), permit, repository_path },
                 );
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
@@ -575,11 +578,7 @@ impl RunServices {
                 .create_worktree(
                     run_id,
                     prepared.run.revision,
-                    RepositoryLeaseScope {
-                        repository_path: &repository_path,
-                        leased_root: &root,
-                        permit: &permit,
-                    },
+                    RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
                     WorktreeId::generate()?,
                     now_ms()?.max(prepared.run.updated_at_ms),
                 )
@@ -601,6 +600,7 @@ impl RunServices {
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
             admission,
+            run_id,
             identity: identity.clone(),
             repository_path: repository_path.clone(),
             root: root.clone(),
@@ -720,6 +720,7 @@ impl RunServices {
         }
         let mut rows = Vec::with_capacity(worktrees.len());
         let mut listed_paths = HashSet::with_capacity(worktrees.len());
+        let trusted_root = self.run_root()?;
         for worktree in worktrees {
             listed_paths.insert(worktree.path.clone());
             let mut availability = if worktree.prunable
@@ -738,14 +739,17 @@ impl RunServices {
                     let worktree_id = record.run.worktree_id.ok_or_else(persistence)?;
                     let admin_identity =
                         record.worktree_admin_identity.as_ref().ok_or_else(persistence)?;
-                    let root = Path::new(&worktree.path).parent().ok_or_else(persistence)?;
                     let identity = AgentWorktreeIdentity {
                         repository_id: repository_id.clone(),
                         worktree_id,
                         canonical_path: PathBuf::from(&worktree.path),
                         admin_identity: admin_identity.clone(),
                     };
-                    match inspect_agent_worktree(&repository_path, root, &identity) {
+                    match inspect_agent_worktree(
+                        &repository_path,
+                        &trusted_root.join(record.run.run_id.to_hex()),
+                        &identity,
+                    ) {
                         Ok(_) => {
                             if owner.is_some() {
                                 return Err(persistence());
@@ -861,11 +865,7 @@ impl RunServices {
             .resume(
                 run_id,
                 revision,
-                RepositoryLeaseScope {
-                    repository_path: &repository_path,
-                    leased_root: &root,
-                    permit: &permit,
-                },
+                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
                 now_ms()?.max(record.run.updated_at_ms),
             )
             .await?;
@@ -1175,11 +1175,7 @@ impl RunServices {
             .recover_orphan(
                 record.run.run_id,
                 record.run.revision,
-                RepositoryLeaseScope {
-                    repository_path: &repository_path,
-                    leased_root: &root,
-                    permit: &permit,
-                },
+                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
                 now_ms()?.max(record.run.updated_at_ms),
             )
             .await?;
@@ -1214,7 +1210,7 @@ impl RunServices {
             return record.run.worktree_id.is_some();
         };
         let worktree = Path::new(path);
-        let Some(root) = worktree.parent() else {
+        let Ok(root) = self.run_root() else {
             return true;
         };
         let Ok(repository_path) =
@@ -1231,7 +1227,8 @@ impl RunServices {
             canonical_path: worktree.to_path_buf(),
             admin_identity: admin.to_owned(),
         };
-        inspect_agent_worktree(repository_path, root, &identity).is_err()
+        inspect_agent_worktree(repository_path, &root.join(record.run.run_id.to_hex()), &identity)
+            .is_err()
     }
 
     fn owner_live(&self, record: &AgentRunRecord) -> Result<bool> {
@@ -1430,11 +1427,7 @@ impl RunServices {
             .cleanup(
                 run_id,
                 current.run.revision,
-                RepositoryLeaseScope {
-                    repository_path: &repository_path,
-                    leased_root: &root,
-                    permit: &permit,
-                },
+                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
                 proof,
                 now_ms()?.max(current.run.updated_at_ms),
             )
@@ -1463,11 +1456,7 @@ async fn cleanup_live(
         .cleanup(
             run_id,
             settled.run.revision,
-            RepositoryLeaseScope {
-                repository_path: &entry.repository_path,
-                leased_root: &entry.root,
-                permit: &entry.permit,
-            },
+            RepositoryLeaseScope { repository_path: &entry.repository_path, permit: &entry.permit },
             stop,
             now_ms()?.max(settled.run.updated_at_ms),
         )

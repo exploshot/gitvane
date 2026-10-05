@@ -9,9 +9,6 @@ pub use account_registry::{
 pub mod agent_lease;
 pub mod agent_runtime;
 pub mod agent_tooling;
-#[cfg(test)]
-#[path = "../tests/agent_tooling.rs"]
-mod agent_tooling_tests;
 pub mod microvm;
 pub use agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,

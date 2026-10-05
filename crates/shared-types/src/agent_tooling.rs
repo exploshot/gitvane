@@ -1,8 +1,6 @@
 use crate::{AccountId, AccountToolKind, AgentRunId};
 use serde::de::Error as DeError;
-use serde::ser::{Error as SerError, SerializeStruct};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{Error, Result};
 use specta::Type;
 
@@ -14,6 +12,11 @@ pub const MAX_TOOL_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_TOOL_CALL_ELAPSED_MS: u64 = 86_400_000;
 pub const TOOL_DIGEST_HEX_BYTES: usize = 64;
 pub const MAX_ROLE_TOOLS: usize = 5;
+pub const MAX_TOOL_PATH_BYTES: usize = 4096;
+pub const MAX_TOOL_TEXT_BYTES: usize = 4096;
+pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_BYTES;
+pub const SHA1_OID_HEX_BYTES: usize = 40;
+pub const SHA256_OID_HEX_BYTES: usize = 64;
 
 fn invalid(field: &'static str) -> Error {
     Error::Validation { reason: format!("invalid agent tooling {field}") }
@@ -122,6 +125,17 @@ fn valid_tool_list(tools: &[GitVaneTool]) -> bool {
         && tools.iter().enumerate().all(|(index, tool)| !tools[..index].contains(tool))
 }
 
+fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
+    use GitVaneTool::{
+        CommitDiff, CommitProposal, ConflictProposal, RepositoryStatus, ReviewSuggestionDraft,
+    };
+    match role {
+        AgentRole::Author => &[RepositoryStatus, CommitDiff, CommitProposal],
+        AgentRole::Reviewer => &[RepositoryStatus, CommitDiff, ReviewSuggestionDraft],
+        AgentRole::Conflict => &[RepositoryStatus, CommitDiff, ConflictProposal],
+    }
+}
+
 fn de_tools<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Vec<GitVaneTool>, D::Error> {
@@ -132,42 +146,100 @@ fn de_tools<'de, D: Deserializer<'de>>(
     Ok(tools)
 }
 
-fn sensitive_key(key: &str) -> bool {
-    let normalized: String =
-        key.chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).collect();
-    ["secret", "token", "password", "credential", "authorization", "apikey", "privatekey", "cookie"]
-        .iter()
-        .any(|needle| normalized.contains(needle))
+fn valid_tool_path(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_TOOL_PATH_BYTES
+        && !value.starts_with('/')
+        && !value.contains('\\')
+        && !value.chars().any(char::is_control)
+        && value.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn valid_payload(value: &Value) -> bool {
-    let Ok(encoded) = serde_json::to_vec(value) else { return false };
-    if encoded.len() > MAX_TOOL_PAYLOAD_BYTES {
-        return false;
-    }
-    let mut pending = vec![value];
-    while let Some(current) = pending.pop() {
-        match current {
-            Value::Object(fields) => {
-                if fields.keys().any(|key| sensitive_key(key)) {
-                    return false;
-                }
-                pending.extend(fields.values());
+fn valid_tool_text(value: &str, max_bytes: usize) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= max_bytes
+        && !value.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+}
+
+fn valid_tool_oid(value: &str) -> bool {
+    matches!(value.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
+        && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+macro_rules! tool_string {
+    ($name:ident, $check:expr) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+        #[specta(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(value: String) -> Result<Self> {
+                Self::try_from(value)
             }
-            Value::Array(values) => pending.extend(values),
-            _ => {}
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
         }
-    }
-    true
+
+        impl TryFrom<String> for $name {
+            type Error = Error;
+
+            fn try_from(value: String) -> Result<Self> {
+                if !($check)(&value) {
+                    return Err(invalid(stringify!($name)));
+                }
+                Ok(Self(value))
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> std::result::Result<Self, D::Error> {
+                struct TextVisitor;
+
+                impl<'de> serde::de::Visitor<'de> for TextVisitor {
+                    type Value = $name;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        formatter.write_str(stringify!($name))
+                    }
+
+                    fn visit_str<E: serde::de::Error>(
+                        self,
+                        value: &str,
+                    ) -> std::result::Result<Self::Value, E> {
+                        if !($check)(value) {
+                            return Err(E::custom(concat!("invalid ", stringify!($name))));
+                        }
+                        Ok($name(value.to_owned()))
+                    }
+
+                    fn visit_borrowed_str<E: serde::de::Error>(
+                        self,
+                        value: &'de str,
+                    ) -> std::result::Result<Self::Value, E> {
+                        self.visit_str(value)
+                    }
+                }
+
+                deserializer.deserialize_str(TextVisitor)
+            }
+        }
+    };
 }
 
-fn de_payload<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Value, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    if !valid_payload(&value) {
-        return Err(D::Error::custom("invalid tool payload"));
-    }
-    Ok(value)
-}
+tool_string!(ToolPath, valid_tool_path);
+tool_string!(ToolOid, valid_tool_oid);
+tool_string!(ToolText, |value| valid_tool_text(value, MAX_TOOL_TEXT_BYTES));
+tool_string!(ToolPatch, |value| valid_tool_text(value, MAX_TOOL_PATCH_BYTES));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -196,12 +268,32 @@ pub enum ToolApprovalScope {
     Global,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RoleToolTemplate {
     pub role: AgentRole,
-    #[serde(deserialize_with = "de_tools")]
     pub tools: Vec<GitVaneTool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireRoleToolTemplate {
+    role: AgentRole,
+    #[serde(deserialize_with = "de_tools")]
+    tools: Vec<GitVaneTool>,
+}
+
+impl<'de> Deserialize<'de> for RoleToolTemplate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let wire = WireRoleToolTemplate::deserialize(deserializer)?;
+        let expected = role_tools(wire.role);
+        if wire.tools.len() != expected.len()
+            || expected.iter().any(|tool| !wire.tools.contains(tool))
+        {
+            return Err(D::Error::custom("invalid role tool set"));
+        }
+        Ok(Self { role: wire.role, tools: wire.tools })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -229,7 +321,7 @@ pub enum ToolDecisionSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum ToolDecision {
     Allowed,
     Denied { source: ToolDecisionSource },
@@ -346,70 +438,65 @@ pub struct ModelProvenance {
     pub mcp_protocol_version: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Type)]
-pub struct ToolCallInput {
-    pub name: GitVaneTool,
-    pub arguments: Value,
-}
-
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WireToolCallInput {
-    name: GitVaneTool,
-    #[serde(deserialize_with = "de_payload")]
-    arguments: Value,
+pub struct RepositoryStatusRequest {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitDiffRequest {
+    pub path: ToolPath,
 }
 
-impl<'de> Deserialize<'de> for ToolCallInput {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let wire = WireToolCallInput::deserialize(deserializer)?;
-        Ok(Self { name: wire.name, arguments: wire.arguments })
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewSuggestionDraftRequest {
+    pub path: ToolPath,
+    pub expected_base_oid: ToolOid,
+    pub body: ToolText,
 }
 
-impl Serialize for ToolCallInput {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        if !valid_payload(&self.arguments) {
-            return Err(S::Error::custom("invalid tool payload"));
-        }
-        let mut record = serializer.serialize_struct("ToolCallInput", 2)?;
-        record.serialize_field("name", &self.name)?;
-        record.serialize_field("arguments", &self.arguments)?;
-        record.end()
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitProposalRequest {
+    pub expected_base_oid: ToolOid,
+    pub message: ToolText,
 }
 
-#[derive(Debug, Clone, PartialEq, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConflictProposalRequest {
+    pub path: ToolPath,
+    pub expected_base_oid: ToolOid,
+    pub resolution: ToolText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "name", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToolCallInput {
+    RepositoryStatus(RepositoryStatusRequest),
+    CommitDiff(CommitDiffRequest),
+    ReviewSuggestionDraft(ReviewSuggestionDraftRequest),
+    CommitProposal(CommitProposalRequest),
+    ConflictProposal(ConflictProposalRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToolResult {
+    RepositoryStatus { clean: bool },
+    CommitDiff { patch: ToolPatch },
+    ReviewSuggestionDraft { draft_id: ToolText },
+    CommitProposal { proposal_id: ToolText },
+    ConflictProposal { proposal_id: ToolText },
+    Rejected { reason: ToolText },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolCallOutput {
-    pub content: Value,
+    pub content: ToolResult,
     pub is_error: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WireToolCallOutput {
-    #[serde(deserialize_with = "de_payload")]
-    content: Value,
-    is_error: bool,
-}
-
-impl<'de> Deserialize<'de> for ToolCallOutput {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let wire = WireToolCallOutput::deserialize(deserializer)?;
-        Ok(Self { content: wire.content, is_error: wire.is_error })
-    }
-}
-
-impl Serialize for ToolCallOutput {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        if !valid_payload(&self.content) {
-            return Err(S::Error::custom("invalid tool payload"));
-        }
-        let mut record = serializer.serialize_struct("ToolCallOutput", 2)?;
-        record.serialize_field("content", &self.content)?;
-        record.serialize_field("isError", &self.is_error)?;
-        record.end()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -433,6 +520,40 @@ pub struct ToolGrantPreviewDecision {
     pub decision: ToolDecision,
 }
 
+fn de_policy_decisions<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<ToolGrantPreviewDecision>, D::Error> {
+    struct PolicyDecisionVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for PolicyDecisionVisitor {
+        type Value = Vec<ToolGrantPreviewDecision>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a bounded set of policy decisions")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut decisions = Vec::new();
+            while let Some(decision) = sequence.next_element::<ToolGrantPreviewDecision>()? {
+                if decisions.len() == MAX_ROLE_TOOLS
+                    || decisions
+                        .iter()
+                        .any(|seen: &ToolGrantPreviewDecision| seen.tool == decision.tool)
+                {
+                    return Err(A::Error::custom("invalid policy decision set"));
+                }
+                decisions.push(decision);
+            }
+            Ok(decisions)
+        }
+    }
+
+    deserializer.deserialize_seq(PolicyDecisionVisitor)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunToolGrantPreview {
@@ -440,6 +561,7 @@ pub struct RunToolGrantPreview {
     #[serde(deserialize_with = "de_fence")]
     pub fence: u64,
     pub role_template: RoleToolTemplate,
+    #[serde(deserialize_with = "de_policy_decisions")]
     pub policy_decisions: Vec<ToolGrantPreviewDecision>,
     #[serde(deserialize_with = "de_identifier")]
     pub server: String,

@@ -1,13 +1,22 @@
-use crate::{
-    AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal, McpServerActivation,
-    ModelProvenance, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallInput,
-    ToolCallOutput, ToolCallRecord,
-};
 use serde_json::{Value, json};
+use shared_types::{
+    AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal, McpServerActivation,
+    ModelProvenance, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
+    ToolCallInput, ToolCallOutput, ToolCallRecord,
+};
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const ACCOUNT_ID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn reviewer_template() -> Value {
+    json!({"role": "reviewer", "tools": ["repository_status", "commit_diff", "review_suggestion_draft"]})
+}
+
+fn preview() -> Value {
+    json!({"runId": RUN_ID, "fence": 1, "roleTemplate": reviewer_template(), "policyDecisions": [{"tool": "commit_diff", "decision": "allowed"}], "server": "gitvane", "configurationDigest": DIGEST})
+}
 
 fn enum_variants(name: &str) -> Vec<String> {
     let syntax = syn::parse_file(include_str!("../src/agent_tooling.rs")).unwrap();
@@ -64,19 +73,18 @@ fn provenance() -> Value {
 fn closed_catalog_counts_precede_policy_set_checks() {
     let tools = enum_variants("GitVaneTool");
     let roles = enum_variants("AgentRole");
-    assert_eq!(tools.len(), 5);
-    assert_eq!(roles.len(), 3);
-    assert_eq!(
-        tools,
-        [
-            "RepositoryStatus",
-            "CommitDiff",
-            "ReviewSuggestionDraft",
-            "CommitProposal",
-            "ConflictProposal"
-        ]
-    );
-    assert_eq!(roles, ["Author", "Reviewer", "Conflict"]);
+    let expected_tools = [
+        "RepositoryStatus",
+        "CommitDiff",
+        "ReviewSuggestionDraft",
+        "CommitProposal",
+        "ConflictProposal",
+    ];
+    let expected_roles = ["Author", "Reviewer", "Conflict"];
+    assert_eq!(tools.len(), expected_tools.len());
+    assert_eq!(roles.len(), expected_roles.len());
+    assert_eq!(tools, expected_tools);
+    assert_eq!(roles, expected_roles);
     let wire_names = [
         (GitVaneTool::RepositoryStatus, "repository_status"),
         (GitVaneTool::CommitDiff, "commit_diff"),
@@ -84,7 +92,7 @@ fn closed_catalog_counts_precede_policy_set_checks() {
         (GitVaneTool::CommitProposal, "commit_proposal"),
         (GitVaneTool::ConflictProposal, "conflict_proposal"),
     ];
-    assert_eq!(wire_names.len(), 5);
+    assert_eq!(wire_names.len(), tools.len());
     for (tool, name) in wire_names {
         assert_eq!(serde_json::to_value(tool).unwrap(), json!(name));
     }
@@ -104,7 +112,6 @@ fn session_ids_reject_malformed_and_oversized_values() {
     assert_eq!(valid.as_str(), "session_123");
     assert_eq!(serde_json::to_value(&valid).unwrap(), json!("session_123"));
     let invalid = ["", "../escape", "with space", "a\n", "a/b"];
-    assert_eq!(invalid.len(), 5);
     for id in invalid {
         assert!(CliSessionId::new(id.to_owned()).is_err());
         assert!(serde_json::from_value::<CliSessionId>(json!(id)).is_err());
@@ -136,7 +143,6 @@ fn grant_and_audit_fields_reject_bad_ids_digests_and_limits() {
         ),
         ("expiresAtMs", json!(0)),
     ];
-    assert_eq!(invalid_grants.len(), 6);
     for (field, value) in invalid_grants {
         let mut document = grant();
         document[field] = value;
@@ -150,7 +156,6 @@ fn grant_and_audit_fields_reject_bad_ids_digests_and_limits() {
         ("resultSha256", json!("not-a-digest")),
         ("elapsedMs", json!(86_400_001)),
     ];
-    assert_eq!(invalid_records.len(), 6);
     for (field, value) in invalid_records {
         let mut document = call_record();
         document[field] = value;
@@ -164,14 +169,13 @@ fn wire_structs_reject_unknown_fields() {
         grant(),
         call_record(),
         provenance(),
-        json!({"role": "reviewer", "tools": ["repository_status"]}),
-        json!({"name": "commit_diff", "arguments": {}}),
-        json!({"content": {}, "isError": false}),
+        reviewer_template(),
+        json!({"name": "commit_diff", "arguments": {"path": "src/lib.rs"}}),
+        json!({"content": {"kind": "repository_status", "data": {"clean": true}}, "isError": false}),
         json!({"repositoryIdentity": "directory:1:2", "serverId": "test", "definitionDigest": DIGEST, "active": true, "updatedAtMs": 1}),
-        json!({"runId": RUN_ID, "fence": 1, "roleTemplate": {"role": "reviewer", "tools": []}, "policyDecisions": [], "server": "gitvane", "configurationDigest": DIGEST}),
+        preview(),
         json!({"kind": "rate", "reset": "absent", "source": "codex"}),
     ];
-    assert_eq!(documents.len(), 9);
     let mut unknown: Vec<Value> = documents.to_vec();
     for document in &mut unknown {
         document["apiKey"] = json!("secret");
@@ -179,7 +183,7 @@ fn wire_structs_reject_unknown_fields() {
     assert!(serde_json::from_value::<RunToolGrant>(unknown[0].clone()).is_err());
     assert!(serde_json::from_value::<ToolCallRecord>(unknown[1].clone()).is_err());
     assert!(serde_json::from_value::<ModelProvenance>(unknown[2].clone()).is_err());
-    assert!(serde_json::from_value::<crate::RoleToolTemplate>(unknown[3].clone()).is_err());
+    assert!(serde_json::from_value::<RoleToolTemplate>(unknown[3].clone()).is_err());
     assert!(serde_json::from_value::<ToolCallInput>(unknown[4].clone()).is_err());
     assert!(serde_json::from_value::<ToolCallOutput>(unknown[5].clone()).is_err());
     assert!(serde_json::from_value::<McpServerActivation>(unknown[6].clone()).is_err());
@@ -191,40 +195,64 @@ fn wire_structs_reject_unknown_fields() {
 
 #[test]
 fn tool_payloads_reject_nested_secrets_and_oversized_content() {
-    let input =
-        ToolCallInput { name: GitVaneTool::CommitDiff, arguments: json!({"path": "src/lib.rs"}) };
-    assert_eq!(
-        serde_json::from_value::<ToolCallInput>(serde_json::to_value(&input).unwrap()).unwrap(),
-        input
-    );
-    let output = ToolCallOutput { content: json!({"ok": true}), is_error: false };
-    assert_eq!(
-        serde_json::from_value::<ToolCallOutput>(serde_json::to_value(&output).unwrap()).unwrap(),
-        output
-    );
-    let secret_keys = ["apiKey", "access_token", "Authorization", "nestedCredential", "password"];
-    assert_eq!(secret_keys.len(), 5);
-    for key in secret_keys {
-        let mut secret = input.clone();
-        secret.arguments = json!({"nested": {key: "sensitive"}});
-        assert!(serde_json::to_value(&secret).is_err());
-        assert!(
-            serde_json::from_value::<ToolCallInput>(
-                json!({"name": "commit_diff", "arguments": secret.arguments})
-            )
-            .is_err()
-        );
-        let secret_output = ToolCallOutput { content: json!({key: "sensitive"}), is_error: true };
-        assert!(serde_json::to_value(&secret_output).is_err());
+    let inputs = [
+        json!({"name": "repository_status", "arguments": {}}),
+        json!({"name": "commit_diff", "arguments": {"path": "src/lib.rs"}}),
+        json!({"name": "review_suggestion_draft", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}),
+        json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": "message"}}),
+        json!({"name": "conflict_proposal", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}),
+    ];
+    assert_eq!(inputs.len(), enum_variants("ToolCallInput").len());
+    for mut input in inputs {
+        let parsed: ToolCallInput = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), input);
+        input["arguments"]["value"] = json!("secret");
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
     }
-    let oversized = ToolCallOutput { content: json!("x".repeat(65_537)), is_error: true };
-    assert!(serde_json::to_value(&oversized).is_err());
-    assert!(
-        serde_json::from_value::<ToolCallOutput>(
-            json!({"content": "x".repeat(65_537), "isError": true})
-        )
-        .is_err()
-    );
+    let outputs = [
+        json!({"kind": "repository_status", "data": {"clean": true}}),
+        json!({"kind": "commit_diff", "data": {"patch": "diff"}}),
+        json!({"kind": "review_suggestion_draft", "data": {"draft_id": "draft"}}),
+        json!({"kind": "commit_proposal", "data": {"proposal_id": "proposal"}}),
+        json!({"kind": "conflict_proposal", "data": {"proposal_id": "proposal"}}),
+        json!({"kind": "rejected", "data": {"reason": "denied"}}),
+    ];
+    assert_eq!(outputs.len(), enum_variants("ToolResult").len());
+    for content in outputs {
+        let output = json!({"content": content, "isError": false});
+        let parsed: ToolCallOutput = serde_json::from_value(output.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), output);
+        for key in ["value", "token", "nested"] {
+            let mut secret = output.clone();
+            secret["content"]["data"][key] = json!("secret");
+            assert!(serde_json::from_value::<ToolCallOutput>(secret).is_err());
+        }
+    }
+    let oversized = json!({"content": {"kind": "commit_diff", "data": {"patch": "x".repeat(shared_types::agent_tooling::MAX_TOOL_PATCH_BYTES + 1)}}, "isError": false});
+    assert!(serde_json::from_str::<ToolCallOutput>(&oversized.to_string()).is_err());
+    let oversized_input = json!({"name": "review_suggestion_draft", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "x".repeat(shared_types::agent_tooling::MAX_TOOL_TEXT_BYTES + 1)}});
+    assert!(serde_json::from_str::<ToolCallInput>(&oversized_input.to_string()).is_err());
+}
+
+#[test]
+fn payload_wire_types_do_not_deserialize_unbounded_json_trees() {
+    let syntax = syn::parse_file(include_str!("../src/agent_tooling.rs")).unwrap();
+    let input = syntax
+        .items
+        .iter()
+        .find(|item| matches!(item, syn::Item::Enum(item) if item.ident == "ToolCallInput"));
+    assert!(input.is_some());
+    let output = syntax.items.iter().find_map(|item| match item {
+        syn::Item::Struct(item) if item.ident == "ToolCallOutput" => Some(item),
+        _ => None,
+    });
+    let content = output
+        .expect("tool output exists")
+        .fields
+        .iter()
+        .find(|field| field.ident.as_ref().is_some_and(|ident| ident == "content"))
+        .expect("content field exists");
+    assert!(matches!(&content.ty, syn::Type::Path(path) if path.path.is_ident("ToolResult")));
 }
 
 #[test]
@@ -232,11 +260,10 @@ fn model_limits_events_activation_and_preview_round_trip() {
     let valid = [
         provenance(),
         json!({"repositoryIdentity": "directory:1:2", "serverId": "test", "definitionDigest": DIGEST, "active": true, "updatedAtMs": 1}),
-        json!({"runId": RUN_ID, "fence": 1, "roleTemplate": {"role": "reviewer", "tools": ["commit_diff"]}, "policyDecisions": [{"tool": "commit_diff", "decision": "allowed"}], "server": "gitvane", "configurationDigest": DIGEST}),
+        preview(),
         json!({"started": {"modelId": "model-1", "cliVersion": "1.2.3", "sessionId": "session_1"}}),
         json!({"limit": {"kind": "rate", "reset": {"stated": {"atMs": 1_700_000_000_000_i64}}, "source": "codex"}}),
     ];
-    assert_eq!(valid.len(), 5);
     assert_eq!(
         serde_json::to_value(serde_json::from_value::<ModelProvenance>(valid[0].clone()).unwrap())
             .unwrap(),
@@ -274,4 +301,59 @@ fn model_limits_events_activation_and_preview_round_trip() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn role_templates_require_exact_sets() {
+    for (role, third) in [
+        ("author", "commit_proposal"),
+        ("reviewer", "review_suggestion_draft"),
+        ("conflict", "conflict_proposal"),
+    ] {
+        let valid = json!({"role": role, "tools": ["repository_status", "commit_diff", third]});
+        assert!(serde_json::from_value::<RoleToolTemplate>(valid.clone()).is_ok());
+        let mut missing = valid.clone();
+        missing["tools"] = json!(["repository_status", "commit_diff"]);
+        assert!(serde_json::from_value::<RoleToolTemplate>(missing).is_err());
+        let mut duplicate = valid.clone();
+        duplicate["tools"] = json!(["repository_status", "commit_diff", third, third]);
+        assert!(serde_json::from_value::<RoleToolTemplate>(duplicate).is_err());
+    }
+    assert!(serde_json::from_value::<RoleToolTemplate>(json!({"role": "reviewer", "tools": ["repository_status", "commit_diff", "commit_proposal"]})).is_err());
+}
+
+#[test]
+fn denied_decision_rejects_unknown_nested_fields() {
+    let mut invalid = call_record();
+    invalid["decision"] = json!({"denied": {"source": "role", "value": "secret"}});
+    assert!(serde_json::from_value::<ToolCallRecord>(invalid).is_err());
+    let mut valid = call_record();
+    valid["decision"] = json!({"denied": {"source": "role"}});
+    assert!(serde_json::from_value::<ToolCallRecord>(valid).is_ok());
+}
+
+#[test]
+fn policy_decision_sets_reject_duplicates_and_oversized_sequences() {
+    let mut duplicate = preview();
+    duplicate["policyDecisions"] = json!([
+        {"tool": "commit_diff", "decision": "allowed"},
+        {"tool": "commit_diff", "decision": {"denied": {"source": "role"}}}
+    ]);
+    assert!(serde_json::from_value::<RunToolGrantPreview>(duplicate).is_err());
+    let mut oversized = preview();
+    oversized["policyDecisions"] = json!([
+        {"tool": "repository_status", "decision": "allowed"},
+        {"tool": "commit_diff", "decision": "allowed"},
+        {"tool": "review_suggestion_draft", "decision": "allowed"},
+        {"tool": "commit_proposal", "decision": "allowed"},
+        {"tool": "conflict_proposal", "decision": "allowed"},
+        {"tool": "commit_diff", "decision": "allowed"}
+    ]);
+    assert!(serde_json::from_value::<RunToolGrantPreview>(oversized).is_err());
+}
+
+#[test]
+fn integration_harness_registers_agent_tooling_tests() {
+    assert!(include_str!("shared-types/main.rs").contains("mod agent_tooling;"));
+    assert!(!include_str!("../src/lib.rs").contains("mod agent_tooling_tests;"));
 }

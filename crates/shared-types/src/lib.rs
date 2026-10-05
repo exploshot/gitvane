@@ -8,6 +8,11 @@ pub use account_registry::{
 
 pub mod agent_lease;
 pub mod agent_runtime;
+pub mod conflict_agent;
+pub use conflict_agent::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
+    ConflictAgentProposal, ConflictAgentStages,
+};
 pub mod microvm;
 pub use agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,

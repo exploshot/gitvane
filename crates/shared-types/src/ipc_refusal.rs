@@ -4,6 +4,9 @@ use specta::Type;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    ConflictAgent {
+        reason: IpcConflictAgentRefusal,
+    },
     AgentRun {
         reason: IpcAgentRunRefusal,
     },
@@ -70,6 +73,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentRun { reason } => code == reason.code(),
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
@@ -96,6 +100,26 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcConflictAgentRefusal {
+    InvalidBundle,
+    OutsideConflictSet,
+    AcceptanceRequired,
+    NodeMismatch,
+}
+
+impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
+    fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
+        match reason {
+            shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
+            shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
+            shared_errors::ConflictAgentRefusal::NodeMismatch => Self::NodeMismatch,
         }
     }
 }
@@ -1128,6 +1152,9 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
 
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::ConflictAgentRefused { reason } => {
+            Some(IpcRefusal::ConflictAgent { reason: reason.into() })
+        }
         shared_errors::Error::AgentRun { reason } => {
             Some(IpcRefusal::AgentRun { reason: reason.into() })
         }

@@ -86,3 +86,5 @@ mod worker_control;
 mod worktree_placement;
 #[path = "../worktree_registry.rs"]
 mod worktree_registry;
+#[path = "../conflict_agent.rs"]
+mod conflict_agent;

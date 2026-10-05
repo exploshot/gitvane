@@ -2,6 +2,7 @@ pub mod agent_leases;
 pub mod agent_run_launch;
 pub mod agent_run_microvm;
 pub mod agent_runs;
+pub mod conflict_agent;
 pub mod branch_hygiene;
 pub mod credential_settlement;
 pub mod graph_cache;

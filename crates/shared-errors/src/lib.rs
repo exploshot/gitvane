@@ -1,7 +1,9 @@
 mod branch_integration;
 mod branch_upstream;
+mod conflict_agent;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
+pub use conflict_agent::ConflictAgentRefusal;
 pub mod account_registry;
 mod agent_run;
 pub use agent_run::AgentRunError;
@@ -121,6 +123,8 @@ pub enum Error {
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
+    #[error("conflict agent refused: {reason}")]
+    ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]

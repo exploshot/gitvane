@@ -314,7 +314,10 @@ fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
         ("run --pattern=main", true),
         ("run --jwtcodec=plain", true),
     ];
-    assert!(cases.len() >= AUDITED_CREDENTIAL_NAMES + QUOTE_STYLES * VALUE_FORMS + BENIGN_PREFIXES);
+    assert!(
+        cases.len()
+            >= AUDITED_CREDENTIAL_NAMES + QUOTE_STYLES.len() * VALUE_FORMS + BENIGN_PREFIXES
+    );
     for (text, accepted) in cases {
         let run = json!({"instructions": text, "contextRefs": []});
         assert_eq!(serde_json::from_value::<AgentRunInput>(run).is_ok(), accepted, "{text}");
@@ -407,19 +410,21 @@ fn attached_short_credential_values_are_rejected_on_tool_wires() {
 #[test]
 fn escaped_patch_wire_payload_is_bounded() {
     const JSON_NEWLINE_BYTES: usize = 2;
-    let mut wire =
-        json!({"content": {"kind": "commit_diff", "data": {"patch": ""}}, "isError": false});
+    const PATCH_HEAD: &str = "x";
+    let patch_text = |newlines: usize| format!("{PATCH_HEAD}{}", "\n".repeat(newlines));
+    let mut wire = json!({"content": {"kind": "commit_diff", "data": {"patch": PATCH_HEAD}}, "isError": false});
     let fixed_bytes = wire.to_string().len();
     let fitting_newlines = (MAX_TOOL_PAYLOAD_BYTES - fixed_bytes) / JSON_NEWLINE_BYTES;
-    assert!(fitting_newlines + 1 <= MAX_TOOL_PATCH_BYTES);
-    wire["content"]["data"]["patch"] = json!("\n".repeat(fitting_newlines));
+    assert!(fitting_newlines > 0);
+    assert!(patch_text(fitting_newlines + 1).len() <= MAX_TOOL_PATCH_BYTES);
+    wire["content"]["data"]["patch"] = json!(patch_text(fitting_newlines));
     assert!(wire.to_string().len() <= MAX_TOOL_PAYLOAD_BYTES);
     assert!(serde_json::from_str::<ToolCallOutput>(&wire.to_string()).is_ok());
-    wire["content"]["data"]["patch"] = json!("\n".repeat(fitting_newlines + 1));
+    wire["content"]["data"]["patch"] = json!(patch_text(fitting_newlines + 1));
     assert!(wire.to_string().len() > MAX_TOOL_PAYLOAD_BYTES);
     assert!(serde_json::from_str::<ToolCallOutput>(&wire.to_string()).is_err());
     assert!(serde_json::from_value::<ToolCallOutput>(wire).is_err());
-    let patch = ToolPatch::new("\n".repeat(fitting_newlines + 1)).unwrap();
+    let patch = ToolPatch::new(patch_text(fitting_newlines + 1)).unwrap();
     assert!(ToolCallOutput::new(ToolResult::CommitDiff { patch }, false).is_err());
 }
 

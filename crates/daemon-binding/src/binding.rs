@@ -233,6 +233,7 @@ impl RequestStop {
 
 struct Forwarder {
     bound: BoundRepository,
+    grant_id: RemoteGrantId,
     key: RequestId,
     stream: Option<FrameStream>,
     process: Arc<OwnedProcess>,
@@ -1036,6 +1037,7 @@ impl DaemonReadBinding {
         );
         let forwarder = Forwarder {
             bound: bound.clone(),
+            grant_id: grant_id.clone(),
             key,
             stream,
             process,
@@ -1152,6 +1154,7 @@ fn fence_worker_if_lease_revoked(
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     let Forwarder {
         bound,
+        grant_id,
         key,
         mut stream,
         process,

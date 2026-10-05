@@ -13,13 +13,13 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::{AnyThread, rc::Retained};
 use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
-    VZDiskImageStorageDeviceAttachment, VZFileHandleSerialPortAttachment,
-    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZNetworkDeviceConfiguration,
-    VZSerialPortConfiguration, VZSharedDirectory, VZSingleDirectoryShare,
-    VZSocketDeviceConfiguration, VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration,
-    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioFileSystemDeviceConfiguration,
-    VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtualMachine,
-    VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
+    VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration, VZLinuxBootLoader,
+    VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSharedDirectory,
+    VZSingleDirectoryShare, VZSocketDeviceConfiguration, VZStorageDeviceConfiguration,
+    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
+    VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
+    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestExit;
@@ -431,7 +431,9 @@ fn configure(
         config.setStorageDevices(&NSArray::<VZStorageDeviceConfiguration>::from_slice(&[
             &blocks[0], &blocks[1],
         ]));
-        config.setDirectorySharingDevices(&NSArray::from_slice(&[&shares[0]]));
+        config.setDirectorySharingDevices(
+            &NSArray::<VZDirectorySharingDeviceConfiguration>::from_slice(&[&shares[0]]),
+        );
         config
             .setSocketDevices(&NSArray::<VZSocketDeviceConfiguration>::from_slice(&[&sockets[0]]));
         config.setSerialPorts(&NSArray::<VZSerialPortConfiguration>::from_slice(&[&serial[0]]));

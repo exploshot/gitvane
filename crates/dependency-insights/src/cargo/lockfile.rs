@@ -10,7 +10,7 @@ use toml::Spanned;
 
 use super::{
     CargoLockfile, input,
-    manifest::{self, Declaration},
+    manifest::{self, Declaration, WorkspaceMembers},
 };
 
 const MIN_CARGO_LOCK_VERSION: i64 = 1;
@@ -128,7 +128,7 @@ pub(super) fn resolve<'a>(
     declaration: &Declaration,
     packages: &'a LockedPackages,
     package_identity: Option<(&str, Option<&str>)>,
-    workspace_members: Option<&BTreeMap<String, (String, String, BTreeSet<String>)>>,
+    workspace_members: Option<&WorkspaceMembers>,
     path: &str,
 ) -> Result<Vec<&'a LockedPackage>> {
     let requirement = semver::VersionReq::parse(&declaration.requirement)

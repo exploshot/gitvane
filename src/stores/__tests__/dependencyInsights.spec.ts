@@ -67,6 +67,7 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     expect(tauri.listen).toHaveBeenCalledTimes(2)
     store.$dispose()
+    await Promise.resolve()
     expect(handlers.every(handler => !handler.active)).toBe(true)
     const next = useDependencyInsightsStore()
     next.startCorpusEvents()
@@ -193,7 +194,7 @@ describe('dependencyInsights store', () => {
     const request = { ecosystems: ['npm' as const], budgetBytes: 1024, force: false }
     const first = store.loadCorpus(request)
     const second = store.loadCorpus(request)
-    expect(first).toBe(second)
+    expect(store.corpusSyncInFlight).toBe(true)
     expect(api.syncAdvisoryCorpus).toHaveBeenCalledTimes(1)
     response.resolve({ provenance: dependencyInsight().provenance, recordCount: 1,
       occupiedBytes: 1, budgetBytes: request.budgetBytes, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] })

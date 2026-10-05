@@ -15,6 +15,7 @@ const DEPENDENCY_TABLE_COUNT: usize = 3;
 
 type Dependencies = BTreeMap<Spanned<String>, Value>;
 type DependencySpans = BTreeMap<usize, std::ops::Range<usize>>;
+pub(super) type WorkspaceMembers = BTreeMap<String, (String, String, BTreeSet<String>)>;
 
 const MISSING_DEPENDENCY_SPAN: &str = "dependency has no source span";
 const INVALID_DEPENDENCY: &str = "dependency must be a version string or a dependency table";
@@ -138,7 +139,7 @@ pub(super) fn workspace_members(
     parsed: &mut BTreeMap<String, ParsedCargoManifest>,
     unreadable: &mut BTreeSet<String>,
     parser: &mut impl CargoDocumentParser,
-) -> Result<Option<BTreeMap<String, (String, String, BTreeSet<String>)>>> {
+) -> Result<Option<WorkspaceMembers>> {
     let Some(documents) = revision_documents else {
         return Ok(None);
     };

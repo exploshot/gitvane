@@ -1,6 +1,6 @@
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
@@ -49,7 +49,8 @@ const commands = vi.hoisted(() => ({
   setReviewMark: vi.fn(),
   clearReviewMark: vi.fn(),
 }))
-vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
+vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() }, isTauri: () => false }))
+enableAutoUnmount(afterEach)
 const fixtureAnalysis = vi.hoisted(() => vi.fn())
 
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))

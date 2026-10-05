@@ -880,6 +880,8 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::LandTrunkUnavailable { .. } => 93,
         StackRejection::LandHeadsOutsideTrunk { .. } => 94,
         StackRejection::LandBindingMissing { .. } => 95,
+        StackRejection::ProviderBindingAmbiguous { .. } => 99,
+        StackRejection::ProviderBindingBaseMismatch { .. } => 100,
         StackRejection::LandProviderUnsupported { .. } => 96,
         StackRejection::LandPreviewStale { .. } => 97,
         StackRejection::LandSourceRepositoryMismatch { .. } => 98,
@@ -973,6 +975,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
         StackRejection::StackSubmissionBaseUnavailable { .. } => 89,
         StackRejection::BranchTipMissing { .. } => 90,
+        StackRejection::StackProviderBindingPreviewStale { .. } => 101,
     }
 }
 
@@ -998,6 +1001,22 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::LandBindingMissing { branch_name: BRANCH_A.to_string() },
             BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::ProviderBindingAmbiguous { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::ProviderBindingBaseMismatch {
+                branch_name: BRANCH_A.to_string(),
+                expected_base: BRANCH_B.to_string(),
+                observed_base: BRANCH_C.to_string(),
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::StackProviderBindingPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
         ),
         (
             StackRejection::LandProviderUnsupported { provider: FOREIGN_TOOL.to_string() },

@@ -152,7 +152,7 @@ fn manage_once<T: Send + Sync + 'static>(
 }
 
 struct AdvisorySchedulerTask {
-    handle: tokio::task::JoinHandle<()>,
+    handle: tauri::async_runtime::JoinHandle<()>,
     stop: tokio::sync::watch::Sender<bool>,
 }
 

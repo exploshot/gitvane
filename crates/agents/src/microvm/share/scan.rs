@@ -104,9 +104,9 @@ fn mount_id_at(directory: &File, name: &OsStr, flags: AtFlags, stage: MicroVmSta
 }
 
 fn same_identity(stat: &Stat, metadata: &Metadata) -> bool {
-    stat.st_dev as u64 == metadata.dev()
-        && stat.st_ino as u64 == metadata.ino()
-        && stat.st_nlink as u64 == metadata.nlink()
+    stat.st_dev == metadata.dev()
+        && stat.st_ino == metadata.ino()
+        && stat.st_nlink == metadata.nlink()
         && FileType::from_raw_mode(stat.st_mode) == FileType::from_raw_mode(metadata.mode() as _)
 }
 

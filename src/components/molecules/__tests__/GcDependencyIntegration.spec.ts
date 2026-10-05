@@ -665,6 +665,8 @@ describe('dependency integration', () => {
     settings.settings.dependencyInsights.onlineScanEnabled = true
     settings.settings.dependencyInsights.offlineOnly = false
     const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+    commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
     commands.scanDependenciesOnline.mockReturnValueOnce(pending.promise)
     const wrapper = history()
     await flushPromises()
@@ -849,6 +851,8 @@ it('dismisses earlier pinned evidence during a rescan and reopens the new bundle
   settings.settings.dependencyInsights.offlineOnly = false
   const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
   let requested: DependencyAnalysisScope | null = null
+  commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) =>
+    Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, scope: DependencyAnalysisScope) => {
     requested = scope
     return pending.promise

@@ -409,7 +409,11 @@ async function appliedRestack(operation: StackOperation = stackOperationFixture(
   await mounted.wrapper.get('[data-stack-build-preview]').trigger('click')
   await flushPromises()
   await mounted.wrapper.get('[data-stack-apply-restack]').trigger('click')
-  await flushPromises()
+  await vi.waitFor(() => {
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+    expect(mounted.wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(mounted.store.stateFor(repoPath).applyBusy).toBe(false)
+  })
   return { ...mounted, operation }
 }
 

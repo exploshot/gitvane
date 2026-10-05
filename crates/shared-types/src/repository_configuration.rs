@@ -55,8 +55,18 @@ const HTTP_PROXY_PREFIX: &str = "http://127.0.0.1:";
 const IPV6_HTTP_PROXY_PREFIX: &str = "http://[::1]:";
 const LEGACY_REPOSITORY_CONFIGURATION_SCHEMA_VERSION: u16 = 1;
 const DIGEST_READ_CHUNK_BYTES: usize = 8192;
-const RAW_SECRET_ARGUMENT_MARKERS: &[&str] =
-    &["token=", "password=", "secret=", "api_key=", "apikey=", "bearer "];
+const RAW_SECRET_ARGUMENT_MARKERS: &[&str] = &[
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "APIKEY",
+    "PRIVATE_KEY",
+    "CREDENTIAL",
+    "AUTH",
+];
+const USER_EXECUTABLE_MODE_BIT: u32 = 0o100;
 const FIELD_LAYERS: &str = "layers";
 const FIELD_BRANCH_NAME: &str = "branchName";
 
@@ -444,9 +454,20 @@ fn valid_proxy_url(value: &str) -> Result<()> {
 }
 
 fn contains_raw_secret(value: &str) -> bool {
-    let normalized = value.to_ascii_lowercase();
-    RAW_SECRET_ARGUMENT_MARKERS.iter().any(|marker| normalized.contains(marker))
-        || value.contains('@') && value.contains("://")
+    let argument = value.trim_start();
+    let argument = match argument.strip_prefix("export ") {
+        Some(exported) => exported,
+        None => argument,
+    };
+    let argument = match argument.strip_prefix("--") {
+        Some(option) => option,
+        None => argument,
+    };
+    let key = argument.split_once('=').or_else(|| argument.split_once(':')).map(|(key, _)| key);
+    key.is_some_and(|key| {
+        let key = key.to_ascii_uppercase();
+        RAW_SECRET_ARGUMENT_MARKERS.iter().any(|marker| key.contains(marker))
+    }) || value.contains('@') && value.contains("://")
 }
 
 fn repository_executable_path(value: &str) -> Option<&str> {
@@ -459,47 +480,71 @@ fn repository_executable_path(value: &str) -> Option<&str> {
     }
 }
 
-fn check_repository_directory(root: &Path, value: &str, field: &'static str) -> Result<()> {
-    let mut candidate =
-        std::fs::canonicalize(root).map_err(|_| Rejection::InvalidIdentifier { field })?;
-    for part in value.split('/') {
-        candidate.push(part);
-        let metadata = std::fs::symlink_metadata(&candidate)
-            .map_err(|_| Rejection::InvalidIdentifier { field })?;
-        if metadata.file_type().is_symlink() {
-            return Err(Rejection::InvalidIdentifier { field });
-        }
-    }
-    let metadata =
-        std::fs::metadata(candidate).map_err(|_| Rejection::InvalidIdentifier { field })?;
-    if !metadata.is_dir() {
-        return Err(Rejection::InvalidIdentifier { field });
-    }
-    Ok(())
+fn open_repository_root(root: &Path, field: &'static str) -> Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| Rejection::InvalidIdentifier { field })
 }
 
-fn open_repository_file(root: &Path, value: &str) -> Result<std::fs::File> {
-    use rustix::fs::{Mode, OFlags, open, openat};
+fn walk_repository_directory(
+    root: &OwnedFd,
+    relative: &str,
+    field: &'static str,
+) -> Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, openat};
 
-    let mut directory: OwnedFd =
-        open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
-    let mut components = value.split('/').peekable();
-    while let Some(component) = components.next() {
-        let flags = if components.peek().is_some() {
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
-        } else {
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
-        };
-        let opened = openat(&directory, component, flags, Mode::empty())
-            .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
-        if components.peek().is_some() {
-            directory = opened;
-        } else {
-            return Ok(std::fs::File::from(opened));
-        }
+    valid_relative_path(relative, field)?;
+    let mut components = relative.split('/');
+    let first = components.next().ok_or(Rejection::InvalidIdentifier { field })?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut directory = openat(root, first, flags, Mode::empty())
+        .map_err(|_| Rejection::InvalidIdentifier { field })?;
+    for component in components {
+        directory = openat(&directory, component, flags, Mode::empty())
+            .map_err(|_| Rejection::InvalidIdentifier { field })?;
     }
-    Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })
+    Ok(directory)
+}
+
+pub fn open_repository_directory(root: &Path, relative: &str) -> Result<OwnedFd> {
+    let root = open_repository_root(root, FIELD_MCP_WORKDIR)?;
+    walk_repository_directory(&root, relative, FIELD_MCP_WORKDIR)
+}
+
+fn open_repository_file(root: &OwnedFd, value: &str) -> Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    valid_relative_path(value, FIELD_MCP_EXECUTABLE)?;
+    let (directory, filename) = match value.rsplit_once('/') {
+        Some((parent, filename)) => {
+            (Some(walk_repository_directory(root, parent, FIELD_MCP_EXECUTABLE)?), filename)
+        }
+        None => (None, value),
+    };
+    let parent = match &directory {
+        Some(directory) => directory,
+        None => root,
+    };
+    let opened = openat(
+        parent,
+        filename,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+    let stat = rustix::fs::fstat(&opened)
+        .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+    if !rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file()
+        || stat.st_mode & USER_EXECUTABLE_MODE_BIT == 0
+    {
+        return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
+    }
+    Ok(std::fs::File::from(opened))
 }
 
 fn digest_part(hasher: &mut Sha256, value: &str) {
@@ -507,15 +552,7 @@ fn digest_part(hasher: &mut Sha256, value: &str) {
     hasher.update(value.as_bytes());
 }
 
-fn digest_executable_file(hasher: &mut Sha256, root: &Path, value: &str) -> Result<()> {
-    let mut file = open_repository_file(root, value)?;
-    if !file
-        .metadata()
-        .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?
-        .is_file()
-    {
-        return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
-    }
+fn digest_executable_file(hasher: &mut Sha256, file: &mut std::fs::File) -> Result<()> {
     let mut buffer = [0u8; DIGEST_READ_CHUNK_BYTES];
     let mut count = 0usize;
     loop {
@@ -533,6 +570,11 @@ fn digest_executable_file(hasher: &mut Sha256, root: &Path, value: &str) -> Resu
     }
     hasher.update((count as u64).to_be_bytes());
     Ok(())
+}
+
+struct RepositoryResources {
+    executable: Option<std::fs::File>,
+    _workdir: Option<OwnedFd>,
 }
 
 impl McpServerDefinition {
@@ -588,27 +630,46 @@ impl McpServerDefinition {
     }
 
     pub fn validate_in_repository(&self, root: &Path) -> Result<()> {
-        self.validate()?;
-        if self.transport == McpServerTransport::GuestStdio {
-            if let Some(relative) = repository_executable_path(&self.executable) {
-                let file = open_repository_file(root, relative)?;
-                if !file
-                    .metadata()
-                    .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?
-                    .is_file()
-                {
-                    return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
-                }
-            }
-        }
-        if let Some(workdir) = &self.workdir {
-            check_repository_directory(root, workdir, FIELD_MCP_WORKDIR)?;
-        }
+        self.open_repository_resources(root)?;
         Ok(())
     }
 
+    fn open_repository_resources(&self, root: &Path) -> Result<RepositoryResources> {
+        self.validate()?;
+        let executable_path = match self.transport {
+            McpServerTransport::GuestStdio => repository_executable_path(&self.executable),
+            McpServerTransport::GuestStreamableHttp => None,
+        };
+        let root = if executable_path.is_some() {
+            Some(open_repository_root(root, FIELD_MCP_EXECUTABLE)?)
+        } else if self.workdir.is_some() {
+            Some(open_repository_root(root, FIELD_MCP_WORKDIR)?)
+        } else {
+            None
+        };
+        let executable = match executable_path {
+            Some(relative) => {
+                let root = root
+                    .as_ref()
+                    .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+                Some(open_repository_file(root, relative)?)
+            }
+            None => None,
+        };
+        let workdir = match self.workdir.as_deref() {
+            Some(relative) => {
+                let root = root
+                    .as_ref()
+                    .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_WORKDIR })?;
+                Some(walk_repository_directory(root, relative, FIELD_MCP_WORKDIR)?)
+            }
+            None => None,
+        };
+        Ok(RepositoryResources { executable, _workdir: workdir })
+    }
+
     pub fn definition_digest(&self, root: &Path) -> Result<String> {
-        self.validate_in_repository(root)?;
+        let mut resources = self.open_repository_resources(root)?;
         let mut hasher = Sha256::new();
         digest_part(&mut hasher, &self.id);
         digest_part(
@@ -634,15 +695,12 @@ impl McpServerDefinition {
             }
             None => hasher.update([0u8]),
         }
-        if self.transport == McpServerTransport::GuestStdio {
-            if let Some(relative) = repository_executable_path(&self.executable) {
+        match &mut resources.executable {
+            Some(file) => {
                 hasher.update([1u8]);
-                digest_executable_file(&mut hasher, root, relative)?;
-            } else {
-                hasher.update([0u8]);
+                digest_executable_file(&mut hasher, file)?;
             }
-        } else {
-            hasher.update([0u8]);
+            None => hasher.update([0u8]),
         }
         Ok(format!("{:x}", hasher.finalize()))
     }

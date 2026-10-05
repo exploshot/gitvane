@@ -376,7 +376,16 @@ fn restart_with_proof(
 
 #[tokio::test]
 async fn activated_server_without_resolvable_configuration_refuses_run_start() {
-    let fixture = live_fixture().await;
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
     let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
     let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
         "repositoryIdentity": identity.as_str(),
@@ -389,7 +398,14 @@ async fn activated_server_without_resolvable_configuration_refuses_run_start() {
     store::set_server_activation(fixture.store.as_ref(), &activation)
         .await
         .expect("store activation");
-    let result = fixture.services.submit(request(&fixture.path)).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
+        isolation: IsolationClass::MicroVm,
+        expected_tools: Vec::new(),
+    }));
+    let mut reviewer_request = request(&fixture.path);
+    reviewer_request.kind = RunKind::Reviewer;
+    reviewer_request.required_isolation = IsolationClass::MicroVm;
+    let result = services.submit(reviewer_request).await;
     assert!(matches!(
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })

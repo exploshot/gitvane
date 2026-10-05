@@ -29,6 +29,7 @@ dependencies = [
 name = "agents"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "block2 0.6.2",
  "dispatch2",
  "getrandom 0.3.4",
@@ -4448,6 +4449,7 @@ dependencies = [
 name = "providers-remote"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "futures-util",
  "getrandom 0.3.4",
  "git-engine",
@@ -7554,6 +7556,7 @@ name = "workspace-runtime"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "diesel",
  "flate2",
  "getrandom 0.3.4",
  "git-engine",

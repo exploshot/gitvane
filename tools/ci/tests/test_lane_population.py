@@ -153,6 +153,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 411))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 429))
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '8693b5e2269228d1b44724b138271cf4cd74bfc6f1260d82acdce4293b387ed9')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         package, _, features, _ = module.FEATURE_TESTS

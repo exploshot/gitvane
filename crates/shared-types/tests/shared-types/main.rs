@@ -26,6 +26,8 @@ mod dependency_insights;
 mod diff_target_wire;
 #[path = "../enum_field_wire.rs"]
 mod enum_field_wire;
+#[path = "../guest_manifest.rs"]
+mod guest_manifest;
 #[path = "../ipc_refusal.rs"]
 mod ipc_refusal;
 #[path = "../issue_tracker_contract.rs"]

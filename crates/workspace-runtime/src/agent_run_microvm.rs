@@ -19,8 +19,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
 
-const HEX_PAIR: usize = 2;
-const HEX_RADIX: u32 = 16;
 const GUEST_DIRECTORY: &str = "guest-image";
 #[cfg(target_os = "linux")]
 const SIDECAR_DIRECTORY: &str = "sidecars";
@@ -37,7 +35,6 @@ const WRITABLE_MODE_BITS: u32 = 0o222;
 const SECURE_DIRECTORY_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SINGLE_LINK: u64 = 1;
-const SHA256_HEX_BYTES: usize = 64;
 const SHA256_BYTES: usize = 32;
 const EGRESS_REVISION: u64 = 1;
 const DEFAULT_VCPUS: u8 = 2;
@@ -81,9 +78,9 @@ impl MicroVmBundle {
         if architecture != host_architecture()? {
             return Err(artifact_error(MicroVmRefusal::WrongArchitecture));
         }
-        let kernel_digest = parse_digest(manifest.kernel_sha256())?;
-        let base_digest = parse_digest(manifest.rootfs_sha256())?;
-        let raw_digest = parse_digest(manifest.rootfs_uncompressed_sha256())?;
+        let kernel_digest = manifest.kernel_digest();
+        let base_digest = manifest.rootfs_digest();
+        let raw_digest = manifest.rootfs_uncompressed_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
         #[cfg(target_os = "linux")]
         let sidecar = {
@@ -256,23 +253,6 @@ fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     Ok(bytes)
-}
-
-fn parse_digest(value: &str) -> Result<[u8; SHA256_BYTES]> {
-    if value.len() != SHA256_HEX_BYTES
-        || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
-        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-    }
-    let mut digest = [0_u8; SHA256_BYTES];
-    let (pairs, _) = value.as_bytes().as_chunks::<HEX_PAIR>();
-    for (byte, chunk) in digest.iter_mut().zip(pairs) {
-        let pair = std::str::from_utf8(chunk)
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        *byte = u8::from_str_radix(pair, HEX_RADIX)
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    }
-    Ok(digest)
 }
 
 fn secure_directory(path: PathBuf) -> Result<PathBuf> {

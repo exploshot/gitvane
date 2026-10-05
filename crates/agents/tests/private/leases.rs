@@ -12,11 +12,11 @@ impl WorktreeAuthority for Authority {
     fn validate(&self) -> LeaseResult<()> {
         Ok(())
     }
-    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
-        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+    fn validate_directory(&self, directory: &std::fs::File) -> crate::LeaseResult<()> {
+        if directory.metadata().map_err(|_| crate::LeaseError::AuthorityRefused)?.is_dir() {
             Ok(())
         } else {
-            Err(agents::LeaseError::AuthorityRefused)
+            Err(crate::LeaseError::AuthorityRefused)
         }
     }
 }

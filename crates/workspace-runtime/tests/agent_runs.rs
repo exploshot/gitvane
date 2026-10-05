@@ -509,7 +509,7 @@ async fn retry_with_same_admission_id_returns_existing_run() {
         .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
         .await
         .expect("runs");
-    assert_eq!(rows.rows.len(), 1);
+    assert_eq!(rows.rows().len(), 1);
     let mut changed = request;
     changed.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(

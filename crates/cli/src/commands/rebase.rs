@@ -22,6 +22,7 @@ const SKIP_COMMAND: &str = "rebase.skip";
 const ABORT_COMMAND: &str = "rebase.abort";
 const RECOVERIES_COMMAND: &str = "rebase.recoveries";
 const UPSTREAM_HELP: &str = "Upstream branch, commit or full object id";
+const ONTO_HELP: &str = "New base branch, commit or full object id";
 const HEAD_ALIAS: &str = "HEAD";
 const AMBIGUOUS_PAUSE: &str =
     "both a native rebase and an older paused rebase are recoverable in this repository";
@@ -43,6 +44,8 @@ pub enum RebaseCommand {
     Run {
         #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
         upstream: String,
+        #[arg(long, value_name = "NEWBASE", help = ONTO_HELP, value_parser = parse_text)]
+        onto: Option<String>,
     },
     #[command(about = CONTINUE_ABOUT)]
     Continue,
@@ -57,7 +60,7 @@ pub enum RebaseCommand {
 pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
-        RebaseCommand::Run { upstream } => run_rebase(target, &upstream).await,
+        RebaseCommand::Run { upstream, onto } => run_rebase(target, &upstream, onto.as_deref()).await,
         RebaseCommand::Continue => continue_rebase(target).await,
         RebaseCommand::Skip => skip_rebase(target).await,
         RebaseCommand::Abort => abort_rebase(target).await,
@@ -76,11 +79,15 @@ async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
     Output::new(PLAN_COMMAND, &result, text)
 }
 
-async fn run_rebase(target: &Target, upstream: &str) -> Result<Output, Failure> {
+async fn run_rebase(target: &Target, upstream: &str, onto: Option<&str>) -> Result<Output, Failure> {
     let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
+    let newbase_oid = match onto {
+        Some(revision) => Some(resolve_revision(target, RUN_COMMAND, revision).await?),
+        None => None,
+    };
     let expected_head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
     let result = target
-        .mutate(MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid })
+        .mutate(MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid })
         .await?;
     let MutationResult::RunNativeRebase(execution) = &result else {
         return Err(result_mismatch(RUN_COMMAND));

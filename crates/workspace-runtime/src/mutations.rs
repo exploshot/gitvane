@@ -65,6 +65,7 @@ pub enum MutationOperation {
     },
     RunNativeRebase {
         upstream_oid: String,
+        newbase_oid: Option<String>,
         expected_head_oid: String,
     },
     ContinueNativeRebase {},
@@ -722,9 +723,23 @@ fn dispatch_mutation(
             git_engine::execute_rebase_plan(path, plan, environment)
                 .map(MutationResult::ExecuteRebase)
         }
-        MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid } => {
-            git_engine::run_native_rebase(path, &upstream_oid, &expected_head_oid, environment)
-                .map(MutationResult::RunNativeRebase)
+        MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid } => {
+            let result = match newbase_oid {
+                Some(newbase_oid) => git_engine::run_native_rebase_onto(
+                    path,
+                    &upstream_oid,
+                    &newbase_oid,
+                    &expected_head_oid,
+                    environment,
+                ),
+                None => git_engine::run_native_rebase(
+                    path,
+                    &upstream_oid,
+                    &expected_head_oid,
+                    environment,
+                ),
+            };
+            result.map(MutationResult::RunNativeRebase)
         }
         MutationOperation::ContinueNativeRebase {} => {
             git_engine::continue_native_rebase(path, environment)

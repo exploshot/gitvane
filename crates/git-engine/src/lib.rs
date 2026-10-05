@@ -174,7 +174,7 @@ pub use merge_cleanup::{
 };
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
-    skip_native_rebase,
+    run_native_rebase_onto, skip_native_rebase,
 };
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use pull::{

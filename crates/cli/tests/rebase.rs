@@ -13,10 +13,12 @@ const UPSTREAM_FILE: &str = "upstream.txt";
 const COLLISION_CONTENT: &str = "untracked collision\n";
 const REBASE_REFUSAL_EXIT_CODE: i32 = 1;
 const REBASE_CONFLICT_EXIT_CODE: i32 = 5;
+const EXPECTED_TOPIC_REPLAY_COUNT: u32 = 2;
 const BASE_MESSAGE: &str = "base";
 const TOPIC1_MESSAGE: &str = "topic1";
 const TOPIC2_MESSAGE: &str = "topic2";
 const UPSTREAM_MESSAGE: &str = "upstream1";
+const REWRITTEN_BASE_MESSAGE: &str = "rewritten base";
 const TOPIC_BRANCH: &str = "topic";
 const UPSTREAM_BRANCH: &str = "upstream";
 const UPSTREAM_REF: &str = "refs/heads/upstream";
@@ -263,7 +265,7 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
     assert_eq!(exit, 0);
     common::assert_success(&reply, "rebase.run", "runNativeRebase");
     assert!(reply["result"]["data"]["pause"].is_null());
-    assert_eq!(reply["result"]["data"]["appliedStepCount"], 2);
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], EXPECTED_TOPIC_REPLAY_COUNT);
 
     let new_tip = topic_tip(&fixture.repo);
     assert_ne!(new_tip, fixture.topic2);
@@ -277,6 +279,56 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
     assert!(tree.get_path(Path::new(TOPIC_FILE_1)).is_ok());
     assert!(tree.get_path(Path::new(TOPIC_FILE_2)).is_ok());
     assert!(tree.get_path(Path::new(UPSTREAM_FILE)).is_ok());
+}
+
+#[test]
+fn rebase_run_onto_rewritten_base_replays_only_topic_commits() {
+    let fixture = build(false);
+    let old_base = fixture.repo.find_commit(fixture.topic1).unwrap().parent_id(0).unwrap();
+    let upstream = fixture.repo.find_commit(fixture.upstream1).unwrap();
+    let signature = signature();
+    let rewritten_base = fixture
+        .repo
+        .commit(None, &signature, &signature, REWRITTEN_BASE_MESSAGE, &upstream.tree().unwrap(), &[])
+        .unwrap();
+    fixture.repo.reference(UPSTREAM_REF, rewritten_base, true, "rewrite upstream").unwrap();
+
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_ne!(plan_exit, 0);
+    common::assert_failure(&plan_reply, "rebase", "internal");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+
+    let old_base_text = old_base.to_string();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["rebase", "run", "--onto", UPSTREAM_BRANCH, old_base_text.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], EXPECTED_TOPIC_REPLAY_COUNT);
+
+    let new_tip = topic_tip(&fixture.repo);
+    let new_topic2 = fixture.repo.find_commit(new_tip).unwrap();
+    let new_topic1 = new_topic2.parent(0).unwrap();
+    assert_eq!(new_topic2.message(), Some(TOPIC2_MESSAGE));
+    assert_eq!(new_topic1.message(), Some(TOPIC1_MESSAGE));
+    assert_eq!(new_topic1.parent_id(0).unwrap(), rewritten_base);
+    assert_eq!(new_topic1.parent_count(), 1);
+    let tree = new_topic2.tree().unwrap();
+    assert!(tree.get_path(Path::new(TOPIC_FILE_1)).is_ok());
+    assert!(tree.get_path(Path::new(TOPIC_FILE_2)).is_ok());
+    assert!(tree.get_path(Path::new(UPSTREAM_FILE)).is_ok());
+}
+
+#[test]
+fn rebase_run_onto_refuses_unknown_newbase_before_rewriting_commits() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+    let (exit, reply) =
+        json_in(&fixture.path, ["rebase", "run", "--onto", UNKNOWN_REVISION, UPSTREAM_BRANCH]);
+    assert_eq!(exit, 3);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
 }
 
 #[test]

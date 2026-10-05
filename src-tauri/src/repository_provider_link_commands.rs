@@ -126,8 +126,7 @@ pub async fn resolve_repository_provider_link(
     .await
     {
         Ok(discovery) => discovery,
-        Err(error) if repository_unavailable(&error) => return Ok(unavailable_link()),
-        Err(error) => return Err(error),
+        Err(error) => return repository_link_discovery_error(error),
     };
     run_persistence_write(gitvane_core::repository_provider_links::resolve_forward_link(
         store.inner(),
@@ -146,6 +145,12 @@ pub fn repository_link_read_error(
     }
 }
 
+pub fn repository_link_discovery_error(
+    error: IpcError,
+) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
+    if repository_unavailable(&error) { Ok(unavailable_link()) } else { Err(error) }
+}
+
 fn repository_unavailable(error: &IpcError) -> bool {
     matches!(
         error.code,
@@ -153,8 +158,6 @@ fn repository_unavailable(error: &IpcError) -> bool {
             | IpcErrorCode::RepositoryNotInSession
             | IpcErrorCode::RepositoryPathUnavailable
             | IpcErrorCode::RepositoryEndpointUnsupported
-            | IpcErrorCode::Repo
-            | IpcErrorCode::Transport
     )
 }
 

@@ -10,10 +10,12 @@ use gitvane_core::repository_provider_links::{
 };
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    GitOperationKind, GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    run_repository_identity_operation,
 };
 use ngg::repository_provider_link_commands::{
-    repository_link_read_error, resolve_local_repository_id_impl, start_connection_error,
+    repository_link_discovery_error, repository_link_read_error, resolve_local_repository_id_impl,
+    start_connection_error,
 };
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
@@ -63,6 +65,8 @@ const ANCHOR_DIGEST_LEN: usize = 64;
 const MANY_ACCOUNT_COUNT: usize = 64;
 const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
 const CONNECTION_FAILURE_DETAIL: &str = "connection verification failed";
+const DISCOVERY_OPERATION: &str = "list_remotes";
+const DISCOVERY_FAILURE_DETAIL: &str = "remote configuration cannot be read";
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -108,6 +112,46 @@ fn unavailable_repository_path_error_propagates() {
     let error = repository_link_read_error(unavailable)
         .expect_err("only a missing remote session is unavailable");
     assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+}
+
+#[test]
+fn local_repository_discovery_repo_error_propagates() {
+    let discovery_error = IpcError::from(Error::Repo {
+        operation: DISCOVERY_OPERATION,
+        path: None,
+        detail: DISCOVERY_FAILURE_DETAIL.to_string(),
+    });
+    let message = discovery_error.message.clone();
+
+    let error = repository_link_discovery_error(discovery_error)
+        .expect_err("a remote configuration failure must propagate");
+
+    assert_eq!(error.code, IpcErrorCode::Repo);
+    assert_eq!(error.message, message);
+}
+
+#[tokio::test]
+async fn vanished_local_repository_discovery_returns_unavailable() {
+    let clone = local_clone(CLONE_NAME);
+    let identity = repository_identity_from_directory(&clone.worktree).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &clone.worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    std::fs::remove_dir_all(&clone.worktree).expect("remove admitted worktree");
+
+    let admission_error = run_repository_identity_operation(
+        clone.worktree.to_str().expect("UTF-8 worktree path").to_string(),
+        GitOperationKind::Read,
+        |_| Ok(()),
+    )
+    .await
+    .expect_err("vanished repository must fail admission");
+    assert_eq!(admission_error.code, IpcErrorCode::RepositoryPathUnavailable);
+
+    let outcome = repository_link_discovery_error(admission_error)
+        .expect("vanished repository is unavailable");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
 }
 
 fn provider_host(raw: &str) -> ProviderHost {

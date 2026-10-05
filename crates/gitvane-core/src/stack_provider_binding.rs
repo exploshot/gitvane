@@ -231,7 +231,7 @@ pub fn confirm_stack_provider_binding_impl(
         return Err(stale(stack_id));
     }
     let repository =
-        git_engine::StackRepository::open(identity, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
     git_engine::validate_stack(&preview.bound, &repository)?;
     let record =
         stack_to_stored(&preview.bound, expected.stack.created_at_unix_ms, now_unix_ms()?)?;

@@ -26,7 +26,7 @@ class LanePopulationTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 424))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 720))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 724))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '0c66bad3fe672e4ab265d79d46ad6e8aea2d1d0191478b5c1b4ee96e99caab35')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):

@@ -9,6 +9,7 @@ use gitvane_core::cli_provider::HeadlessConnection;
 use gitvane_core::provider_commands::ProviderFuture;
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt};
+use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -45,8 +46,11 @@ const SUBMIT_RECOVER_ABOUT: &str = "Recover an uncertain stack submission";
 const LAND_PREVIEW_ABOUT: &str = "Preview pull requests to land on the remote-tracking trunk";
 const LAND_ABOUT: &str = "Land a stack using a preview confirmation token";
 const LAND_RECOVER_ABOUT: &str = "Read back an uncertain stack land";
+const BIND_PROVIDER_PREVIEW_ABOUT: &str = "Preview provider pull request bindings for a stack";
+const BIND_PROVIDER_ABOUT: &str = "Bind provider pull requests using a preview confirmation token";
 const CONFIRM_HELP: &str = "Confirmation token from stack submit-preview";
 const LAND_CONFIRM_HELP: &str = "Confirmation token from stack land-preview";
+const BIND_PROVIDER_CONFIRM_HELP: &str = "Confirmation token from stack bind-provider-preview";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
@@ -75,6 +79,8 @@ const SUBMIT_RECOVER_COMMAND: &str = "stack.submit-recover";
 const LAND_PREVIEW_COMMAND: &str = "stack.land-preview";
 const LAND_COMMAND: &str = "stack.land";
 const LAND_RECOVER_COMMAND: &str = "stack.land-recover";
+const BIND_PROVIDER_PREVIEW_COMMAND: &str = "stack.bind-provider-preview";
+const BIND_PROVIDER_COMMAND: &str = "stack.bind-provider";
 
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
@@ -89,6 +95,9 @@ const SUBMIT_OPERATION_MISSING: &str = "no uncertain submission exists for this 
 const SUBMIT_TOKEN_MAX_BYTES: usize = 262_144;
 const LAND_TOKEN_INVALID: &str = "stack land confirmation token is invalid";
 const LAND_TOKEN_MISMATCH: &str = "stack land confirmation token names another stack";
+const BIND_PROVIDER_TOKEN_INVALID: &str = "stack provider binding confirmation token is invalid";
+const BIND_PROVIDER_TOKEN_MISMATCH: &str =
+    "stack provider binding confirmation token names another stack";
 
 struct CliSubmissionProvider {
     account: shared_types::provider::ProviderAccountView,
@@ -239,6 +248,22 @@ pub enum StackCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = BIND_PROVIDER_PREVIEW_ABOUT)]
+    BindProviderPreview {
+        #[arg(help = "Stack whose provider pull requests to bind", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = BIND_PROVIDER_ABOUT)]
+    BindProvider {
+        #[arg(help = "Stack whose provider pull requests to bind", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = BIND_PROVIDER_CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
     #[command(about = LAND_PREVIEW_ABOUT)]
     LandPreview {
         #[arg(help = "Stack to land", value_parser = crate::parse_text)]
@@ -287,6 +312,8 @@ enum StackResult {
     SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
     Submit(StackSubmissionReceipt),
     SubmitRecover { operation: StackOperation, outcome: StackStepState },
+    BindProviderPreview { preview: StackProviderBindPreview, confirmation_token: String },
+    BindProvider(Stack),
     LandPreview { preview: StackLandPreview, confirmation_token: String },
     Land { receipt: StackLandReceipt, recovery_token: Option<String> },
     LandRecover { receipt: StackLandReceipt, recovery_token: Option<String> },
@@ -304,6 +331,12 @@ const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 struct LandConfirmation {
     version: u32,
     preview: StackLandPreview,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BindProviderConfirmation {
+    version: u32,
+    preview: StackProviderBindPreview,
 }
 
 #[derive(serde::Serialize)]
@@ -353,6 +386,12 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::SubmitRecover { stack_id, token } => {
             submit_recover(local, stack_id, token).await
+        }
+        StackCommand::BindProviderPreview { stack_id, token } => {
+            bind_provider_preview(local, stack_id, token).await
+        }
+        StackCommand::BindProvider { stack_id, confirm, token } => {
+            bind_provider(local, stack_id, confirm, token).await
         }
         StackCommand::LandPreview { stack_id, token } => land_preview(local, stack_id, token).await,
         StackCommand::Land { stack_id, confirm, token } => {
@@ -984,6 +1023,90 @@ async fn submit_recover(
         .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
     let text = views::stack::submission_recovery(&operation, outcome);
     Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover { operation, outcome }, text)
+}
+
+fn encode_bind_provider_confirmation(
+    preview: &StackProviderBindPreview,
+) -> Result<String, Failure> {
+    let bytes = serde_json::to_vec(&BindProviderConfirmation {
+        version: SUBMISSION_CONFIRMATION_VERSION,
+        preview: preview.clone(),
+    })
+    .map_err(|error| Error::Validation {
+        reason: format!("{BIND_PROVIDER_TOKEN_INVALID}: {error}"),
+    })?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn decode_bind_provider_confirmation(
+    token: &str,
+    stack_id: &str,
+) -> Result<StackProviderBindPreview, Failure> {
+    if token.len() > SUBMIT_TOKEN_MAX_BYTES {
+        return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() }.into());
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token)
+        .map_err(|_| Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() })?;
+    let confirmation: BindProviderConfirmation = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() })?;
+    if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
+        return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_INVALID.to_owned() }.into());
+    }
+    if confirmation.preview.original.id.as_str() != stack_id {
+        return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_MISMATCH.to_owned() }.into());
+    }
+    Ok(confirmation.preview)
+}
+
+async fn bind_provider_preview(
+    local: &Local,
+    stack_id: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let canonical = identity_path(repo_path_string(local)?).await?;
+    let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
+    let preview = blocking(move || {
+        gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl(
+            &store,
+            provider.as_ref(),
+            &canonical,
+            &stack_id,
+        )
+    })
+    .await?;
+    let confirmation_token = encode_bind_provider_confirmation(&preview)?;
+    let text = views::stack::bind_provider_preview(&preview, &confirmation_token);
+    Output::new(
+        BIND_PROVIDER_PREVIEW_COMMAND,
+        &StackResult::BindProviderPreview { preview, confirmation_token },
+        text,
+    )
+}
+
+async fn bind_provider(
+    local: &Local,
+    stack_id: String,
+    confirm: String,
+    token: TokenArgs,
+) -> Result<Output, Failure> {
+    let preview = decode_bind_provider_confirmation(&confirm, &stack_id)?;
+    let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
+    let bound = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            gitvane_core::stack_provider_binding::confirm_stack_provider_binding_impl(
+                &store,
+                provider.as_ref(),
+                &canonical,
+                preview,
+            )
+        })
+        .await?;
+    let text = views::stack::bind_provider(&bound);
+    Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(bound), text)
 }
 
 fn encode_land_confirmation(preview: &StackLandPreview) -> Result<String, Failure> {

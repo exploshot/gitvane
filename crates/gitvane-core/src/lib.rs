@@ -20,6 +20,7 @@ pub mod stack_convert;
 pub mod stack_import_binding;
 pub mod stack_journal;
 pub mod stack_land;
+pub mod stack_provider_binding;
 pub mod stack_submission;
 pub mod stack_submission_recovery;
 pub mod stack_submission_sources;

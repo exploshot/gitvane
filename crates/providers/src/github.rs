@@ -28,6 +28,7 @@ pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
 const GITHUB_ISSUE_STATE_OPEN: &str = "open";
+const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 
 pub struct GithubAdapter {
@@ -262,9 +263,30 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         cursor: PageCursor,
     ) -> Result<Page<ChangeRequest>> {
+        self.list_change_requests_with_state(repository, cursor, false).await
+    }
+
+    pub async fn list_all_change_requests(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        self.list_change_requests_with_state(repository, cursor, true).await
+    }
+
+    async fn list_change_requests_with_state(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+        all_states: bool,
+    ) -> Result<Page<ChangeRequest>> {
         let mut path = self.repository_path(repository).await?;
         path.push("pulls".into());
-        let page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
+        let mut query = page_query();
+        if all_states {
+            query.push(("state", GITHUB_PULL_STATE_ALL.to_owned()));
+        }
+        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
         map_page(page, |value| {
             parse_change_request(value, self.scope().instance(), repository.remote_id())
         })

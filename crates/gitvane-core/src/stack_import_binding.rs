@@ -210,9 +210,17 @@ pub fn bind_import_hints(
     hints: &[StackImportBindingHint],
     observations: &[StackImportProviderObservation],
 ) -> Vec<StackImportVerificationIssue> {
+    bind_import_hints_to_stacks(&mut plan.imported_stacks, hints, observations)
+}
+
+pub fn bind_import_hints_to_stacks(
+    stacks: &mut [shared_types::Stack],
+    hints: &[StackImportBindingHint],
+    observations: &[StackImportProviderObservation],
+) -> Vec<StackImportVerificationIssue> {
     let mut issues = Vec::new();
     let mut found_branches = Vec::new();
-    for stack in &mut plan.imported_stacks {
+    for stack in stacks {
         for node in &mut stack.nodes {
             let node_hints: Vec<&StackImportBindingHint> =
                 hints.iter().filter(|hint| hint.branch_name == node.branch_name).collect();

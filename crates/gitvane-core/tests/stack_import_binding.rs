@@ -2,7 +2,7 @@ use git_engine::StackImportPlan;
 use gitvane_core::stack_import_binding::{
     ImportProviderFuture, StackImportProviderAccount, StackImportProviderObservation,
     StackImportProviderRepository, StackImportProviderSource, bind_import_hints,
-    import_provider_observations, validate_import_preview_hints,
+    bind_import_hints_to_stacks, import_provider_observations, validate_import_preview_hints,
 };
 use providers::contract::dto::{
     BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions, RepositorySummary,
@@ -316,6 +316,59 @@ fn two_open_exact_requests_leave_all_hints_ambiguous() {
     assert_eq!(issues.len(), hints.len());
     assert!(issues.iter().all(|issue| issue.reason == StackImportVerificationReason::Ambiguous));
     assert!(plan.imported_stacks[0].nodes[0].provider_binding.is_none());
+}
+
+#[test]
+fn native_stack_binding_prefers_open_request_over_merged_request() {
+    let mut stacks = plan().imported_stacks;
+    stacks[0].provenance = StackProvenance::Native {};
+    let mut merged = request();
+    merged.number += 1;
+    merged.state = ChangeRequestState::Merged;
+    let hints = vec![
+        hint(),
+        StackImportBindingHint {
+            branch_name: BRANCH.to_owned(),
+            change_request_number: merged.number,
+        },
+    ];
+    let issues = bind_import_hints_to_stacks(
+        &mut stacks,
+        &hints,
+        &[observation(merged), observation(request())],
+    );
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(hints.len(), 2);
+    assert!(issues.is_empty());
+    assert_eq!(
+        stacks[0].nodes[0].provider_binding.as_ref().unwrap().change_request_number,
+        REQUEST_NUMBER
+    );
+}
+
+#[test]
+fn native_stack_binding_refuses_two_open_requests_for_one_head() {
+    let mut stacks = plan().imported_stacks;
+    stacks[0].provenance = StackProvenance::Native {};
+    let mut second = request();
+    second.number += 1;
+    let hints = vec![
+        hint(),
+        StackImportBindingHint {
+            branch_name: BRANCH.to_owned(),
+            change_request_number: second.number,
+        },
+    ];
+    let issues = bind_import_hints_to_stacks(
+        &mut stacks,
+        &hints,
+        &[observation(request()), observation(second)],
+    );
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(hints.len(), 2);
+    assert_eq!(issues.len(), hints.len());
+    assert!(issues.iter().all(|issue| issue.reason == StackImportVerificationReason::Ambiguous));
+    assert!(stacks[0].nodes[0].provider_binding.is_none());
 }
 
 const GITHUB_HOST: &str = "github.com";

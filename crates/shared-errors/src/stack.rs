@@ -14,6 +14,8 @@ pub enum StackRejection {
     LandHeadsOutsideTrunk { remote: String, trunk_branch: String, branches: Vec<String> },
     #[error("stack branch '{branch_name}' has no provider pull request to land")]
     LandBindingMissing { branch_name: String },
+    #[error("stack branch '{branch_name}' matches more than one provider pull request")]
+    ProviderBindingAmbiguous { branch_name: String },
     #[error("provider '{provider}' cannot remove a pull request from a native stack")]
     LandProviderUnsupported { provider: String },
     #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]

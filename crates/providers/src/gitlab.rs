@@ -170,9 +170,26 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         cursor: PageCursor,
     ) -> Result<Page<ChangeRequest>> {
+        self.list_change_requests_with_state(repository, cursor, GITLAB_QUERY_STATE_OPENED).await
+    }
+
+    pub async fn list_all_change_requests(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        self.list_change_requests_with_state(repository, cursor, GITLAB_QUERY_STATE_ALL).await
+    }
+
+    async fn list_change_requests_with_state(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+        state: &'static str,
+    ) -> Result<Page<ChangeRequest>> {
         let mut path = self.repository_path(repository)?;
         path.push("merge_requests".into());
-        let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_OPENED);
+        let query = gitlab_merge_requests_query(state);
         let mut page =
             map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
                 parse_change_request(value, self.scope().instance(), repository)

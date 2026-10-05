@@ -211,12 +211,35 @@ impl StackRepository {
 
     pub fn land_head_containment(
         &self,
+        stack_id: &str,
         remote: &str,
         trunk_branch: &str,
         trunk_tip_oid: &str,
+        live_trunk_tip_oid: Option<&str>,
         heads: &[(&str, &str)],
     ) -> Result<String, Error> {
-        let observed_trunk_tip = self.remote_trunk_tip(remote, trunk_branch)?;
+        let tracking_trunk_tip = self.remote_trunk_tip(remote, trunk_branch)?;
+        let observed_trunk_tip = live_trunk_tip_oid.unwrap_or(&tracking_trunk_tip).to_owned();
+        let observed_trunk_oid = canonical_oid(&observed_trunk_tip, NON_CANONICAL_OID_REASON)?;
+        let preview_trunk_oid = canonical_oid(trunk_tip_oid, NON_CANONICAL_OID_REASON)?;
+        match self.repository.find_commit(observed_trunk_oid) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(rejected(StackRejection::LandTrunkUnavailable {
+                    remote: remote.to_owned(),
+                    trunk_branch: trunk_branch.to_owned(),
+                }));
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+        if observed_trunk_oid != preview_trunk_oid
+            && self.merge_base(trunk_tip_oid, &observed_trunk_tip)?.as_deref()
+                != Some(trunk_tip_oid)
+        {
+            return Err(rejected(StackRejection::LandPreviewStale {
+                stack_id: stack_id.to_owned(),
+            }));
+        }
         let mut branches = Vec::new();
         for (branch_name, head_oid) in heads {
             let observed_oid = self.branch_tip(branch_name)?;
@@ -227,7 +250,7 @@ impl StackRepository {
                     observed_oid,
                 }));
             }
-            if self.merge_base(head_oid, trunk_tip_oid)?.as_deref() != Some(*head_oid) {
+            if self.merge_base(head_oid, &observed_trunk_tip)?.as_deref() != Some(*head_oid) {
                 branches.push((*branch_name).to_owned());
             }
         }

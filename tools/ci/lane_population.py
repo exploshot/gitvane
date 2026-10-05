@@ -28,7 +28,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 397),
     'gitvane-cli': ('gitvane_cli_integration', 594),
 }
-ADDITIONAL_TESTS = (('gitvane-core', 'stack_land', 16),)
+ADDITIONAL_TESTS = (('gitvane-core', 'stack_land', 19),)
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -50,7 +50,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': 'b1f781b743007c021b14c700d64c2c830d46d99a6a1265e37bb50ce5b9df1359',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
-    'gitvane-core/stack_land': '75e8961ec4dcf09689c63e15161bb82d1b60a29a1b0bc49806aab0c20aa31e78',
+    'gitvane-core/stack_land': '0d8d2ab7eca72cb7ed0478d302d98b7af08aeb879caa5b280d23c61c13beb4e0',
     'store': '23afc3781547f926fd048ed0c102f098ee5c9a0c1a8befa56f6f56d6e4dacf5b',
     'ngg': '814f4a09e8e9717490b012f3548296549df2618276c234a44be3469649f93a1f',
     'providers': '5db06e4d1e465ac36f49bb155cb8964f6de6e7e45fb36c1befe2331955394652',

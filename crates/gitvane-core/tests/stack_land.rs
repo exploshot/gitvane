@@ -28,6 +28,8 @@ const NATIVE_STACK_NUMBER: u64 = 7;
 const REPOSITORY_ID: &str = "repository-1";
 const TIMESTAMP: i64 = 1_700_000_000;
 const FIRST_REQUEST_WRITE_COUNT: usize = 2;
+const FAST_FORWARD_RECOVERY_WRITE_COUNT: usize = 7;
+const UNKNOWN_TIP_OID: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -199,10 +201,10 @@ impl StackLandProvider for FakeProvider {
         _binding: &StackProviderBinding,
         _branch: &str,
     ) -> shared_errors::Result<String> {
-        if let Some((count, tip)) = &self.trunk_tip_after_writes {
-            if self.writes.lock().unwrap().len() >= *count {
-                return Ok(tip.clone());
-            }
+        if let Some((count, tip)) = &self.trunk_tip_after_writes
+            && self.writes.lock().unwrap().len() >= *count
+        {
+            return Ok(tip.clone());
         }
         Ok(self.live_trunk_tip.clone())
     }
@@ -337,6 +339,30 @@ fn live_trunk_move_refuses_land_before_provider_writes() {
     let error = land_with_provider(&plan, &provider).unwrap_err();
     assert!(matches!(error, Error::Stack { reason: StackRejection::LandPreviewStale { .. } }));
     assert!(provider.writes().is_empty());
+}
+
+#[test]
+fn live_trunk_rewind_or_unknown_tip_refuses_before_provider_writes() {
+    for unknown in [false, true] {
+        let fixture = fixture();
+        let mut provider = FakeProvider::new(&fixture.stack, None);
+        let plan = preview(&fixture, &provider);
+        provider.live_trunk_tip =
+            if unknown { UNKNOWN_TIP_OID.to_owned() } else { fixture.first_oid.to_string() };
+        let error = land_with_provider(&plan, &provider).unwrap_err();
+        if unknown {
+            assert!(matches!(
+                error,
+                Error::Stack { reason: StackRejection::LandTrunkUnavailable { .. } }
+            ));
+        } else {
+            assert!(matches!(
+                error,
+                Error::Stack { reason: StackRejection::LandPreviewStale { .. } }
+            ));
+        }
+        assert_eq!(provider.writes().len(), 0);
+    }
 }
 
 #[test]
@@ -673,6 +699,111 @@ async fn store_conflict_after_provider_writes_returns_recoverable_receipt() {
         receipt.results_bottom_to_top.iter().all(|result| result.unstacked && result.retargeted)
     );
     assert!(!recovered.recoverable);
+    let stored = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.nodes.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn duplicated_preview_entry_is_refused_without_writes_or_store_changes() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let provider = Arc::new(FakeProvider::new(&fixture.stack, None));
+    let mut plan = stored_preview(&fixture, &provider, &store).await;
+    plan.requests_bottom_to_top[1] = plan.requests_bottom_to_top[0].clone();
+    let (attempt, recovery) = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        let provider = Arc::clone(&provider);
+        let recovery_plan = plan.clone();
+        move || {
+            let attempt = confirm_with_provider(&store, &plan, &provider);
+            let recovery = recover_with_store(&store, &recovery_plan, &provider);
+            (attempt, recovery)
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        attempt,
+        Err(Error::Stack { reason: StackRejection::LandPreviewStale { .. } })
+    ));
+    assert!(matches!(
+        recovery,
+        Err(Error::Stack { reason: StackRejection::LandPreviewStale { .. } })
+    ));
+    assert_eq!(provider.writes().len(), 0);
+    let stored = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.nodes.len(), 2);
+    assert_eq!(
+        stored.nodes.iter().map(|node| node.branch_name.as_str()).collect::<Vec<_>>(),
+        vec![FIRST, SECOND]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_accepts_fast_forwarded_trunk_after_partial_land() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let mut provider = Arc::new(FakeProvider::new(&fixture.stack, Some(SECOND_NUMBER)));
+    Arc::get_mut(&mut provider).unwrap().leave_open = true;
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let first = fixture
+        .repository
+        .find_commit(fixture.repository.refname_to_id("refs/remotes/origin/main").unwrap())
+        .unwrap();
+    let tree = first.tree().unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.invalid").unwrap();
+    let fast_forward_tip = fixture
+        .repository
+        .commit(None, &signature, &signature, "trunk fast-forward", &tree, &[&first])
+        .unwrap();
+    drop(tree);
+    drop(first);
+    let initial = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        let provider = Arc::clone(&provider);
+        let plan = plan.clone();
+        move || confirm_with_provider(&store, &plan, &provider).unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(initial.recoverable);
+    fixture
+        .repository
+        .reference("refs/remotes/origin/main", fast_forward_tip, true, "fast-forward trunk")
+        .unwrap();
+    let provider_mut = Arc::get_mut(&mut provider).unwrap();
+    provider_mut.live_trunk_tip = fast_forward_tip.to_string();
+    provider_mut.uncertain_retarget = None;
+    let recovered = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        let provider = Arc::clone(&provider);
+        let plan = plan.clone();
+        move || recover_with_store(&store, &plan, &provider).unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!recovered.recoverable);
+    assert_eq!(provider.writes().len(), FAST_FORWARD_RECOVERY_WRITE_COUNT);
+    assert_eq!(
+        provider.writes(),
+        vec![
+            "unstack:11",
+            "retarget:11",
+            "close:11",
+            "unstack:12",
+            "retarget:12",
+            "retarget:12",
+            "close:12",
+        ]
+    );
     let stored = store
         .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
         .await

@@ -6,7 +6,9 @@ pub enum StackRejection {
     StackIdEmpty,
     #[error("stack '{stack_id}' has no nodes to land")]
     LandEmpty { stack_id: String },
-    #[error("remote-tracking trunk '{remote}/{trunk_branch}' is unavailable")]
+    #[error(
+        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable; fetch it before landing"
+    )]
     LandTrunkUnavailable { remote: String, trunk_branch: String },
     #[error("stack branches outside remote-tracking trunk '{remote}/{trunk_branch}': {branches:?}")]
     LandHeadsOutsideTrunk { remote: String, trunk_branch: String, branches: Vec<String> },

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -196,6 +197,47 @@ fn same_binding_identity(left: &StackProviderBinding, right: &StackProviderBindi
         && left.last_seen_head_oid == right.last_seen_head_oid
 }
 
+fn validate_preview_uniqueness(preview: &StackLandPreview) -> Result<()> {
+    let branch_names: BTreeSet<_> =
+        preview.requests_bottom_to_top.iter().map(|plan| plan.branch_name.as_str()).collect();
+    let request_numbers: BTreeSet<_> = preview
+        .requests_bottom_to_top
+        .iter()
+        .map(|plan| plan.binding.change_request_number)
+        .collect();
+    if branch_names.len() != preview.requests_bottom_to_top.len()
+        || request_numbers.len() != preview.requests_bottom_to_top.len()
+    {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    Ok(())
+}
+
+fn validate_preview_nodes(stack: &Stack, preview: &StackLandPreview) -> Result<()> {
+    validate_preview_uniqueness(preview)?;
+    let branch_names: BTreeSet<_> =
+        preview.requests_bottom_to_top.iter().map(|plan| plan.branch_name.as_str()).collect();
+    let node_names: BTreeSet<_> =
+        stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
+    let matches = stack.nodes.len() == preview.requests_bottom_to_top.len()
+        && node_names.len() == stack.nodes.len()
+        && branch_names == node_names
+        && preview.requests_bottom_to_top.iter().all(|plan| {
+            stack.nodes.iter().any(|node| {
+                node.branch_name == plan.branch_name
+                    && node.tip_oid == plan.binding.last_seen_head_oid
+            })
+        });
+    if !matches {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    Ok(())
+}
+
 pub fn preview_with_provider(
     repo_path: &str,
     stack: &Stack,
@@ -295,15 +337,14 @@ fn ensure_live_trunk(
             trunk_branch: preview.trunk_branch.clone(),
         })
     })?;
-    if live_tip != preview.trunk_tip_oid {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
-    }
+    local_containment(preview, Some(&live_tip))?;
     Ok(())
 }
 
-fn ensure_local_containment(preview: &StackLandPreview) -> Result<()> {
+fn local_containment(
+    preview: &StackLandPreview,
+    live_trunk_tip_oid: Option<&str>,
+) -> Result<String> {
     let repository = git_engine::StackRepository::open(
         &preview.repository_identity,
         git_engine::STACK_ANCESTRY_MAX_COMMITS,
@@ -314,17 +355,14 @@ fn ensure_local_containment(preview: &StackLandPreview) -> Result<()> {
         .map(|plan| (plan.branch_name.as_str(), plan.binding.last_seen_head_oid.as_str()))
         .collect();
     let observed_tip = repository.land_head_containment(
+        preview.stack_id.as_str(),
         &preview.remote_name,
         &preview.trunk_branch,
         &preview.trunk_tip_oid,
+        live_trunk_tip_oid,
         &heads,
     )?;
-    if observed_tip != preview.trunk_tip_oid {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
-    }
-    Ok(())
+    Ok(observed_tip)
 }
 
 fn land_step(
@@ -419,7 +457,8 @@ fn run_land(
     provider: &dyn StackLandProvider,
     recovering: bool,
 ) -> Result<StackLandReceipt> {
-    ensure_local_containment(preview)?;
+    validate_preview_uniqueness(preview)?;
+    local_containment(preview, None)?;
     let first = preview.requests_bottom_to_top.first().ok_or_else(|| {
         rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
     })?;
@@ -478,18 +517,7 @@ fn persist_landed(
     expected: store::StackWithImport,
 ) -> Result<()> {
     let mut replacement = expected.stack.clone();
-    if replacement.nodes.len() != preview.requests_bottom_to_top.len()
-        || preview.requests_bottom_to_top.iter().any(|plan| {
-            !replacement.nodes.iter().any(|node| {
-                node.branch_name == plan.branch_name
-                    && node.tip_oid.as_str() == plan.binding.last_seen_head_oid.as_str()
-            })
-        })
-    {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
-    }
+    validate_preview_nodes(&replacement, preview)?;
     let all_merged = receipt.results_bottom_to_top.len() == preview.requests_bottom_to_top.len()
         && receipt
             .results_bottom_to_top
@@ -615,15 +643,20 @@ pub fn recover_with_store(
         })
     })?;
     let observed_stack = stack_with_import_to_dto(observed.clone())?;
-    if observed_stack.id == preview.stack_id
+    validate_preview_uniqueness(preview)?;
+    let identity_matches = observed_stack.id == preview.stack_id
         && observed_stack.repository_identity == preview.repository_identity
-        && observed_stack.trunk_branch == preview.trunk_branch
-        && (observed_stack.nodes.is_empty()
-            || observed_stack.nodes.iter().all(|node| {
-                node.provider_binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
-            }))
+        && observed_stack.trunk_branch == preview.trunk_branch;
+    if identity_matches && observed_stack.nodes.is_empty() {
+        return Ok(landed_receipt(preview));
+    }
+    validate_recovery_preview(&observed_stack, preview)?;
+    if identity_matches
+        && observed_stack.nodes.iter().all(|node| {
+            node.provider_binding
+                .as_ref()
+                .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
+        })
     {
         return Ok(landed_receipt(preview));
     }
@@ -654,18 +687,22 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
 fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Result<()> {
     let matches = stack.id == preview.stack_id
         && stack.repository_identity == preview.repository_identity
-        && stack.trunk_branch == preview.trunk_branch
-        && stack.nodes.len() == preview.requests_bottom_to_top.len()
-        && preview.requests_bottom_to_top.iter().all(|plan| {
-            stack.nodes.iter().any(|node| {
-                node.branch_name == plan.branch_name
-                    && node
-                        .provider_binding
-                        .as_ref()
-                        .is_some_and(|binding| same_binding_identity(binding, &plan.binding))
-            })
-        });
+        && stack.trunk_branch == preview.trunk_branch;
     if !matches {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    validate_preview_nodes(stack, preview)?;
+    if preview.requests_bottom_to_top.iter().any(|plan| {
+        !stack.nodes.iter().any(|node| {
+            node.branch_name == plan.branch_name
+                && node
+                    .provider_binding
+                    .as_ref()
+                    .is_some_and(|binding| same_binding_identity(binding, &plan.binding))
+        })
+    }) {
         return Err(rejection(StackRejection::LandPreviewStale {
             stack_id: preview.stack_id.as_str().to_owned(),
         }));

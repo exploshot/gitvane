@@ -109,6 +109,7 @@ define_error_codes! {
     Error::Transport { cause: TransportCause::Protocol, .. } => "transport_protocol", Transport,
     Error::Transport { cause: TransportCause::Other, .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
+    Error::ProviderResponseField { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,
     Error::RevisionAmbiguous { .. } => "revision_ambiguous", InvalidInput,

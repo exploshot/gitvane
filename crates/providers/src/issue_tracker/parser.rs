@@ -1,7 +1,7 @@
 use super::config::{ValidatedTrackerConnection, validate_issue_id, validate_prefix};
 use crate::wire;
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{
     TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview, TrackerProject,
 };
@@ -14,6 +14,12 @@ const PRIORITY: &str = "Priority";
 const ISSUE_TYPE: &str = "Type";
 const ASSIGNEE: &str = "Assignee";
 const DUE_DATE: &str = "Due Date";
+const SHORT_HEX_LENGTH: usize = 3;
+const LONG_HEX_LENGTH: usize = 6;
+const SHORT_COMPONENT_LENGTH: usize = 1;
+const LONG_COMPONENT_LENGTH: usize = 2;
+const HEX_RADIX: u32 = 16;
+const SHORT_COMPONENT_MULTIPLIER: u8 = 0x11;
 
 pub fn parse_issue_preview(
     connection: &ValidatedTrackerConnection,
@@ -77,7 +83,7 @@ pub fn parse_issue_preview(
 }
 
 fn at<T>(result: Result<T>, path: &str) -> Result<T> {
-    result.map_err(|_| wire::rejected(path))
+    result.map_err(|_| Error::ProviderResponseField { field_path: path.to_owned() })
 }
 
 pub(super) fn optional_value<'a>(value: &'a Value, field: &str) -> &'a Value {
@@ -123,12 +129,25 @@ fn bundle_field(value: &Value, path: &str) -> Result<Option<TrackerField>> {
 
 fn color(raw: &str) -> Result<TrackerColor> {
     let hex = raw.strip_prefix('#').ok_or_else(|| wire::rejected("color"))?;
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let component_length = match hex.len() {
+        SHORT_HEX_LENGTH => SHORT_COMPONENT_LENGTH,
+        LONG_HEX_LENGTH => LONG_COMPONENT_LENGTH,
+        _ => return Err(wire::rejected("color")),
+    };
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(wire::rejected("color"));
     }
-    let component =
-        |start| u8::from_str_radix(&hex[start..start + 2], 16).map_err(|_| wire::rejected("color"));
-    Ok(TrackerColor { red: component(0)?, green: component(2)?, blue: component(4)? })
+    let component = |index: usize| {
+        let start = index * component_length;
+        let value = u8::from_str_radix(&hex[start..start + component_length], HEX_RADIX)
+            .map_err(|_| wire::rejected("color"))?;
+        Ok::<u8, Error>(if component_length == SHORT_COMPONENT_LENGTH {
+            value * SHORT_COMPONENT_MULTIPLIER
+        } else {
+            value
+        })
+    };
+    Ok(TrackerColor { red: component(0)?, green: component(1)?, blue: component(2)? })
 }
 
 fn assignees(value: &Value, path: &str) -> Result<Vec<TrackerAssignee>> {

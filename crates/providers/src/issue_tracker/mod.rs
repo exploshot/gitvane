@@ -257,7 +257,7 @@ impl TrackerClient {
         })();
         match parsed {
             Ok((issues, has_more)) => Ok(TrackerIssueFetch::Page { issues, has_more }),
-            Err(_) => Ok(TrackerIssueFetch::Failed(TrackerIssueListFailure::InvalidResponse)),
+            Err(error) => Ok(TrackerIssueFetch::Failed(issue_list_failure(&error))),
         }
     }
     pub fn new(connection: ValidatedTrackerConnection, token: ApiToken) -> Result<Self> {
@@ -339,7 +339,7 @@ impl TrackerClient {
                 self.assets.attach(&self.connection, &self.asset_generation, &mut issue, &value)?;
                 Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) })
             }
-            Err(_) => Ok(self.unavailable(issue_id, TrackerUnavailableReason::InvalidResponse)),
+            Err(error) => Ok(self.unavailable(issue_id, issue_unavailable_reason(&error))),
         }
     }
 
@@ -380,6 +380,24 @@ impl TrackerClient {
             .map_err(|_| failure("invalid issue tracker account response"))?;
         wire::text(&value, "login")?;
         Ok(())
+    }
+}
+
+fn issue_list_failure(error: &Error) -> TrackerIssueListFailure {
+    match error {
+        Error::ProviderResponseField { field_path } => {
+            TrackerIssueListFailure::InvalidResponseField { field_path: field_path.clone() }
+        }
+        _ => TrackerIssueListFailure::InvalidResponse,
+    }
+}
+
+fn issue_unavailable_reason(error: &Error) -> TrackerUnavailableReason {
+    match error {
+        Error::ProviderResponseField { field_path } => {
+            TrackerUnavailableReason::InvalidResponseField { field_path: field_path.clone() }
+        }
+        _ => TrackerUnavailableReason::InvalidResponse,
     }
 }
 

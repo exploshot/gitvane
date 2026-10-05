@@ -79,7 +79,7 @@ pub struct TrackerIssuePreview {
     pub resolved_at_millis: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackerUnavailableReason {
     ConnectionUnavailable,
@@ -89,6 +89,10 @@ pub enum TrackerUnavailableReason {
         retry_after_seconds: u64,
     },
     InvalidResponse,
+    InvalidResponseField {
+        #[serde(rename = "fieldPath")]
+        field_path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -118,7 +122,7 @@ pub enum TrackerIssueOutcome {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackerIssueListFailure {
     SignInRequired,
@@ -129,6 +133,10 @@ pub enum TrackerIssueListFailure {
         retry_after_seconds: u64,
     },
     InvalidResponse,
+    InvalidResponseField {
+        #[serde(rename = "fieldPath")]
+        field_path: String,
+    },
     ConnectionUnavailable,
 }
 

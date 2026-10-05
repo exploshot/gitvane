@@ -23,6 +23,7 @@ export const REPOSITORY_ISSUES_COPY = {
   signInRequired: 'Reconnect YouTrack in Settings.', permissionDenied: 'YouTrack denied access to this project.',
   network: 'YouTrack is unreachable.', rateLimited: 'YouTrack is limiting requests.',
   invalidResponse: 'YouTrack returned an invalid issue response.',
+  invalidResponseField: (fieldPath: string) => `YouTrack returned an invalid issue response (field ${fieldPath}).`,
   issueNotFound: 'A referenced issue was not found.',
   mentionLimit: `Only the first ${ISSUE_MENTION_LOOKUP_LIMIT} referenced issues can be loaded at once.`,
   connectionUnavailable: 'The YouTrack connection is unavailable.',

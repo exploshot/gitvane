@@ -17,7 +17,8 @@ use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
-    TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerUnavailableReason,
+    TrackerColor, TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome,
+    TrackerUnavailableReason,
 };
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -37,6 +38,9 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(3);
 const RATE_LIMIT_RETRY_SECONDS: u64 = 17;
 const PROJECT_TEST_PAGE_SIZE: usize = 1_000;
 const PROJECT_TEST_TOTAL_CAP: usize = 10_000;
+const EXPECTED_COLOR_ACCEPT_CASES: usize = 5;
+const EXPECTED_COLOR_REJECT_CASES: usize = 5;
+const COLOR_FIELD_PATH: &str = "customFields[0].value.color.background";
 
 struct Tls {
     acceptor: Arc<SslAcceptor>,
@@ -317,6 +321,82 @@ fn issue() -> serde_json::Value {
     json!({"idReadable": "NGG-303", "summary": "Preview", "resolved": null,
         "project": {"shortName": "NGG", "name": "Project"}, "customFields": []})
 }
+
+fn issue_with_state_color(background: &str) -> serde_json::Value {
+    let mut issue = issue();
+    issue["customFields"] = json!([{
+        "name": "State",
+        "value": {"name": "Open", "color": {"background": background}}
+    }]);
+    issue
+}
+
+#[tokio::test]
+async fn issue_preview_accepts_short_and_long_hex_colors() {
+    let accept_cases = [
+        ("#fff", TrackerColor { red: 255, green: 255, blue: 255 }),
+        ("#FFF", TrackerColor { red: 255, green: 255, blue: 255 }),
+        ("#ffffff", TrackerColor { red: 255, green: 255, blue: 255 }),
+        ("#a1b2c3", TrackerColor { red: 161, green: 178, blue: 195 }),
+        ("#A1B2C3", TrackerColor { red: 161, green: 178, blue: 195 }),
+    ];
+    assert_eq!(accept_cases.len(), EXPECTED_COLOR_ACCEPT_CASES);
+    let replies = accept_cases
+        .iter()
+        .map(|(background, _)| Reply::json(200, issue_with_state_color(background)))
+        .collect();
+    let server = Server::new(replies);
+    let client = server.client(true);
+    for (background, expected) in accept_cases {
+        let result = client.issue_preview("NGG-303").await.unwrap();
+        assert!(matches!(result, TrackerIssueOutcome::Found { issue }
+            if issue.state.as_ref().and_then(|state| state.color) == Some(expected)));
+    }
+}
+
+#[tokio::test]
+async fn issue_preview_rejects_malformed_hex_colors_with_field_path() {
+    let reject_cases = ["fff", "#ffff", "#ggg", "#12345", "#"];
+    assert_eq!(reject_cases.len(), EXPECTED_COLOR_REJECT_CASES);
+    let replies = reject_cases
+        .iter()
+        .map(|background| Reply::json(200, issue_with_state_color(background)))
+        .collect();
+    let server = Server::new(replies);
+    let client = server.client(true);
+    for _ in reject_cases {
+        assert!(matches!(
+            client.issue_preview("NGG-303").await.unwrap(),
+            TrackerIssueOutcome::Unavailable {
+                reason: TrackerUnavailableReason::InvalidResponseField { field_path }, ..
+            } if field_path == COLOR_FIELD_PATH
+        ));
+    }
+}
+
+#[tokio::test]
+async fn issue_list_page_parses_short_hex_state_color() {
+    let server = Server::new(vec![Reply::json(200, json!([issue_with_state_color("#fff")]))]);
+    assert!(matches!(
+        server.client(true).open_issues("NGG", 0).await.unwrap(),
+        TrackerIssueFetch::Page { issues, has_more: false }
+            if issues.len() == 1
+                && issues[0].state.as_ref().and_then(|state| state.color)
+                    == Some(TrackerColor { red: 255, green: 255, blue: 255 })
+    ));
+}
+
+#[tokio::test]
+async fn single_issue_preview_parses_short_hex_state_color() {
+    let server = Server::new(vec![Reply::json(200, issue_with_state_color("#fff"))]);
+    assert!(matches!(
+        server.client(true).issue_preview("NGG-303").await.unwrap(),
+        TrackerIssueOutcome::Found { issue }
+            if issue.state.as_ref().and_then(|state| state.color)
+                == Some(TrackerColor { red: 255, green: 255, blue: 255 })
+    ));
+}
+
 fn assert_request(request: &str, path: &str, fields: &str) {
     let line = request.lines().next().unwrap();
     let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();

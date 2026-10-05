@@ -365,6 +365,9 @@ pub enum Error {
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 
+    #[error("provider response field '{field_path}' is invalid")]
+    ProviderResponseField { field_path: String },
+
     #[error("revision '{revision}' was not found")]
     RevisionNotFound { revision: String },
 

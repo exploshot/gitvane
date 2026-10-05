@@ -221,15 +221,15 @@ impl StackLandProvider for FakeProvider {
         let request = requests.get_mut(&binding.change_request_number).unwrap();
         request.target.ref_name = trunk_branch.to_owned();
         request.state = ChangeRequestState::Merged;
-        if binding.change_request_number == FIRST_NUMBER {
-            if let Some((store, stack_id, repository_identity)) = &self.store_after_write {
-                let mut stored = gitvane_core::stack_journal::block_on(
-                    store.load_stack(stack_id.clone(), repository_identity.clone()),
-                )?
-                .unwrap();
-                stored.updated_at_unix_ms += 1;
-                gitvane_core::stack_journal::block_on(store.write_stack(stored))?;
-            }
+        if binding.change_request_number == FIRST_NUMBER
+            && let Some((store, stack_id, repository_identity)) = &self.store_after_write
+        {
+            let mut stored = gitvane_core::stack_journal::block_on(
+                store.load_stack(stack_id.clone(), repository_identity.clone()),
+            )?
+            .unwrap();
+            stored.updated_at_unix_ms += 1;
+            gitvane_core::stack_journal::block_on(store.write_stack(stored))?;
         }
         Ok(WriteOutcome::Confirmed(request.clone()))
     }

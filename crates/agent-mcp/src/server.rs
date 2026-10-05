@@ -4,8 +4,8 @@ use crate::relay::{
 use agents::RepositoryLeaseFence;
 use agents::microvm::session::McpHostChannel;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ContentBlock,
-    Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ClientRequest,
+    ContentBlock, Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
     PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{QuitReason, RequestContext, RoleServer};
@@ -155,6 +155,13 @@ struct RunHandler<A, E, U> {
     sequence: AtomicU64,
 }
 
+enum InboundMessage {
+    Request(Value),
+    Notification,
+    Malformed,
+    Response,
+}
+
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static>
     GitVaneToolServer<A, E, U>
 {
@@ -239,7 +246,24 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
         while let Some(line) = reader.line().await? {
             let request: Value = serde_json::from_slice(&line)
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-            if malformed_call(&request) {
+            let decoded = serde_json::from_value::<ClientJsonRpcMessage>(request.clone());
+            let typed_call = matches!(
+                &decoded,
+                Ok(ClientJsonRpcMessage::Request(message))
+                    if matches!(&message.request, ClientRequest::CallToolRequest(_))
+            );
+            let inbound = match decoded {
+                Ok(ClientJsonRpcMessage::Request(message)) => InboundMessage::Request(
+                    serde_json::to_value(&message.id)
+                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
+                ),
+                Ok(ClientJsonRpcMessage::Notification(_)) => InboundMessage::Notification,
+                Ok(ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_)) => {
+                    InboundMessage::Response
+                }
+                Err(_) => InboundMessage::Malformed,
+            };
+            if request.get("method").and_then(Value::as_str) == Some("tools/call") && !typed_call {
                 let result = handler.audit_malformed(&request, &line).await?;
                 if let Some(id) = request.get("id") {
                     let response =
@@ -248,12 +272,12 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                     request_sender.send(&response).await?;
                 }
             } else {
-                let line = normalize_call_name(line)?;
-                let request: Value = serde_json::from_slice(&line)
-                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-                let expected_id = request.get("id").cloned();
-                let response_expected = expected_id.is_some()
-                    || serde_json::from_value::<ClientJsonRpcMessage>(request).is_err();
+                let expected_id = match inbound {
+                    InboundMessage::Request(id) => Some(id),
+                    InboundMessage::Notification
+                    | InboundMessage::Malformed
+                    | InboundMessage::Response => None,
+                };
                 to_server
                     .write_all(&line)
                     .await
@@ -262,13 +286,16 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                     .write_all(b"\n")
                     .await
                     .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-                if response_expected {
+                if let Some(expected_id) = expected_id {
                     loop {
-                        let reply_id = response_id_receiver
-                            .recv()
-                            .await
-                            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
-                        if expected_id.as_ref() == Some(&reply_id) || reply_id.is_null() {
+                        let reply_id = tokio::time::timeout(
+                            std::time::Duration::from_millis(MAX_TOOL_CALL_ELAPSED_MS),
+                            response_id_receiver.recv(),
+                        )
+                        .await
+                        .map_err(|_| rejected(AgentToolingRejection::TimedOut))?
+                        .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+                        if expected_id == reply_id {
                             break;
                         }
                     }
@@ -318,42 +345,6 @@ async fn forward_responses<C: RelayChannel>(
             }
         }
     }
-}
-
-fn malformed_call(request: &Value) -> bool {
-    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return false;
-    }
-    let Some(params) = request.get("params").and_then(Value::as_object) else {
-        return true;
-    };
-    params.get("name").is_some_and(|name| !name.is_string())
-        || params
-            .get("arguments")
-            .is_some_and(|arguments| !arguments.is_null() && !arguments.is_object())
-}
-
-fn normalize_call_name(line: Vec<u8>) -> Result<Vec<u8>> {
-    let mut request: Value = serde_json::from_slice(&line)
-        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return Ok(line);
-    }
-    let object =
-        request.as_object_mut().ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
-    let params = object.entry("params").or_insert_with(|| json!({}));
-    let params =
-        params.as_object_mut().ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
-    if params.contains_key("name") {
-        return Ok(line);
-    }
-    params.insert("name".to_owned(), Value::String(UNKNOWN_TOOL.to_owned()));
-    let normalized = serde_json::to_vec(&request)
-        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-    if normalized.len() >= crate::relay::MAX_RELAY_LINE_BYTES {
-        return Err(rejected(AgentToolingRejection::ProtocolRejected));
-    }
-    Ok(normalized)
 }
 
 impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {

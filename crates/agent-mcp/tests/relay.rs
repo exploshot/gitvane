@@ -13,13 +13,14 @@ use shared_types::agent_tooling::{
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc};
 
 const FENCE: u64 = 7;
 const NONCE: [u8; 32] = [42; 32];
 const VM_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_VM_ID: &str = "fedcba9876543210fedcba9876543210";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BRIDGE_TEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 struct FakeChannel {
@@ -175,6 +176,55 @@ fn server(
     GitVaneToolServer::new(authority, executor, audit)
 }
 
+trait BoundedServer {
+    async fn serve_bounded_channel<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+    ) -> Result<()>;
+}
+
+impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static> BoundedServer
+    for GitVaneToolServer<A, E, U>
+{
+    async fn serve_bounded_channel<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+    ) -> Result<()> {
+        tokio::time::timeout(BRIDGE_TEST_TIMEOUT, self.serve_channel(channel, grant))
+            .await
+            .expect("bridge timed out")
+    }
+}
+
+struct WaitingChannel {
+    base: FakeChannel,
+    incoming: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
+}
+
+impl RelayChannel for WaitingChannel {
+    fn peer_run_id(&self) -> AgentRunId {
+        self.base.peer_run_id()
+    }
+
+    fn peer_session_id(&self) -> &MicroVmSessionId {
+        self.base.peer_session_id()
+    }
+
+    fn peer_nonce(&self) -> [u8; 32] {
+        self.base.peer_nonce()
+    }
+
+    async fn read(&self, _max_bytes: usize) -> Result<Vec<u8>> {
+        Ok(self.incoming.lock().await.recv().await.unwrap_or_default())
+    }
+
+    async fn write(&self, bytes: &[u8]) -> Result<()> {
+        self.base.write(bytes).await
+    }
+}
+
 #[test]
 fn host_transport_has_no_tcp_listener_or_http_server_feature() {
     let manifest = include_str!("../Cargo.toml");
@@ -251,7 +301,7 @@ async fn unsupported_mcp_protocol_is_rejected() {
         FakeExecutor::default(),
         FakeAudit::default(),
     )
-    .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
     .await;
     assert!(result.is_err());
 }
@@ -273,7 +323,7 @@ async fn closed_tool_list_uses_the_grant_and_duplex_only() {
         FakeExecutor::default(),
         FakeAudit::default(),
     )
-    .serve_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
     .await
     .unwrap();
     let replies = observed.replies().await;
@@ -297,7 +347,7 @@ async fn tool_list_filters_revoked_grants() {
     );
     let observed = channel.clone();
     server(authority.clone(), FakeExecutor::default(), FakeAudit::default())
-        .serve_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
         .await
         .unwrap();
     assert_eq!(authority.calls.lock().await.len(), 1);
@@ -319,7 +369,7 @@ async fn unknown_tool_is_denied_and_audited() {
         ]),
     );
     server(authority.clone(), executor.clone(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     assert!(authority.calls.lock().await.is_empty());
@@ -350,7 +400,7 @@ async fn denied_call_is_audited_before_arguments_are_decoded() {
     );
     let observed = channel.clone();
     server(authority.clone(), executor.clone(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     assert_eq!(authority.calls.lock().await.len(), 1);
@@ -377,7 +427,7 @@ async fn malformed_call_without_name_is_audited_with_bounded_placeholder() {
         ]),
     );
     server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     let records = audit.0.lock().await;
@@ -407,13 +457,106 @@ async fn malformed_notification_response_does_not_replace_next_request_reply() {
         FakeExecutor::default(),
         FakeAudit::default(),
     )
-    .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
     .await
     .unwrap();
     let replies = observed.replies().await;
     assert_eq!(replies.len(), 3);
     assert!(replies.iter().any(|reply| reply["id"].is_null() && reply.get("error").is_some()));
     assert!(replies.iter().any(|reply| reply["id"] == 3 && reply["result"]["tools"].is_array()));
+}
+
+#[tokio::test]
+async fn idless_malformed_input_does_not_hold_the_next_request() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","method":false}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 3);
+    assert!(replies.iter().any(|reply| reply["id"] == 4));
+}
+
+#[tokio::test]
+async fn server_error_reaches_guest_while_guest_read_is_pending() {
+    let base = FakeChannel::new(run(), vm(), Vec::new());
+    let observed = base.clone();
+    let (sender, receiver) = mpsc::channel(1);
+    sender
+        .send(wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","method":false}),
+        ]))
+        .await
+        .unwrap();
+    let channel = WaitingChannel { base, incoming: Arc::new(Mutex::new(receiver)) };
+    let serve = tokio::spawn(async move {
+        server(
+            FakeAuthority::new(ToolDecision::Allowed),
+            FakeExecutor::default(),
+            FakeAudit::default(),
+        )
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+    });
+    tokio::time::timeout(BRIDGE_TEST_TIMEOUT, async {
+        loop {
+            if observed.writes.lock().await.len() >= 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(sender);
+    serve.await.unwrap().unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    assert!(replies[1]["error"].is_object());
+}
+
+#[tokio::test]
+async fn malformed_input_responses_are_audited_before_rmcp_decodes() {
+    let audit = FakeAudit::default();
+    let executor = FakeExecutor::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","inputResponses":42}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"repository_status","arguments":{}}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(FakeAuthority::new(ToolDecision::Allowed), executor.clone(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert_eq!(audit.0.lock().await.len(), 2);
+    assert_eq!(executor.0.lock().await.len(), 1);
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[2]["id"], 3);
 }
 
 #[tokio::test]
@@ -437,7 +580,7 @@ async fn oversized_rmcp_error_response_is_rejected_before_relay_write() {
         FakeExecutor::default(),
         FakeAudit::default(),
     )
-    .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
     .await;
     assert!(matches!(
         result,
@@ -445,14 +588,9 @@ async fn oversized_rmcp_error_response_is_rejected_before_relay_write() {
             reason: shared_errors::AgentToolingRejection::RejectedResult
         })
     ));
-    assert!(
-        observed
-            .writes
-            .lock()
-            .await
-            .iter()
-            .all(|reply| reply.len() < agent_mcp::relay::MAX_RELAY_LINE_BYTES)
-    );
+    let writes = observed.writes.lock().await;
+    assert_eq!(writes.len(), 1);
+    assert!(writes.iter().all(|reply| reply.len() < agent_mcp::relay::MAX_RELAY_LINE_BYTES));
 }
 
 #[test]
@@ -489,7 +627,7 @@ async fn allowed_call_reaches_executor_and_is_audited() {
         ]),
     );
     server(FakeAuthority::new(ToolDecision::Allowed), executor.clone(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     assert_eq!(executor.0.lock().await.len(), 1);
@@ -513,7 +651,7 @@ async fn ungranted_known_tool_is_denied_before_authority() {
         ]),
     );
     server(authority.clone(), executor.clone(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     assert!(authority.calls.lock().await.is_empty());
@@ -540,7 +678,7 @@ async fn missing_tool_name_is_audited_with_placeholder() {
         ]),
     );
     server(authority.clone(), FakeExecutor::default(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     assert!(authority.calls.lock().await.is_empty());
@@ -567,7 +705,7 @@ async fn escape_heavy_output_is_rejected_and_audited_with_bounded_reply() {
     );
     let observed = channel.clone();
     GitVaneToolServer::new(FakeAuthority::new(ToolDecision::Allowed), LargeExecutor, audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
         .await
         .unwrap();
     let writes = observed.writes.lock().await;
@@ -598,7 +736,7 @@ async fn audit_measures_authorization_latency() {
         ]),
     );
     server(authority, FakeExecutor::default(), audit.clone())
-        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
     let records = audit.0.lock().await;

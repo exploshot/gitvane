@@ -881,7 +881,8 @@ pub struct McpHostChannel {
     peer_session_id: MicroVmSessionId,
     peer_run_id: AgentRunId,
     peer_nonce: [u8; HOST_NONCE_BYTES],
-    stream: Arc<Mutex<Box<dyn VmStream>>>,
+    reader: Arc<Mutex<Box<dyn VmStream>>>,
+    writer: Arc<Mutex<Box<dyn VmStream>>>,
 }
 
 impl McpHostChannel {
@@ -902,7 +903,7 @@ impl McpHostChannel {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let payload = bytes.to_vec();
-        let stream = Arc::clone(&self.stream);
+        let stream = Arc::clone(&self.writer);
         let id = self.peer_session_id.clone();
         tokio::task::spawn_blocking(move || {
             stream
@@ -919,7 +920,7 @@ impl McpHostChannel {
         if max_bytes == 0 || max_bytes > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
-        let stream = Arc::clone(&self.stream);
+        let stream = Arc::clone(&self.reader);
         let id = self.peer_session_id.clone();
         tokio::task::spawn_blocking(move || {
             let mut bytes = vec![0_u8; max_bytes];
@@ -1529,11 +1530,15 @@ impl MicroVmSession {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
+        let writer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
         Ok(McpHostChannel {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
             peer_nonce: self.inner.nonce,
-            stream: Arc::new(Mutex::new(stream)),
+            reader: Arc::new(Mutex::new(stream)),
+            writer: Arc::new(Mutex::new(writer)),
         })
     }
 

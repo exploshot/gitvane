@@ -21,6 +21,11 @@ import type {
   BranchIntegrationOutcome,
   BranchIntegrationPreview,
   BranchIntegrationSession,
+  BusDelivery,
+  BusMessage,
+  BusPage,
+  BusReceipt,
+  BusSubscription,
   CheckoutOutcome,
   CloneCancelOutcome,
   CloneStartOutcome,
@@ -660,7 +665,37 @@ export function noFixtureMessage(command: string): string {
   return `${NO_FIXTURE}: ${command}`
 }
 
+const BUS_INITIAL_SEQUENCE = 0
+const BUS_MESSAGE_SEQUENCE = 1
+const BUS_SUBSCRIPTION_ID = 1
+const BUS_INITIAL_ATTEMPTS = 0
+const BUS_INITIAL_CLAIM_GENERATION = 0
+const BUS_MESSAGE: BusMessage = {
+  seq: BUS_MESSAGE_SEQUENCE,
+  id: 'qa-bus-message',
+  threadId: 'qa-bus-thread',
+  sender: 'qa-bus-sender',
+  provenance: 'human',
+  kind: 'note',
+  body: 'QA bus message',
+  sentAtMs: STACK_TIMESTAMP_MS,
+}
+const BUS_DELIVERY: BusDelivery = {
+  id: 'qa-bus-delivery', message: BUS_MESSAGE, recipient: 'qa-bus-recipient',
+  state: 'pending', attempts: BUS_INITIAL_ATTEMPTS,
+  claimGeneration: BUS_INITIAL_CLAIM_GENERATION, leasedUntilMs: null,
+  refusalReason: null,
+}
+
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  send_bus_message: (): BusMessage => BUS_MESSAGE,
+  list_bus_inbox: (): BusPage => ({ rows: [], nextSeq: BUS_INITIAL_SEQUENCE, hasMore: false }),
+  read_bus_message: (): BusDelivery => BUS_DELIVERY,
+  acknowledge_bus_delivery: (): BusReceipt => ({ deliveryId: BUS_DELIVERY.id, state: 'acked', atMs: STACK_TIMESTAMP_MS }),
+  set_bus_mailbox_mode: (): null => null,
+  release_held_bus_delivery: (): null => null,
+  subscribe_bus_changes: (): BusSubscription => ({ subscriptionId: BUS_SUBSCRIPTION_ID, initialSeq: BUS_INITIAL_SEQUENCE }),
+  unsubscribe_bus_changes: (): null => null,
   start_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run: (): AgentRun => AGENT_RUN,
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
@@ -1063,6 +1098,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     introduced: [], fixed: [], unchanged: [], added: [], removed: [], incomparable: [],
   }),
   get_advisory_corpus_status: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
+  get_scheduled_advisory_corpus_status: (): null => null,
   sync_advisory_corpus: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
   get_workspace_session: (): null => null,

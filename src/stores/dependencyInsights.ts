@@ -108,7 +108,7 @@ type CorpusRuntime = {
   [corpusDisposeWrappedKey]?: boolean
 }
 type CorpusEventStore = { startCorpusEvents(): void; stopCorpusEvents(): void }
-const liveCorpusStores: Set<CorpusEventStore> = import.meta.hot?.data.corpusStores ?? new Set<CorpusEventStore>()
+const liveCorpusStores: Set<CorpusEventStore> = import.meta.hot?.data?.corpusStores ?? new Set<CorpusEventStore>()
 type CorpusHotModule = {
   dispose(callback: () => void): void
   accept(callback: () => void): void
@@ -349,7 +349,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     },
   },
 })
-if (import.meta.hot !== undefined) {
+if (import.meta.hot?.data !== undefined) {
   import.meta.hot.data.corpusStores = liveCorpusStores
   bindCorpusHotLifecycle(import.meta.hot, liveCorpusStores)
 }

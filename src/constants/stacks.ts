@@ -203,6 +203,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   landBindingMissing: 'A stack branch has no linked pull request. Link or submit it before landing.',
   providerBindingAmbiguous: 'Several pull requests match this branch. Resolve the duplicate requests before binding.',
   providerBindingBaseMismatch: 'The pull request base differs from the branch’s primary parent. Re-parent the branch or change the pull request base, then retry.',
+  stackProviderBindingPreviewStale: 'The stack or provider binding changed since the preview. Preview the binding again.',
   landProviderUnsupported: 'This provider cannot remove pull requests from a native stack.',
   landPreviewStale: 'The stack or provider changed since the land preview. Preview it again.',
   landSourceRepositoryMismatch: 'A pull request comes from a different source repository. Review its binding before landing.',

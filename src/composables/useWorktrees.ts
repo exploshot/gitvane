@@ -5,6 +5,17 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
+  'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
+  'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
+  'agent_bus_duplicate_key_conflict', 'agent_bus_body_too_large', 'agent_bus_invalid_body',
+  'agent_bus_invalid_reference', 'agent_bus_rate_limited', 'agent_bus_hop_limit',
+  'agent_bus_lease_lost', 'agent_bus_claim_expired', 'agent_bus_cursor_expired',
+  'agent_bus_storage_unavailable',
+  'agent_tooling_denied', 'agent_tooling_stale_grant', 'agent_tooling_timed_out',
+  'agent_tooling_cancelled', 'agent_tooling_rejected_result', 'agent_tooling_path_rejected',
+  'agent_tooling_model_rejected', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
+  'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
+  'agent_tooling_server_launch_rejected',
   'microvm_refused', 'microvm_failed', 'microvm_teardown',
   'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',

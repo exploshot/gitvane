@@ -96,6 +96,8 @@ function rustType(tokens: Token[]): string {
     && tokens[3] === '::' && tokens[4] === 'Result') return rustType(tokens.slice(4))
   if (tokens.length === 3 && tokens[0] === 'shared_types' && tokens[1] === '::'
     && typeof tokens[2] === 'string' && IDENTIFIER.test(tokens[2])) return tokens[2]
+  if (tokens.length === 3 && tokens[0] === 'implementation' && tokens[1] === '::'
+    && tokens[2] === 'ScheduledCorpusSnapshot') return tokens[2]
   if (tokens.length === 3 && tokens[0] === 'workers' && tokens[1] === '::'
     && (tokens[2] === 'RemoteWorkerOutputEvent' || tokens[2] === 'RemoteWorkerSubscription')) return tokens[2]
 
@@ -263,6 +265,7 @@ describe('NGG-32 generated IPC coverage', () => {
   it('matches the private worker Channel generic and retains strict unknown type refusal', () => {
     expect(rustType(rustTokens('Channel<workers::RemoteWorkerOutputEvent>'))).toBe('TAURI_CHANNEL<RemoteWorkerOutputEvent>')
     expect(rustType(rustTokens('Result<workers::RemoteWorkerSubscription, IpcError>'))).toBe('Result<RemoteWorkerSubscription,IpcError>')
+    expect(rustType(rustTokens('Option<implementation::ScheduledCorpusSnapshot>'))).toBe('ScheduledCorpusSnapshot|null')
     expect(() => rustType(rustTokens('workers::UnknownAuthority'))).toThrow('Unsupported Rust type')
   })
 

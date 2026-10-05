@@ -272,5 +272,6 @@ async analyzeDependencies(target: DependencyRepositoryTarget, scope: DependencyA
 async getDependencyInsight(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, selector: DependencyInsightSelector) : Promise<Result<DependencyInsight, IpcError>> {
 async compareDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyComparison, IpcError>> {
 async getAdvisoryCorpusStatus() : Promise<Result<AdvisoryCorpusStatus, IpcError>> {
+async getScheduledAdvisoryCorpusStatus() : Promise<Result<ScheduledCorpusSnapshot | null, IpcError>> {
 async syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest) : Promise<Result<AdvisoryCorpusStatus, IpcError>> {
 async scanDependenciesOnline(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, visible: DependencyInsightSelector[]) : Promise<Result<DependencyInsightReport, IpcError>> {

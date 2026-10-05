@@ -24,6 +24,14 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  sendBusMessage: notFixtured('sendBusMessage'),
+  listBusInbox: notFixtured('listBusInbox'),
+  readBusMessage: notFixtured('readBusMessage'),
+  acknowledgeBusDelivery: notFixtured('acknowledgeBusDelivery'),
+  setBusMailboxMode: notFixtured('setBusMailboxMode'),
+  releaseHeldBusDelivery: notFixtured('releaseHeldBusDelivery'),
+  subscribeBusChanges: notFixtured('subscribeBusChanges'),
+  unsubscribeBusChanges: notFixtured('unsubscribeBusChanges'),
   startAgentRun: notFixtured('startAgentRun'),
   getAgentRun: notFixtured('getAgentRun'),
   listAgentRuns: notFixtured('listAgentRuns'),
@@ -296,6 +304,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getDependencyInsight: notFixtured('getDependencyInsight'),
   compareDependencies: notFixtured('compareDependencies'),
   getAdvisoryCorpusStatus: notFixtured('getAdvisoryCorpusStatus'),
+  getScheduledAdvisoryCorpusStatus: notFixtured('getScheduledAdvisoryCorpusStatus'),
   syncAdvisoryCorpus: notFixtured('syncAdvisoryCorpus'),
   scanDependenciesOnline: notFixtured('scanDependenciesOnline'),
 }

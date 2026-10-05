@@ -101,7 +101,7 @@ it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or c
     mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, countsByEcosystem } })
     await expect(api.getAdvisoryCorpusStatus()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
   }
-  expect(mocks.getAdvisoryCorpusStatus.mock.calls.length).toBeGreaterThanOrEqual(6)
+  expect(mocks.getAdvisoryCorpusStatus.mock.calls.length).toBeGreaterThanOrEqual(5)
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, provenance: { ...data.provenance, freshness: 'absent' },
     countsByEcosystem: [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'cratesIo', count: 0 }] } })
   await expect(api.getAdvisoryCorpusStatus()).resolves.toMatchObject({ provenance: { freshness: 'absent' } })

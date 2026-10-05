@@ -988,7 +988,7 @@ async fn invalidations_and_reads_share_a_connection_without_blocking_each_other(
     let Error::RemoteTransport { reason } = error else {
         panic!("expected RemoteTransport, got {error:?}")
     };
-    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    assert_eq!(reason, "invalidation connection ended");
     Ok(())
 }
 
@@ -1051,6 +1051,60 @@ async fn slow_grant_validation_keeps_reads_responsive_and_overflow_requires_resy
     let changed = timeout(WAIT, received.next()).await??;
     assert_eq!(changed.kind, InvalidationKind::Changed);
     assert_eq!(changed.sequence.value(), 20);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn discontinuity_supersedes_in_flight_changed_validation() -> TestResult {
+    let (sink, events) = providers_remote::invalidation_channel();
+    let server = Arc::new(RemoteServer::new(
+        EventHandler {
+            reads: Handler(Arc::new(State::default())),
+            events: std::sync::Mutex::new(Some(events)),
+        },
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().ok_or("missing event receiver")?;
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let validation_started = Arc::clone(&started);
+    let validation_release = Arc::clone(&release);
+    sink.publish(providers_remote::PendingInvalidation::new(
+        notification(client.welcome(), 1)?,
+        async move {
+            validation_started.notify_one();
+            validation_release.notified().await;
+            Ok(())
+        },
+        || Ok(()),
+    )?)?;
+    timeout(WAIT, started.notified()).await?;
+    sink.discontinue()?;
+    release.notify_one();
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), 2);
+    sink.publish(providers_remote::PendingInvalidation::new(
+        notification(client.welcome(), 2)?,
+        async { Ok(()) },
+        || Ok(()),
+    )?)?;
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.kind, InvalidationKind::Changed);
+    assert_eq!(changed.sequence.value(), 3);
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())
@@ -1244,7 +1298,7 @@ async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
     let Error::RemoteTransport { reason } = error else {
         panic!("expected RemoteTransport, got {error:?}")
     };
-    assert_eq!(reason, "invalidation connection ended; resynchronization required");
+    assert_eq!(reason, "invalidation connection ended");
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
@@ -1291,7 +1345,7 @@ async fn close_remains_enqueue_only_and_shutdown_observes_it() -> TestResult {
 }
 
 #[tokio::test]
-async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult {
+async fn shutdown_after_driver_failure_discards_buffered_invalidations() -> TestResult {
     use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
     use shared_types::remote_codec::{decode_hello, encode_welcome};
     let (client_stream, server_stream) = UnixStream::pair()?;
@@ -1342,6 +1396,14 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
             .send(Message::Text(serde_json::to_string(&catalog).expect("catalog encoding").into()))
             .await
             .expect("catalog write");
+        socket
+            .send(Message::Text(
+                serde_json::to_string(&notification(&welcome, 1).expect("invalidation"))
+                    .expect("invalidation encoding")
+                    .into(),
+            ))
+            .await
+            .expect("invalidation write");
         socket.send(Message::Text("{}".into())).await.expect("malformed frame write");
         let _closed = timeout(WAIT, socket.next()).await;
     });
@@ -1354,15 +1416,18 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
     .await?;
     assert_eq!(client.repository_grants().repositories.len(), 1);
     let mut events = client.take_invalidations().ok_or("missing invalidations")?;
+    let failed_read =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 1 })).await?;
+    assert!(failed_read.is_err());
+    let result = timeout(WAIT, client.shutdown()).await?;
+    timeout(WAIT, server_task).await??;
+    assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
     let driver_failure = timeout(WAIT, events.next()).await?;
     let Err(error) = driver_failure else { panic!("invalidations must end after driver failure") };
     let Error::RemoteTransport { reason } = error else {
         panic!("expected RemoteTransport, got {error:?}")
     };
-    assert_eq!(reason, "invalidation connection ended; resynchronization required");
-    let result = timeout(WAIT, client.shutdown()).await?;
-    timeout(WAIT, server_task).await??;
-    assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
+    assert_eq!(reason, "invalidation connection ended");
     Ok(())
 }
 

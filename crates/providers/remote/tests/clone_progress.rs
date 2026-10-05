@@ -34,7 +34,6 @@ type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const WAIT: Duration = Duration::from_secs(2);
-const EVENT_DELIVERY_PAUSE: Duration = Duration::from_millis(5);
 const EVENT_QUIET_PERIOD: Duration = Duration::from_millis(250);
 const GRANT: &str = "clone-fixture-grant-one";
 const HOST_GRANT: &str = "clone-fixture-host-grant";
@@ -811,37 +810,30 @@ async fn client_invalidation_overflow_coalesces_to_resync() -> TestResult {
     const SATURATION_EVENTS: u64 = 40;
     const SENT_EVENTS: u64 = SATURATION_EVENTS + 1;
     for sequence in 1..=SATURATION_EVENTS {
+        let (validated, consumed) = tokio::sync::oneshot::channel();
         event_sink.publish(PendingInvalidation::new(
             notification(client.welcome(), sequence)?,
-            async { Ok(()) },
+            async move {
+                let _ = validated.send(());
+                Ok(())
+            },
             || Ok(()),
         )?)?;
-        tokio::time::sleep(EVENT_DELIVERY_PAUSE).await;
+        timeout(WAIT, consumed).await??;
     }
-    let mut delivered_events = Vec::new();
-    let mut interval = WAIT;
-    while let Ok(event) = timeout(interval, received.next()).await {
-        delivered_events.push(event?);
-        interval = EVENT_QUIET_PERIOD;
-    }
+    tokio::time::sleep(EVENT_QUIET_PERIOD).await;
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), SATURATION_EVENTS);
+    assert!(timeout(EVENT_QUIET_PERIOD, received.next()).await.is_err());
     event_sink.publish(PendingInvalidation::new(
         notification(client.welcome(), SENT_EVENTS)?,
         async { Ok(()) },
         || Ok(()),
     )?)?;
-    delivered_events.push(timeout(WAIT, received.next()).await??);
-    let resyncs = delivered_events
-        .iter()
-        .filter(|event| event.kind == InvalidationKind::ResyncRequired)
-        .count();
-    assert!(delivered_events.len() >= 2, "event count population is too small");
-    assert!(resyncs >= 1);
-    assert!(
-        delivered_events
-            .windows(2)
-            .all(|events| { events[0].sequence.value() < events[1].sequence.value() })
-    );
-    assert_eq!(delivered_events.last().map(|event| event.sequence.value()), Some(SENT_EVENTS));
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.kind, InvalidationKind::Changed);
+    assert_eq!(changed.sequence.value(), SENT_EVENTS);
     assert_eq!(value(client.request(grant()?, Operation::Echo { value: 73 }).await?)?, 73);
     client.shutdown().await?;
     task.abort();

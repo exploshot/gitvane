@@ -88,6 +88,14 @@ struct InvalidationState {
 }
 
 impl InvalidationReceiver {
+    pub(crate) fn discontinuity_pending(&self) -> Result<bool> {
+        self.channel
+            .state
+            .lock()
+            .map(|state| state.resync_pending || state.closed)
+            .map_err(|_| transport("invalidation sink state unavailable"))
+    }
+
     pub fn rearm(
         &mut self,
         welcome: &ServerWelcome,
@@ -363,6 +371,9 @@ impl ClientInvalidations {
                     .state
                     .lock()
                     .map_err(|_| transport("client invalidation state unavailable"))?;
+                if state.closed {
+                    return Err(transport("invalidation connection ended"));
+                }
                 if let Some(grant) = state.pending.keys().next().cloned() {
                     let event = state
                         .pending
@@ -380,9 +391,6 @@ impl ClientInvalidations {
                     if !stale {
                         return Ok(event);
                     }
-                }
-                if state.closed {
-                    return Err(transport("invalidation connection ended"));
                 }
             }
             notified.await;

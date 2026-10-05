@@ -51,6 +51,14 @@ pub struct WorktreeDirectoryIdentity {
 }
 
 impl WorktreeDirectoryIdentity {
+    pub fn from_open_directory(directory: File) -> std::io::Result<Self> {
+        let pinned = directory.metadata()?;
+        if !pinned.is_dir() {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
+        }
+        Ok(Self { device: pinned.dev(), inode: pinned.ino(), directory: Arc::new(directory) })
+    }
+
     pub fn capture(path: &Path) -> std::io::Result<Self> {
         let metadata = std::fs::symlink_metadata(path)?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {

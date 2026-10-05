@@ -2,7 +2,7 @@ use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerTiming, spawn_owned,
 };
 use crate::{DirectoryIdentity, LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
-use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionread};
 use rustix::pipe::pipe;
 use rustix::process::{
@@ -645,7 +645,7 @@ pub fn start_owned_process(
     let entered = Arc::new(AtomicBool::new(false));
     let admitted = Arc::clone(&entered);
     let (ready_sender, ready_receiver) = watch::channel(LaunchStatus::Pending);
-    let pinned = pin_directory(worktree.path())?;
+    let pinned = worktree.directory();
     let worker = spawn_owned(
         service,
         worktree,
@@ -702,8 +702,9 @@ fn monitor_inner(
     readiness: &watch::Sender<LaunchStatus>,
 ) -> WorkerResult<()> {
     let started = context.begin_mutation().and_then(|permit| {
-        let validated_identity = permit.validated_directory_identity()?;
-        if directory_identity(pinned)? != validated_identity
+        let validated_directory = permit.validated_directory()?;
+        let validated_identity = directory_identity(&validated_directory)?;
+        if !Arc::ptr_eq(pinned, &validated_directory)
             || launch
                 .profile
                 .working_directory
@@ -983,17 +984,6 @@ fn terminate(
 struct InputPipe {
     reader: File,
     writer: File,
-}
-
-fn pin_directory(directory: &Path) -> WorkerResult<Arc<File>> {
-    Ok(Arc::new(File::from(
-        open(
-            directory,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|error| fault(WORKER_PROCESS_DIRECTORY_OPERATION, error))?,
-    )))
 }
 
 fn directory_identity(directory: &File) -> WorkerResult<DirectoryIdentity> {

@@ -44,7 +44,7 @@ class LanePopulationTests(unittest.TestCase):
             (
                 ('gitvane-core', 'stack_land', 22),
                 ('gitvane-core', 'stack_import_binding', 23),
-                ('agents', 'process', 31),
+                ('agents', 'process', 32),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'

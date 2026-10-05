@@ -214,6 +214,13 @@ pub fn inspect_agent_worktree(
     repo_path: &str,
     identity: &AgentWorktreeIdentity,
 ) -> Result<AgentWorktreeInspection, Error> {
+    inspect_agent_worktree_pinned(repo_path, identity).map(|(inspection, _)| inspection)
+}
+
+pub fn inspect_agent_worktree_pinned(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+) -> Result<(AgentWorktreeInspection, File), Error> {
     validate_repo_path(repo_path)?;
     let run_id = identity_run_id(identity)?;
     let repo = open_repository(repo_path)?;
@@ -239,6 +246,8 @@ pub fn inspect_agent_worktree(
     check_directory(&path, false)?;
     #[cfg(unix)]
     let checkout_handle = root.pin_checkout(run_id, &run_handle)?;
+    #[cfg(not(unix))]
+    let checkout_handle = File::open(&path).map_err(|_| changed(run_id))?;
     let canonical = path.canonicalize().map_err(|_| changed(run_id))?;
     if canonical != path {
         return Err(changed(run_id));
@@ -275,7 +284,10 @@ pub fn inspect_agent_worktree(
     root.check_run_pin(run_id, &run_handle)?;
     #[cfg(unix)]
     check_pinned_directory(&path, &checkout_handle)?;
-    Ok(AgentWorktreeInspection { identity_matches: true, dirty, locked: state.worktree.locked })
+    Ok((
+        AgentWorktreeInspection { identity_matches: true, dirty, locked: state.worktree.locked },
+        checkout_handle,
+    ))
 }
 
 pub fn remove_clean_agent_worktree(

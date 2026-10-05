@@ -12,8 +12,8 @@ use agents::{
     apply_run_transition,
 };
 use git_engine::{
-    AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree, list_worktrees,
-    validate_agent_worktree_directory,
+    AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
+    inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, Error, Result};
@@ -79,9 +79,9 @@ struct RunWorktreeAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
     identity: AgentWorktreeIdentity,
-    repository_path: String,
     common_directory: File,
     root_directory: File,
+    checkout_directory: Arc<File>,
 }
 
 struct UnavailableRunner;
@@ -124,10 +124,7 @@ impl WorktreeAuthority for RunWorktreeAuthority {
     fn validate(&self) -> std::result::Result<(), LeaseError> {
         self.scope
             .validate_repository_admission(&self.admission)
-            .map_err(|_| LeaseError::AuthorityRefused)?;
-        inspect_agent_worktree(&self.repository_path, &self.identity)
-            .map_err(|_| LeaseError::AuthorityRefused)?;
-        Ok(())
+            .map_err(|_| LeaseError::AuthorityRefused)
     }
 
     fn validate_directory(&self, directory: &File) -> std::result::Result<(), LeaseError> {
@@ -142,6 +139,10 @@ impl WorktreeAuthority for RunWorktreeAuthority {
 
     fn directory_parent(&self) -> Option<&File> {
         Some(&self.root_directory)
+    }
+
+    fn inspected_directory(&self) -> Option<&File> {
+        Some(self.checkout_directory.as_ref())
     }
 }
 
@@ -577,9 +578,6 @@ impl RunServices {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
         let prepared = if prepared.run.worktree_id.is_some() {
-            if self.worktree_changed(&prepared) {
-                return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
-            }
             prepared
         } else {
             self.lifecycle
@@ -600,7 +598,11 @@ impl RunServices {
             ),
             admin_identity: prepared.worktree_admin_identity.clone().ok_or_else(persistence)?,
         };
-        let directory = WorktreeDirectoryIdentity::capture(&identity.canonical_path)
+        let (_, inspected_directory) = inspect_agent_worktree_pinned(&repository_path, &identity)
+            .map_err(|_| {
+            run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+        })?;
+        let directory = WorktreeDirectoryIdentity::from_open_directory(inspected_directory)
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
         launch.profile =
             Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
@@ -633,9 +635,9 @@ impl RunServices {
             scope: Arc::clone(&self.scope),
             admission,
             identity: identity.clone(),
-            repository_path: repository_path.clone(),
             common_directory,
             root_directory,
+            checkout_directory: directory.directory(),
         });
         let worktree_handle = self
             .leases

@@ -31,7 +31,7 @@ CONSOLIDATED_TESTS = {
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 22),
     ('gitvane-core', 'stack_import_binding', 23),
-    ('agents', 'process', 31),
+    ('agents', 'process', 32),
 )
 TOOLS_CI_TEST_COUNT = 187
 TOOLS_CI_TEST_DIGEST = 'dfc2fcad81e642317d2e656b08ca29ce908e8569ce98d895ceb1c601c7d8864f'

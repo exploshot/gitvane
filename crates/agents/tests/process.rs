@@ -809,8 +809,8 @@ async fn profile_working_directory_must_match_leased_worktree() {
 }
 
 #[tokio::test]
-async fn worktree_symlink_swap_during_launch_is_refused() {
-    swapped_worktree_launch_is_refused(Replacement::Symlink).await;
+async fn worktree_symlink_swap_during_launch_uses_pinned_directory() {
+    swapped_worktree_launch_uses_pinned_directory(Replacement::Symlink).await;
 }
 
 #[tokio::test]
@@ -837,8 +837,8 @@ async fn worktree_directory_is_pinned_before_monitor_validation() {
 }
 
 #[tokio::test]
-async fn worktree_directory_swap_during_launch_is_refused() {
-    swapped_worktree_launch_is_refused(Replacement::Directory).await;
+async fn worktree_directory_swap_during_launch_uses_pinned_directory() {
+    swapped_worktree_launch_uses_pinned_directory(Replacement::Directory).await;
 }
 
 enum Replacement {
@@ -846,13 +846,14 @@ enum Replacement {
     Directory,
 }
 
-async fn swapped_worktree_launch_is_refused(replacement: Replacement) {
+async fn swapped_worktree_launch_uses_pinned_directory(replacement: Replacement) {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("worktree");
     let moved = root.path().join("moved");
     let target = root.path().join("target");
     fs::create_dir(&worktree).unwrap();
     fs::create_dir(&target).unwrap();
+    let pinned = fs::metadata(&worktree).unwrap();
     let (entered_sender, entered) = mpsc::channel();
     let (release_sender, release) = mpsc::channel();
     let authority = Arc::new(PausingAuthority {
@@ -870,7 +871,7 @@ async fn swapped_worktree_launch_is_refused(replacement: Replacement) {
         "symlink-swap-task",
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         WorkerProcessLaunch {
-            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            profile: Arc::new(shell(&format!("pwd -P; : > {LAUNCH_MARKER}"))),
             input: None,
             limits: limits(),
         },
@@ -883,20 +884,31 @@ async fn swapped_worktree_launch_is_refused(replacement: Replacement) {
         Replacement::Directory => fs::create_dir(&worktree).unwrap(),
     }
     release_sender.send(()).unwrap();
-    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
-    assert!(matches!(
-        error.error,
-        WorkerError::Lease(LeaseError::AuthorityRefused)
-            | WorkerError::Operation(Error::Agent {
-                operation: agents::WORKER_PROCESS_DIRECTORY_OPERATION,
-                ..
-            })
-    ));
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&service, &mut output).await;
-    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
+    assert_eq!(terminal(&updates), outcome);
+    assert_eq!(text(&updates, WorkerStream::Stdout).trim(), moved.to_str().unwrap());
+    let observed = fs::metadata(&moved).unwrap();
+    assert_eq!(observed.dev(), pinned.dev());
+    assert_eq!(observed.ino(), pinned.ino());
     assert!(!target.join(LAUNCH_MARKER).exists());
-    assert!(!moved.join(LAUNCH_MARKER).exists());
+    assert!(moved.join(LAUNCH_MARKER).exists());
     assert!(!worktree.join(LAUNCH_MARKER).exists());
+}
+
+#[tokio::test]
+async fn worktree_symlink_swap_before_registration_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("worktree");
+    let target = root.path().join("target");
+    fs::create_dir(&worktree).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::remove_dir(&worktree).unwrap();
+    symlink(&target, &worktree).unwrap();
+    let authority = Arc::new(Authority(worktree.clone(), None));
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    assert!(matches!(service.register_worktree(authority), Err(LeaseError::AuthorityRefused)));
 }
 
 fn group_gone(group: i32) -> bool {

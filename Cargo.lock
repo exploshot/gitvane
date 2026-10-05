@@ -5403,6 +5403,7 @@ dependencies = [
  "diesel",
  "diesel_migrations",
  "getrandom 0.3.4",
+ "libc",
  "redb",
  "rusqlite",
  "rustix",

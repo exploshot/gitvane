@@ -703,6 +703,44 @@ pub fn is_retained_rebase_sequencer_path(common_directory: &Path, path: &Path) -
     path.parent() == Some(common_directory.join(SEQUENCER_ROOT_DIRECTORY).as_path())
 }
 
+#[cfg(unix)]
+pub fn verify_retained_rebase_sequencer_directory(directory: &fs::File) -> Result<(), Error> {
+    let directory_flags = rustix::fs::OFlags::RDONLY
+        | rustix::fs::OFlags::DIRECTORY
+        | rustix::fs::OFlags::NOFOLLOW
+        | rustix::fs::OFlags::CLOEXEC;
+    let git_directory = rustix::fs::openat(
+        directory,
+        SEQUENCER_GIT_DIRECTORY,
+        directory_flags,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| invalid_sequencer_path())?;
+    let marker_flags =
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC;
+    let marker = rustix::fs::openat(
+        &git_directory,
+        Path::new(PRIVATE_SEQUENCER_MARKER_FILE).file_name().ok_or_else(invalid_sequencer_path)?,
+        marker_flags,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| invalid_sequencer_path())?;
+    let marker = fs::File::from(marker);
+    let metadata = marker.metadata().map_err(|_| invalid_sequencer_path())?;
+    if !metadata.is_file() || metadata.len() != SEQUENCER_MARKER_CONTENT.len() as u64 {
+        return Err(invalid_sequencer_path());
+    }
+    let mut content = String::new();
+    marker
+        .take(SEQUENCER_MARKER_CONTENT.len() as u64 + 1)
+        .read_to_string(&mut content)
+        .map_err(|_| invalid_sequencer_path())?;
+    if content != SEQUENCER_MARKER_CONTENT {
+        return Err(invalid_sequencer_path());
+    }
+    Ok(())
+}
+
 fn list_registered_recoveries(source: &Repository) -> Result<RebaseRecoveryListing, Error> {
     let mut entries = Vec::new();
     for path in unjournaled_sequencers(source)? {

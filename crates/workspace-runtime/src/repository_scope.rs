@@ -67,6 +67,8 @@ struct VersionedScopeEntry {
     granted_common: Option<PathBuf>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
+    #[cfg(unix)]
+    common_pin: Option<std::sync::Arc<std::fs::File>>,
 }
 
 struct PreparedScopeEntry {
@@ -75,6 +77,8 @@ struct PreparedScopeEntry {
     granted_common: Option<PathBuf>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
+    #[cfg(unix)]
+    common_pin: Option<std::sync::Arc<std::fs::File>>,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +95,8 @@ struct AuthorizedGrant {
     source: GrantSource,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
+    #[cfg(unix)]
+    common_pin: Option<std::sync::Arc<std::fs::File>>,
 }
 impl PartialEq for AuthorizedGrant {
     fn eq(&self, other: &Self) -> bool {
@@ -198,12 +204,23 @@ impl RepositoryScope {
             }
             std::sync::Arc::new(file)
         };
+        #[cfg(unix)]
+        let common_pin = granted_common
+            .as_deref()
+            .map(|common| {
+                RepositoryIdentity::open_directory(common)
+                    .map(|(_, file)| std::sync::Arc::new(file))
+                    .map_err(|_| refuse_repository(&entry.canonical))
+            })
+            .transpose()?;
         Ok(PreparedScopeEntry {
             identity,
             entry,
             granted_common,
             #[cfg(unix)]
             pin,
+            #[cfg(unix)]
+            common_pin,
         })
     }
 
@@ -225,6 +242,8 @@ impl RepositoryScope {
                     granted_common: prepared.granted_common,
                     #[cfg(unix)]
                     pin: prepared.pin,
+                    #[cfg(unix)]
+                    common_pin: prepared.common_pin,
                 },
             )
             .map(|previous| previous.entry))
@@ -242,6 +261,8 @@ impl RepositoryScope {
             source: value.entry.granted,
             #[cfg(unix)]
             pin: std::sync::Arc::clone(&value.pin),
+            #[cfg(unix)]
+            common_pin: value.common_pin.clone(),
         }))
     }
 
@@ -711,6 +732,53 @@ fn refuse_repository(path: &Path) -> shared_errors::Error {
     shared_errors::Error::RepositoryNotInSession { path: Some(path.to_path_buf()) }
 }
 
+#[cfg(unix)]
+fn same_directory(left: &std::fs::File, right: &std::fs::File) -> std::io::Result<bool> {
+    let left = left.metadata()?;
+    let right = right.metadata()?;
+    Ok(left.dev() == right.dev() && left.ino() == right.ino())
+}
+
+#[cfg(unix)]
+fn pin_authorized_directory(
+    path: &Path,
+    canonical: &Path,
+    grant: &AuthorizedGrant,
+) -> shared_errors::Result<(RepositoryIdentity, std::fs::File)> {
+    let (identity, directory) =
+        RepositoryIdentity::open_directory(canonical).map_err(map_repository_identity_error)?;
+    if identity == grant.identity {
+        if same_directory(&directory, &grant.pin).map_err(|_| refuse_repository(path))? {
+            return Ok((identity, directory));
+        }
+        return Err(refuse_repository(path));
+    }
+    let common = grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
+    let common_pin = grant.common_pin.as_deref().ok_or_else(|| refuse_repository(path))?;
+    if !git_engine::is_retained_rebase_sequencer_path(common, path) {
+        return Err(refuse_repository(path));
+    }
+    let root_name =
+        path.parent().and_then(Path::file_name).ok_or_else(|| refuse_repository(path))?;
+    let sequencer_name = path.file_name().ok_or_else(|| refuse_repository(path))?;
+    let flags = rustix::fs::OFlags::RDONLY
+        | rustix::fs::OFlags::DIRECTORY
+        | rustix::fs::OFlags::NOFOLLOW
+        | rustix::fs::OFlags::CLOEXEC;
+    let root = rustix::fs::openat(common_pin, root_name, flags, rustix::fs::Mode::empty())
+        .map_err(|_| refuse_repository(path))?;
+    let authorized = rustix::fs::openat(&root, sequencer_name, flags, rustix::fs::Mode::empty())
+        .map_err(|_| refuse_repository(path))?;
+    if !same_directory(&directory, &std::fs::File::from(authorized))
+        .map_err(|_| refuse_repository(path))?
+    {
+        return Err(refuse_repository(path));
+    }
+    git_engine::verify_retained_rebase_sequencer_directory(&directory)
+        .map_err(|_| refuse_repository(path))?;
+    Ok((identity, directory))
+}
+
 #[derive(Debug, Clone)]
 pub struct RepositoryAdmission {
     local: PathBuf,
@@ -785,8 +853,8 @@ impl RepositoryScope {
             }
             other => other,
         })?;
-        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
-            .map_err(map_repository_identity_error)?;
+        let (directory_identity, directory_pin) =
+            pin_authorized_directory(path, &canonical, &grant)?;
         if RepositoryIdentity::from_directory(&canonical).map_err(map_repository_identity_error)?
             != directory_identity
         {

@@ -285,6 +285,14 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     value.starts_with('-') && !value.contains('=') && contains_credential_marker(value)
 }
 
+fn contains_credential_flag(value: &str) -> bool {
+    value.split_whitespace().any(|token| {
+        is_credential_flag(
+            token.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-'),
+        )
+    })
+}
+
 pub(crate) fn contains_credential_assignment(value: &str) -> bool {
     value.split([',', '\n', '{', '}']).any(|field| {
         let mut start = 0;
@@ -305,6 +313,7 @@ pub(crate) fn valid_tool_text(value: &str, max_bytes: usize, allow_empty: bool) 
     (allow_empty && value.is_empty() || !value.trim().is_empty())
         && value.len() <= max_bytes
         && !value.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+        && !contains_credential_flag(value)
         && !contains_credential_assignment(value)
 }
 

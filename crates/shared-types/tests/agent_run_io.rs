@@ -205,6 +205,27 @@ fn secret_bearing_run_text_is_rejected_on_both_wire_boundaries() {
 }
 
 #[test]
+fn bare_and_assignment_credential_flags_are_rejected_on_run_wires() {
+    let cases = [
+        ("--token secret-value", "--token=secret-value"),
+        ("note: -private-key secret-value", "note: -private-key=secret-value"),
+        ("run --password secret-value", "run --password=secret-value"),
+        ("--token", "--token=secret-value"),
+    ];
+    assert!(!cases.is_empty());
+    for (bare, assignment) in cases {
+        for text in [bare, assignment] {
+            let mut input_wire = serde_json::to_value(input()).unwrap();
+            input_wire["instructions"] = json!(text);
+            assert!(serde_json::from_value::<AgentRunInput>(input_wire).is_err());
+            let mut output_wire = serde_json::to_value(output()).unwrap();
+            output_wire["text"] = json!(text);
+            assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_err());
+        }
+    }
+}
+
+#[test]
 fn empty_terminal_output_round_trips_but_empty_instructions_are_rejected() {
     let empty = BoundedText::new(String::new()).unwrap();
     assert!(AgentRunInput::new(empty.clone(), vec![]).is_err());

@@ -1667,6 +1667,8 @@ struct TestSession {
     stop_gate: Arc<Notify>,
     clean: bool,
     ready: bool,
+    stream: bool,
+    sequence: u64,
     protocol: GuestTaskProtocol,
     channel: Cursor<Vec<u8>>,
     request: Vec<u8>,
@@ -1674,6 +1676,13 @@ struct TestSession {
 
 impl TestBackend {
     fn new(clean: bool) -> TestResult<(Arc<Self>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Notify>)> {
+        Self::with_stream(clean, false)
+    }
+
+    fn with_stream(
+        clean: bool,
+        stream: bool,
+    ) -> TestResult<(Arc<Self>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Notify>)> {
         let started = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let stop_gate = Arc::new(Notify::new());
@@ -1684,6 +1693,8 @@ impl TestBackend {
                 stop_gate: Arc::clone(&stop_gate),
                 clean,
                 ready: false,
+                stream,
+                sequence: REQUEST,
                 protocol: GuestTaskProtocol::new(),
                 channel: guest_ack_channel(),
                 request: Vec::new(),
@@ -1763,14 +1774,17 @@ impl ContainedWorkerSession for TestSession {
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
             if self.ready {
-                std::future::pending().await
+                if !self.stream {
+                    std::future::pending().await
+                }
+                self.sequence += 1;
             } else {
                 self.ready = true;
-                Ok(Some(SessionEvent::Stdout {
-                    sequence: REQUEST,
-                    bytes: EventBytes::try_from(GUEST_READY.as_bytes().to_vec())?,
-                }))
             }
+            Ok(Some(SessionEvent::Stdout {
+                sequence: self.sequence,
+                bytes: EventBytes::try_from(GUEST_READY.as_bytes().to_vec())?,
+            }))
         })
     }
 
@@ -1847,17 +1861,56 @@ async fn revocation_waits_for_clean_teardown() -> TestResult {
         matches!(ready.update(), WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == GUEST_READY)
     );
     assert!(started.load(Ordering::Acquire));
-    assert!(fixture.binding.revoke_grant(&fixture.welcome.session_id, &grant).await?);
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
     stopped(&stopping).await?;
+    assert!(!revocation.is_finished());
     assert_eq!(fixture.leases.snapshot()?.len(), 1);
     assert_eq!(fixture.repository_lease()?.state, RepositoryLeaseState::Active);
     stop_gate.notify_one();
+    assert!(timeout(WAIT, revocation).await???);
     let terminal = timeout(WAIT, frames.next()).await??;
     assert!(matches!(
         terminal.update(),
         WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Fenced {} }
     ));
     assert!(fixture.leases.snapshot()?.is_empty());
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_drains_contained_worker_while_output_queue_is_full() -> TestResult {
+    let (backend, _, stopping, stop_gate) = TestBackend::with_stream(true, true)?;
+    let fixture = fixture(backend)?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let grant = fixture.grant()?;
+    let launched = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(REQUEST)?,
+        true,
+    )?;
+    let ready = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(ready.update(), WorkerOutputUpdate::Chunk { .. }));
+    tokio::time::sleep(OUTPUT_QUEUE_FILL).await;
+    assert_eq!(fixture.leases.snapshot()?.len(), 1);
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    stopped(&stopping).await?;
+    assert!(!revocation.is_finished());
+    stop_gate.notify_one();
+    assert!(timeout(FENCE_WAIT, revocation).await???);
+    assert!(fixture.leases.snapshot()?.is_empty());
+    drop(frames);
     fixture.binding.close_session(&fixture.welcome.session_id)?;
     timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
     Ok(())
@@ -1885,9 +1938,13 @@ async fn uncertain_stop_keeps_worktree_occupied() -> TestResult {
         matches!(ready.update(), WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == GUEST_READY)
     );
     assert!(started.load(Ordering::Acquire));
-    assert!(fixture.binding.revoke_grant(&fixture.welcome.session_id, &grant).await?);
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
     stopped(&stopping).await?;
+    assert!(!revocation.is_finished());
     stop_gate.notify_one();
+    assert!(timeout(WAIT, revocation).await???);
     let terminal = timeout(WAIT, frames.next()).await??;
     assert!(matches!(
         terminal.update(),

@@ -184,6 +184,31 @@ struct WorkerEntry {
     grant: RemoteGrantId,
     process: Arc<WorkerExecution>,
     activation: Option<oneshot::Sender<()>>,
+    teardown: Arc<WorkerTeardown>,
+}
+
+struct WorkerTeardown {
+    complete: AtomicBool,
+    notified: Notify,
+}
+
+impl WorkerTeardown {
+    async fn wait(&self) {
+        loop {
+            let notified = self.notified.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.complete.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    fn complete(&self) {
+        self.complete.store(true, Ordering::Release);
+        self.notified.notify_waiters();
+    }
 }
 
 pub struct WorkerHost {
@@ -281,6 +306,7 @@ struct Forwarder {
     activation: oneshot::Receiver<()>,
     _registration: WorkerRegistration,
     repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
+    teardown: Arc<WorkerTeardown>,
 }
 
 enum WorkerExecution {
@@ -850,10 +876,13 @@ impl DaemonReadBinding {
             grant.revoked.request();
             grant
         };
-        let workers = cancel_workers(&session, Some(grant_id));
+        cancel_workers(&session, Some(grant_id))?;
         self.fence_history_owners(owner.key());
         grant.drain().await;
-        workers?;
+        let workers = cancel_grant_workers(&session, grant_id)?;
+        for worker in workers {
+            worker.wait().await;
+        }
         Ok(true)
     }
 
@@ -1124,6 +1153,8 @@ impl DaemonReadBinding {
         };
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let process = Arc::new(process);
+        let teardown =
+            Arc::new(WorkerTeardown { complete: AtomicBool::new(false), notified: Notify::new() });
         let (activate, activation) = oneshot::channel();
         let stream = match &lease {
             Ok(lease) => Some(FrameStream {
@@ -1144,6 +1175,7 @@ impl DaemonReadBinding {
                 grant: grant_id.clone(),
                 process: Arc::clone(&process),
                 activation: stream.as_ref().map(|_| activate),
+                teardown: Arc::clone(&teardown),
             },
         );
         let readiness = Arc::clone(&process);
@@ -1160,6 +1192,7 @@ impl DaemonReadBinding {
             activation,
             _registration: WorkerRegistration::new(Arc::clone(&self.lifecycle)),
             repository_leases: Arc::clone(&self.worker_repository_leases),
+            teardown,
         };
         let lifecycle = Arc::clone(&self.lifecycle);
         runtime.spawn(forward(forwarder, lifecycle));
@@ -1254,7 +1287,7 @@ fn fence_worker_if_lease_revoked(
     repository_lease: &RepositoryLeaseHold,
     leases: &LeaseService,
     process: &WorkerExecution,
-) -> Result<()> {
+) -> Result<bool> {
     let inspection: Result<bool> = (|| {
         let current = inspect_repository_lease(Arc::clone(scope), bound.admission())?;
         let shared_active = current.is_some_and(|view| {
@@ -1270,7 +1303,7 @@ fn fence_worker_if_lease_revoked(
         }
         process.cancel();
     }
-    inspection.map(|_| ())
+    inspection
 }
 
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
@@ -1287,6 +1320,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         activation,
         _registration,
         repository_leases,
+        teardown,
     } = forwarder;
     let sink = bound.session.worker_output.clone();
     if activation.await.is_err() {
@@ -1325,11 +1359,20 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             loop {
                 tokio::select! {
                     biased;
+                    _ = bound.revoked() => {
+                        process.cancel();
+                        break Ok(());
+                    }
                     _ = lease_check.tick() => {
-                        if let Err(error) = fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process)
-                            && fence_error.is_none()
-                        {
-                            fence_error = Some(error);
+                        match fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process) {
+                            Ok(true) => {},
+                            Ok(false) => break Ok(()),
+                            Err(error) => {
+                                if fence_error.is_none() {
+                                    fence_error = Some(error);
+                                }
+                                break Ok(());
+                            }
                         }
                     }
                     result = &mut sending => break result,
@@ -1350,6 +1393,16 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
+    let missing_terminal = terminal.is_none();
+    if missing_terminal {
+        let outcome = match &waited {
+            Err(error) if agents::cancellation_refusal(&error.error) => {
+                shared_types::remote_workers::WorkerOutcome::Fenced {}
+            }
+            _ => shared_types::remote_workers::WorkerOutcome::LaunchFailed {},
+        };
+        terminal = Some(WorkerOutputUpdate::Finished { outcome });
+    }
     let released = finish_worker_repository_lease(
         &repository_leases,
         repository_lease,
@@ -1358,6 +1411,8 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         &bound,
     );
     let failed = fence_error.is_some()
+        || (missing_terminal
+            && !matches!(&waited, Err(error) if agents::cancellation_refusal(&error.error)))
         || worker_completion_failed(terminal.as_ref(), &waited)
         || repository_lease_release_failed(&released);
     if let Some(error) = fence_error {
@@ -1380,6 +1435,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);
     }
+    teardown.complete();
     let receipt = slot_release(Arc::clone(&bound.session), key, grant_id.clone());
     match (stream.as_mut(), terminal) {
         (Some(active), Some(update)) => match active.frame(update) {
@@ -1507,6 +1563,20 @@ fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) -> Result<()
         }
     }
     Ok(())
+}
+
+fn cancel_grant_workers(
+    session: &Session,
+    grant: &RemoteGrantId,
+) -> Result<Vec<Arc<WorkerTeardown>>> {
+    let mut workers = cleanup_lock(&session.workers)?;
+    let mut teardown = Vec::new();
+    for entry in workers.values_mut().filter(|entry| &entry.grant == grant) {
+        entry.activation = None;
+        entry.process.cancel();
+        teardown.push(Arc::clone(&entry.teardown));
+    }
+    Ok(teardown)
 }
 
 // see NGG-243

@@ -27,7 +27,6 @@ const HEARTBEAT_SECS: u64 = 1;
 const STOP_WINDOW_SECS: u64 = 5;
 const OUTPUT_UPDATES: usize = 64;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-const PATH_VARIABLE: &str = "PATH";
 const INVALID_DEFINITIONS: &str = "local check definition set is invalid";
 const INVALID_HEAD_OID: &str = "local check head oid is invalid";
 const COMMIT_OID_BYTES: usize = 40;
@@ -207,12 +206,9 @@ async fn run_one(
             );
         }
     };
-    let result = execute_in_worktree(backend, &definition, &worktree, identity).await;
-    if result.is_err() {
-        return result;
-    }
+    let executed = execute_in_worktree(backend, &definition, &worktree, identity).await?;
     let cleanup = worktree.remove();
-    finish_check(result, cleanup)
+    finish_check(Ok(executed), cleanup)
 }
 
 fn launch_failed(name: String, reason: &str) -> LocalCheckResult {

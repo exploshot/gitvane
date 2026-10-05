@@ -340,8 +340,7 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        let admitted = self.try_dispatch_locked(run, launch).await;
-        admitted
+        self.try_dispatch_locked(run, launch).await
     }
 
     #[cfg(feature = "test-support")]

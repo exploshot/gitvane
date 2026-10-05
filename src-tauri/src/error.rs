@@ -220,6 +220,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RateLimited { .. } => Provider,
     shared_errors::Error::YouTrackRateLimited { .. } => YouTrackRateLimited,
     shared_errors::Error::ProviderResponse { .. } => Provider,
+    shared_errors::Error::ProviderResponseField { .. } => Provider,
     shared_errors::Error::Provider { .. } => Provider,
     shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent,
     shared_errors::Error::AgentLeaseNotFound { .. } => AgentLeaseNotFound,

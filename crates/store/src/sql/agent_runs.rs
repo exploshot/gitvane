@@ -596,6 +596,35 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
     ) -> Result<AgentRun> {
+        Self::transition_with_output_capacity(connection, run_id, revision, next, step, None)
+    }
+
+    pub fn transition_reserving_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        capacity: usize,
+    ) -> Result<AgentRun> {
+        Self::transition_with_output_capacity(
+            connection,
+            run_id,
+            revision,
+            next,
+            step,
+            Some(capacity),
+        )
+    }
+
+    fn transition_with_output_capacity(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        capacity: Option<usize>,
+    ) -> Result<AgentRun> {
         let row = DbAgentRun::from_record(next)?;
         if next.run.run_id != run_id
             || step.run_id != run_id
@@ -671,6 +700,28 @@ impl AgentRunRepository {
                     from: encode(&current.run.state)?,
                     to: encode(&next.run.state)?,
                 }));
+            }
+            if let Some(capacity) = capacity {
+                if current.run.state != RunState::Paused
+                    || next.run.state != RunState::Queued
+                    || step.kind != RunStepKind::Admission
+                {
+                    return Err(invalid_request());
+                }
+                if agent_run_unread_output::table
+                    .find(run_id.to_hex())
+                    .select(agent_run_unread_output::run_id)
+                    .first::<String>(connection)
+                    .optional()
+                    .map_err(|_| persistence())?
+                    .is_some()
+                {
+                    return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
+                }
+                if Self::reserved_output_count(connection)? >= capacity {
+                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
+                }
+                Self::insert_pending_output(connection, run_id)?;
             }
             let last: Option<i64> = agent_run_steps::table
                 .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
@@ -883,6 +934,23 @@ impl SqlStore {
     ) -> Result<AgentRun> {
         self.call(move |connection| {
             AgentRunRepository::transition(connection, run_id, revision, &next, &step)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn transition_agent_run_reserving_output(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        capacity: usize,
+    ) -> Result<AgentRun> {
+        self.call(move |connection| {
+            AgentRunRepository::transition_reserving_output(
+                connection, run_id, revision, &next, &step, capacity,
+            )
         })
         .await
         .map_err(typed_store_error)

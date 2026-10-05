@@ -35,7 +35,7 @@ use std::time::Duration;
 use store::open_app_sql_store;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunProvenance, RunServices,
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunProvenance, RunServices,
     classify_run_replay, require_isolation,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
@@ -1177,6 +1177,35 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     assert_eq!(report.examined, 1);
     let completed = wait_for_removed_completion(&restarted, queued.run_id).await;
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
+}
+
+#[tokio::test]
+async fn cancelled_submit_after_insert_keeps_queue_worker_alive() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let run = request(&fixture.path);
+    let run_id = run.run_id;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
+    let submit = tokio::spawn(async move { services.submit(run).await });
+    gate.reached.notified().await;
+    assert_eq!(
+        fixture.store.get_agent_run(run_id).await.expect("queued row").run.state,
+        RunState::Queued
+    );
+    submit.abort();
+    assert!(submit.await.expect_err("cancelled submit").is_cancelled());
+    let completed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let current = fixture.services.get(run_id).await.expect("run state");
+            if current.state == RunState::Completed {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("queue dispatch deadline");
+    assert_eq!(completed.state, RunState::Completed);
 }
 
 #[tokio::test]

@@ -89,6 +89,12 @@ struct OutputSlot {
     consumed: AtomicBool,
 }
 
+#[cfg(feature = "test-support")]
+pub struct RunGate {
+    pub reached: Notify,
+    pub release: Notify,
+}
+
 struct RunGrant {
     permit: Arc<RepositoryLocalLeasePermit>,
     admission: Arc<RepositoryAdmission>,
@@ -182,6 +188,12 @@ pub struct RunServices {
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
+    #[cfg(feature = "test-support")]
+    resume_before_transition: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    resume_after_transition: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    submit_after_admission: Option<Arc<RunGate>>,
 }
 
 impl RunServices {
@@ -238,6 +250,12 @@ impl RunServices {
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
+            #[cfg(feature = "test-support")]
+            resume_before_transition: None,
+            #[cfg(feature = "test-support")]
+            resume_after_transition: None,
+            #[cfg(feature = "test-support")]
+            submit_after_admission: None,
         })
     }
 
@@ -246,6 +264,23 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_resume_gates_for_test(
+        mut self,
+        before: Option<Arc<RunGate>>,
+        after: Option<Arc<RunGate>>,
+    ) -> Self {
+        self.resume_before_transition = before;
+        self.resume_after_transition = after;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_submit_gate_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.submit_after_admission = Some(gate);
         self
     }
 
@@ -293,13 +328,19 @@ impl RunServices {
             .launch
             .resolve(LOCAL_TASK_PROFILE)
             .map_err(|_| launch_unavailable(request.required_isolation))?;
+        let _dispatch = self.dispatch_lock.lock().await;
+        self.start_queue_worker();
         let run = self.admit_queued(request).await?;
+        self.queue_notify.notify_one();
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.submit_after_admission {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        let admitted = self.try_dispatch(run, launch).await;
-        self.start_queue_worker();
-        self.queue_notify.notify_one();
+        let admitted = self.try_dispatch_locked(run, launch).await;
         admitted
     }
 
@@ -423,12 +464,45 @@ impl RunServices {
         launch: agents::WorkerProcessLaunch,
     ) -> Result<AgentRun> {
         let _dispatch = self.dispatch_lock.lock().await;
-        let record = self.store.get_agent_run(run.run_id).await?;
+        if Arc::strong_count(&self.queue_lifetime) == 1 {
+            return Ok(run);
+        }
+        self.try_dispatch_locked(run, launch).await
+    }
+
+    async fn try_dispatch_locked(
+        &self,
+        run: AgentRun,
+        launch: agents::WorkerProcessLaunch,
+    ) -> Result<AgentRun> {
+        let mut record = self.store.get_agent_run(run.run_id).await?;
         if record.run.state != RunState::Queued || record.run.revision != run.revision {
             return Ok(record.run);
         }
+        if record.owner_instance_id.is_some() {
+            let verdict = match self.runner.recover_lost(run.run_id, record.run.attempt).await {
+                Ok(verdict) => verdict,
+                Err(Error::AgentRun {
+                    reason: AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
+                }) => RunnerStopVerdict::Unknown,
+                Err(error) => return Err(error),
+            };
+            let blocked = transition_record_async(
+                self.store.as_ref(),
+                &record,
+                RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+            )
+            .await?;
+            if matches!(verdict, RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed) {
+                return Ok(blocked);
+            }
+            record = self.store.get_agent_run(run.run_id).await?;
+            transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
+            record = self.store.get_agent_run(run.run_id).await?;
+        }
+        let run = record.run;
         if count_active(self.store.as_ref()).await? >= self.capacity
-            || has_unresolved_owner(self.store.as_ref(), &run.repository_id).await?
+            || has_unresolved_owner(self.store.as_ref(), &run.repository_id, run.run_id).await?
         {
             return Ok(run);
         }
@@ -593,7 +667,12 @@ impl RunServices {
                 Ok(running.run)
             }
             Err(error) => {
-                self.store.release_agent_run_pending_output(run_id).await?;
+                if !matches!(
+                    &error,
+                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
+                ) {
+                    self.store.release_agent_run_pending_output(run_id).await?;
+                }
                 let current = self.store.get_agent_run(run_id).await?;
                 let transition = match &error {
                     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
@@ -1043,7 +1122,11 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let resume_at_ms = now_ms()?.max(record.run.updated_at_ms);
-        self.store.reserve_agent_run_pending_output(run_id, MAX_RETAINED_RUN_OUTPUTS).await?;
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.resume_before_transition {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         let queued = self
             .lifecycle
             .resume(
@@ -1051,15 +1134,14 @@ impl RunServices {
                 revision,
                 RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
                 resume_at_ms,
+                MAX_RETAINED_RUN_OUTPUTS,
             )
-            .await;
-        let queued = match queued {
-            Ok(queued) => queued,
-            Err(error) => {
-                self.store.release_agent_run_pending_output(run_id).await?;
-                return Err(error);
-            }
-        };
+            .await?;
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.resume_after_transition {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         self.paused_proofs.lock().await.remove(&run_id);
         let grant = RunGrant { permit, admission, repository_path, owner };
         self.dispatch_with_permit(queued.run, launch, grant).await
@@ -1792,12 +1874,17 @@ async fn count_active(store: &SqlStore) -> Result<usize> {
     }
 }
 
-async fn has_unresolved_owner(store: &SqlStore, repository_id: &str) -> Result<bool> {
+async fn has_unresolved_owner(
+    store: &SqlStore,
+    repository_id: &str,
+    run_id: AgentRunId,
+) -> Result<bool> {
     let mut cursor = None;
     loop {
         let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
         if page.rows.iter().any(|record| {
             record.run.repository_id == repository_id
+                && record.run.run_id != run_id
                 && record.run.state != RunState::Paused
                 && record.owner_instance_id.is_some()
         }) {

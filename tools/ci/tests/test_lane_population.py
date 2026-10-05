@@ -338,6 +338,10 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('unread_outputs_refuse_dispatch_at_retention_capacity', names)
         self.assertIn('deterministic_stream_preserves_every_output_byte', names)
         self.assertIn('failed_start_releases_pending_capacity_without_unread_output', names)
+        self.assertIn('unconfirmed_start_retains_output_capacity_until_stop_is_proven', names)
+        self.assertIn('cancelled_resume_before_transition_leaves_paused_capacity_free', names)
+        self.assertIn('cancelled_resume_after_transition_recovers_queued_reservation', names)
+        self.assertIn('cancelled_submit_after_insert_keeps_queue_worker_alive', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

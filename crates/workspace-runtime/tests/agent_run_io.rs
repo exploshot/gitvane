@@ -20,7 +20,7 @@ use store::{open_app_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
-    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunServices, validate_runner_output,
+    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, validate_runner_output,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -64,6 +64,70 @@ struct RecordingRunner {
 
 struct FailingRunner {
     direct: DirectProcessRunner,
+}
+
+struct UnconfirmedStartRunner {
+    direct: DirectProcessRunner,
+}
+
+struct ProvenDeadRunner {
+    direct: DirectProcessRunner,
+}
+
+impl AgentRunner for ProvenDeadRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.direct.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Fenced) })
+    }
+}
+
+impl AgentRunner for UnconfirmedStartRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            Err(Error::AgentRun {
+                reason: AgentRunError::StopUnconfirmed { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 impl AgentRunner for FailingRunner {
@@ -380,6 +444,148 @@ async fn failed_start_releases_pending_capacity_without_unread_output() {
         .await
         .expect("failed start released capacity");
     fixture.store.release_agent_run_pending_output(run.run_id).await.expect("release probe");
+}
+
+#[tokio::test]
+async fn unconfirmed_start_retains_output_capacity_until_stop_is_proven() {
+    const OUTPUT_CAPACITY: usize = 1;
+    let fixture = fixture().await;
+    let services =
+        fixture.services.clone().with_runner_for_test(Arc::new(UnconfirmedStartRunner {
+            direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+        }));
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    assert!(matches!(
+        services.submit(run.clone()).await,
+        Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+    ));
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("blocked run").run.state,
+        RunState::RecoveryBlocked
+    );
+    assert!(matches!(
+        fixture.store.reserve_agent_run_pending_output(run.run_id, OUTPUT_CAPACITY).await,
+        Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
+    ));
+    let other = request(&fixture.path, SECOND_RUN_BYTE, SECOND_INSTRUCTIONS);
+    assert!(matches!(
+        fixture.store.reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY).await,
+        Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+    ));
+    let restarted = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::clone(&fixture.leases),
+        DEFAULT_RUN_CAPACITY,
+        fixture.launch.clone(),
+    )
+    .expect("restart")
+    .with_runner_for_test(Arc::new(ProvenDeadRunner {
+        direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+    }));
+    restarted.reconcile().await.expect("dead runner reconciliation");
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("settled run").run.state,
+        RunState::Failed
+    );
+    fixture
+        .store
+        .reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY)
+        .await
+        .expect("proven dead runner released capacity");
+    fixture.store.release_agent_run_pending_output(other.run_id).await.expect("release probe");
+}
+
+#[tokio::test]
+async fn cancelled_resume_before_transition_leaves_paused_capacity_free() {
+    const OUTPUT_CAPACITY: usize = 1;
+    let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    let run_id = run.run_id;
+    let started = fixture.services.submit(run.clone()).await.expect("start");
+    let paused = fixture.services.pause(run.run_id, started.revision).await.expect("pause");
+    let paused_revision = paused.revision;
+    fixture.services.read_validated_output(run.run_id).await.expect("consume output");
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services =
+        fixture.services.clone().with_resume_gates_for_test(Some(Arc::clone(&gate)), None);
+    let resume = tokio::spawn(async move { services.resume(run_id, paused_revision).await });
+    gate.reached.notified().await;
+    resume.abort();
+    assert!(resume.await.expect_err("cancelled resume").is_cancelled());
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("paused row").run.state,
+        RunState::Paused
+    );
+    fixture
+        .store
+        .reserve_agent_run_pending_output(run.run_id, OUTPUT_CAPACITY)
+        .await
+        .expect("capacity free after cancellation");
+    fixture.store.release_agent_run_pending_output(run.run_id).await.expect("release probe");
+    let restarted = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::clone(&fixture.leases),
+        DEFAULT_RUN_CAPACITY,
+        fixture.launch.clone(),
+    )
+    .expect("restart")
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(Arc::clone(&fixture.leases))));
+    restarted.reconcile().await.expect("reconcile");
+    let resumed =
+        restarted.resume(run.run_id, paused.revision).await.expect("resume after restart");
+    restarted.cancel(run.run_id, resumed.revision).await.expect("cancel");
+}
+
+#[tokio::test]
+async fn cancelled_resume_after_transition_recovers_queued_reservation() {
+    let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    let run_id = run.run_id;
+    let started = fixture.services.submit(run.clone()).await.expect("start");
+    let paused = fixture.services.pause(run.run_id, started.revision).await.expect("pause");
+    let paused_revision = paused.revision;
+    fixture.services.read_validated_output(run.run_id).await.expect("consume output");
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services =
+        fixture.services.clone().with_resume_gates_for_test(None, Some(Arc::clone(&gate)));
+    let resume = tokio::spawn(async move { services.resume(run_id, paused_revision).await });
+    gate.reached.notified().await;
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("queued row").run.state,
+        RunState::Queued
+    );
+    drop(fixture.services);
+    resume.abort();
+    assert!(resume.await.expect_err("cancelled resume").is_cancelled());
+    let restarted = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::clone(&fixture.leases),
+        DEFAULT_RUN_CAPACITY,
+        fixture.launch.clone(),
+    )
+    .expect("restart")
+    .with_runner_for_test(Arc::new(ProvenDeadRunner {
+        direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+    }));
+    restarted.reconcile().await.expect("reconcile");
+    let running = tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+        loop {
+            let current = restarted.get(run.run_id).await.expect("run state");
+            if current.state == RunState::Running {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dispatch deadline");
+    restarted.cancel(run.run_id, running.revision).await.expect("cancel");
 }
 
 struct FakeBackend {

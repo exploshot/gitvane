@@ -832,6 +832,9 @@ pub fn apply_run_transition(
             next.lease_fence = None;
             next.owner_instance_id = None;
             next.run.failure = None;
+            if next.run.worktree_id.is_some() {
+                next.run.disposition = WorktreeDisposition::Active;
+            }
         }
         RunTransition::Paused | RunTransition::Cancelled | RunTransition::Completed => {
             next.run.failure = None;
@@ -1332,6 +1335,7 @@ impl RunLifecycle {
         revision: u64,
         scope: RepositoryLeaseScope<'_, P>,
         now_ms: i64,
+        output_capacity: usize,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
@@ -1349,17 +1353,25 @@ impl RunLifecycle {
         }
         self.check_reconcile_permit(&current, scope.permit.as_ref())?;
         self.inspect_worktree(&current, &scope).await?;
-        self.transition(
-            run_id,
-            revision,
-            RunTransition::Resume {
+        let (next, step) = apply_run_transition(
+            &current,
+            &RunTransition::Resume {
                 lease_id: scope.permit.grant().record().holder().lease_id().to_hex(),
                 fence: scope.permit.grant().record().fence(),
                 owner_instance_id: scope.permit.grant().record().holder().owner().to_owned(),
             },
             now_ms,
-        )
-        .await
+        )?;
+        self.store
+            .transition_agent_run_reserving_output(
+                run_id,
+                revision,
+                next.clone(),
+                step,
+                output_capacity,
+            )
+            .await?;
+        Ok(next)
     }
 
     pub async fn reconcile_one<P: RepositoryLeasePermit + Sync + 'static>(

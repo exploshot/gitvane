@@ -276,11 +276,20 @@ pub fn add_worktree_with_placement(
         name,
         worktree_path,
         branch_name,
-        AddPlacement::Public(placement),
-        true,
-        environment,
-        None,
+        AddPolicy {
+            placement: AddPlacement::Public(placement),
+            run_hook: true,
+            environment,
+            verify_run: None,
+        },
     )
+}
+
+struct AddPolicy<'a> {
+    placement: AddPlacement,
+    run_hook: bool,
+    environment: GitEnvironmentPolicy,
+    verify_run: Option<&'a dyn Fn() -> Result<(), Error>>,
 }
 
 fn add_worktree_with_placement_internal(
@@ -288,11 +297,9 @@ fn add_worktree_with_placement_internal(
     name: &str,
     worktree_path: &str,
     branch_name: &str,
-    placement: AddPlacement,
-    run_hook: bool,
-    environment: GitEnvironmentPolicy,
-    verify_run: Option<&dyn Fn() -> Result<(), Error>>,
+    policy: AddPolicy,
 ) -> Result<WorktreeState, Error> {
+    let AddPolicy { placement, run_hook, environment, verify_run } = policy;
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
 
@@ -346,16 +353,16 @@ fn add_worktree_with_placement_internal(
     };
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
-    if let Some(verify) = verify_run {
-        if let Err(error) = verify() {
-            return Err(with_rollback(error, rollback_add(&repo, &rollback, true)));
-        }
+    if let Some(verify) = verify_run
+        && let Err(error) = verify()
+    {
+        return Err(with_rollback(error, rollback_add(&repo, &rollback, true)));
     }
     let added = repo.worktree(name, &target_path, Some(&options));
-    if let Some(verify) = verify_run {
-        if let Err(error) = verify() {
-            return Err(with_rollback(error, rollback_add(&repo, &rollback, true)));
-        }
+    if let Some(verify) = verify_run
+        && let Err(error) = verify()
+    {
+        return Err(with_rollback(error, rollback_add(&repo, &rollback, true)));
     }
     let worktree = match added {
         Ok(worktree) => worktree,
@@ -737,10 +744,7 @@ fn add_worktree_detached_at_revision(
         name,
         worktree_path,
         &temp_branch_name,
-        placement,
-        false,
-        environment,
-        verify_run,
+        AddPolicy { placement, run_hook: false, environment, verify_run },
     ) {
         Ok(state) => state,
         Err(err) => {

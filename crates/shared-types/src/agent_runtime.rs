@@ -1,8 +1,11 @@
-use crate::Worktree;
+use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
+use crate::{AgentProposalDraftRef, Worktree};
+use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
 use specta::Type;
 use std::fmt;
+use std::marker::PhantomData;
 
 const ID_BYTES: usize = 16;
 const ID_HEX_BYTES: usize = ID_BYTES * 2;
@@ -13,6 +16,12 @@ const MAX_WORKTREE_PATH_BYTES: usize = 4096;
 const MAX_TASK_REF_BYTES: usize = 4096;
 const MAX_CURSOR_BYTES: usize = 4096;
 const MAX_PAGE_ROWS: usize = 1000;
+pub const MAX_AGENT_RUN_TEXT_BYTES: usize = 65_536;
+pub const MAX_AGENT_CONTEXT_REF_BYTES: usize = 256;
+pub const MAX_AGENT_CONTEXT_REFS: usize = 128;
+pub const MAX_AGENT_PROPOSAL_DRAFT_REFS: usize = 128;
+const HOST_CONTEXT_REF_PREFIX: &str = "host:";
+const OID_CONTEXT_REF_PREFIX: &str = "oid:";
 
 fn invalid_request() -> Error {
     Error::AgentRun { reason: AgentRunError::InvalidRequest }
@@ -254,6 +263,215 @@ pub enum RunFailure {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct BoundedText(String);
+
+impl BoundedText {
+    pub fn new(value: String) -> Result<Self> {
+        Self::try_from(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BoundedText {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_tool_text(&value, MAX_AGENT_RUN_TEXT_BYTES, true) {
+            return Err(invalid_request());
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<BoundedText> for String {
+    fn from(value: BoundedText) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct AgentContextRef(String);
+
+impl AgentContextRef {
+    pub fn new(value: String) -> Result<Self> {
+        Self::try_from(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for AgentContextRef {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        let valid_host = value.strip_prefix(HOST_CONTEXT_REF_PREFIX).is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        });
+        let valid_oid = value.strip_prefix(OID_CONTEXT_REF_PREFIX).is_some_and(valid_tool_oid);
+        if value.len() > MAX_AGENT_CONTEXT_REF_BYTES || !(valid_host || valid_oid) {
+            return Err(invalid_request());
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<AgentContextRef> for String {
+    fn from(value: AgentContextRef) -> Self {
+        value.0
+    }
+}
+
+fn de_bounded_refs<'de, D, T, const MAX: usize>(
+    deserializer: D,
+) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct BoundedRefs<T, const MAX: usize>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for BoundedRefs<T, MAX> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a bounded set of agent references")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut refs = Vec::new();
+            loop {
+                if refs.len() == MAX {
+                    if sequence.next_element::<IgnoredAny>()?.is_some() {
+                        return Err(A::Error::custom("too many agent references"));
+                    }
+                    return Ok(refs);
+                }
+                match sequence.next_element::<T>()? {
+                    Some(reference) => refs.push(reference),
+                    None => return Ok(refs),
+                }
+            }
+        }
+    }
+
+    deserializer.deserialize_seq(BoundedRefs::<T, MAX>(PhantomData))
+}
+
+fn de_context_refs<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<AgentContextRef>, D::Error> {
+    de_bounded_refs::<D, AgentContextRef, MAX_AGENT_CONTEXT_REFS>(deserializer)
+}
+
+fn de_proposals<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<AgentProposalDraftRef>, D::Error> {
+    de_bounded_refs::<D, AgentProposalDraftRef, MAX_AGENT_PROPOSAL_DRAFT_REFS>(deserializer)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireAgentRunInput")]
+pub struct AgentRunInput {
+    pub instructions: BoundedText,
+    pub context_refs: Vec<AgentContextRef>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAgentRunInput {
+    instructions: BoundedText,
+    #[serde(deserialize_with = "de_context_refs")]
+    context_refs: Vec<AgentContextRef>,
+}
+
+impl AgentRunInput {
+    pub fn new(instructions: BoundedText, context_refs: Vec<AgentContextRef>) -> Result<Self> {
+        if instructions.as_str().trim().is_empty() || context_refs.len() > MAX_AGENT_CONTEXT_REFS {
+            return Err(invalid_request());
+        }
+        Ok(Self { instructions, context_refs })
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.instructions.as_str().trim().is_empty()
+            || self.context_refs.len() > MAX_AGENT_CONTEXT_REFS
+        {
+            return Err(invalid_request());
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<WireAgentRunInput> for AgentRunInput {
+    type Error = Error;
+
+    fn try_from(wire: WireAgentRunInput) -> Result<Self> {
+        Self::new(wire.instructions, wire.context_refs)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunTerminal {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireAgentRunOutput")]
+pub struct AgentRunOutput {
+    pub text: BoundedText,
+    pub proposals: Vec<AgentProposalDraftRef>,
+    pub terminal: RunTerminal,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAgentRunOutput {
+    text: BoundedText,
+    #[serde(deserialize_with = "de_proposals")]
+    proposals: Vec<AgentProposalDraftRef>,
+    terminal: RunTerminal,
+}
+
+impl AgentRunOutput {
+    pub fn new(
+        text: BoundedText,
+        proposals: Vec<AgentProposalDraftRef>,
+        terminal: RunTerminal,
+    ) -> Result<Self> {
+        if proposals.len() > MAX_AGENT_PROPOSAL_DRAFT_REFS {
+            return Err(invalid_request());
+        }
+        Ok(Self { text, proposals, terminal })
+    }
+}
+
+impl TryFrom<WireAgentRunOutput> for AgentRunOutput {
+    type Error = Error;
+
+    fn try_from(wire: WireAgentRunOutput) -> Result<Self> {
+        Self::new(wire.text, wire.proposals, wire.terminal)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunRequest")]
 pub struct AgentRunRequest {
     pub run_id: AgentRunId,
@@ -261,6 +479,7 @@ pub struct AgentRunRequest {
     pub kind: RunKind,
     pub task_ref: String,
     pub required_isolation: IsolationClass,
+    pub input: AgentRunInput,
 }
 
 #[derive(Deserialize)]
@@ -271,6 +490,7 @@ struct WireAgentRunRequest {
     kind: RunKind,
     task_ref: String,
     required_isolation: IsolationClass,
+    input: AgentRunInput,
 }
 
 impl AgentRunRequest {
@@ -280,12 +500,14 @@ impl AgentRunRequest {
         kind: RunKind,
         task_ref: String,
         required_isolation: IsolationClass,
+        input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
         if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
             return Err(invalid_request());
         }
-        Ok(Self { run_id, repository_path, kind, task_ref, required_isolation })
+        input.validate()?;
+        Ok(Self { run_id, repository_path, kind, task_ref, required_isolation, input })
     }
 }
 
@@ -299,6 +521,7 @@ impl TryFrom<WireAgentRunRequest> for AgentRunRequest {
             wire.kind,
             wire.task_ref,
             wire.required_isolation,
+            wire.input,
         )
     }
 }

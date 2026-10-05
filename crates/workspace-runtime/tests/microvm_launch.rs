@@ -6,7 +6,8 @@ use agents::{
 };
 use shared_errors::{AgentRunError, Error, MicroVmSessionId};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, IsolationClass, RunAttempt, RunKind, RunState,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
+    RunState,
 };
 use shared_types::microvm::{GuestArchitecture, SessionDescription, TeardownReport};
 use std::ffi::OsString;
@@ -248,6 +249,8 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         RunKind::LocalTask,
         TASK_REF.to_owned(),
         IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
+            .expect("run input"),
     )
     .expect("request");
     assert!(matches!(
@@ -314,6 +317,8 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         RunKind::LocalTask,
         TASK_REF.to_owned(),
         IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
+            .expect("run input"),
     )
     .expect("request");
     let started = timeout(SERVICE_AWAIT_TIMEOUT, services.submit(request))

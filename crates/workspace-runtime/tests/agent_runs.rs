@@ -11,8 +11,9 @@ use git_engine::{
 };
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwnershipSnapshot,
-    IsolationClass, RunFailure, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunFailure, RunKind, RunState,
+    WorktreeDisposition, WorktreeId,
 };
 use shared_types::remote_workers::WorkerOutcome;
 use std::ffi::OsString;
@@ -247,6 +248,8 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
         RunKind::LocalTask,
         TASK_REF.to_owned(),
         IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
+            .expect("run input"),
     )
     .expect("valid run request")
 }

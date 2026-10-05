@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,
-    AgentWorktreeOwner, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunRequest,
+    AgentRunStep, AgentWorktreeOwner, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
@@ -80,6 +80,8 @@ fn run_request_validates_before_and_during_deserialization() {
         RunKind::LocalTask,
         "NGG-1426".to_owned(),
         IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Review the changes".to_owned()).unwrap(), vec![])
+            .unwrap(),
     )
     .unwrap();
     let value = serde_json::to_value(&request).unwrap();

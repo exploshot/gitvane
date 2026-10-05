@@ -300,6 +300,7 @@ impl RunServices {
             request.kind,
             request.task_ref,
             request.required_isolation,
+            request.input,
         )?;
         let request = self.authorize_request(request)?;
         let required = request.required_isolation;
@@ -386,6 +387,7 @@ impl RunServices {
             request.kind,
             request.task_ref,
             required,
+            request.input,
         )
     }
 

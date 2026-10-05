@@ -12,15 +12,16 @@ pub mod agent_runtime;
 pub mod agent_tooling;
 pub mod microvm;
 pub use agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,
-    AgentWorktreeOwner, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentContextRef, AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput,
+    AgentRunPage, AgentRunRequest, AgentRunStep, AgentWorktreeOwner, BoundedText, IsolationClass,
+    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState, RunTerminal,
+    WorktreeDisposition, WorktreeId,
 };
 pub use agent_tooling::{
-    AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind, LimitSignal,
-    McpServerActivation, ModelLane, ModelProvenance, ResetTime, RoleToolTemplate, RunToolGrant,
-    RunToolGrantPreview, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
-    ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
+    AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
+    LimitSignal, McpServerActivation, ModelLane, ModelProvenance, ResetTime, RoleToolTemplate,
+    RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallInput, ToolCallOutput,
+    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,

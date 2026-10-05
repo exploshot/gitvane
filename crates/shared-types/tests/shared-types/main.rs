@@ -4,6 +4,8 @@ mod account_registry;
 mod agent_bus;
 #[path = "../agent_lease_advisory.rs"]
 mod agent_lease_advisory;
+#[path = "../agent_run_io.rs"]
+mod agent_run_io;
 #[path = "../agent_runtime.rs"]
 mod agent_runtime;
 #[path = "../agent_tooling.rs"]

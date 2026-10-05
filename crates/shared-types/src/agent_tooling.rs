@@ -17,6 +17,7 @@ pub const MAX_TOOL_TEXT_BYTES: usize = 4096;
 pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_BYTES;
 pub const SHA1_OID_HEX_BYTES: usize = 40;
 pub const SHA256_OID_HEX_BYTES: usize = 64;
+pub const MAX_PROPOSAL_DRAFT_REF_BYTES: usize = 256;
 
 fn invalid(field: &'static str) -> Error {
     Error::Validation { reason: format!("invalid agent tooling {field}") }
@@ -29,6 +30,38 @@ fn valid_identifier(value: &str, max_bytes: usize) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct AgentProposalDraftRef(String);
+
+impl AgentProposalDraftRef {
+    pub fn new(value: String) -> Result<Self> {
+        Self::try_from(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for AgentProposalDraftRef {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_identifier(&value, MAX_PROPOSAL_DRAFT_REF_BYTES) {
+            return Err(invalid("proposal draft reference"));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<AgentProposalDraftRef> for String {
+    fn from(value: AgentProposalDraftRef) -> Self {
+        value.0
+    }
 }
 
 fn valid_text(value: &str, max_bytes: usize) -> bool {
@@ -222,13 +255,35 @@ fn valid_tool_path(value: &str) -> bool {
         && value.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn valid_tool_text(value: &str, max_bytes: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= max_bytes
-        && !value.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+fn contains_secret_assignment(value: &str) -> bool {
+    value.split([',', '\n', '{', '}']).any(|field| {
+        let Some((key, assigned)) = field.split_once([':', '=']) else {
+            return false;
+        };
+        let normalized: String =
+            key.chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).collect();
+        matches!(
+            normalized.as_str(),
+            "secret"
+                | "token"
+                | "password"
+                | "credential"
+                | "authorization"
+                | "apikey"
+                | "privatekey"
+                | "cookie"
+        ) && !assigned.trim().trim_matches(['"', '\'', '}', ',']).is_empty()
+    })
 }
 
-fn valid_tool_oid(value: &str) -> bool {
+pub(crate) fn valid_tool_text(value: &str, max_bytes: usize, allow_empty: bool) -> bool {
+    (allow_empty && value.is_empty() || !value.trim().is_empty())
+        && value.len() <= max_bytes
+        && !value.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+        && !contains_secret_assignment(value)
+}
+
+pub(crate) fn valid_tool_oid(value: &str) -> bool {
     matches!(value.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
         && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -305,8 +360,8 @@ macro_rules! tool_string {
 
 tool_string!(ToolPath, valid_tool_path);
 tool_string!(ToolOid, valid_tool_oid);
-tool_string!(ToolText, |value| valid_tool_text(value, MAX_TOOL_TEXT_BYTES));
-tool_string!(ToolPatch, |value| valid_tool_text(value, MAX_TOOL_PATCH_BYTES));
+tool_string!(ToolText, |value| valid_tool_text(value, MAX_TOOL_TEXT_BYTES, false));
+tool_string!(ToolPatch, |value| valid_tool_text(value, MAX_TOOL_PATCH_BYTES, false));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

@@ -20,7 +20,8 @@ use agents::microvm::backend::{
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
-    GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, PROTOCOL_VERSION,
+    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, PROTOCOL_VERSION,
+    StdioChannel,
 };
 use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend,
@@ -64,6 +65,8 @@ const SCRATCH_BYTES: u64 = 4096;
 const OUTPUT_BYTES: u64 = 64 * 1024;
 const STREAM_FRAME_BYTES: usize = 512;
 const STREAM_FRAME_COUNT: usize = 16;
+const EMPTY_FRAME_OUTPUT_LIMIT: u64 = 64;
+const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
 const REVISION: u64 = 1;
 const MANIFEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1157,8 +1160,9 @@ struct FakeTransport {
     log: Log,
     failure: Option<Failure>,
     stream_frames: usize,
-    empty_output_after_frames: bool,
+    empty_frame_channels: Vec<GuestChannel>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
+    frames_drained: Arc<Notify>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
     exchange_active: Arc<AtomicBool>,
@@ -1211,14 +1215,12 @@ impl GuestTransport for FakeTransport {
             .expect("output frame");
             self.frames.lock().expect("frames").push_back(frame);
         }
-        if self.empty_output_after_frames {
+        for (index, channel) in self.empty_frame_channels.iter().enumerate() {
             let frame = GuestFrame::new(
-                agents::microvm::protocol::GuestChannel::Stdio(
-                    agents::microvm::protocol::StdioChannel::Stdout,
-                ),
+                *channel,
                 description.session_id.clone(),
                 *nonce,
-                (self.stream_frames + 1) as u64,
+                (self.stream_frames + index + 1) as u64,
                 Vec::new(),
                 agents::microvm::protocol::FrameLimits::default(),
             )
@@ -1352,7 +1354,10 @@ impl GuestTransport for FakeTransport {
             let frame = self.frames.lock().expect("frames").pop_front();
             match frame {
                 Some(frame) => Ok(frame),
-                None => std::future::pending().await,
+                None => {
+                    self.frames_drained.notify_one();
+                    std::future::pending().await
+                }
             }
         })
     }
@@ -1410,6 +1415,7 @@ struct Fixture {
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
+    frames_drained: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
     stop_fails: Arc<AtomicBool>,
@@ -1443,14 +1449,14 @@ impl Fixture {
         stream_frames: usize,
         output_bytes: u64,
     ) -> Self {
-        Self::new_with_output_frames(failure, stream_frames, output_bytes, false)
+        Self::new_with_output_frames(failure, stream_frames, output_bytes, Vec::new())
     }
 
     fn new_with_output_frames(
         failure: Option<Failure>,
         stream_frames: usize,
         output_bytes: u64,
-        empty_output_after_frames: bool,
+        empty_frame_channels: Vec<GuestChannel>,
     ) -> Self {
         let root = tempfile::tempdir().expect("temporary root");
         let path = root.path().canonicalize().expect("canonical temp root");
@@ -1511,6 +1517,7 @@ impl Fixture {
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
+        let frames_drained = Arc::new(Notify::new());
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
@@ -1542,8 +1549,9 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             stream_frames,
-            empty_output_after_frames,
+            empty_frame_channels,
             frames: Arc::clone(&frames),
+            frames_drained: Arc::clone(&frames_drained),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
             exchange_active: Arc::clone(&exchange_active),
@@ -1563,6 +1571,7 @@ impl Fixture {
             records,
             profile_frames,
             frames,
+            frames_drained,
             launch_gate,
             resume_record,
             stop_fails,
@@ -2719,20 +2728,80 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
 }
 
 #[tokio::test]
+async fn empty_guest_frames_on_unsupported_channels_fail_the_session() {
+    let channels =
+        [GuestChannel::Stdio(StdioChannel::Stdin), GuestChannel::Mcp, GuestChannel::Egress];
+    assert!(!channels.is_empty());
+    for channel in channels {
+        let fixture = Fixture::new_with_output_frames(None, 0, OUTPUT_BYTES, vec![channel]);
+        let (session, mut events) =
+            MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+        let terminal = tokio::time::timeout(CONTAINED_WAIT, events.recv())
+            .await
+            .expect("terminal deadline")
+            .expect("terminal event");
+        assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+        session.stop(STOP_GRACE).await.expect("stop");
+        assert!(events.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
+    let channels = vec![GuestChannel::Stdio(StdioChannel::Stdout); EMPTY_FRAME_FLOOD_COUNT];
+    assert!(!channels.is_empty());
+    assert!(EMPTY_FRAME_FLOOD_COUNT as u64 > EMPTY_FRAME_OUTPUT_LIMIT);
+    let fixture = Fixture::new_with_output_frames(None, 0, EMPTY_FRAME_OUTPUT_LIMIT, channels);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let truncated = tokio::time::timeout(CONTAINED_WAIT, events.recv())
+        .await
+        .expect("truncation deadline")
+        .expect("truncation event");
+    let terminal = tokio::time::timeout(CONTAINED_WAIT, events.recv())
+        .await
+        .expect("terminal deadline")
+        .expect("terminal event");
+    let SessionEvent::OutputTruncated { sequence: truncation_sequence, dropped_bytes } = truncated
+    else {
+        panic!("expected truncation");
+    };
+    let SessionEvent::Exited { sequence: exit_sequence, outcome: GuestExit::Lost } = terminal
+    else {
+        panic!("expected lost exit");
+    };
+    assert_eq!(dropped_bytes, 0);
+    assert!(truncation_sequence < exit_sequence);
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn empty_output_at_queue_bound_preserves_successful_terminal_evidence() {
     let available =
         SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
     assert!(available > 0);
-    let fixture = Fixture::new_with_output_frames(None, available, OUTPUT_BYTES, true);
+    let fixture = Fixture::new_with_output_frames(
+        None,
+        available,
+        OUTPUT_BYTES,
+        vec![GuestChannel::Stdio(StdioChannel::Stdout), GuestChannel::Stdio(StdioChannel::Stderr)],
+    );
+    let frames_drained = Arc::clone(&fixture.frames_drained);
     let (session, mut events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    tokio::time::sleep(QUEUE_FILL_WAIT).await;
+    tokio::time::timeout(CONTAINED_WAIT, frames_drained.notified())
+        .await
+        .expect("empty frames processed");
     session.stop(STOP_GRACE).await.expect("stop");
     for _ in 0..available {
-        assert!(matches!(events.recv().await, Some(SessionEvent::Stdout { .. })));
+        assert!(matches!(
+            tokio::time::timeout(CONTAINED_WAIT, events.recv()).await.expect("stdout deadline"),
+            Some(SessionEvent::Stdout { .. })
+        ));
     }
     assert!(matches!(
-        events.recv().await,
+        tokio::time::timeout(CONTAINED_WAIT, events.recv()).await.expect("terminal deadline"),
         Some(SessionEvent::Exited { outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE }, .. })
     ));
     assert!(events.try_recv().is_err());

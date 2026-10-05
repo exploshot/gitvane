@@ -60,6 +60,7 @@ const EVENT_QUEUE_CAPACITY: usize = 32;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const OUTPUT_EVENT_RESERVATION: usize = TERMINAL_EVENT_RESERVATION + TRUNCATION_EVENT_RESERVATION;
+const EMPTY_FRAME_CHARGE_BYTES: u64 = 1;
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
@@ -1339,25 +1340,32 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
         *recorded = Some(exit);
         return Ok(());
     }
-    if frame.payload().is_empty() {
-        return Ok(());
+    if !matches!(frame.channel(), GuestChannel::Stdio(StdioChannel::Stdout | StdioChannel::Stderr))
+    {
+        return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
     }
     let bytes = u64::try_from(frame.payload().len())
         .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    let charged_bytes = bytes.max(EMPTY_FRAME_CHARGE_BYTES);
     let previous = inner
         .output_bytes
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| total.checked_add(bytes))
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| total.checked_add(charged_bytes))
         .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
     let total = previous
-        .checked_add(bytes)
+        .checked_add(charged_bytes)
         .ok_or_else(|| failed(MicroVmStage::Stream, &inner.description.session_id))?;
-    if total > inner.limits.output_bytes || inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION {
+    if total > inner.limits.output_bytes
+        || (!frame.payload().is_empty() && inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION)
+    {
         let sequence = inner.next_sequence()?;
         inner
             .event_tx
             .try_send(SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes })
             .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
         return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+    }
+    if frame.payload().is_empty() {
+        return Ok(());
     }
     let event_bytes = EventBytes::try_from(frame.payload().to_vec())?;
     let sequence = inner.next_sequence()?;

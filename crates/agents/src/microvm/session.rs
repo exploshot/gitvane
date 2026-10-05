@@ -1339,6 +1339,9 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
         *recorded = Some(exit);
         return Ok(());
     }
+    if frame.payload().is_empty() {
+        return Ok(());
+    }
     let bytes = u64::try_from(frame.payload().len())
         .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
     let previous = inner

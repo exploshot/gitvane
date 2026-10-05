@@ -155,7 +155,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 18)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('agents', 'agents_integration', 128),
+            ('agents', 'agents_integration', 129),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

@@ -1157,6 +1157,7 @@ struct FakeTransport {
     log: Log,
     failure: Option<Failure>,
     stream_frames: usize,
+    empty_output_after_frames: bool,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
@@ -1208,6 +1209,20 @@ impl GuestTransport for FakeTransport {
                 agents::microvm::protocol::FrameLimits::default(),
             )
             .expect("output frame");
+            self.frames.lock().expect("frames").push_back(frame);
+        }
+        if self.empty_output_after_frames {
+            let frame = GuestFrame::new(
+                agents::microvm::protocol::GuestChannel::Stdio(
+                    agents::microvm::protocol::StdioChannel::Stdout,
+                ),
+                description.session_id.clone(),
+                *nonce,
+                (self.stream_frames + 1) as u64,
+                Vec::new(),
+                agents::microvm::protocol::FrameLimits::default(),
+            )
+            .expect("empty output frame");
             self.frames.lock().expect("frames").push_back(frame);
         }
         Ok(accepted)
@@ -1428,6 +1443,15 @@ impl Fixture {
         stream_frames: usize,
         output_bytes: u64,
     ) -> Self {
+        Self::new_with_output_frames(failure, stream_frames, output_bytes, false)
+    }
+
+    fn new_with_output_frames(
+        failure: Option<Failure>,
+        stream_frames: usize,
+        output_bytes: u64,
+        empty_output_after_frames: bool,
+    ) -> Self {
         let root = tempfile::tempdir().expect("temporary root");
         let path = root.path().canonicalize().expect("canonical temp root");
         let checkout = path.join("checkout");
@@ -1518,6 +1542,7 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             stream_frames,
+            empty_output_after_frames,
             frames: Arc::clone(&frames),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
@@ -2691,6 +2716,26 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
     );
     assert_eq!(truncation, Some(STREAM_FRAME_BYTES as u64));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn empty_output_at_queue_bound_preserves_successful_terminal_evidence() {
+    let available =
+        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    assert!(available > 0);
+    let fixture = Fixture::new_with_output_frames(None, available, OUTPUT_BYTES, true);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    tokio::time::sleep(QUEUE_FILL_WAIT).await;
+    session.stop(STOP_GRACE).await.expect("stop");
+    for _ in 0..available {
+        assert!(matches!(events.recv().await, Some(SessionEvent::Stdout { .. })));
+    }
+    assert!(matches!(
+        events.recv().await,
+        Some(SessionEvent::Exited { outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE }, .. })
+    ));
+    assert!(events.try_recv().is_err());
 }
 
 #[cfg(target_os = "linux")]

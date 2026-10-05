@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use shared_types::{
     AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal, McpServerActivation,
     ModelProvenance, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallInput, ToolCallOutput, ToolCallRecord,
+    ToolCallInput, ToolCallOutput, ToolCallRecord, agent_tooling::MAX_ROLE_TOOLS,
 };
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -212,9 +212,9 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
     let outputs = [
         json!({"kind": "repository_status", "data": {"clean": true}}),
         json!({"kind": "commit_diff", "data": {"patch": "diff"}}),
-        json!({"kind": "review_suggestion_draft", "data": {"draft_id": "draft"}}),
-        json!({"kind": "commit_proposal", "data": {"proposal_id": "proposal"}}),
-        json!({"kind": "conflict_proposal", "data": {"proposal_id": "proposal"}}),
+        json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft"}}),
+        json!({"kind": "commit_proposal", "data": {"proposalId": "proposal"}}),
+        json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal"}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());
@@ -240,8 +240,29 @@ fn payload_wire_types_do_not_deserialize_unbounded_json_trees() {
     let input = syntax
         .items
         .iter()
-        .find(|item| matches!(item, syn::Item::Enum(item) if item.ident == "ToolCallInput"));
-    assert!(input.is_some());
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "ToolCallInput" => Some(item),
+            _ => None,
+        })
+        .expect("tool input exists");
+    let expected_inputs = [
+        ("RepositoryStatus", "RepositoryStatusRequest"),
+        ("CommitDiff", "CommitDiffRequest"),
+        ("ReviewSuggestionDraft", "ReviewSuggestionDraftRequest"),
+        ("CommitProposal", "CommitProposalRequest"),
+        ("ConflictProposal", "ConflictProposalRequest"),
+    ];
+    assert_eq!(input.variants.len(), expected_inputs.len());
+    for (variant, (name, payload)) in input.variants.iter().zip(expected_inputs) {
+        assert_eq!(variant.ident, name);
+        let syn::Fields::Unnamed(fields) = &variant.fields else {
+            panic!("{name} requires one typed payload");
+        };
+        assert_eq!(fields.unnamed.len(), 1);
+        assert!(
+            matches!(&fields.unnamed[0].ty, syn::Type::Path(path) if path.path.is_ident(payload))
+        );
+    }
     let output = syntax.items.iter().find_map(|item| match item {
         syn::Item::Struct(item) if item.ident == "ToolCallOutput" => Some(item),
         _ => None,
@@ -253,6 +274,42 @@ fn payload_wire_types_do_not_deserialize_unbounded_json_trees() {
         .find(|field| field.ident.as_ref().is_some_and(|ident| ident == "content"))
         .expect("content field exists");
     assert!(matches!(&content.ty, syn::Type::Path(path) if path.path.is_ident("ToolResult")));
+}
+
+#[test]
+fn metadata_and_tool_lists_reject_oversized_wire_values() {
+    let oversized_identifier =
+        "x".repeat(shared_types::agent_tooling::MAX_TOOL_IDENTIFIER_BYTES + 1);
+    let oversized_identity =
+        "x".repeat(shared_types::agent_tooling::MAX_REPOSITORY_IDENTITY_BYTES + 1);
+    let oversized_model = "x".repeat(shared_types::agent_tooling::MAX_MODEL_FIELD_BYTES + 1);
+    let oversized_session = "x".repeat(shared_types::agent_tooling::MAX_CLI_SESSION_ID_BYTES + 1);
+    let oversized_digest = "a".repeat(shared_types::agent_tooling::TOOL_DIGEST_HEX_BYTES + 1);
+    let mut record = call_record();
+    record["server"] = json!(oversized_identifier);
+    assert!(serde_json::from_str::<ToolCallRecord>(&record.to_string()).is_err());
+    let mut activation = json!({"repositoryIdentity": "directory:1:2", "serverId": "test", "definitionDigest": DIGEST, "active": true, "updatedAtMs": 1});
+    activation["repositoryIdentity"] = json!(oversized_identity);
+    assert!(serde_json::from_str::<McpServerActivation>(&activation.to_string()).is_err());
+    let mut model = provenance();
+    model["modelId"] = json!(oversized_model);
+    assert!(serde_json::from_str::<ModelProvenance>(&model.to_string()).is_err());
+    let event = json!({"started": {"modelId": "model-1", "cliVersion": "1.2.3", "sessionId": oversized_session}});
+    assert!(serde_json::from_str::<AgentStreamEvent>(&event.to_string()).is_err());
+    record = call_record();
+    record["resultSha256"] = json!(oversized_digest);
+    assert!(serde_json::from_str::<ToolCallRecord>(&record.to_string()).is_err());
+    let mut tools = grant();
+    tools["approvedTools"] = json!([
+        "repository_status",
+        "commit_diff",
+        "review_suggestion_draft",
+        "commit_proposal",
+        "conflict_proposal",
+        "repository_status"
+    ]);
+    assert_eq!(tools["approvedTools"].as_array().unwrap().len(), MAX_ROLE_TOOLS + 1);
+    assert!(serde_json::from_str::<RunToolGrant>(&tools.to_string()).is_err());
 }
 
 #[test]

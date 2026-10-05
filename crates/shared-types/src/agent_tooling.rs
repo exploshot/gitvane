@@ -40,52 +40,104 @@ fn valid_digest(value: &str) -> bool {
         && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn de_checked_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    check: fn(&str) -> bool,
+    expectation: &'static str,
+) -> std::result::Result<String, D::Error> {
+    struct TextVisitor {
+        check: fn(&str) -> bool,
+        expectation: &'static str,
+    }
+
+    impl<'de> serde::de::Visitor<'de> for TextVisitor {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str(self.expectation)
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<String, E> {
+            if !(self.check)(value) {
+                return Err(E::custom(self.expectation));
+            }
+            Ok(value.to_owned())
+        }
+
+        fn visit_borrowed_str<E: serde::de::Error>(
+            self,
+            value: &'de str,
+        ) -> std::result::Result<String, E> {
+            self.visit_str(value)
+        }
+    }
+
+    deserializer.deserialize_str(TextVisitor { check, expectation })
+}
+
 fn de_identifier<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<String, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    if !valid_identifier(&value, MAX_TOOL_IDENTIFIER_BYTES) {
-        return Err(D::Error::custom("invalid tooling identifier"));
-    }
-    Ok(value)
+    de_checked_text(
+        deserializer,
+        |value| valid_identifier(value, MAX_TOOL_IDENTIFIER_BYTES),
+        "invalid tooling identifier",
+    )
 }
 
 fn de_repository_identity<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<String, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    if !valid_text(&value, MAX_REPOSITORY_IDENTITY_BYTES) {
-        return Err(D::Error::custom("invalid repository identity"));
-    }
-    Ok(value)
+    de_checked_text(
+        deserializer,
+        |value| valid_text(value, MAX_REPOSITORY_IDENTITY_BYTES),
+        "invalid repository identity",
+    )
 }
 
 fn de_model_field<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<String, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    if !valid_text(&value, MAX_MODEL_FIELD_BYTES) {
-        return Err(D::Error::custom("invalid model field"));
-    }
-    Ok(value)
+    de_checked_text(
+        deserializer,
+        |value| valid_text(value, MAX_MODEL_FIELD_BYTES),
+        "invalid model field",
+    )
 }
 
 fn de_digest<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<String, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    if !valid_digest(&value) {
-        return Err(D::Error::custom("invalid SHA-256 digest"));
-    }
-    Ok(value)
+    de_checked_text(deserializer, valid_digest, "invalid SHA-256 digest")
 }
 
 fn de_optional_digest<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<String>, D::Error> {
-    let value = Option::<String>::deserialize(deserializer)?;
-    if value.as_deref().is_some_and(|digest| !valid_digest(digest)) {
-        return Err(D::Error::custom("invalid SHA-256 digest"));
+    struct OptionalDigestVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for OptionalDigestVisitor {
+        type Value = Option<String>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("optional SHA-256 digest")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> std::result::Result<Self::Value, D::Error> {
+            de_digest(deserializer).map(Some)
+        }
     }
-    Ok(value)
+
+    deserializer.deserialize_option(OptionalDigestVisitor)
 }
 
 fn de_fence<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<u64, D::Error> {
@@ -120,11 +172,6 @@ fn de_elapsed<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result
     Ok(value)
 }
 
-fn valid_tool_list(tools: &[GitVaneTool]) -> bool {
-    tools.len() <= MAX_ROLE_TOOLS
-        && tools.iter().enumerate().all(|(index, tool)| !tools[..index].contains(tool))
-}
-
 fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
     use GitVaneTool::{
         CommitDiff, CommitProposal, ConflictProposal, RepositoryStatus, ReviewSuggestionDraft,
@@ -139,11 +186,31 @@ fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
 fn de_tools<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Vec<GitVaneTool>, D::Error> {
-    let tools = Vec::<GitVaneTool>::deserialize(deserializer)?;
-    if !valid_tool_list(&tools) {
-        return Err(D::Error::custom("invalid tool set"));
+    struct ToolListVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for ToolListVisitor {
+        type Value = Vec<GitVaneTool>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("bounded tool set")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut tools = Vec::new();
+            while let Some(tool) = sequence.next_element::<GitVaneTool>()? {
+                if tools.len() == MAX_ROLE_TOOLS || tools.contains(&tool) {
+                    return Err(A::Error::custom("invalid tool set"));
+                }
+                tools.push(tool);
+            }
+            Ok(tools)
+        }
     }
-    Ok(tools)
+
+    deserializer.deserialize_seq(ToolListVisitor)
 }
 
 fn valid_tool_path(value: &str) -> bool {
@@ -356,8 +423,7 @@ pub enum ModelLane {
     LocalInference,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Type)]
 #[specta(transparent)]
 pub struct CliSessionId(String);
 
@@ -388,6 +454,17 @@ impl From<CliSessionId> for String {
     }
 }
 
+impl<'de> Deserialize<'de> for CliSessionId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        de_checked_text(
+            deserializer,
+            |value| valid_identifier(value, MAX_CLI_SESSION_ID_BYTES),
+            "invalid CLI session id",
+        )
+        .map(Self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum LimitKind {
@@ -398,7 +475,7 @@ pub enum LimitKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ResetTime {
     Stated {
         #[serde(deserialize_with = "de_timestamp")]
@@ -482,7 +559,13 @@ pub enum ToolCallInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", content = "data", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "data",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ToolResult {
     RepositoryStatus { clean: bool },
     CommitDiff { patch: ToolPatch },
@@ -570,7 +653,7 @@ pub struct RunToolGrantPreview {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum AgentStreamEvent {
     Started {
         #[serde(deserialize_with = "de_model_field")]

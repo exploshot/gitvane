@@ -66,6 +66,18 @@ function setup() {
 }
 
 describe('remote invalidation settles the connection pill', () => {
+  it('settles pending branch and remote reads when the session disconnects', async () => {
+    const { store } = setup()
+    await flushPromises()
+    expect(store.branchesLoaded).toBe(false)
+    expect(store.remoteEntriesLoaded).toBe(false)
+    callback({ payload: disconnectedEvent() })
+    await flushPromises()
+    expect(store.loadState).toBe('ready')
+    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
+    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+  })
+
   it('shows syncing while the triggered refresh is in flight, then settles to connected once it resolves', async () => {
     let resolveRefresh!: (value: boolean) => void
     const { store, remoteConnections } = setup()

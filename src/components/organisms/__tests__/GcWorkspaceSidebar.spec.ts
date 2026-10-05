@@ -322,7 +322,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
   })
 
-  it('ends branch and remote loading indicators when the repository session is unavailable', async () => {
+  it('shows unavailable notes inside expanded Local and Remotes sections when the session is lost', async () => {
     const { wrapper, store } = mountSidebar(true)
     store.$patch({ branches: [], branchesLoaded: false, remoteEntriesLoaded: false, loadState: 'ready',
       branchLoadError: { code: 'repository_not_in_session', message: 'Session lost' },
@@ -334,6 +334,9 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.detachedHead)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noRemotes)
+    expect(wrapper.get(ui('explorer-local.toggle')).attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-tree-key="section:local/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-tree-key="section:remotes/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
 
     store.$patch({ branchLoadError: null, remoteEntriesError: null, loadState: 'error' })
     await nextTick()
@@ -557,13 +560,16 @@ describe('GcWorkspaceSidebar Explorer', () => {
     }
   })
 
-  it('surfaces remote metadata errors and retries the listing from the explorer', async () => {
+  it('keeps loaded remote refs beside a remote metadata error and offers retry', async () => {
     const { store, wrapper } = mountSidebar(true)
     const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
     await nextTick()
     expect(wrapper.get(ui('explorer-remotes-error')).text()).toContain('remote config failed')
-    expect(wrapper.find(ui('explorer-ref')).exists()).toBe(true)
+    expect(store.remoteBranches.length).toBeGreaterThan(0)
+    expect(sectionCount(wrapper, 'remotes')).toBe(String(store.remoteBranches.length))
+    expect(wrapper.get('[data-tree-key="section:remotes/note:error"]').text()).toBe(EXPLORER_COPY.remoteMetadataError)
+    expect(wrapper.get(`[data-tree-key="ref:${remote.fullName}"]`).text()).toContain(remote.name.slice(remote.name.indexOf('/') + 1))
     await wrapper.get(ui('explorer-remotes-retry')).trigger('click')
     expect(retry).toHaveBeenCalledOnce()
   })

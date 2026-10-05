@@ -63,6 +63,18 @@ describe('GcRepositorySettings integrations', () => {
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
   })
 
+  it('does not report no configured remotes in Integrations after a lost session', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo/main', loadState: 'ready', remoteEntries: [], remoteEntriesLoaded: true,
+      branchLoadError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    const wrapper = mountSettings()
+    const integrations = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.integrations)
+    if (integrations === undefined) throw new Error('Expected Integrations tab')
+    await integrations.trigger('click')
+    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
+  })
+
   it.each(['/repo/main', '/repo/linked'])('shows the connected GitHub account and unconnected GitLab from %s', async path => {
     const repository = useRepositoryStore()
     repository.repoPath = path

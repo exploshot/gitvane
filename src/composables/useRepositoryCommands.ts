@@ -31,6 +31,7 @@ export function useRepositoryCommands() {
   const commitOutput = ref<string[]>([])
   const remotes = ref<RemoteEntry[]>([])
   const remotesLoading = ref(false)
+  const remotesLoaded = ref(false)
   const pullOutcome = ref<PullOutcome | null>(null)
   const pullJob = ref<JobId | null>(null)
   const fetchOutcome = ref<FetchOutcome | null>(null)
@@ -45,7 +46,7 @@ export function useRepositoryCommands() {
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
-    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   watch(notice, (message, _previous, onCleanup) => {
@@ -134,7 +135,7 @@ export function useRepositoryCommands() {
     if (path === null) return
     const requestEpoch = epoch
     const request = ++remoteRequest
-    remotesLoading.value = true; error.value = null
+    remotesLoading.value = true; remotesLoaded.value = false; error.value = null
     try {
       const result = await commands.listRemotes(path)
       if (requestEpoch !== epoch || request !== remoteRequest) return
@@ -143,6 +144,7 @@ export function useRepositoryCommands() {
         error.value = copy.invalid; return
       }
       remotes.value = result.data
+      remotesLoaded.value = true
     } catch (reason: unknown) {
       if (requestEpoch === epoch && request === remoteRequest) error.value = errorMessage(reason, copy.error)
     } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
@@ -238,5 +240,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

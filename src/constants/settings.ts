@@ -182,6 +182,7 @@ export const SETTINGS_ENGINE_COPY = {
   noRepository: 'No repository is open',
   noRepositoryHint: 'Open a repository to inspect its remotes and run fetch or push.',
   loading: 'Loading remotes…',
+  branchLoading: 'Loading branches…', repositoryUnavailable: 'Repository unavailable',
   retry: 'Retry loading remotes',
   noRemotes: 'This repository has no configured remotes.',
   noRemotesHint: 'Use Git to add, edit or remove remotes.',

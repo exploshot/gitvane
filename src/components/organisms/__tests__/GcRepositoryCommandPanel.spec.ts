@@ -24,6 +24,23 @@ beforeEach(() => { vi.resetAllMocks() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {
+  it('replaces pending branch and empty-remotes labels when the session is lost', async () => {
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = setup()
+    await wrapper.get('[data-ui="repo.command.push"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.command-panel').text()).toContain(copy.loadingBranches)
+    expect(wrapper.get('.command-panel').text()).not.toContain(copy.detached)
+
+    const repository = useRepositoryStore()
+    repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
+    repository.remoteEntriesError = { code: 'repository_not_in_session', message: 'Session lost' }
+    await flushPromises()
+    expect(wrapper.get('.command-panel').text()).toContain(copy.repositoryUnavailable)
+    expect(wrapper.get('.command-panel').text()).not.toContain(copy.noRemotes)
+    expect(wrapper.get('.command-panel').text()).not.toContain(copy.detached)
+  })
+
   it('focuses the form and returns to its trigger on Escape or Close', async () => {
     const wrapper = setup()
     const trigger = wrapper.get<HTMLButtonElement>('[data-ui="repo.command.branch"]')

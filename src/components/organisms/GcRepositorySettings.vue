@@ -95,7 +95,7 @@ watch(tab, selected => {
         <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? copy.repositoryLoading : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
-        <p v-if="loadState === 'error' || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>
+        <p v-if="loadState === 'error' || branchLoadError || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>
         <p v-else-if="!remoteEntriesLoaded" role="status">{{ copy.remoteLoading }}</p>
         <p v-else-if="remoteIntegrations.length === 0">{{ copy.noRemotes }}</p>
         <dl v-else><template v-for="remote in remoteIntegrations" :key="remote.name"><dt data-ui="repo.settings.integration.name">{{ remote.name }}</dt><dd data-ui="repo.settings.integration.status">{{ remote.status }}</dd></template></dl>

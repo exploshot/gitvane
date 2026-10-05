@@ -37,6 +37,7 @@ function mountEngine(overrides: Partial<RepositoryTabState> = {}) {
     loadState: 'ready',
     status: { head: 'main', headSha: head, detached: false, entries: [] },
     branches: [localBranch(true)],
+    branchesLoaded: true,
     ...overrides,
   })
   const refresh = vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
@@ -52,6 +53,21 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('GcSettingsEngine', () => {
+  it('keeps pending and lost-session metadata out of detached and no-remotes labels', async () => {
+    mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+    const { wrapper, repository } = mountEngine({ branches: [], branchesLoaded: false })
+    await flushPromises()
+    expect(wrapper.get('[data-settings-engine-branch]').text()).toBe(SETTINGS_ENGINE_COPY.branchLoading)
+    expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.detached)
+
+    repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
+    repository.remoteEntriesError = { code: 'repository_not_in_session', message: 'Session lost' }
+    await nextTick()
+    expect(wrapper.get('[data-settings-engine-branch]').text()).toBe(SETTINGS_ENGINE_COPY.repositoryUnavailable)
+    expect(wrapper.text()).toContain(SETTINGS_ENGINE_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.noRemotes)
+  })
+
   it('shows the active repository and every configured remote, including one without tracking refs', async () => {
     mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [origin, archive] })
     const { wrapper, repository } = mountEngine()

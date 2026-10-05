@@ -254,7 +254,10 @@ function createTabController(
       store.cancelRepositoryRefresh(tabId)
       const tab = store.resolveTab(tabId)
       if (tab !== null) {
-        tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.disconnected }
+        const unavailable: IpcError = { code: 'repository_not_in_session', message: REMOTE_REFRESH_COPY.disconnected }
+        tab.state.branchLoadError = unavailable
+        tab.state.remoteEntriesError = unavailable
+        tab.state.refreshError = unavailable
         tab.state.refreshState = 'error'
       }
       return

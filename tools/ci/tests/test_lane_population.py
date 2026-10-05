@@ -17,8 +17,8 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1947))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1946)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
             module.ADDITIONAL_TESTS,
@@ -37,23 +37,38 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 682))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'd18de8d3ff104dcde50fc85f9ab4e9f63683349bb3f4028dc54d9163e5f6f967')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 681))
+        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_import_binding.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertEqual(len(names), 23)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
+        )
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 684))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '2e4210cf2b023d7dafe0791cd315f8bbdf400a79eaf5aecdf72126e904c60cf5')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 683))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 431))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '8d3fc90459b3b0cc9318e3de0cb9641acd592f5961a45cce902ffb53fb4015c2')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 724))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '5db06e4d1e465ac36f49bb155cb8964f6de6e7e45fb36c1befe2331955394652')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 442))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'aa9bfc408b62b89a7a76bd084034d455a4d333492fbfe12e619349a5c3fd98e1')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 733))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'a405c26b22c89df096546bb5a6102d21e3e5de5a061a2ebc3987608fcb54defa')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
+        package, _, features, _ = module.FEATURE_TESTS
+        identities = set(module.CONSOLIDATED_TESTS)
+        identities.update(f'{package}/{target}' for package, target, _ in module.ADDITIONAL_TESTS)
+        identities.add(f'{package}+{features}')
+        self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
         self.assertEqual(discovered.call_count, 13)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1954),
+            ('git-engine', 'git_engine_integration', 1947),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -168,6 +183,8 @@ class LanePopulationTests(unittest.TestCase):
                 if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
                     continue
                 if 'target_os = "macos"' in attributes:
+                    continue
+                if 'feature = "test-support"' in attributes:
                     continue
                 feature_names.append(name)
                 if 'feature = "lease-test-support"' not in attributes:

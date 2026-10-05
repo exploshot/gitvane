@@ -1847,6 +1847,90 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
 }
 
 #[test]
+fn bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    let stacked = stacked_fixture();
+    stacked.fixture.repo.remote(BIND_LAND_REMOTE, "https://github.com/group/project.git").unwrap();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+    ]);
+    let (store, provider, identity, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    assert_ne!(stacked.fixture.path.canonicalize().unwrap(), identity);
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&store, &profile).unwrap();
+    let preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &identity,
+        &stacked.stack_id,
+    )
+    .unwrap();
+    assert!(!preview.bound.nodes.is_empty());
+    let token = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(
+            &serde_json::json!({"version": CONFIRMATION_VERSION, "preview": preview}),
+        )
+        .unwrap(),
+    );
+    let mut empty: Value = serde_json::from_str(&stacked.payload).unwrap();
+    empty["nodes"] = serde_json::json!([]);
+    empty["edges"] = serde_json::json!([]);
+    let (exit, updated) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "update", &stacked.stack_id, "--payload", &empty.to_string()],
+    );
+    assert_eq!(exit, 0, "{updated}");
+    assert_success(&updated, "stack.update", "update");
+    let (exit, reply) = json_land_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &[
+            "stack",
+            "bind-provider",
+            &stacked.stack_id,
+            "--confirm",
+            &token,
+            "--token-env",
+            LAND_TOKEN_ENV,
+        ],
+    );
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "stack", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("no nodes"), "{reply}");
+}
+
+#[test]
 fn bind_provider_preview_reports_the_node_and_mismatched_base() {
     use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
 

@@ -1095,16 +1095,17 @@ async fn bind_provider(
 ) -> Result<Output, Failure> {
     let preview = decode_bind_provider_confirmation(&confirm, &stack_id)?;
     let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path.clone()).await?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let bound = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+        .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
             context.checkpoint()?;
             gitvane_core::stack_provider_binding::confirm_stack_provider_binding_impl(
                 &store,
                 provider.as_ref(),
                 &repo_path,
-                &canonical,
+                &identity,
                 preview,
             )
         })

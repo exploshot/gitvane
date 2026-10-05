@@ -220,6 +220,10 @@ class LanePopulationTests(unittest.TestCase):
                 if 'target_os = "macos"' not in attributes:
                     names.append(name)
         self.assertGreaterEqual(len(names), 1)
+        self.assertIn(
+            'bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout',
+            names,
+        )
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

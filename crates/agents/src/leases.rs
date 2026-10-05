@@ -44,9 +44,6 @@ pub trait WorktreeAuthority: Send + Sync {
     fn inspected_directory(&self) -> Option<&File> {
         None
     }
-    fn directory_parent(&self) -> Option<&File> {
-        None
-    }
     fn advisory_directory(&self) -> Option<&Path> {
         None
     }
@@ -218,18 +215,7 @@ impl LeaseService {
             Some(inspected) => {
                 Arc::new(inspected.try_clone().map_err(|_| LeaseError::AuthorityRefused)?)
             }
-            None => Arc::new(match authority.directory_parent() {
-                Some(parent) => File::from(
-                    openat(
-                        parent,
-                        path.file_name().ok_or(LeaseError::AuthorityRefused)?,
-                        DIRECTORY_FLAGS,
-                        Mode::empty(),
-                    )
-                    .map_err(|_| LeaseError::AuthorityRefused)?,
-                ),
-                None => open_directory(path)?,
-            }),
+            None => Arc::new(open_directory(path)?),
         };
         authority.validate()?;
         authority.validate_directory(&directory)?;

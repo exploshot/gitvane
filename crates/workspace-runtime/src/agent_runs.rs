@@ -80,7 +80,6 @@ struct RunWorktreeAuthority {
     admission: Arc<RepositoryAdmission>,
     identity: AgentWorktreeIdentity,
     common_directory: File,
-    root_directory: File,
     checkout_directory: Arc<File>,
 }
 
@@ -135,10 +134,6 @@ impl WorktreeAuthority for RunWorktreeAuthority {
             &self.identity,
         )
         .map_err(|_| LeaseError::AuthorityRefused)
-    }
-
-    fn directory_parent(&self) -> Option<&File> {
-        Some(&self.root_directory)
     }
 
     fn inspected_directory(&self) -> Option<&File> {
@@ -622,21 +617,11 @@ impl RunServices {
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        let root = agent_worktree_path(&repository_path, run_id)?;
-        let root_directory = File::from(
-            open(
-                &root,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?,
-        );
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
             admission,
             identity: identity.clone(),
             common_directory,
-            root_directory,
             checkout_directory: directory.directory(),
         });
         let worktree_handle = self

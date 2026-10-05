@@ -16,6 +16,8 @@ pub enum StackRejection {
     LandProviderUnsupported { provider: String },
     #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]
     LandPreviewStale { stack_id: String },
+    #[error("pull request {number} for '{branch_name}' has a different source repository")]
+    LandSourceRepositoryMismatch { branch_name: String, number: u64 },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
     TooManyNodes { count: usize, max: usize },
     #[error("stack holds {count} edges, more than the {max} an operation may scan")]

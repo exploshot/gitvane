@@ -1,11 +1,13 @@
+use gitvane_core::stack_convert::stack_to_stored;
 use gitvane_core::stack_land::{
-    StackLandProvider, StackLandState, land_with_provider, preview_with_provider,
-    recover_with_provider,
+    StackLandProvider, StackLandState, confirm_with_provider, land_with_provider,
+    preview_with_provider, recover_with_provider, recover_with_store,
 };
 use providers::contract::dto::{
     BranchAnchor, ChangeRequest, ChangeRequestState, NativeStackMembership, ProviderStack,
     WriteOutcome,
 };
+use providers::contract::identity::RemoteRepositoryId;
 use providers::contract::time::Timestamp;
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
@@ -14,7 +16,7 @@ use shared_types::{
     StackProviderBinding,
 };
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const TRUNK: &str = "main";
 const REMOTE: &str = "origin";
@@ -23,6 +25,7 @@ const SECOND: &str = "feature/second";
 const FIRST_NUMBER: u64 = 11;
 const SECOND_NUMBER: u64 = 12;
 const NATIVE_STACK_NUMBER: u64 = 7;
+const REPOSITORY_ID: &str = "repository-1";
 const TIMESTAMP: i64 = 1_700_000_000;
 
 struct Fixture {
@@ -103,7 +106,7 @@ fn binding(number: u64, oid: git2::Oid) -> StackProviderBinding {
     StackProviderBinding {
         provider: ProviderKind::GitHub,
         account_id: "account-1".to_owned(),
-        remote_repository_id: "repository-1".to_owned(),
+        remote_repository_id: REPOSITORY_ID.to_owned(),
         source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: oid.to_string(),
@@ -123,7 +126,7 @@ fn request(number: u64, branch: &str, oid: &str, base: &str) -> ChangeRequest {
         draft: false,
         author: "fixture".to_owned(),
         source: BranchAnchor {
-            repository_id: None,
+            repository_id: Some(RemoteRepositoryId::new(REPOSITORY_ID).unwrap()),
             full_path: None,
             ref_name: branch.to_owned(),
             commit_oid: Some(oid.to_owned()),
@@ -156,6 +159,7 @@ struct FakeProvider {
     requests: Mutex<BTreeMap<u64, ChangeRequest>>,
     writes: Mutex<Vec<String>>,
     uncertain_retarget: Option<u64>,
+    store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
 }
 
 impl FakeProvider {
@@ -169,6 +173,7 @@ impl FakeProvider {
             ])),
             writes: Mutex::new(Vec::new()),
             uncertain_retarget,
+            store_after_write: None,
         }
     }
 
@@ -216,6 +221,16 @@ impl StackLandProvider for FakeProvider {
         let request = requests.get_mut(&binding.change_request_number).unwrap();
         request.target.ref_name = trunk_branch.to_owned();
         request.state = ChangeRequestState::Merged;
+        if binding.change_request_number == FIRST_NUMBER {
+            if let Some((store, stack_id, repository_identity)) = &self.store_after_write {
+                let mut stored = gitvane_core::stack_journal::block_on(
+                    store.load_stack(stack_id.clone(), repository_identity.clone()),
+                )?
+                .unwrap();
+                stored.updated_at_unix_ms += 1;
+                gitvane_core::stack_journal::block_on(store.write_stack(stored))?;
+            }
+        }
         Ok(WriteOutcome::Confirmed(request.clone()))
     }
 }
@@ -300,6 +315,7 @@ fn empty_stack_is_refused() {
         requests: Mutex::new(BTreeMap::new()),
         writes: Mutex::new(Vec::new()),
         uncertain_retarget: None,
+        store_after_write: None,
     };
     let error = preview_with_provider(
         fixture.directory.path().to_str().unwrap(),
@@ -330,5 +346,176 @@ fn gitlab_is_refused_before_any_provider_write() {
         error,
         Error::Stack { reason: StackRejection::LandProviderUnsupported { .. } }
     ));
+    assert!(provider.writes().is_empty());
+}
+
+async fn stored_fixture(fixture: &Fixture) -> Arc<store::SqlStore> {
+    let store = Arc::new(store::open_app_sql_store(fixture.directory.path()).unwrap());
+    store
+        .write_stack(stack_to_stored(&fixture.stack, TIMESTAMP, TIMESTAMP).unwrap())
+        .await
+        .unwrap();
+    store
+}
+
+async fn stored_preview(
+    fixture: &Fixture,
+    provider: &FakeProvider,
+    store: &store::SqlStore,
+) -> gitvane_core::stack_land::StackLandPreview {
+    let mut plan = preview(fixture, provider);
+    plan.store_revision =
+        Some(store.stack_revision(fixture.stack.repository_identity.clone()).await.unwrap());
+    plan
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn incomplete_operation_refuses_land_before_provider_writes() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let provider = FakeProvider::new(&fixture.stack, None);
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: store::RecordId::generate().unwrap(),
+            stack_id: fixture.stack.id.as_str().to_owned(),
+            repository_identity: fixture.stack.repository_identity.clone(),
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Running,
+            steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
+            created_at_unix_ms: TIMESTAMP,
+            updated_at_unix_ms: TIMESTAMP,
+        })
+        .await
+        .unwrap();
+    let (attempt, writes) = tokio::task::spawn_blocking(move || {
+        let attempt = confirm_with_provider(&store, &plan, &provider);
+        (attempt, provider.writes())
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        attempt,
+        Err(Error::Stack { reason: StackRejection::IncompleteOperationsBlockWrite { .. } })
+    ));
+    assert!(writes.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_store_revision_refuses_land_before_provider_writes() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let provider = FakeProvider::new(&fixture.stack, None);
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let mut changed = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    changed.updated_at_unix_ms += 1;
+    store.write_stack(changed).await.unwrap();
+    let (attempt, writes) = tokio::task::spawn_blocking(move || {
+        let attempt = confirm_with_provider(&store, &plan, &provider);
+        (attempt, provider.writes())
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        attempt,
+        Err(Error::Stack { reason: StackRejection::LandPreviewStale { .. } })
+    ));
+    assert!(writes.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn partial_land_persists_retargeted_branch_target() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let provider = FakeProvider::new(&fixture.stack, Some(SECOND_NUMBER));
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let receipt = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        move || confirm_with_provider(&store, &plan, &provider).unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(receipt.recoverable);
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Merged);
+    assert!(receipt.results_bottom_to_top[0].retargeted);
+    let stored = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let first = stored.nodes.iter().find(|node| node.branch_name == FIRST).unwrap();
+    let binding = first.provider_binding.as_ref().unwrap();
+    assert_eq!(binding.target_branch, TRUNK);
+    assert_eq!(binding.state, store::StoredProviderRequestState::Merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn store_conflict_after_provider_writes_returns_recoverable_receipt() {
+    let fixture = fixture();
+    let store = stored_fixture(&fixture).await;
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    provider.store_after_write = Some((
+        Arc::clone(&store),
+        fixture.stack.id.as_str().to_owned(),
+        fixture.stack.repository_identity.clone(),
+    ));
+    let (receipt, recovered) = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        move || {
+            let receipt = confirm_with_provider(&store, &plan, &provider).unwrap();
+            let recovered = recover_with_store(&store, &plan, &provider).unwrap();
+            (receipt, recovered)
+        }
+    })
+    .await
+    .unwrap();
+    assert!(receipt.recoverable);
+    assert!(receipt.failure.is_some());
+    assert_eq!(receipt.results_bottom_to_top.len(), 2);
+    assert!(
+        receipt.results_bottom_to_top.iter().all(|result| result.unstacked && result.retargeted)
+    );
+    assert!(!recovered.recoverable);
+    let stored = store
+        .load_stack(fixture.stack.id.as_str().to_owned(), fixture.stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.nodes.is_empty());
+}
+
+#[test]
+fn fork_source_repository_is_refused_in_preview_land_and_recovery() {
+    let fixture = fixture();
+    let provider = FakeProvider::new(&fixture.stack, None);
+    let plan = preview(&fixture, &provider);
+    provider.requests.lock().unwrap().get_mut(&FIRST_NUMBER).unwrap().source.repository_id =
+        Some(RemoteRepositoryId::new("fork-repository").unwrap());
+    let error = preview_with_provider(
+        fixture.directory.path().to_str().unwrap(),
+        &fixture.stack,
+        REMOTE,
+        &provider,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Stack {
+            reason: StackRejection::LandSourceRepositoryMismatch {
+                branch_name,
+                number: FIRST_NUMBER
+            }
+        } if branch_name == FIRST
+    ));
+    let landed = land_with_provider(&plan, &provider);
+    assert_eq!(landed.results_bottom_to_top[0].state, StackLandState::Uncertain);
+    let recovered = recover_with_provider(&plan, &provider);
+    assert_eq!(recovered.results_bottom_to_top[0].state, StackLandState::Uncertain);
     assert!(provider.writes().is_empty());
 }

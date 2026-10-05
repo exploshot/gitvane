@@ -20,6 +20,17 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1941))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1940)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
+        self.assertEqual(module.ADDITIONAL_TESTS, (('gitvane-core', 'stack_land', 10),))
+        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertEqual(len(names), 10)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],
+        )
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 680))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '23afc3781547f926fd048ed0c102f098ee5c9a0c1a8befa56f6f56d6e4dacf5b')
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 679))
@@ -32,7 +43,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 11)
+        self.assertEqual(discovered.call_count, 12)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('git-engine', 'git_engine_integration', 1941),

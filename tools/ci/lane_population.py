@@ -28,6 +28,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 397),
     'gitvane-cli': ('gitvane_cli_integration', 592),
 }
+ADDITIONAL_TESTS = (('gitvane-core', 'stack_land', 10),)
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -49,6 +50,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': 'b1f781b743007c021b14c700d64c2c830d46d99a6a1265e37bb50ce5b9df1359',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
+    'gitvane-core/stack_land': '8a1b91f05e52c37ab946c12490aa660d5f53ff559416e9d25e75e26649c68e9b',
     'store': '23afc3781547f926fd048ed0c102f098ee5c9a0c1a8befa56f6f56d6e4dacf5b',
     'ngg': '814f4a09e8e9717490b012f3548296549df2618276c234a44be3469649f93a1f',
     'providers': '5db06e4d1e465ac36f49bb155cb8964f6de6e7e45fb36c1befe2331955394652',
@@ -202,7 +204,9 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
-        identity = package if features is None else f'{package}+{features}'
+        identity = package if target == CONSOLIDATED_TESTS[package][0] else f'{package}/{target}'
+        if features is not None:
+            identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
@@ -224,6 +228,8 @@ def consolidated(launcher=None):
         if package in FILTERED_TESTS:
             skip, filtered_expected = FILTERED_TESTS[package]
             assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
+    for package, target, expected in ADDITIONAL_TESTS:
+        assert_discovered(package, target, expected, launcher=launcher)
     package, target, features, expected = FEATURE_TESTS
     assert_discovered(package, target, expected, features=features, launcher=launcher)
 

@@ -6,6 +6,7 @@ use shared_errors::{Error, Result, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{Stack, StackId, StackProviderBinding};
 
+use crate::stack_convert::stack_with_import_to_dto;
 use crate::stack_journal::block_on;
 use crate::stack_submission::{
     BoundRepositories, SubmissionProvider, bound_for, bound_repositories, load_stack, now_unix_ms,
@@ -24,6 +25,7 @@ const NON_UTF8_PATH: &str = "stack land repository path is not UTF-8";
 pub struct StackLandRequest {
     pub branch_name: String,
     pub binding: StackProviderBinding,
+    pub source_repository_id: String,
     pub current_base: String,
     pub native_stack_number: Option<u64>,
     pub state: ProviderRequestState,
@@ -37,6 +39,7 @@ pub struct StackLandPreview {
     pub remote_name: String,
     pub trunk_branch: String,
     pub trunk_tip_oid: String,
+    pub store_revision: Option<i64>,
     pub requests_bottom_to_top: Vec<StackLandRequest>,
 }
 
@@ -55,6 +58,8 @@ pub struct StackLandResult {
     pub branch_name: String,
     pub change_request_number: u64,
     pub state: StackLandState,
+    pub unstacked: bool,
+    pub retargeted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -148,6 +153,10 @@ fn path_string(path: &Path) -> Result<String> {
 fn request_matches(plan: &StackLandRequest, request: &ChangeRequest) -> bool {
     request.number == plan.binding.change_request_number
         && request.source.ref_name == plan.branch_name
+        && request.source.repository_id.as_ref().is_some_and(|repository| {
+            repository.as_str() == plan.source_repository_id
+                && repository.as_str() == plan.binding.remote_repository_id
+        })
         && request.head_oid == plan.binding.last_seen_head_oid
 }
 
@@ -181,6 +190,17 @@ pub fn preview_with_provider(
             }));
         }
         let request = provider.request(binding)?;
+        if !request
+            .source
+            .repository_id
+            .as_ref()
+            .is_some_and(|repository| repository.as_str() == binding.remote_repository_id)
+        {
+            return Err(rejection(StackRejection::LandSourceRepositoryMismatch {
+                branch_name: node.branch_name.clone(),
+                number: binding.change_request_number,
+            }));
+        }
         if request.number != binding.change_request_number
             || request.source.ref_name != node.branch_name
             || request.head_oid != node.tip_oid
@@ -198,6 +218,7 @@ pub fn preview_with_provider(
         requests_bottom_to_top.push(StackLandRequest {
             branch_name: node.branch_name.clone(),
             binding: binding.clone(),
+            source_repository_id: binding.remote_repository_id.clone(),
             current_base: request.target.ref_name,
             native_stack_number: request.native_stack.map(|stack| stack.number),
             state,
@@ -209,6 +230,7 @@ pub fn preview_with_provider(
         remote_name: remote_name.to_owned(),
         trunk_branch: stack.trunk_branch.clone(),
         trunk_tip_oid,
+        store_revision: None,
         requests_bottom_to_top,
     })
 }
@@ -218,6 +240,8 @@ fn result(plan: &StackLandRequest, state: StackLandState) -> StackLandResult {
         branch_name: plan.branch_name.clone(),
         change_request_number: plan.binding.change_request_number,
         state,
+        unstacked: false,
+        retargeted: false,
     }
 }
 
@@ -237,6 +261,7 @@ pub fn land_with_provider(
     let mut recoverable = false;
     let mut failure = None;
     for plan in &preview.requests_bottom_to_top {
+        let mut completed = result(plan, StackLandState::Uncertain);
         if plan.state == ProviderRequestState::Merged {
             results_bottom_to_top.push(result(plan, StackLandState::Merged));
             continue;
@@ -249,13 +274,13 @@ pub fn land_with_provider(
                     && request.native_stack.map(|stack| stack.number)
                         == plan.native_stack_number => {}
             Ok(_) => {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(REQUEST_CHANGED.to_owned());
                 break;
             }
             Err(error) => {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(error.to_string());
                 break;
@@ -263,11 +288,12 @@ pub fn land_with_provider(
         }
         if let Some(stack_number) = plan.native_stack_number {
             if let Some(detail) = write_failure(provider.unstack(&plan.binding, stack_number)) {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(detail);
                 break;
             }
+            completed.unstacked = true;
         }
         if plan.current_base != preview.trunk_branch {
             if let Some(detail) = write_failure(provider.retarget(
@@ -275,11 +301,12 @@ pub fn land_with_provider(
                 &plan.binding.last_seen_head_oid,
                 &preview.trunk_branch,
             )) {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(detail);
                 break;
             }
+            completed.retargeted = true;
         }
         match provider.request(&plan.binding) {
             Ok(request) if request_matches(plan, &request) => {
@@ -291,16 +318,17 @@ pub fn land_with_provider(
                 if state == StackLandState::NotMerged {
                     recoverable = true;
                 }
-                results_bottom_to_top.push(result(plan, state));
+                completed.state = state;
+                results_bottom_to_top.push(completed);
             }
             Ok(_) => {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(REQUEST_CHANGED.to_owned());
                 break;
             }
             Err(error) => {
-                results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
+                results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(error.to_string());
                 break;
@@ -336,7 +364,12 @@ pub fn recover_with_provider(
                 if state == StackLandState::NotMerged {
                     recoverable = true;
                 }
-                results_bottom_to_top.push(result(plan, state));
+                let mut observed = result(plan, state);
+                observed.unstacked =
+                    plan.native_stack_number.is_some() && request.native_stack.is_none();
+                observed.retargeted = plan.current_base != preview.trunk_branch
+                    && request.target.ref_name == preview.trunk_branch;
+                results_bottom_to_top.push(observed);
             }
             Ok(_) => {
                 results_bottom_to_top.push(result(plan, StackLandState::Uncertain));
@@ -362,19 +395,12 @@ fn persist_landed(
     store: &store::SqlStore,
     preview: &StackLandPreview,
     receipt: &StackLandReceipt,
+    expected: store::StackWithImport,
 ) -> Result<()> {
-    let mut stored = block_on(store.load_stack_with_import(
-        preview.stack_id.as_str().to_owned(),
-        preview.repository_identity.clone(),
-    ))?
-    .ok_or_else(|| {
-        rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        })
-    })?;
-    if stored.stack.nodes.len() != preview.requests_bottom_to_top.len()
+    let mut replacement = expected.stack.clone();
+    if replacement.nodes.len() != preview.requests_bottom_to_top.len()
         || preview.requests_bottom_to_top.iter().any(|plan| {
-            !stored.stack.nodes.iter().any(|node| {
+            !replacement.nodes.iter().any(|node| {
                 node.branch_name == plan.branch_name
                     && node.tip_oid.as_str() == plan.binding.last_seen_head_oid.as_str()
             })
@@ -390,15 +416,14 @@ fn persist_landed(
             .iter()
             .all(|result| result.state == StackLandState::Merged);
     if all_merged {
-        stored.stack.nodes.clear();
-        stored.stack.edges.clear();
-        stored.stack.native_chain_overrides.clear();
-        stored.stack.frozen_branches.clear();
+        replacement.nodes.clear();
+        replacement.edges.clear();
+        replacement.native_chain_overrides.clear();
+        replacement.frozen_branches.clear();
     } else {
         for result in &receipt.results_bottom_to_top {
-            if result.state == StackLandState::Merged {
-                let binding = stored
-                    .stack
+            if result.state == StackLandState::Merged || result.retargeted {
+                let binding = replacement
                     .nodes
                     .iter_mut()
                     .find(|node| node.branch_name == result.branch_name)
@@ -408,15 +433,99 @@ fn persist_landed(
                             stack_id: preview.stack_id.as_str().to_owned(),
                         })
                     })?;
-                binding.state = store::StoredProviderRequestState::Merged;
+                if result.state == StackLandState::Merged {
+                    binding.state = store::StoredProviderRequestState::Merged;
+                }
+                if result.retargeted {
+                    binding.target_branch = preview.trunk_branch.clone();
+                }
             }
         }
     }
-    stored.stack.updated_at_unix_ms = now_unix_ms()?;
-    match stored.import {
-        Some(import) => block_on(store.import_stack(stored.stack, import)),
-        None => block_on(store.write_stack(stored.stack)),
+    replacement.updated_at_unix_ms = now_unix_ms()?;
+    block_on(store.replace_stack_if_unchanged(expected, replacement))
+}
+
+fn landing_store_snapshot(
+    store: &store::SqlStore,
+    preview: &StackLandPreview,
+    check_revision: bool,
+) -> Result<store::StackWithImport> {
+    if block_on(store.stack_operation_in_flight(
+        preview.repository_identity.clone(),
+        preview.stack_id.as_str().to_owned(),
+    ))?
+    .is_some()
+    {
+        return Err(rejection(StackRejection::IncompleteOperationsBlockWrite {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
     }
+    if check_revision
+        && Some(block_on(store.stack_revision(preview.repository_identity.clone()))?)
+            != preview.store_revision
+    {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    let expected = block_on(store.load_stack_with_import(
+        preview.stack_id.as_str().to_owned(),
+        preview.repository_identity.clone(),
+    ))?
+    .ok_or_else(|| {
+        rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        })
+    })?;
+    let stack = stack_with_import_to_dto(expected.clone())?;
+    validate_recovery_preview(&stack, preview)?;
+    if check_revision
+        && preview.requests_bottom_to_top.iter().any(|plan| {
+            !stack.nodes.iter().any(|node| {
+                node.branch_name == plan.branch_name
+                    && node.provider_binding.as_ref() == Some(&plan.binding)
+            })
+        })
+    {
+        return Err(rejection(StackRejection::LandPreviewStale {
+            stack_id: preview.stack_id.as_str().to_owned(),
+        }));
+    }
+    Ok(expected)
+}
+
+fn persist_or_receipt(
+    store: &store::SqlStore,
+    preview: &StackLandPreview,
+    mut receipt: StackLandReceipt,
+    expected: store::StackWithImport,
+) -> StackLandReceipt {
+    if let Err(error) = persist_landed(store, preview, &receipt, expected) {
+        receipt.recoverable = true;
+        receipt.failure = Some(error.to_string());
+    }
+    receipt
+}
+
+pub fn confirm_with_provider(
+    store: &store::SqlStore,
+    preview: &StackLandPreview,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandReceipt> {
+    let expected = landing_store_snapshot(store, preview, true)?;
+    let receipt = land_with_provider(preview, provider);
+    Ok(persist_or_receipt(store, preview, receipt, expected))
+}
+
+pub fn recover_with_store(
+    store: &store::SqlStore,
+    preview: &StackLandPreview,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandReceipt> {
+    let expected = landing_store_snapshot(store, preview, false)?;
+    let receipt = recover_with_provider(preview, provider);
+    Ok(persist_or_receipt(store, preview, receipt, expected))
 }
 
 fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Result<()> {
@@ -459,12 +568,14 @@ pub fn preview_stack_land_impl(
     }
     let repositories = block_on(bound_repositories(store, provider, &stack))?;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
-    preview_with_provider(
+    let mut preview = preview_with_provider(
         &repo_path,
         &stack,
         &remote,
         &ConnectedStackLandProvider::new(repositories),
-    )
+    )?;
+    preview.store_revision = Some(block_on(store.stack_revision(repo_path))?);
+    Ok(preview)
 }
 
 pub fn confirm_stack_land_impl(
@@ -486,15 +597,14 @@ pub fn confirm_stack_land_impl(
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
     let connected = ConnectedStackLandProvider::new(repositories);
-    let current = preview_with_provider(&repo_path, &stack, &remote, &connected)?;
+    let mut current = preview_with_provider(&repo_path, &stack, &remote, &connected)?;
+    current.store_revision = Some(block_on(store.stack_revision(repo_path))?);
     if current != preview {
         return Err(rejection(StackRejection::LandPreviewStale {
             stack_id: preview.stack_id.as_str().to_owned(),
         }));
     }
-    let receipt = land_with_provider(&preview, &connected);
-    persist_landed(&store, &preview, &receipt)?;
-    Ok(receipt)
+    confirm_with_provider(&store, &preview, &connected)
 }
 
 pub fn recover_stack_land_impl(
@@ -516,7 +626,5 @@ pub fn recover_stack_land_impl(
     }
     validate_recovery_preview(&stack, &preview)?;
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
-    let receipt = recover_with_provider(&preview, &ConnectedStackLandProvider::new(repositories));
-    persist_landed(&store, &preview, &receipt)?;
-    Ok(receipt)
+    recover_with_store(&store, &preview, &ConnectedStackLandProvider::new(repositories))
 }

@@ -1,6 +1,7 @@
 use agent_mcp::relay::{RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer};
 use agent_mcp::server::{
-    GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority, ToolExecutor,
+    GitVaneToolServer, MAX_RAW_MESSAGE_DEPTH, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority,
+    ToolExecutor,
 };
 use agents::RepositoryLeaseFence;
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ const VM_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_VM_ID: &str = "fedcba9876543210fedcba9876543210";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BRIDGE_TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const RAW_ARGUMENT_VALUE_DEPTH: usize = 3;
 
 #[derive(Clone)]
 struct FakeChannel {
@@ -468,8 +470,7 @@ async fn malformed_notification_response_does_not_replace_next_request_reply() {
     .await
     .unwrap();
     let replies = observed.replies().await;
-    assert_eq!(replies.len(), 3);
-    assert!(replies.iter().any(|reply| reply["id"].is_null() && reply.get("error").is_some()));
+    assert_eq!(replies.len(), 2);
     assert!(replies.iter().any(|reply| reply["id"] == 3 && reply["result"]["tools"].is_array()));
 }
 
@@ -495,12 +496,38 @@ async fn idless_malformed_input_does_not_hold_the_next_request() {
     .await
     .unwrap();
     let replies = observed.replies().await;
-    assert_eq!(replies.len(), 3);
+    assert_eq!(replies.len(), 2);
     assert!(replies.iter().any(|reply| reply["id"] == 4));
 }
 
 #[tokio::test]
-async fn server_error_reaches_guest_while_guest_read_is_pending() {
+async fn malformed_non_tool_request_is_refused_without_a_server_reply() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":42,"params":{}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[1]["id"], 3);
+}
+
+#[tokio::test]
+async fn malformed_input_is_refused_while_guest_read_is_pending() {
     let base = FakeChannel::new(run(), vm(), Vec::new());
     let observed = base.clone();
     let (sender, receiver) = mpsc::channel(1);
@@ -524,7 +551,7 @@ async fn server_error_reaches_guest_while_guest_read_is_pending() {
     });
     tokio::time::timeout(BRIDGE_TEST_TIMEOUT, async {
         loop {
-            if observed.writes.lock().await.len() >= 2 {
+            if !observed.writes.lock().await.is_empty() {
                 break;
             }
             tokio::task::yield_now().await;
@@ -535,8 +562,7 @@ async fn server_error_reaches_guest_while_guest_read_is_pending() {
     drop(sender);
     serve.await.unwrap().unwrap();
     let replies = observed.replies().await;
-    assert_eq!(replies.len(), 2);
-    assert!(replies[1]["error"].is_object());
+    assert_eq!(replies.len(), 1);
 }
 
 #[tokio::test]
@@ -677,6 +703,56 @@ async fn message_beyond_nesting_limit_is_audited_and_refused() {
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[1]["id"], 2);
     assert_eq!(replies[1]["result"]["isError"], true);
+}
+
+fn nested_argument_call(array_depth: usize) -> String {
+    let nested = format!("{}null{}", "[".repeat(array_depth), "]".repeat(array_depth));
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{{\"name\":\"repository_status\",\"arguments\":{{\"nested\":{nested}}}}}}}"
+    )
+}
+
+#[tokio::test]
+async fn tool_call_at_raw_depth_bound_reaches_rmcp() {
+    let call = nested_argument_call(MAX_RAW_MESSAGE_DEPTH - RAW_ARGUMENT_VALUE_DEPTH);
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(call.as_bytes()));
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "repository_status");
+}
+
+#[tokio::test]
+async fn tool_call_one_beyond_raw_depth_bound_is_audited_as_unknown() {
+    let call = nested_argument_call(MAX_RAW_MESSAGE_DEPTH - RAW_ARGUMENT_VALUE_DEPTH + 1);
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(call.as_bytes()));
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+}
+
+#[tokio::test]
+async fn tool_call_beyond_serde_recursion_limit_is_audited_as_unknown() {
+    const OVER_SERDE_LIMIT_DEPTH: usize = 150;
+    let call = nested_argument_call(OVER_SERDE_LIMIT_DEPTH);
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(call.as_bytes()));
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
 }
 
 #[tokio::test]

@@ -22,6 +22,7 @@ use shared_types::agent_tooling::{
 };
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
@@ -41,12 +42,17 @@ const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_REJECTED: &str = "tool result rejected";
 const TOOL_CALL_METHOD: &str = "tools/call";
-const MAX_RAW_MESSAGE_DEPTH: usize = 32;
+pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
     ambiguous: bool,
-    tool_call: bool,
     id: Option<Value>,
+}
+
+#[derive(Default)]
+struct RawObservation {
+    methods: Vec<String>,
+    names: Vec<String>,
 }
 
 struct RawValue {
@@ -54,15 +60,28 @@ struct RawValue {
     ambiguous: bool,
 }
 
-struct RawValueSeed {
+struct RawValueSeed<'a> {
     depth: usize,
+    observation: &'a RefCell<RawObservation>,
+    in_params: bool,
 }
 
-impl<'de> Deserialize<'de> for RawMessage {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct RawMessageVisitor;
+struct RawMessageSeed<'a> {
+    observation: &'a RefCell<RawObservation>,
+}
 
-        impl<'de> Visitor<'de> for RawMessageVisitor {
+impl<'de> DeserializeSeed<'de> for RawMessageSeed<'_> {
+    type Value = RawMessage;
+
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        struct RawMessageVisitor<'a> {
+            observation: &'a RefCell<RawObservation>,
+        }
+
+        impl<'de> Visitor<'de> for RawMessageVisitor<'_> {
             type Value = RawMessage;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -74,15 +93,21 @@ impl<'de> Deserialize<'de> for RawMessage {
                 mut map: M,
             ) -> std::result::Result<Self::Value, M::Error> {
                 let mut seen = HashSet::new();
-                let mut message = RawMessage { ambiguous: false, tool_call: false, id: None };
+                let mut message = RawMessage { ambiguous: false, id: None };
                 while let Some(key) = map.next_key::<String>()? {
                     let duplicate = !seen.insert(key.clone());
                     message.ambiguous |= duplicate;
-                    let value = map.next_value_seed(RawValueSeed { depth: 1 })?;
+                    let value = map.next_value_seed(RawValueSeed {
+                        depth: 1,
+                        observation: self.observation,
+                        in_params: key == "params",
+                    })?;
                     message.ambiguous |= value.ambiguous;
                     match key.as_str() {
                         "method" => {
-                            message.tool_call |= value.value.as_str() == Some(TOOL_CALL_METHOD);
+                            if let Some(method) = value.value.as_str() {
+                                self.observation.borrow_mut().methods.push(method.to_owned());
+                            }
                         }
                         "id" => {
                             if duplicate || value.ambiguous {
@@ -98,11 +123,11 @@ impl<'de> Deserialize<'de> for RawMessage {
             }
         }
 
-        deserializer.deserialize_map(RawMessageVisitor)
+        deserializer.deserialize_map(RawMessageVisitor { observation: self.observation })
     }
 }
 
-impl<'de> DeserializeSeed<'de> for RawValueSeed {
+impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
     type Value = RawValue;
 
     fn deserialize<D: Deserializer<'de>>(
@@ -114,11 +139,13 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed {
             return Ok(RawValue { value: Value::Null, ambiguous: true });
         }
 
-        struct RawValueVisitor {
+        struct RawValueVisitor<'a> {
             depth: usize,
+            observation: &'a RefCell<RawObservation>,
+            in_params: bool,
         }
 
-        impl<'de> Visitor<'de> for RawValueVisitor {
+        impl<'de> Visitor<'de> for RawValueVisitor<'_> {
             type Value = RawValue;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -134,8 +161,17 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed {
                 let mut values = serde_json::Map::new();
                 while let Some(key) = map.next_key::<String>()? {
                     ambiguous |= !seen.insert(key.clone());
-                    let value = map.next_value_seed(RawValueSeed { depth: self.depth + 1 })?;
+                    let value = map.next_value_seed(RawValueSeed {
+                        depth: self.depth + 1,
+                        observation: self.observation,
+                        in_params: false,
+                    })?;
                     ambiguous |= value.ambiguous;
+                    if self.in_params && key == "name" {
+                        if let Some(name) = value.value.as_str() {
+                            self.observation.borrow_mut().names.push(name.to_owned());
+                        }
+                    }
                     values.insert(key, value.value);
                 }
                 Ok(RawValue { value: Value::Object(values), ambiguous })
@@ -147,9 +183,11 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed {
             ) -> std::result::Result<Self::Value, S::Error> {
                 let mut values = Vec::new();
                 let mut ambiguous = false;
-                while let Some(value) =
-                    sequence.next_element_seed(RawValueSeed { depth: self.depth + 1 })?
-                {
+                while let Some(value) = sequence.next_element_seed(RawValueSeed {
+                    depth: self.depth + 1,
+                    observation: self.observation,
+                    in_params: false,
+                })? {
                     ambiguous |= value.ambiguous;
                     values.push(value.value);
                 }
@@ -205,7 +243,11 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed {
             }
         }
 
-        deserializer.deserialize_any(RawValueVisitor { depth: self.depth })
+        deserializer.deserialize_any(RawValueVisitor {
+            depth: self.depth,
+            observation: self.observation,
+            in_params: self.in_params,
+        })
     }
 }
 
@@ -328,13 +370,6 @@ struct RunHandler<A, E, U> {
     sequence: AtomicU64,
 }
 
-enum InboundMessage {
-    Request(Value),
-    Notification,
-    Malformed,
-    Response,
-}
-
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static>
     GitVaneToolServer<A, E, U>
 {
@@ -417,18 +452,21 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
     let (response_id_sender, mut response_id_receiver) = mpsc::unbounded_channel();
     let requests = async {
         while let Some(line) = reader.line().await? {
-            let raw: RawMessage = serde_json::from_slice(&line)
-                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-            let request: Value = serde_json::from_slice(&line)
-                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-            if raw.ambiguous {
-                if raw.tool_call {
-                    let result = handler.audit_malformed(&request, &line, true).await?;
-                    if let Some(id) = raw.id {
-                        let response =
-                            serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
-                                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-                        request_sender.send(&response).await?;
+            let observation = RefCell::new(RawObservation::default());
+            let mut deserializer = serde_json::Deserializer::from_slice(&line);
+            let raw = RawMessageSeed { observation: &observation }.deserialize(&mut deserializer);
+            let raw = match raw {
+                Ok(raw) if deserializer.end().is_ok() => Some(raw),
+                _ => None,
+            };
+            let observed = observation.into_inner();
+            let tool_call = observed.methods.iter().any(|method| method == TOOL_CALL_METHOD);
+            let ambiguous = raw.as_ref().is_none_or(|message| message.ambiguous);
+            if ambiguous {
+                if tool_call {
+                    let result = handler.audit_malformed(None, &line, true).await?;
+                    if let Some(id) = raw.and_then(|message| message.id) {
+                        send_rejection(&request_sender, id, result).await?;
                     }
                 }
                 continue;
@@ -439,54 +477,43 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                 Ok(ClientJsonRpcMessage::Request(message))
                     if matches!(&message.request, ClientRequest::CallToolRequest(_))
             );
-            let inbound = match decoded {
-                Ok(ClientJsonRpcMessage::Request(message)) => InboundMessage::Request(
+            if tool_call && !typed_call {
+                let result = handler
+                    .audit_malformed(observed.names.first().map(String::as_str), &line, false)
+                    .await?;
+                if let Some(id) = raw.and_then(|message| message.id) {
+                    send_rejection(&request_sender, id, result).await?;
+                }
+                continue;
+            }
+            let expected_id = match decoded {
+                Ok(ClientJsonRpcMessage::Request(message)) => Some(
                     serde_json::to_value(&message.id)
                         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
                 ),
-                Ok(ClientJsonRpcMessage::Notification(_)) => InboundMessage::Notification,
-                Ok(ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_)) => {
-                    InboundMessage::Response
-                }
-                Err(_) => InboundMessage::Malformed,
+                Ok(ClientJsonRpcMessage::Notification(_))
+                | Ok(ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_)) => None,
+                Err(_) => continue,
             };
-            if request.get("method").and_then(Value::as_str) == Some(TOOL_CALL_METHOD)
-                && !typed_call
-            {
-                let result = handler.audit_malformed(&request, &line, false).await?;
-                if let Some(id) = request.get("id") {
-                    let response =
-                        serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
-                            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-                    request_sender.send(&response).await?;
-                }
-            } else {
-                let expected_id = match inbound {
-                    InboundMessage::Request(id) => Some(id),
-                    InboundMessage::Notification
-                    | InboundMessage::Malformed
-                    | InboundMessage::Response => None,
-                };
-                to_server
-                    .write_all(&line)
+            to_server
+                .write_all(&line)
+                .await
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            to_server
+                .write_all(b"\n")
+                .await
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            if let Some(expected_id) = expected_id {
+                loop {
+                    let reply_id = tokio::time::timeout(
+                        std::time::Duration::from_millis(MAX_TOOL_CALL_ELAPSED_MS),
+                        response_id_receiver.recv(),
+                    )
                     .await
-                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-                to_server
-                    .write_all(b"\n")
-                    .await
-                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-                if let Some(expected_id) = expected_id {
-                    loop {
-                        let reply_id = tokio::time::timeout(
-                            std::time::Duration::from_millis(MAX_TOOL_CALL_ELAPSED_MS),
-                            response_id_receiver.recv(),
-                        )
-                        .await
-                        .map_err(|_| rejected(AgentToolingRejection::TimedOut))?
-                        .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
-                        if expected_id == reply_id {
-                            break;
-                        }
+                    .map_err(|_| rejected(AgentToolingRejection::TimedOut))?
+                    .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+                    if expected_id == reply_id {
+                        break;
                     }
                 }
             }
@@ -498,6 +525,16 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
         forward_responses(from_server, response_sender, response_id_sender)
     )?;
     Ok(())
+}
+
+async fn send_rejection<C: RelayChannel>(
+    sender: &RelaySender<C>,
+    id: Value,
+    result: CallToolResult,
+) -> Result<()> {
+    let response = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
+        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+    sender.send(&response).await
 }
 
 async fn forward_responses<C: RelayChannel>(
@@ -551,22 +588,13 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
 
     async fn audit_malformed(
         &self,
-        request: &Value,
+        name: Option<&str>,
         raw: &[u8],
         ambiguous: bool,
     ) -> Result<CallToolResult> {
         let start = Instant::now();
         let sequence = self.next_sequence()?;
-        let name = if ambiguous {
-            None
-        } else {
-            request
-                .get("params")
-                .and_then(Value::as_object)
-                .and_then(|params| params.get("name"))
-                .and_then(Value::as_str)
-                .filter(|name| valid_tool_name(name))
-        };
+        let name = name.filter(|name| !ambiguous && valid_tool_name(name));
         let name = match name {
             Some(name) => name,
             None => UNKNOWN_TOOL,

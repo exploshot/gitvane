@@ -16,6 +16,27 @@ SPEC.loader.exec_module(module)
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_agent_integration_inventory_matches_sources(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/agents/tests/agents/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        self.assertEqual(len(modules), 7)
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
+        names = []
+        for relative in (*modules, 'linux_backend.rs'):
+            source = (main.parent / relative).resolve().read_text()
+            for attributes, name in declarations.findall(source):
+                if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    if 'target_os = "macos"' not in attributes:
+                        names.append(name)
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agents'],
+        )
+
     def test_tools_ci_python_inventory_matches_pin(self):
         directory = Path(__file__).resolve().parent
         files = sorted(directory.glob('test_*.py'))
@@ -131,7 +152,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 17)
+        self.assertEqual(discovered.call_count, 18)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('agents', 'agents_integration', 128),

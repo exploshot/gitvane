@@ -57,6 +57,9 @@ const SINGLE_LINK: u64 = 1;
 const ROOT_UID: u32 = 0;
 const MAX_RUNTIME: Duration = Duration::from_secs(24 * 60 * 60);
 const EVENT_QUEUE_CAPACITY: usize = 32;
+const TERMINAL_EVENT_RESERVATION: usize = 1;
+const TRUNCATION_EVENT_RESERVATION: usize = 1;
+const OUTPUT_EVENT_RESERVATION: usize = TERMINAL_EVENT_RESERVATION + TRUNCATION_EVENT_RESERVATION;
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
@@ -1022,7 +1025,9 @@ impl MicroVmSession {
 
     pub fn record_egress_denial(&self, host: EgressHost, reason: EgressDenyReason) -> Result<()> {
         let _guard = lock(&self.inner.event_lock, &self.inner.description.session_id)?;
-        if self.inner.stopping.load(Ordering::Acquire) || self.inner.event_tx.capacity() <= 1 {
+        if self.inner.stopping.load(Ordering::Acquire)
+            || self.inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION
+        {
             return Err(failed(MicroVmStage::Egress, &self.inner.description.session_id));
         }
         let sequence = self.inner.next_sequence()?;
@@ -1343,17 +1348,12 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
     let total = previous
         .checked_add(bytes)
         .ok_or_else(|| failed(MicroVmStage::Stream, &inner.description.session_id))?;
-    if total > inner.limits.output_bytes {
-        if inner.event_tx.capacity() > 1 {
-            let sequence = inner.next_sequence()?;
-            inner
-                .event_tx
-                .try_send(SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes })
-                .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
-        }
-        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
-    }
-    if inner.event_tx.capacity() <= 1 {
+    if total > inner.limits.output_bytes || inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION {
+        let sequence = inner.next_sequence()?;
+        inner
+            .event_tx
+            .try_send(SessionEvent::OutputTruncated { sequence, dropped_bytes: bytes })
+            .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
         return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
     }
     let event_bytes = EventBytes::try_from(frame.payload().to_vec())?;

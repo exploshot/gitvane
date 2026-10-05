@@ -88,6 +88,7 @@ const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
 const SESSION_EVENT_QUEUE_CAPACITY: usize = 32;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
+const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
 const NO_REPLY_DELAY: Duration = Duration::from_secs(3);
 const CONTAINED_OUTPUT_CAPACITY: usize = 8;
@@ -2629,27 +2630,66 @@ async fn run_handle_exposes_bounded_session_events_once() {
 }
 
 #[tokio::test]
+async fn egress_denials_leave_truncation_and_terminal_capacity() {
+    let fixture = Fixture::new(None);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let available =
+        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    assert!(available > 0);
+    let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
+    for _ in 0..available {
+        session
+            .record_egress_denial(host.clone(), EgressDenyReason::HostNotAllowed)
+            .expect("denial");
+    }
+    assert!(session.record_egress_denial(host, EgressDenyReason::HostNotAllowed).is_err());
+    session.stop(STOP_GRACE).await.expect("stop");
+    for _ in 0..available {
+        assert!(matches!(events.recv().await, Some(SessionEvent::EgressDenied { .. })));
+    }
+    assert!(matches!(events.recv().await, Some(SessionEvent::Exited { .. })));
+}
+
+#[tokio::test]
 async fn saturated_event_queue_fails_session_with_terminal_evidence() {
     let fixture = Fixture::new_with_stream(None, UNCONSUMED_EVENT_COUNT);
     let (session, mut events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     tokio::time::sleep(QUEUE_FILL_WAIT).await;
     let mut output_count = 0;
+    let mut truncation = None;
+    let mut last_sequence = 0;
     loop {
         let event = tokio::time::timeout(CONTAINED_WAIT, events.recv())
             .await
             .expect("event deadline")
             .expect("event");
         match event {
-            SessionEvent::Stdout { bytes, .. } => {
+            SessionEvent::Stdout { sequence, bytes } => {
+                assert!(sequence > last_sequence);
+                last_sequence = sequence;
                 assert_eq!(bytes.as_slice().len(), STREAM_FRAME_BYTES);
                 output_count += 1;
             }
-            SessionEvent::Exited { outcome: GuestExit::Lost, .. } => break,
+            SessionEvent::OutputTruncated { sequence, dropped_bytes } => {
+                assert!(sequence > last_sequence);
+                assert!(truncation.is_none());
+                last_sequence = sequence;
+                truncation = Some(dropped_bytes);
+            }
+            SessionEvent::Exited { sequence, outcome: GuestExit::Lost } => {
+                assert!(sequence > last_sequence);
+                break;
+            }
             other => panic!("unexpected event: {other:?}"),
         }
     }
-    assert_eq!(output_count, SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION);
+    assert_eq!(
+        output_count,
+        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION
+    );
+    assert_eq!(truncation, Some(STREAM_FRAME_BYTES as u64));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

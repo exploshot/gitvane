@@ -240,7 +240,7 @@ pub struct RunHandle {
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
     stop_proven: Option<watch::Sender<bool>>,
     settled_stop: Mutex<Option<RunnerStopReport>>,
-    direct_output: StdMutex<Option<WorkerOutputReceiver>>,
+    direct_output: StdMutex<Option<RawOutputReceiver>>,
 }
 
 enum RunHandleKind {

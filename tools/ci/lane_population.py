@@ -37,8 +37,8 @@ ADDITIONAL_TESTS = (
     ('agents', 'cli_driver', 25),
     ('agents', 'run_output', 7),
 )
-TOOLS_CI_TEST_COUNT = 191
-TOOLS_CI_TEST_DIGEST = '5c3dd0eabf5aaa8b81823d323bc27bd1d114d3f2187627e6f8ac9df94943c247'
+TOOLS_CI_TEST_COUNT = 192
+TOOLS_CI_TEST_DIGEST = '44d02290ea4c50407fec6913cd10a4feab18f446bf18cf543330a0a8ec4d9253'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

@@ -7,7 +7,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, RETRY_AFTER};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, Result};
-use shared_types::{LimitKind, LimitSignal, ResetTime};
+use shared_types::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
 
 use crate::contract::time::Timestamp;
 
@@ -340,7 +340,7 @@ fn openai_duration_reset(raw: &str, observed_at_ms: i64) -> Result<ResetTime> {
     let at_ms = observed_at_ms
         .checked_add(total_ms)
         .ok_or_else(|| refused(AgentToolingRejection::ProtocolRejected))?;
-    Ok(ResetTime::Estimated { at_ms })
+    Ok(ResetTime::Estimated { at_ms: PositiveTimestamp::new(at_ms)? })
 }
 
 fn stated_reset(seconds: i64) -> Result<ResetTime> {
@@ -350,7 +350,7 @@ fn stated_reset(seconds: i64) -> Result<ResetTime> {
     let at_ms = seconds
         .checked_mul(MILLIS_PER_SECOND)
         .ok_or_else(|| refused(AgentToolingRejection::ProtocolRejected))?;
-    Ok(ResetTime::Stated { at_ms })
+    Ok(ResetTime::Stated { at_ms: PositiveTimestamp::new(at_ms)? })
 }
 
 pub fn classify_limit(
@@ -423,7 +423,7 @@ pub fn classify_limit(
             .checked_mul(MILLIS_PER_SECOND)
             .and_then(|delta| event.observed_at_ms.checked_add(delta))
             .ok_or_else(|| refused(AgentToolingRejection::ProtocolRejected))?;
-        ResetTime::Estimated { at_ms }
+        ResetTime::Estimated { at_ms: PositiveTimestamp::new(at_ms)? }
     } else {
         ResetTime::Absent
     };
@@ -432,9 +432,9 @@ pub fn classify_limit(
         ModelVendor::Anthropic => "anthropic",
         ModelVendor::Other => "other",
     };
-    Ok(Some(LimitSignal { kind, reset, source: source.to_owned() }))
+    Ok(Some(LimitSignal::new(kind, reset, source.to_owned())?))
 }
 
 pub fn limit_may_retry(signal: &LimitSignal) -> bool {
-    matches!(signal.kind, LimitKind::Rate) && !matches!(signal.reset, ResetTime::Absent)
+    matches!(signal.kind(), LimitKind::Rate) && !matches!(signal.reset(), ResetTime::Absent)
 }

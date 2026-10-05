@@ -12,9 +12,10 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error};
-use shared_types::{LimitKind, ResetTime};
+use shared_types::{LimitKind, PositiveTimestamp, ResetTime};
 
 const NOW_MS: i64 = 1_700_000_000_000;
+const ANTHROPIC_RESET_MS: i64 = 1_700_000_100_000;
 const EXPECTED_ENDPOINT_CASES: usize = 18;
 const EXPECTED_REFUSAL_CASES: usize = 18;
 const EXPECTED_LIMIT_CASES: usize = 10;
@@ -31,6 +32,14 @@ const HTTP_READ_BUFFER_BYTES: usize = 4_096;
 const HTTP_SEPARATOR: &[u8] = b"\r\n\r\n";
 const LOOPBACK_TEST_TIMEOUT: Duration = Duration::from_secs(2);
 const STREAM_HOLD_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn estimated_reset(at_ms: i64) -> ResetTime {
+    ResetTime::Estimated { at_ms: PositiveTimestamp::new(at_ms).expect("positive estimated reset") }
+}
+
+fn stated_reset(at_ms: i64) -> ResetTime {
+    ResetTime::Stated { at_ms: PositiveTimestamp::new(at_ms).expect("positive stated reset") }
+}
 
 struct FakeTransport {
     reply: Mutex<Option<ProbeReply>>,
@@ -468,7 +477,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
             None,
             vec![("x-ratelimit-reset-requests", "1s")],
             LimitKind::Rate,
-            ResetTime::Estimated { at_ms: NOW_MS + 1_000 },
+            estimated_reset(NOW_MS + 1_000),
             true,
         ),
         (
@@ -476,7 +485,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
             None,
             vec![("retry-after", "5")],
             LimitKind::Rate,
-            ResetTime::Estimated { at_ms: NOW_MS + 5_000 },
+            estimated_reset(NOW_MS + 5_000),
             true,
         ),
         (StatusCode::TOO_MANY_REQUESTS, None, vec![], LimitKind::Rate, ResetTime::Absent, false),
@@ -543,8 +552,8 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
         let signal = classify_limit(ModelVendor::OpenAi, &headers(&pairs), event(status, code))
             .expect("classify")
             .expect("signal");
-        assert_eq!(signal.kind, kind);
-        assert_eq!(signal.reset, reset);
+        assert_eq!(signal.kind(), kind);
+        assert_eq!(signal.reset(), reset);
         assert_eq!(limit_may_retry(&signal), retryable);
     }
     let anthropic = classify_limit(
@@ -554,7 +563,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
     )
     .expect("classify anthropic")
     .expect("anthropic signal");
-    assert_eq!(anthropic.reset, ResetTime::Stated { at_ms: 1_700_000_100_000 });
+    assert_eq!(anthropic.reset(), stated_reset(ANTHROPIC_RESET_MS));
     let anthropic_spend_cap = classify_limit(
         ModelVendor::Anthropic,
         &headers(&[("retry-after", "5")]),
@@ -562,8 +571,8 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
     )
     .expect("classify anthropic spend cap")
     .expect("anthropic spend cap signal");
-    assert_eq!(anthropic_spend_cap.kind, LimitKind::SpendCap);
-    assert_eq!(anthropic_spend_cap.reset, ResetTime::Absent);
+    assert_eq!(anthropic_spend_cap.kind(), LimitKind::SpendCap);
+    assert_eq!(anthropic_spend_cap.reset(), ResetTime::Absent);
     assert!(!limit_may_retry(&anthropic_spend_cap));
     let openai = classify_limit(
         ModelVendor::OpenAi,
@@ -572,7 +581,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
     )
     .expect("classify openai")
     .expect("openai signal");
-    assert_eq!(openai.reset, ResetTime::Estimated { at_ms: NOW_MS + 65_000 });
+    assert_eq!(openai.reset(), estimated_reset(NOW_MS + 65_000));
     let duration_cases = [("6m0s", 360_000), ("20ms", 20)];
     assert!(!duration_cases.is_empty());
     for (value, delta_ms) in duration_cases {
@@ -583,7 +592,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
         )
         .expect("classify OpenAI duration")
         .expect("OpenAI duration signal");
-        assert_eq!(openai.reset, ResetTime::Estimated { at_ms: NOW_MS + delta_ms });
+        assert_eq!(openai.reset(), estimated_reset(NOW_MS + delta_ms));
     }
 }
 

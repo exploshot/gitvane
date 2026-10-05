@@ -23,6 +23,7 @@ const BRANCH_PATTERN_ACCEPTANCE_FLOOR: usize = 5;
 const MCP_REJECTION_FLOOR: usize = 4;
 const MATCH_CASE_FLOOR: usize = 8;
 const REPOSITORY_IDENTITY: &str = "repository-1";
+const ACTIVATION_UPDATED_AT_MS: i64 = 1;
 const RAW_SECRET_ARGUMENT_CASE_FLOOR: usize = 8;
 const LITERAL_ARGUMENT_CASE_FLOOR: usize = 2;
 const SPLIT_CREDENTIAL_CASE_FLOOR: usize = 3;
@@ -47,6 +48,17 @@ fn stdio_server() -> McpServerDefinition {
         env_refs: vec!["keychain:mcp_token".to_owned().try_into().expect("keychain reference")],
         workdir: Some("tools".to_owned()),
     }
+}
+
+fn server_activation(definition_digest: String) -> McpServerActivation {
+    McpServerActivation::new(
+        REPOSITORY_IDENTITY.to_owned(),
+        SERVER.to_owned(),
+        definition_digest,
+        true,
+        ACTIVATION_UPDATED_AT_MS,
+    )
+    .expect("valid server activation")
 }
 
 fn rule(id: &str, value: &str) -> ConfigurationRule {
@@ -901,13 +913,7 @@ fn changed_server_definition_invalidates_activation_digest() {
     write_executable(&root.path().join("tools/other"), "alternate");
     let original = stdio_server();
     let digest = original.definition_digest(root.path()).expect("valid definition digest");
-    let activation = McpServerActivation {
-        repository_identity: REPOSITORY_IDENTITY.to_owned(),
-        server_id: SERVER.to_owned(),
-        definition_digest: digest,
-        active: true,
-        updated_at_ms: 1,
-    };
+    let activation = server_activation(digest);
     assert!(
         original
             .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
@@ -951,10 +957,8 @@ fn changed_server_definition_invalidates_activation_digest() {
     proxy.args.clear();
     proxy.env_refs.clear();
     proxy.workdir = None;
-    let proxy_activation = McpServerActivation {
-        definition_digest: proxy.definition_digest(root.path()).expect("proxy digest"),
-        ..activation
-    };
+    let proxy_activation =
+        server_activation(proxy.definition_digest(root.path()).expect("proxy digest"));
     proxy.executable = "http://127.0.0.1:4317/other".to_owned();
     assert!(
         proxy
@@ -973,13 +977,8 @@ fn activation_retains_executable_across_symlink_swap() {
     write_executable(&root.path().join("tools/server"), "safe");
     write_executable(&outside.path().join("server"), "outside");
     let server = stdio_server();
-    let activation = McpServerActivation {
-        repository_identity: REPOSITORY_IDENTITY.to_owned(),
-        server_id: SERVER.to_owned(),
-        definition_digest: server.definition_digest(root.path()).expect("definition digest"),
-        active: true,
-        updated_at_ms: 1,
-    };
+    let activation =
+        server_activation(server.definition_digest(root.path()).expect("definition digest"));
     let resources = server
         .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
         .expect("activation")
@@ -1002,13 +1001,8 @@ fn guest_image_commands_and_unapproved_proxy_routes_cannot_activate() {
         workdir: None,
         ..stdio_server()
     };
-    let command_activation = McpServerActivation {
-        repository_identity: REPOSITORY_IDENTITY.to_owned(),
-        server_id: SERVER.to_owned(),
-        definition_digest: command.definition_digest(root.path()).expect("command digest"),
-        active: true,
-        updated_at_ms: 1,
-    };
+    let command_activation =
+        server_activation(command.definition_digest(root.path()).expect("command digest"));
     assert!(
         command
             .activated_resources(&command_activation, REPOSITORY_IDENTITY, root.path())
@@ -1022,13 +1016,8 @@ fn guest_image_commands_and_unapproved_proxy_routes_cannot_activate() {
     proxy.args.clear();
     proxy.env_refs.clear();
     proxy.workdir = None;
-    let proxy_activation = McpServerActivation {
-        repository_identity: REPOSITORY_IDENTITY.to_owned(),
-        server_id: SERVER.to_owned(),
-        definition_digest: proxy.definition_digest(root.path()).expect("proxy digest"),
-        active: true,
-        updated_at_ms: 1,
-    };
+    let proxy_activation =
+        server_activation(proxy.definition_digest(root.path()).expect("proxy digest"));
     assert!(
         proxy
             .activated_resources(&proxy_activation, REPOSITORY_IDENTITY, root.path())

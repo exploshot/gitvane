@@ -7,7 +7,7 @@ use shared_types::{
     AgentProposalDraftRef, AgentRole, AgentRunId, AgentRunInput, AgentStreamEvent, CliSessionId,
     GitVaneTool, LimitSignal, McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant,
     RunToolGrantPreview, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
-    ToolDecision, ToolGrantPreviewDecision, agent_tooling::MAX_ROLE_TOOLS,
+    ToolDecision, ToolGrantPreviewDecision,
 };
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";

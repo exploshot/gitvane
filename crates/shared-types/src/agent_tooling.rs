@@ -738,6 +738,13 @@ pub struct LimitSignal {
 }
 
 impl LimitSignal {
+    pub fn new(kind: LimitKind, reset: ResetTime, source: String) -> Result<Self> {
+        if !valid_identifier(&source, MAX_TOOL_IDENTIFIER_BYTES) {
+            return Err(invalid("limit source"));
+        }
+        Ok(Self { kind, reset, source })
+    }
+
     pub fn kind(&self) -> LimitKind {
         self.kind
     }
@@ -940,6 +947,28 @@ pub struct McpServerActivation {
 }
 
 impl McpServerActivation {
+    pub fn new(
+        repository_identity: String,
+        server_id: String,
+        definition_digest: String,
+        active: bool,
+        updated_at_ms: i64,
+    ) -> Result<Self> {
+        if !valid_text(&repository_identity, MAX_REPOSITORY_IDENTITY_BYTES) {
+            return Err(invalid("repository identity"));
+        }
+        if !valid_identifier(&server_id, MAX_TOOL_IDENTIFIER_BYTES) {
+            return Err(invalid("server id"));
+        }
+        if !valid_digest(&definition_digest) {
+            return Err(invalid("definition digest"));
+        }
+        if updated_at_ms <= 0 {
+            return Err(invalid("timestamp"));
+        }
+        Ok(Self { repository_identity, server_id, definition_digest, active, updated_at_ms })
+    }
+
     pub fn repository_identity(&self) -> &str {
         &self.repository_identity
     }

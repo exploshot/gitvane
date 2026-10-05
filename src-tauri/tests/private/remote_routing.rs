@@ -59,6 +59,7 @@ const OCCUPIED_OWNER: &str = "AgentQ";
 const OCCUPIED_TASK: &str = "run-243";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const LEASE_REMAINING_MS: u64 = 60_000;
+const TYPED_FAILURE_REQUEST_ID: u64 = 1;
 
 const LEASE_COMMAND: &str = "list_agent_worktree_leases";
 const STASHES_COMMAND: &str = "list_stashes";
@@ -1704,6 +1705,76 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         let result = rpc_failure_ipc_error(failure);
         assert_eq!(result.code, expected, "{code}");
         assert_eq!(result.message, code);
+    }
+}
+
+#[test]
+fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
+    use shared_errors::{AgentToolingRejection, Error};
+    use shared_types::ipc_refusal::{IpcAgentToolingRefusal, IpcRefusal};
+
+    let reasons = [
+        AgentToolingRejection::Denied,
+        AgentToolingRejection::StaleGrant,
+        AgentToolingRejection::TimedOut,
+        AgentToolingRejection::Cancelled,
+        AgentToolingRejection::RejectedResult,
+        AgentToolingRejection::PathRejected,
+        AgentToolingRejection::ModelRejected,
+        AgentToolingRejection::LimitExceeded,
+        AgentToolingRejection::ProtocolRejected,
+        AgentToolingRejection::StreamRejected,
+        AgentToolingRejection::ServerActivationRejected,
+        AgentToolingRejection::ServerLaunchRejected,
+    ];
+    let code_count =
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_tooling_")).count();
+    assert!(code_count > 0);
+    assert_eq!(reasons.len(), code_count);
+    for reason in reasons {
+        let expected = match reason {
+            AgentToolingRejection::Denied => IpcErrorCode::AgentToolingDenied,
+            AgentToolingRejection::StaleGrant => IpcErrorCode::AgentToolingStaleGrant,
+            AgentToolingRejection::TimedOut => IpcErrorCode::AgentToolingTimedOut,
+            AgentToolingRejection::Cancelled => IpcErrorCode::AgentToolingCancelled,
+            AgentToolingRejection::RejectedResult => IpcErrorCode::AgentToolingRejectedResult,
+            AgentToolingRejection::PathRejected => IpcErrorCode::AgentToolingPathRejected,
+            AgentToolingRejection::ModelRejected => IpcErrorCode::AgentToolingModelRejected,
+            AgentToolingRejection::LimitExceeded => IpcErrorCode::AgentToolingLimitExceeded,
+            AgentToolingRejection::ProtocolRejected => IpcErrorCode::AgentToolingProtocolRejected,
+            AgentToolingRejection::StreamRejected => IpcErrorCode::AgentToolingStreamRejected,
+            AgentToolingRejection::ServerActivationRejected => {
+                IpcErrorCode::AgentToolingServerActivationRejected
+            }
+            AgentToolingRejection::ServerLaunchRejected => {
+                IpcErrorCode::AgentToolingServerLaunchRejected
+            }
+        };
+        let error = Error::AgentTooling { reason };
+        let code = error.code();
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(TYPED_FAILURE_REQUEST_ID).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).unwrap(),
+                data: None,
+                typed: Some(Box::new(RpcTypedFailure::from_error(&error).unwrap())),
+                git_exit: None,
+            },
+        };
+        let wire = serde_json::to_value(failure).unwrap();
+        let decoded = serde_json::from_value(wire).unwrap();
+        let result = rpc_failure_ipc_error(decoded);
+        assert_eq!(result.code, expected, "{code}");
+        assert_eq!(
+            result.refusal,
+            Some(IpcRefusal::AgentTooling { reason: IpcAgentToolingRefusal::from(&reason) })
+        );
     }
 }
 

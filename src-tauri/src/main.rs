@@ -286,6 +286,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+    app.manage(workspace_runtime::agent_bus::BusService);
     ngg::dependency_insights_commands::implementation::initialize(
         app_data_dir.clone(),
         Arc::clone(&sql_store),

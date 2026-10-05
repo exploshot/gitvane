@@ -2,7 +2,8 @@ use serde_json::json;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusAddress, BusDeliveryId, BusMessageId, BusMessageKind, BusPrincipalId, BusThreadId,
+    BusAddress, BusDelivery, BusDeliveryId, BusMcpTool, BusMcpToolRegistrar, BusMessage,
+    BusMessageId, BusMessageKind, BusPage, BusPrincipalId, BusReceipt, BusThreadId,
     INBOX_ACK_TOOL_NAME, INBOX_LIST_TOOL_NAME, INBOX_READ_TOOL_NAME, MESSAGE_SEND_TOOL_NAME,
     McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest, McpMessageSendRequest,
     SendBusMessageRequest,
@@ -10,6 +11,55 @@ use shared_types::agent_bus::{
 use shared_types::ipc_refusal::{IpcAgentBusRefusal, IpcRefusal, refusal};
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
+
+struct RecordedBusTools(Vec<(&'static str, &'static str, &'static str)>);
+
+impl BusMcpToolRegistrar for RecordedBusTools {
+    fn register<
+        Request: serde::de::DeserializeOwned + specta::Type,
+        Response: serde::Serialize + specta::Type,
+    >(
+        &mut self,
+        name: &'static str,
+    ) {
+        self.0.push((name, std::any::type_name::<Request>(), std::any::type_name::<Response>()));
+    }
+}
+
+#[test]
+fn mcp_tool_registry_pairs_each_name_with_its_request_and_result() {
+    assert_eq!(BusMcpTool::ALL.len(), 4);
+    let mut registry = RecordedBusTools(Vec::new());
+    for tool in BusMcpTool::ALL {
+        tool.register(&mut registry);
+    }
+    assert_eq!(registry.0.len(), BusMcpTool::ALL.len());
+    assert_eq!(
+        registry.0,
+        [
+            (
+                INBOX_LIST_TOOL_NAME,
+                std::any::type_name::<McpInboxListRequest>(),
+                std::any::type_name::<BusPage>(),
+            ),
+            (
+                INBOX_READ_TOOL_NAME,
+                std::any::type_name::<McpInboxReadRequest>(),
+                std::any::type_name::<BusDelivery>(),
+            ),
+            (
+                INBOX_ACK_TOOL_NAME,
+                std::any::type_name::<McpInboxAckRequest>(),
+                std::any::type_name::<BusReceipt>(),
+            ),
+            (
+                MESSAGE_SEND_TOOL_NAME,
+                std::any::type_name::<McpMessageSendRequest>(),
+                std::any::type_name::<BusMessage>(),
+            ),
+        ]
+    );
+}
 
 #[test]
 fn bus_id_round_trip() {

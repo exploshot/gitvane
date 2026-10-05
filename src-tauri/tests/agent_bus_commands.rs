@@ -5,7 +5,9 @@ use shared_types::agent_bus::{
     BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
     SendBusMessageRequest,
 };
+use tauri::Manager;
 use tauri::ipc::Channel;
+use workspace_runtime::agent_bus::BusService;
 
 fn assert_unavailable<T>(result: Result<T, IpcError>) {
     let error = match result {
@@ -53,34 +55,52 @@ fn bus_rejection_maps_to_ipc() {
 
 #[tokio::test]
 async fn registered_bus_commands_refuse_until_runtime_exists() {
+    let app = tauri::test::mock_app();
+    assert!(app.manage(BusService));
+    let state = app.state::<BusService>();
     let principal = BusPrincipalId("principal-1".to_owned());
     let delivery_id = BusDeliveryId("delivery-1".to_owned());
     assert_unavailable(
-        agent_bus_commands::send_bus_message(SendBusMessageRequest {
-            thread_id: BusThreadId("thread-1".to_owned()),
-            recipients: vec![principal.clone()],
-            kind: BusMessageKind::Note,
-            body: "inert text".to_owned(),
-            idempotency_key: "key-1".to_owned(),
-            parent_message_id: None,
-        })
+        agent_bus_commands::send_bus_message(
+            SendBusMessageRequest {
+                thread_id: BusThreadId("thread-1".to_owned()),
+                recipients: vec![principal.clone()],
+                kind: BusMessageKind::Note,
+                body: "inert text".to_owned(),
+                idempotency_key: "key-1".to_owned(),
+                parent_message_id: None,
+            },
+            state.clone(),
+        )
         .await,
     );
     assert_unavailable(
-        agent_bus_commands::list_bus_inbox(BusPageRequest {
-            recipient: principal.clone(),
-            after_seq: 0,
-            limit: 1,
-        })
+        agent_bus_commands::list_bus_inbox(
+            BusPageRequest { recipient: principal.clone(), after_seq: 0, limit: 1 },
+            state.clone(),
+        )
         .await,
     );
-    assert_unavailable(agent_bus_commands::read_bus_message(delivery_id.clone()).await);
-    assert_unavailable(agent_bus_commands::acknowledge_bus_delivery(delivery_id.clone(), 1).await);
     assert_unavailable(
-        agent_bus_commands::set_bus_mailbox_mode(principal.clone(), MailboxMode::Hold).await,
+        agent_bus_commands::read_bus_message(delivery_id.clone(), state.clone()).await,
     );
-    assert_unavailable(agent_bus_commands::release_held_bus_delivery(delivery_id).await);
+    assert_unavailable(
+        agent_bus_commands::acknowledge_bus_delivery(delivery_id.clone(), 1, state.clone()).await,
+    );
+    assert_unavailable(
+        agent_bus_commands::set_bus_mailbox_mode(
+            principal.clone(),
+            MailboxMode::Hold,
+            state.clone(),
+        )
+        .await,
+    );
+    assert_unavailable(
+        agent_bus_commands::release_held_bus_delivery(delivery_id, state.clone()).await,
+    );
     let channel = Channel::new(|_| Ok(()));
-    assert_unavailable(agent_bus_commands::subscribe_bus_changes(principal, 0, channel).await);
-    assert_unavailable(agent_bus_commands::unsubscribe_bus_changes(1).await);
+    assert_unavailable(
+        agent_bus_commands::subscribe_bus_changes(principal, 0, channel, state.clone()).await,
+    );
+    assert_unavailable(agent_bus_commands::unsubscribe_bus_changes(1, state).await);
 }

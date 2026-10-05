@@ -55,7 +55,7 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
-const EXPECTED_ERROR_VARIANT_COUNT: usize = 163;
+const EXPECTED_ERROR_VARIANT_COUNT: usize = 164;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
@@ -190,12 +190,16 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let agent_tooling_reason_count =
         enum_variants(agent_tooling_source, "AgentToolingRejection").len();
     assert!(agent_tooling_reason_count > 1, "AgentToolingRejection splits the tooling code");
+    let agent_bus_source = include_str!("../../crates/shared-errors/src/agent_bus.rs");
+    let agent_bus_reason_count = enum_variants(agent_bus_source, "AgentBusRejection").len();
+    assert!(agent_bus_reason_count > 1, "AgentBusRejection splits the agent bus code");
     assert_eq!(
         ERROR_CODES.len(),
-        error_variant_count - 3
+        error_variant_count - 4
             + transport_cause_count
             + agent_run_reason_count
             + agent_tooling_reason_count
+            + agent_bus_reason_count
     );
     assert!(!ERROR_CODES.is_empty());
     let mut seen = HashSet::new();

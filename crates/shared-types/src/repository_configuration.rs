@@ -967,6 +967,13 @@ impl TryFrom<WireEffectiveConfiguration> for EffectiveConfiguration {
                 expected: REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
             });
         }
+        if wire.applied_scopes.len() > MAX_CONFIGURATION_LAYERS {
+            return Err(Rejection::TooManyEntries {
+                field: FIELD_LAYERS,
+                count: wire.applied_scopes.len(),
+                max: MAX_CONFIGURATION_LAYERS,
+            });
+        }
         validate_rules(&wire.rules)?;
         validate_skills(&wire.skills)?;
         wire.mcp_policy.validate()?;

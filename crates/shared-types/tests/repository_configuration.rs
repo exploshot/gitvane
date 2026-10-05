@@ -1,11 +1,11 @@
 use shared_errors::RepositoryConfigurationRejection as Rejection;
 use shared_types::agent_tooling::McpServerActivation;
 use shared_types::repository_configuration::{
-    ConfigurationRule, ConfigurationScope, MAX_BRANCH_PATTERN_BYTES, MAX_IDENTIFIER_BYTES,
-    MAX_REVISION_BYTES, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
-    McpServerDefinition, McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
-    RepositoryConfiguration, ResolutionContext, SkillReference, branch_pattern_matches,
-    open_repository_directory, resolve_configuration,
+    ConfigurationRule, ConfigurationScope, EffectiveConfiguration, MAX_BRANCH_PATTERN_BYTES,
+    MAX_CONFIGURATION_LAYERS, MAX_IDENTIFIER_BYTES, MAX_REVISION_BYTES, McpDecision, McpPolicy,
+    McpPolicyEntry, McpSecretReference, McpServerDefinition, McpServerTransport,
+    REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration, ResolutionContext,
+    SkillReference, branch_pattern_matches, open_repository_directory, resolve_configuration,
 };
 
 #[cfg(unix)]
@@ -27,6 +27,7 @@ const RAW_SECRET_ARGUMENT_CASE_FLOOR: usize = 8;
 const LITERAL_ARGUMENT_CASE_FLOOR: usize = 2;
 const SPLIT_CREDENTIAL_CASE_FLOOR: usize = 3;
 const MULTI_CASE_FLOOR: usize = 3;
+const NEW_WIRE_TYPE_FLOOR: usize = 3;
 const EXECUTABLE_MODE: u32 = 0o700;
 const NON_EXECUTABLE_MODE: u32 = 0o600;
 
@@ -608,6 +609,76 @@ fn server_and_effective_wire_types_validate_before_deserialization_succeeds() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn effective_configuration_rejects_oversized_applied_scopes() {
+    let scopes = vec![serde_json::json!({ "kind": "repository" }); MAX_CONFIGURATION_LAYERS + 1];
+    assert!(scopes.len() > MAX_CONFIGURATION_LAYERS);
+    let payload = serde_json::json!({
+        "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+        "appliedScopes": scopes,
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+        "mcpServers": []
+    });
+    let error = serde_json::from_value::<EffectiveConfiguration>(payload)
+        .expect_err("oversized applied scopes must be rejected");
+    assert!(error.to_string().contains("layers"));
+}
+
+#[test]
+fn new_configuration_wire_types_reject_unknown_fields() {
+    type RejectsUnknownField = fn(serde_json::Value) -> bool;
+    let fixtures: Vec<(&str, serde_json::Value, RejectsUnknownField)> = vec![
+        (
+            "McpServerDefinition",
+            serde_json::json!({
+                "id": SERVER,
+                "transport": "guestStdio",
+                "executable": "server",
+                "args": [],
+                "envRefs": [],
+                "workdir": null,
+                "unknown": true
+            }),
+            |value| serde_json::from_value::<McpServerDefinition>(value).is_err(),
+        ),
+        (
+            "RepositoryConfiguration",
+            serde_json::json!({
+                "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+                "scope": { "kind": "repository" },
+                "rules": [],
+                "skills": [],
+                "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+                "mcpServers": [],
+                "unknown": true
+            }),
+            |value| serde_json::from_value::<RepositoryConfiguration>(value).is_err(),
+        ),
+        (
+            "EffectiveConfiguration",
+            serde_json::json!({
+                "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+                "appliedScopes": [],
+                "rules": [],
+                "skills": [],
+                "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+                "mcpServers": [],
+                "unknown": true
+            }),
+            |value| serde_json::from_value::<EffectiveConfiguration>(value).is_err(),
+        ),
+    ];
+    assert!(fixtures.len() >= NEW_WIRE_TYPE_FLOOR);
+    for (name, payload, rejects_unknown_field) in fixtures {
+        let mut known = payload.clone();
+        known.as_object_mut().expect("wire object").remove("unknown");
+        assert!(!rejects_unknown_field(known), "{name} valid fixture rejected");
+        assert!(rejects_unknown_field(payload), "{name} accepted an unknown field");
+    }
 }
 
 #[test]

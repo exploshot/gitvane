@@ -172,7 +172,11 @@ fn verified_child_request_uses_its_primary_parent_as_the_expected_base() {
     let mut child_request = request();
     child_request.source.ref_name = CHILD_BRANCH.to_owned();
     child_request.target.ref_name = BRANCH.to_owned();
-    let issues = bind_import_hints(&mut plan, &[child_hint.clone()], &[observation(child_request)]);
+    let issues = bind_import_hints(
+        &mut plan,
+        std::slice::from_ref(&child_hint),
+        &[observation(child_request)],
+    );
     assert!(issues.is_empty());
     assert_eq!(
         plan.imported_stacks[0].nodes[1].provider_binding.as_ref().unwrap().target_branch,
@@ -181,7 +185,8 @@ fn verified_child_request_uses_its_primary_parent_as_the_expected_base() {
     plan.imported_stacks[0].nodes[1].provider_binding = None;
     let mut wrong_base = request();
     wrong_base.source.ref_name = CHILD_BRANCH.to_owned();
-    let issues = bind_import_hints(&mut plan, &[child_hint.clone()], &[observation(wrong_base)]);
+    let issues =
+        bind_import_hints(&mut plan, std::slice::from_ref(&child_hint), &[observation(wrong_base)]);
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].hint, child_hint);
     assert_eq!(issues[0].reason, StackImportVerificationReason::BaseMismatch);

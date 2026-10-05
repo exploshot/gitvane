@@ -8,9 +8,7 @@ use shared_types::remote_catalog::{MAX_GRANT_CATALOG_BYTES, RepositoryGrants};
 use shared_types::remote_clone::{
     CloneProgressFrame, CloneProgressOrder, MAX_CLONE_PROGRESS_BYTES,
 };
-use shared_types::remote_events::{
-    InvalidationOrder, MAX_INVALIDATION_BYTES, RepositoryInvalidation, ServerMessage,
-};
+use shared_types::remote_events::{InvalidationOrder, MAX_INVALIDATION_BYTES, ServerMessage};
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_workers::{
     MAX_WORKER_OUTPUT_FRAME_BYTES, WORKER_LAUNCH_NOT_ACKNOWLEDGED, WorkerControlOperation,

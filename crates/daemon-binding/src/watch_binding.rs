@@ -251,7 +251,7 @@ impl DaemonWatchHub {
             eprintln!(
                 "remote invalidation discontinuity source={} grant={}",
                 InvalidationDiscontinuitySource::WatchCleanupFailure,
-                queue.binding().owner.grant
+                queue.binding().owner.grant.as_str()
             );
         }
         if watch_failed || cleanup_failed {

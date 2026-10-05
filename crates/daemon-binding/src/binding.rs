@@ -576,7 +576,7 @@ impl DaemonReadBinding {
                 eprintln!(
                     "remote invalidation discontinuity source={} grant={}",
                     InvalidationDiscontinuitySource::WatchFailure,
-                    owner.grant
+                    owner.grant.as_str()
                 );
                 if repository.session.invalidations.discontinue().is_err() {
                     lifecycle.cleanup_failed.store(true, Ordering::Release);
@@ -1217,7 +1217,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             eprintln!(
                 "remote invalidation discontinuity source={} grant={}",
                 InvalidationDiscontinuitySource::WorkerStreamFailure,
-                grant_id
+                grant_id.as_str()
             );
             if bound.session.invalidations.discontinue().is_err() {
                 lifecycle.cleanup_failed.store(true, Ordering::Release);
@@ -1355,7 +1355,7 @@ fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> 
             eprintln!(
                 "remote invalidation discontinuity source={} grant={}",
                 InvalidationDiscontinuitySource::WorkerStreamFailure,
-                grant
+                grant.as_str()
             );
             if session.invalidations.discontinue().is_err() {
                 session.cleanup_failed.store(true, Ordering::Release);

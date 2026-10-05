@@ -215,7 +215,7 @@ impl InvalidationSink {
             eprintln!(
                 "remote invalidation discontinuity source={} grant={}",
                 InvalidationDiscontinuitySource::SinkOverflow,
-                event.event.grant_id
+                event.event.grant_id.as_str()
             );
             state.queue.clear();
             state.resync_pending = true;
@@ -433,7 +433,7 @@ impl ClientInvalidationQueue {
             eprintln!(
                 "remote invalidation discontinuity source={} grant={}",
                 InvalidationDiscontinuitySource::ClientQueueOverflow,
-                event.grant_id
+                event.grant_id.as_str()
             );
             state.pending.insert(event.grant_id.clone(), event);
         } else {

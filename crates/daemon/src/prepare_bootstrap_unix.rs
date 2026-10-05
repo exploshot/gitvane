@@ -48,7 +48,11 @@ const SELF_EXECUTABLE: &str = "/proc/self/exe";
 type Result<T> = std::result::Result<T, Error>;
 
 fn private_mode(mode: u32) -> Result<Mode> {
-    Ok(Mode::from_raw_mode(mode.try_into().map_err(|_| Error::UnsafeResource)?))
+    match mode {
+        PRIVATE_DIRECTORY => Ok(Mode::RWXU),
+        PRIVATE_FILE => Ok(Mode::RUSR | Mode::WUSR),
+        _ => Err(Error::UnsafeResource),
+    }
 }
 
 #[tokio::main]

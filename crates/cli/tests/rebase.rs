@@ -317,8 +317,8 @@ fn rebase_run_onto_rewritten_base_replays_only_topic_commits() {
     let new_tip = topic_tip(&fixture.repo);
     let new_topic2 = fixture.repo.find_commit(new_tip).unwrap();
     let new_topic1 = new_topic2.parent(0).unwrap();
-    assert_eq!(new_topic2.message(), Some(TOPIC2_MESSAGE));
-    assert_eq!(new_topic1.message(), Some(TOPIC1_MESSAGE));
+    assert_eq!(new_topic2.message().unwrap(), TOPIC2_MESSAGE);
+    assert_eq!(new_topic1.message().unwrap(), TOPIC1_MESSAGE);
     assert_eq!(new_topic1.parent_id(0).unwrap(), rewritten_base);
     assert_eq!(new_topic1.parent_count(), 1);
     let tree = new_topic2.tree().unwrap();

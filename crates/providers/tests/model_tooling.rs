@@ -9,7 +9,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use shared_types::{LimitKind, ResetTime};
 
 const NOW_MS: i64 = 1_700_000_000_000;
-const EXPECTED_ENDPOINT_CASES: usize = 12;
+const EXPECTED_ENDPOINT_CASES: usize = 18;
+const EXPECTED_REFUSAL_CASES: usize = 14;
 const EXPECTED_LIMIT_CASES: usize = 5;
 
 struct FakeTransport {
@@ -61,6 +62,12 @@ fn local_model_endpoint_accepts_only_loopback_ip_literals_with_ports() {
         ("http://example.com:11434", false),
         ("http://127.0.0.1", false),
         ("http://127.0.0.1:0", false),
+        ("http://0.0.0.0:11434", false),
+        ("http://[::ffff:127.0.0.1]:11434", false),
+        ("http://[::1%25lo0]:11434", false),
+        ("http://[fe80::1%25lo0]:11434", false),
+        ("http://%31%32%37.0.0.1:11434", false),
+        ("http://127.0.0.%31:11434", false),
         ("http://user@127.0.0.1:11434", false),
         ("http://127.0.0.1:11434/v1", false),
         ("http://127.0.0.1:11434/../v1", false),
@@ -80,7 +87,7 @@ async fn capability_probe_requires_a_responses_function_call() {
     let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
     let transport = FakeTransport::new(
         StatusCode::OK,
-        r#"{"output":[{"type":"function_call","name":"gitvane_capability_probe"}]}"#,
+        r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
     );
     let capability =
         probe_local_model(&endpoint, "local-model", &transport).await.expect("capability");
@@ -100,8 +107,44 @@ async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
         (StatusCode::OK, r#"{"output":[]}"#),
         (StatusCode::OK, r#"{"output":[{"type":"message"}]}"#),
         (StatusCode::OK, "not json"),
+        (
+            StatusCode::OK,
+            r#"{"output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"failed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"incomplete","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"","name":"gitvane_capability_probe","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","arguments":"{}"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"not json"}]}"#,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"null"}]}"#,
+        ),
     ];
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), EXPECTED_REFUSAL_CASES);
     assert!(cases.len() > 0);
     for (status, body) in cases {
         let fake = FakeTransport::new(status, body);

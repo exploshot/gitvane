@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, RETRY_AFTER};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -19,6 +19,8 @@ const RESPONSE_PATH: &str = "v1/responses";
 const RESPONSE_ROUTE: &str = "/v1/responses";
 const PROBE_TOOL: &str = "gitvane_capability_probe";
 const PROBE_INPUT: &str = "Call the capability probe tool.";
+const COMPLETED_STATUS: &str = "completed";
+const JSON_CONTENT_TYPE: &str = "application/json";
 const SPEND_CAP_CODES: [&str; 3] =
     ["insufficient_quota", "billing_hard_limit_reached", "spend_cap_reached"];
 const QUOTA_CODES: [&str; 2] = ["quota_exceeded", "resource_exhausted"];
@@ -127,10 +129,13 @@ impl ModelProbeTransport for ReqwestModelProbeTransport {
                 "tools": [{"type": "function", "name": PROBE_TOOL, "description": "Capability probe", "parameters": {"type": "object", "properties": {}}}],
                 "tool_choice": {"type": "function", "name": PROBE_TOOL}
             });
+            let body = serde_json::to_vec(&payload)
+                .map_err(|_| refused(AgentToolingRejection::ModelUnavailable))?;
             let mut response = self
                 .client
                 .post(url)
-                .json(&payload)
+                .header(CONTENT_TYPE, JSON_CONTENT_TYPE)
+                .body(body)
                 .send()
                 .await
                 .map_err(|_| refused(AgentToolingRejection::ModelUnavailable))?;
@@ -173,6 +178,9 @@ pub async fn probe_local_model(
     }
     let value: Value = serde_json::from_slice(&reply.body)
         .map_err(|_| refused(AgentToolingRejection::ModelUnavailable))?;
+    if value.get("status").and_then(Value::as_str) != Some(COMPLETED_STATUS) {
+        return Err(refused(AgentToolingRejection::ModelUnavailable));
+    }
     let output = value
         .as_object()
         .and_then(|object| object.get("output"))
@@ -182,6 +190,13 @@ pub async fn probe_local_model(
         item.as_object().is_some_and(|object| {
             object.get("type").and_then(Value::as_str) == Some("function_call")
                 && object.get("name").and_then(Value::as_str) == Some(PROBE_TOOL)
+                && object
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|call_id| !call_id.is_empty())
+                && object.get("arguments").and_then(Value::as_str).is_some_and(|arguments| {
+                    serde_json::from_str::<Value>(arguments).is_ok_and(|value| value.is_object())
+                })
         })
     }) {
         return Err(refused(AgentToolingRejection::ModelUnavailable));

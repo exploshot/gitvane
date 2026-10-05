@@ -177,23 +177,14 @@ fn linked_issues(value: &Value) -> Result<Vec<TrackerLinkedIssue>> {
     for (group_index, group) in groups.iter().enumerate() {
         let path = format!("links[{group_index}]");
         let link_type = at(wire::object(group, "linkType"), &format!("{path}.linkType"))?;
-        let name = at(wire::text(link_type, "name"), &format!("{path}.linkType.name"))?;
         let directed = at(wire::flag(link_type, "directed"), &format!("{path}.linkType.directed"))?;
         let direction = at(wire::text(group, "direction"), &format!("{path}.direction"))?;
         if !matches!(direction.as_str(), "OUTWARD" | "INWARD" | "BOTH") {
             return Err(wire::rejected(&format!("{path}.direction")));
         }
-        let name = match (directed, direction.as_str()) {
-            (true, "OUTWARD") => at(
-                wire::text(link_type, "sourceToTarget"),
-                &format!("{path}.linkType.sourceToTarget"),
-            )?,
-            (true, "INWARD") => at(
-                wire::text(link_type, "targetToSource"),
-                &format!("{path}.linkType.targetToSource"),
-            )?,
-            _ => name,
-        };
+        let name_field =
+            if directed && direction == "INWARD" { "targetToSource" } else { "sourceToTarget" };
+        let name = at(wire::text(link_type, name_field), &format!("{path}.linkType.{name_field}"))?;
         let members = bounded_optional_list(group, "issues", MAX_LINKED_ISSUES)?;
         for (index, member) in members.iter().enumerate() {
             if issues.len() >= MAX_LINKED_ISSUES {

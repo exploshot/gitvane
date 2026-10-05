@@ -100,16 +100,17 @@ fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
 
 #[test]
 fn hovercard_link_names_follow_outward_inward_and_undirected_directions() {
+    let depend = json!({"name": "Depend", "sourceToTarget": "is required for", "targetToSource": "depends on", "directed": true});
+    let relates = json!({"name": "Relates", "sourceToTarget": "relates to", "targetToSource": "", "directed": false});
     let cases = [
-        ("OUTWARD", true, "is required for"),
-        ("INWARD", true, "depends on"),
-        ("BOTH", false, "Depend"),
-        ("OUTWARD", false, "Depend"),
+        ("OUTWARD", &depend, "is required for"),
+        ("INWARD", &depend, "depends on"),
+        ("BOTH", &relates, "relates to"),
     ];
-    for (direction, directed, expected) in cases {
+    for (direction, link_type, expected) in cases {
         let mut value = issue();
         value["links"][0]["direction"] = json!(direction);
-        value["links"][0]["linkType"]["directed"] = json!(directed);
+        value["links"][0]["linkType"] = link_type.clone();
         let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
         assert_eq!(preview.linked_issues[0].link_type, expected);
     }
@@ -208,17 +209,15 @@ fn hovercard_malformed_and_over_limit_fields_report_paths() {
             .contains("links[0].issues[0].customFields[0].value.name")
     );
     value = issue();
+    value["commentsCount"] = json!(129);
     value["comments"] = json!(
         (0..129)
             .map(|index| json!({"created": index, "author": {"login": "alice"}}))
             .collect::<Vec<_>>()
     );
-    assert!(
-        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
-            .unwrap_err()
-            .to_string()
-            .contains("comments")
-    );
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.comment_count, Some(129));
+    assert_eq!(preview.latest_comment, None);
     for (path, mutate) in [
         (
             "customFields[6].value.minutes",

@@ -17,7 +17,7 @@ use shared_types::{
     StackStepAction, StackStepState, StackSubmissionOutcome, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use workspace_runtime::jobs::MutationInterruption;
 

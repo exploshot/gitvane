@@ -342,6 +342,15 @@ impl<S: ToolingSource> RunTooling<S> {
         if !grant.approved_tools().contains(&tool) || !approvals.contains(&tool) {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::UserApproval });
         }
+        let live_context = self.source.context(grant.run_id()).await?;
+        if live_context.run_id != context.run_id
+            || live_context.fence != context.fence
+            || live_context.role != context.role
+            || live_context.repository_identity != context.repository_identity
+            || digest(&live_context.effective)? != grant.configuration_digest()
+        {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
         Ok(ToolDecision::Allowed)
     }
 }

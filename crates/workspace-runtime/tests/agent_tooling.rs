@@ -162,6 +162,41 @@ fn workspace_source(fixture: &WorkspaceFixture) -> WorkspaceToolingSource {
     )
 }
 
+struct LeaseBreakingSource {
+    inner: WorkspaceToolingSource,
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    lease_id: String,
+}
+
+impl ToolingSource for LeaseBreakingSource {
+    async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
+        self.inner.context(run_id).await
+    }
+
+    async fn approval_scope(&self) -> Result<ToolApprovalScope> {
+        self.inner.approval_scope().await
+    }
+
+    async fn put_approval(&self, approval: &ToolApproval) -> Result<()> {
+        self.inner.put_approval(approval).await
+    }
+
+    async fn matching_approvals(
+        &self,
+        run_id: AgentRunId,
+        repository_identity: &str,
+        configuration_digest: &str,
+    ) -> Result<Vec<GitVaneTool>> {
+        break_repository_lease(
+            Arc::clone(&self.scope),
+            Arc::clone(&self.admission),
+            &self.lease_id,
+        )?;
+        self.inner.matching_approvals(run_id, repository_identity, configuration_digest).await
+    }
+}
+
 struct FakeState {
     run_id: AgentRunId,
     fence: u64,
@@ -313,6 +348,36 @@ async fn broken_live_lease_refuses_running_record_grants_and_calls() {
         tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff]).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
     ));
+    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
+    assert!(matches!(
+        tooling
+            .authorize_tool_call(
+                &grant,
+                fence,
+                &effective(&[DIFF_NAME]),
+                &diff_call(),
+                grant.expires_at_ms() - 1,
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+}
+
+#[tokio::test]
+async fn lease_broken_during_approval_lookup_refuses_tool_call() {
+    let fixture = workspace_fixture().await;
+    let source = LeaseBreakingSource {
+        inner: workspace_source(&fixture),
+        scope: Arc::clone(&fixture.scope),
+        admission: Arc::new(fixture.scope.admit(&fixture.linked).expect("admission")),
+        lease_id: fixture._hold.view().lease_id.clone(),
+    };
+    let tooling = RunTooling::new(source);
+    let grant = tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff])
+        .await
+        .expect("grant before break");
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::CommitDiff]);
     let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
     assert!(matches!(
         tooling

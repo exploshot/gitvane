@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use diesel::prelude::*;
 use shared_errors::Result;
+use shared_errors::{AgentBusRejection, Error};
 
 use crate::secure_fs::{create_private_file, restrict_existing_file, restrict_optional_file};
 use crate::sql::connection::establish;
@@ -19,12 +20,41 @@ pub const SHM_SIDECAR_SUFFIX: &str = "-shm";
 #[cfg(unix)]
 const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
 const MIGRATION_LOCK_OPERATION: &str = "sql_migration_lock";
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+const GUI_OWNER_LOCK_OPERATION: &str = "sql_gui_owner_lock";
 #[cfg(unix)]
 const MIGRATION_LOCK_POISONED: &str = "in-process migration lock is poisoned";
 #[cfg(not(unix))]
 const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requires unix";
 #[cfg(unix)]
 static MIGRATION_MUTEX: Mutex<()> = Mutex::new(());
+
+#[cfg(unix)]
+pub(crate) type GuiOwnerLock = std::os::fd::OwnedFd;
+#[cfg(not(unix))]
+pub(crate) type GuiOwnerLock = ();
+
+#[cfg(unix)]
+pub(crate) fn acquire_gui_owner_lock(path: &Path) -> Result<GuiOwnerLock> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let lock_path = sidecar_path(path, GUI_OWNER_LOCK_SUFFIX);
+    create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(GUI_OWNER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(lock),
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+        }
+        Err(error) => Err(sql_err(GUI_OWNER_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error)),
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn acquire_gui_owner_lock(_: &Path) -> Result<GuiOwnerLock> {
+    Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
+}
 
 pub fn sql_database_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(SQL_DATABASE_FILE_NAME)

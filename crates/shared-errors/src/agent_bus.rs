@@ -34,4 +34,6 @@ pub enum AgentBusRejection {
     CursorExpired,
     #[error("bus storage is unavailable")]
     StorageUnavailable,
+    #[error("another GUI owns the bus database")]
+    GuiOwnerBusy,
 }

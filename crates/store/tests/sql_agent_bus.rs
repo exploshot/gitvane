@@ -17,6 +17,7 @@ const MISSING_RECIPIENT_ID: &str = "zz-missing-recipient";
 const THREAD_ID: &str = "thread";
 const MESSAGE_ID: &str = "message";
 const OWNER_A: &str = "owner-a";
+const OWNER_B: &str = "owner-b";
 const BASE_TIME: i64 = 1_700_000_000_000;
 const LEASE_MILLIS: u64 = 10;
 const AFTER_LEASE: i64 = BASE_TIME + LEASE_MILLIS as i64;
@@ -27,6 +28,8 @@ const EXPECTED_ONE: i64 = 1;
 const EXPECTED_PRINCIPALS: i64 = 3;
 const EXPECTED_RECLAIM_ATTEMPTS: u32 = 2;
 const STALE_FENCE: u64 = 2;
+const EXPECTED_EXPIRY_INDEX: &str = "bus_deliveries_expiry";
+const COMPETING_GUI_DIRECTORY_ENV: &str = "NGG535_COMPETING_GUI_DIRECTORY";
 const INITIAL_CLOCK_FLOOR: i64 = 0;
 
 struct TestClock(AtomicI64);
@@ -135,6 +138,14 @@ fn bus_migration_can_revert_and_reapply() {
     .expect("bus table inventory")
     .count;
     assert_eq!(initial_bus_tables, BUS_TABLE_COUNT);
+    let expiry_index: i64 = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name = ?",
+    )
+    .bind::<diesel::sql_types::Text, _>(EXPECTED_EXPIRY_INDEX)
+    .get_result::<CountRow>(&mut connection)
+    .expect("expiry index inventory")
+    .count;
+    assert_eq!(expiry_index, EXPECTED_ONE);
     for _ in 0..BUS_MIGRATION_COUNT {
         connection.revert_last_migration(store::MIGRATIONS).expect("revert bus migration");
     }
@@ -353,9 +364,76 @@ fn expired_and_backward_clock_acks_are_refused() {
         Err(Error::AgentBus { reason: AgentBusRejection::ClockRegression })
     ));
     clock.set(AFTER_LEASE);
-    let expired = runtime.block_on(worker.ack_bus_delivery(receipt));
+    let expired = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));
     assert!(matches!(expired, Err(Error::AgentBus { reason: AgentBusRejection::ClaimExpired })));
+    clock.set(BASE_TIME);
+    let rollback = runtime.block_on(worker.ack_bus_delivery(receipt));
+    assert!(matches!(
+        rollback,
+        Err(Error::AgentBus { reason: AgentBusRejection::ClockRegression })
+    ));
     runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn owner_rotation_refuses_ack_and_release_before_lease_expiry() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    let delivery = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+        .expect("claim delivery")
+        .expect("claimed delivery");
+    let receipt = ack(delivery.delivery_id, delivery.claim_generation, 1);
+    let mut connection = open(&directory);
+    diesel::sql_query("UPDATE bus_principals SET owner_instance = ?, owner_fence = ? WHERE id = ?")
+        .bind::<diesel::sql_types::Text, _>(OWNER_B)
+        .bind::<diesel::sql_types::BigInt, _>(i64::try_from(STALE_FENCE).expect("fence fits"))
+        .bind::<diesel::sql_types::Text, _>(RECIPIENT_ID)
+        .execute(&mut connection)
+        .expect("rotate owner");
+    let acknowledgment = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));
+    let release = runtime.block_on(worker.release_bus_delivery(receipt));
+    assert!(matches!(
+        acknowledgment,
+        Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost })
+    ));
+    assert!(matches!(release, Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost })));
+    let leased =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'leased'")
+            .get_result::<CountRow>(&mut connection)
+            .expect("leased delivery population")
+            .count;
+    assert_eq!(leased, EXPECTED_ONE);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn competing_gui_open_is_refused_until_owner_closes() {
+    if let Some(directory) = std::env::var_os(COMPETING_GUI_DIRECTORY_ENV) {
+        let competitor = open_app_sql_store(std::path::Path::new(&directory));
+        assert!(matches!(
+            competitor,
+            Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+        ));
+        return;
+    }
+    let directory = scratch();
+    let owner = open_app_sql_store(directory.path()).expect("first GUI store");
+    let competitor = open_app_sql_store(directory.path());
+    assert!(matches!(competitor, Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })));
+    let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("competing_gui_open_is_refused_until_owner_closes")
+        .env(COMPETING_GUI_DIRECTORY_ENV, directory.path())
+        .output()
+        .expect("competing process");
+    assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
+    runtime().block_on(owner.close()).expect("close GUI store");
+    let successor = open_app_sql_store(directory.path()).expect("successor GUI store");
+    runtime().block_on(successor.close()).expect("close successor");
 }
 
 #[test]

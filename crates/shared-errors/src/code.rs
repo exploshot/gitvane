@@ -122,6 +122,7 @@ define_error_codes! {
     Error::AgentBus { reason: AgentBusRejection::ClockRegression } => "agent_bus_clock_regression", Conflict,
     Error::AgentBus { reason: AgentBusRejection::CursorExpired } => "agent_bus_cursor_expired", Conflict,
     Error::AgentBus { reason: AgentBusRejection::StorageUnavailable } => "agent_bus_storage_unavailable", Internal,
+    Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy } => "agent_bus_gui_owner_busy", Busy,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

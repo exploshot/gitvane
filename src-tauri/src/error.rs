@@ -29,6 +29,7 @@ pub enum IpcErrorCode {
     AgentBusClockRegression,
     AgentBusCursorExpired,
     AgentBusStorageUnavailable,
+    AgentBusGuiOwnerBusy,
     #[serde(rename = "microvm_refused")]
     MicroVmRefused,
     #[serde(rename = "microvm_failed")]
@@ -233,6 +234,7 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::ClockRegression } => AgentBusClockRegression,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::CursorExpired } => AgentBusCursorExpired,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::StorageUnavailable } => AgentBusStorageUnavailable,
+    shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::GuiOwnerBusy } => AgentBusGuiOwnerBusy,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,

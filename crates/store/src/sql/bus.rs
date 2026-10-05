@@ -19,6 +19,7 @@ const ONE: i64 = 1;
 const ABSENT_PARENT_LENGTH: u64 = u64::MAX;
 const CLOCK_SINGLETON: i32 = 1;
 pub const BUS_DELIVERY_MAX_ATTEMPTS: u32 = 5;
+const BUS_CLAIM_EXPIRY_BATCH_SIZE: u32 = 256;
 pub const BUS_MESSAGE_MAX_BODY_BYTES: usize = 1_000_000;
 
 pub trait BusClock: Send + Sync {
@@ -254,7 +255,7 @@ pub(crate) fn claim_bus_delivery(
         if !matches!(owner, Some(OwnerRow { owner_instance: Some(ref owner_instance), owner_fence }) if owner_instance == &claim.owner_instance && owner_fence == expected_fence) {
             return Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into());
         }
-        expire_in_transaction(connection, now_ms, None)?;
+        expire_in_transaction(connection, now_ms, BUS_CLAIM_EXPIRY_BATCH_SIZE)?;
         let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND d.state = 'pending' AND (? IS NULL OR d.id = ?) ORDER BY d.message_seq LIMIT 1")
             .bind::<Text, _>(&claim.recipient_id)
             .bind::<Nullable<Text>, _>(&claim.delivery_id)
@@ -300,12 +301,12 @@ pub(crate) fn ack_bus_delivery(
     clock: &dyn BusClock,
 ) -> Result<()> {
     let now_ms = clock.now_ms()?;
-    let outcome = connection.immediate_transaction::<_, SqlTransactionError, _>(|connection| {
-        advance_clock(connection, now_ms)?;
+    lease_transaction(connection, now_ms, ACK_OPERATION, |connection| {
         let stored = leased_delivery(connection, &ack)?;
         check_claim_time(&stored, now_ms)?;
         let fence = i64::try_from(ack.fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-        let generation = i64::try_from(ack.claim_generation).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+        let generation = i64::try_from(ack.claim_generation)
+            .map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
         let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'acked', acked_at_ms = ?, lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id = ? AND recipient_id = ? AND state = 'leased' AND lease_owner = ? AND lease_fence = ? AND claim_generation = ? AND leased_until_ms > ?")
             .bind::<BigInt, _>(now_ms)
             .bind::<Text, _>(&ack.delivery_id)
@@ -319,8 +320,7 @@ pub(crate) fn ack_bus_delivery(
             return Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into());
         }
         Ok(())
-    });
-    unwrap_transaction(ACK_OPERATION, SQL_DATABASE_SUBJECT, outcome)
+    })
 }
 
 pub(crate) fn release_bus_delivery(
@@ -329,12 +329,13 @@ pub(crate) fn release_bus_delivery(
     clock: &dyn BusClock,
 ) -> Result<()> {
     let now_ms = clock.now_ms()?;
-    let outcome = connection.immediate_transaction::<_, SqlTransactionError, _>(|connection| {
-        advance_clock(connection, now_ms)?;
+    lease_transaction(connection, now_ms, RELEASE_OPERATION, |connection| {
         let stored = leased_delivery(connection, &release)?;
         check_claim_time(&stored, now_ms)?;
-        let fence = i64::try_from(release.fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-        let generation = i64::try_from(release.claim_generation).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+        let fence =
+            i64::try_from(release.fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+        let generation = i64::try_from(release.claim_generation)
+            .map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
         let changed = diesel::sql_query("UPDATE bus_deliveries SET state = CASE WHEN attempts >= ? THEN 'dead' ELSE 'pending' END, lease_owner = NULL, lease_fence = NULL, claimed_at_ms = NULL, leased_until_ms = NULL WHERE id = ? AND recipient_id = ? AND state = 'leased' AND lease_owner = ? AND lease_fence = ? AND claim_generation = ? AND leased_until_ms > ?")
             .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
             .bind::<Text, _>(&release.delivery_id)
@@ -348,20 +349,38 @@ pub(crate) fn release_bus_delivery(
             return Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into());
         }
         Ok(())
+    })
+}
+
+fn lease_transaction(
+    connection: &mut SqliteConnection,
+    now_ms: i64,
+    operation: &'static str,
+    action: impl FnOnce(&mut SqliteConnection) -> core::result::Result<(), SqlTransactionError>,
+) -> Result<()> {
+    let outcome = connection.immediate_transaction::<_, SqlTransactionError, _>(|connection| {
+        advance_clock(connection, now_ms)?;
+        match action(connection) {
+            Ok(()) => Ok(Ok(())),
+            Err(SqlTransactionError::Domain(error)) => Ok(Err(error)),
+            Err(error) => Err(error),
+        }
     });
-    unwrap_transaction(RELEASE_OPERATION, SQL_DATABASE_SUBJECT, outcome)
+    unwrap_transaction(operation, SQL_DATABASE_SUBJECT, outcome)?
 }
 
 fn leased_delivery(
     connection: &mut SqliteConnection,
     receipt: &StoredBusAck,
 ) -> core::result::Result<ClaimTimeRow, SqlTransactionError> {
-    let row = diesel::sql_query("SELECT claimed_at_ms, leased_until_ms FROM bus_deliveries WHERE id = ? AND recipient_id = ? AND state = 'leased' AND lease_owner = ? AND lease_fence = ? AND claim_generation = ?")
+    let row = diesel::sql_query("SELECT d.claimed_at_ms, d.leased_until_ms FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id WHERE d.id = ? AND d.recipient_id = ? AND d.state = 'leased' AND d.lease_owner = ? AND d.lease_fence = ? AND d.claim_generation = ? AND p.owner_instance = ? AND p.owner_fence = ? AND p.retired_at_ms IS NULL")
         .bind::<Text, _>(&receipt.delivery_id)
         .bind::<Text, _>(&receipt.recipient_id)
         .bind::<Text, _>(&receipt.owner_instance)
         .bind::<BigInt, _>(i64::try_from(receipt.fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?)
         .bind::<BigInt, _>(i64::try_from(receipt.claim_generation).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?)
+        .bind::<Text, _>(&receipt.owner_instance)
+        .bind::<BigInt, _>(i64::try_from(receipt.fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?)
         .get_result::<ClaimTimeRow>(connection)
         .optional()?;
     row.ok_or_else(|| Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into())
@@ -407,7 +426,7 @@ pub(crate) fn expire_bus_leases(
     let now_ms = clock.now_ms()?;
     connection
         .immediate_transaction::<_, SqlTransactionError, _>(|connection| {
-            expire_in_transaction(connection, now_ms, Some(batch_limit))
+            expire_in_transaction(connection, now_ms, batch_limit)
         })
         .map_err(|error| match error {
             SqlTransactionError::Domain(error) => error,
@@ -420,13 +439,10 @@ pub(crate) fn expire_bus_leases(
 fn expire_in_transaction(
     connection: &mut SqliteConnection,
     now_ms: i64,
-    batch_limit: Option<u32>,
+    batch_limit: u32,
 ) -> core::result::Result<u32, SqlTransactionError> {
     advance_clock(connection, now_ms)?;
-    let limit = match batch_limit {
-        Some(limit) => i64::from(limit),
-        None => i64::MAX,
-    };
+    let limit = i64::from(batch_limit);
     diesel::sql_query("UPDATE bus_deliveries SET state = CASE WHEN attempts >= ? THEN 'dead' ELSE 'pending' END, lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
         .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
         .bind::<BigInt, _>(now_ms)

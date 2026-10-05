@@ -36,7 +36,8 @@ use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, require_current_migrations};
 use crate::sql::open::{
-    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
+    GuiOwnerLock, acquire_gui_owner_lock, open_migrated, restrict_sidecars, sidecar_path,
+    sql_database_path, with_migration_lock,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
@@ -112,6 +113,7 @@ type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 
 struct WorkerState {
     connection: Option<SqliteConnection>,
+    gui_owner_lock: Option<GuiOwnerLock>,
     path: PathBuf,
     closed: bool,
     schema_policy: SchemaPolicy,
@@ -149,6 +151,7 @@ impl WorkerState {
         };
         self.connection = None;
         self.closed = true;
+        self.gui_owner_lock = None;
         flushed
     }
 
@@ -170,7 +173,8 @@ thread_local! {
 }
 
 pub struct SqlStore {
-    sender: mpsc::Sender<Job>,
+    sender: Option<mpsc::Sender<Job>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
@@ -256,7 +260,7 @@ fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()>
 }
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    let (mut connection, path) = open_app_connection(app_data_dir)?;
+    let (mut connection, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
     let swept_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -268,7 +272,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         )
     })?;
     store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
-    start_store(connection, path, SchemaPolicy::Migrate)
+    start_store(connection, path, SchemaPolicy::Migrate, Some(gui_owner_lock))
 }
 
 // see NGG-471: peers must not sweep the GUI's in-flight drafts.
@@ -293,7 +297,7 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         restrict_sidecars(&path)?;
         Ok(connection)
     })?;
-    start_store(connection, path, SchemaPolicy::RequireCurrent)
+    start_store(connection, path, SchemaPolicy::RequireCurrent, None)
 }
 
 fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
@@ -316,26 +320,35 @@ fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
     Ok(connection)
 }
 
-fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
+fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf, GuiOwnerLock)> {
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
+    let gui_owner_lock = acquire_gui_owner_lock(&path)?;
     let connection = open_migrated(&path)?;
-    Ok((connection, path))
+    Ok((connection, path, gui_owner_lock))
 }
 
 fn start_store(
     connection: SqliteConnection,
     path: PathBuf,
     schema_policy: SchemaPolicy,
+    gui_owner_lock: Option<GuiOwnerLock>,
 ) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
-    spawn_worker(
+    let worker = spawn_worker(
         receiver,
-        WorkerState { connection: Some(connection), path, closed: false, schema_policy },
+        WorkerState {
+            connection: Some(connection),
+            gui_owner_lock,
+            path,
+            closed: false,
+            schema_policy,
+        },
     )?;
     Ok(SqlStore {
-        sender,
+        sender: Some(sender),
+        worker: Some(worker),
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
@@ -346,7 +359,10 @@ fn start_store(
     })
 }
 
-fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Result<()> {
+fn spawn_worker(
+    mut receiver: mpsc::Receiver<Job>,
+    mut state: WorkerState,
+) -> Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name(SQL_WORKER_THREAD_NAME.to_string())
         .spawn(move || {
@@ -355,8 +371,18 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
                 job(&mut state);
             }
         })
-        .map(drop)
         .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+impl Drop for SqlStore {
+    fn drop(&mut self) {
+        self.sender = None;
+        if let Some(worker) = self.worker.take() {
+            if worker.thread().id() != std::thread::current().id() {
+                drop(worker.join());
+            }
+        }
+    }
 }
 
 impl GuiBusStore {
@@ -2225,7 +2251,10 @@ impl SqlStore {
     fn dispatch(&self, job: Job) -> Result<()> {
         #[cfg(feature = "test-support")]
         self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
-        match self.sender.try_send(job) {
+        let sender = self.sender.as_ref().ok_or_else(|| {
+            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
+        })?;
+        match sender.try_send(job) {
             Ok(()) => Ok(()),
             Err(dispatch_error) => {
                 #[cfg(feature = "test-support")]

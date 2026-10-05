@@ -17,6 +17,7 @@ CREATE TABLE bus_deliveries (
 );
 
 CREATE INDEX bus_deliveries_claim ON bus_deliveries(recipient_id, state, message_seq);
+CREATE INDEX bus_deliveries_expiry ON bus_deliveries(state, leased_until_ms);
 CREATE INDEX bus_deliveries_message ON bus_deliveries(message_id);
 
 CREATE TABLE bus_clock_state (

@@ -30,10 +30,10 @@ mod core_commands;
 mod credential_file_error;
 #[path = "../delete_remote_branch_contract.rs"]
 mod delete_remote_branch_contract;
-#[path = "../dependency_corpus_sync.rs"]
-mod dependency_corpus_sync;
 #[path = "../dependency_corpus_scheduler.rs"]
 mod dependency_corpus_scheduler;
+#[path = "../dependency_corpus_sync.rs"]
+mod dependency_corpus_sync;
 #[path = "../dependency_insights_ipc.rs"]
 mod dependency_insights_ipc;
 #[path = "../desktop_git_config_credentials.rs"]

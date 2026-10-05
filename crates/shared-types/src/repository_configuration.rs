@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::RepositoryConfigurationRejection as Rejection;
 use specta::Type;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
@@ -55,17 +55,6 @@ const HTTP_PROXY_PREFIX: &str = "http://127.0.0.1:";
 const IPV6_HTTP_PROXY_PREFIX: &str = "http://[::1]:";
 const LEGACY_REPOSITORY_CONFIGURATION_SCHEMA_VERSION: u16 = 1;
 const DIGEST_READ_CHUNK_BYTES: usize = 8192;
-const RAW_SECRET_ARGUMENT_MARKERS: &[&str] = &[
-    "TOKEN",
-    "SECRET",
-    "PASSWORD",
-    "PASSWD",
-    "API_KEY",
-    "APIKEY",
-    "PRIVATE_KEY",
-    "CREDENTIAL",
-    "AUTH",
-];
 const USER_EXECUTABLE_MODE_BIT: u32 = 0o100;
 const FIELD_LAYERS: &str = "layers";
 const FIELD_BRANCH_NAME: &str = "branchName";
@@ -337,6 +326,7 @@ pub enum McpServerTransport {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(into = "String")]
+#[specta(transparent)]
 pub struct McpSecretReference(String);
 
 impl McpSecretReference {
@@ -454,20 +444,8 @@ fn valid_proxy_url(value: &str) -> Result<()> {
 }
 
 fn contains_raw_secret(value: &str) -> bool {
-    let argument = value.trim_start();
-    let argument = match argument.strip_prefix("export ") {
-        Some(exported) => exported,
-        None => argument,
-    };
-    let argument = match argument.strip_prefix("--") {
-        Some(option) => option,
-        None => argument,
-    };
-    let key = argument.split_once('=').or_else(|| argument.split_once(':')).map(|(key, _)| key);
-    key.is_some_and(|key| {
-        let key = key.to_ascii_uppercase();
-        RAW_SECRET_ARGUMENT_MARKERS.iter().any(|marker| key.contains(marker))
-    }) || value.contains('@') && value.contains("://")
+    crate::agent_tooling::contains_credential_assignment(value)
+        || value.contains('@') && value.contains("://")
 }
 
 fn repository_executable_path(value: &str) -> Option<&str> {
@@ -569,12 +547,13 @@ fn digest_executable_file(hasher: &mut Sha256, file: &mut std::fs::File) -> Resu
         hasher.update(&buffer[..read]);
     }
     hasher.update((count as u64).to_be_bytes());
+    file.rewind().map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
     Ok(())
 }
 
-struct RepositoryResources {
-    executable: Option<std::fs::File>,
-    _workdir: Option<OwnedFd>,
+pub struct RepositoryResources {
+    pub executable: Option<std::fs::File>,
+    pub workdir: Option<OwnedFd>,
 }
 
 impl McpServerDefinition {
@@ -605,9 +584,11 @@ impl McpServerDefinition {
                 max: MAX_MCP_ARGUMENTS,
             });
         }
-        for arg in &self.args {
+        for (index, arg) in self.args.iter().enumerate() {
             valid_bounded_text(arg, FIELD_MCP_ARGS, MAX_MCP_ARGUMENT_BYTES)?;
-            if contains_raw_secret(arg) {
+            if contains_raw_secret(arg)
+                || index + 1 < self.args.len() && crate::agent_tooling::is_credential_flag(arg)
+            {
                 return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_ARGS });
             }
         }
@@ -629,9 +610,8 @@ impl McpServerDefinition {
         Ok(())
     }
 
-    pub fn validate_in_repository(&self, root: &Path) -> Result<()> {
-        self.open_repository_resources(root)?;
-        Ok(())
+    pub fn validate_in_repository(&self, root: &Path) -> Result<RepositoryResources> {
+        self.open_repository_resources(root)
     }
 
     fn open_repository_resources(&self, root: &Path) -> Result<RepositoryResources> {
@@ -665,11 +645,15 @@ impl McpServerDefinition {
             }
             None => None,
         };
-        Ok(RepositoryResources { executable, _workdir: workdir })
+        Ok(RepositoryResources { executable, workdir })
     }
 
     pub fn definition_digest(&self, root: &Path) -> Result<String> {
         let mut resources = self.open_repository_resources(root)?;
+        self.digest_with_resources(&mut resources)
+    }
+
+    fn digest_with_resources(&self, resources: &mut RepositoryResources) -> Result<String> {
         let mut hasher = Sha256::new();
         digest_part(&mut hasher, &self.id);
         digest_part(
@@ -705,22 +689,29 @@ impl McpServerDefinition {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
-    pub fn is_activated_by(
+    pub fn activated_resources(
         &self,
         activation: &crate::agent_tooling::McpServerActivation,
         repository_identity: &str,
         root: &Path,
-    ) -> Result<bool> {
+    ) -> Result<Option<RepositoryResources>> {
         if self.transport == McpServerTransport::GuestStreamableHttp
             || repository_executable_path(&self.executable).is_none()
         {
-            return Ok(false);
+            return Ok(None);
         }
-        let digest = self.definition_digest(root)?;
-        Ok(activation.active
-            && activation.repository_identity == repository_identity
-            && activation.server_id == self.id
-            && activation.definition_digest == digest)
+        if !activation.active
+            || activation.repository_identity != repository_identity
+            || activation.server_id != self.id
+        {
+            return Ok(None);
+        }
+        let mut resources = self.open_repository_resources(root)?;
+        let digest = self.digest_with_resources(&mut resources)?;
+        if activation.definition_digest != digest {
+            return Ok(None);
+        }
+        Ok(Some(resources))
     }
 }
 

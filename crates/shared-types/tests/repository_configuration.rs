@@ -25,6 +25,8 @@ const MATCH_CASE_FLOOR: usize = 8;
 const REPOSITORY_IDENTITY: &str = "repository-1";
 const RAW_SECRET_ARGUMENT_CASE_FLOOR: usize = 8;
 const LITERAL_ARGUMENT_CASE_FLOOR: usize = 2;
+const SPLIT_CREDENTIAL_CASE_FLOOR: usize = 3;
+const MULTI_CASE_FLOOR: usize = 3;
 const EXECUTABLE_MODE: u32 = 0o700;
 const NON_EXECUTABLE_MODE: u32 = 0o600;
 
@@ -658,6 +660,15 @@ fn named_secret_arguments_are_refused_without_rejecting_literal_arguments() {
         let encoded = serde_json::to_value(server).expect("serialize server");
         assert!(serde_json::from_value::<McpServerDefinition>(encoded).is_err());
     }
+    let split_flags = ["--token", "--api_key", "--private-key", "--cookie"];
+    assert!(split_flags.len() >= SPLIT_CREDENTIAL_CASE_FLOOR);
+    for flag in split_flags {
+        let mut server = stdio_server();
+        server.args = vec![flag.to_owned(), "literal-secret".to_owned()];
+        assert!(server.validate().is_err(), "accepted {flag}");
+        let encoded = serde_json::to_value(server).expect("serialize server");
+        assert!(serde_json::from_value::<McpServerDefinition>(encoded).is_err());
+    }
     let literals = ["--mode=secret", "report: bearer summary", "--read-only"];
     assert!(literals.len() >= LITERAL_ARGUMENT_CASE_FLOOR);
     for argument in literals {
@@ -671,7 +682,7 @@ fn named_secret_arguments_are_refused_without_rejecting_literal_arguments() {
 fn server_definitions_reject_duplicate_ids_and_wildcards() {
     let server = stdio_server();
     let servers = vec![server.clone(), server.clone()];
-    assert_eq!(servers.len(), 2);
+    assert!(servers.len() > 1);
     let duplicate = RepositoryConfiguration::new_with_servers(
         ConfigurationScope::Repository,
         Vec::new(),
@@ -697,7 +708,7 @@ fn server_definitions_reject_duplicate_ids_and_wildcards() {
 fn server_definitions_reject_path_escape_and_unapproved_network_targets() {
     let mut server = stdio_server();
     let escaped = ["../server", "/absolute/server", "tools/../server", "tools\\server"];
-    assert_eq!(escaped.len(), 4);
+    assert!(escaped.len() >= MULTI_CASE_FLOOR);
     for executable in escaped {
         server.executable = executable.to_owned();
         assert!(server.validate().is_err(), "accepted {executable}");
@@ -722,7 +733,7 @@ fn server_definitions_reject_path_escape_and_unapproved_network_targets() {
         "http://127.0.0.1:4317/proxy?secret=x",
         "http://127.0.0.1:4317/proxy#fragment",
     ];
-    assert_eq!(rejected_urls.len(), 4);
+    assert!(rejected_urls.len() >= MULTI_CASE_FLOOR);
     for url in rejected_urls {
         server.executable = url.to_owned();
         assert!(server.validate().is_err(), "accepted {url}");
@@ -828,8 +839,9 @@ fn changed_server_definition_invalidates_activation_digest() {
     };
     assert!(
         original
-            .is_activated_by(&activation, REPOSITORY_IDENTITY, root.path())
+            .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
             .expect("activation")
+            .is_some()
     );
 
     let mut variants = Vec::new();
@@ -845,19 +857,21 @@ fn changed_server_definition_invalidates_activation_digest() {
     let mut workdir = original.clone();
     workdir.workdir = Some("other".to_owned());
     variants.push(workdir);
-    assert_eq!(variants.len(), 4);
+    assert!(variants.len() >= MULTI_CASE_FLOOR);
     for changed in &variants {
         assert!(
-            !changed
-                .is_activated_by(&activation, REPOSITORY_IDENTITY, root.path())
+            changed
+                .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
                 .expect("comparison")
+                .is_none()
         );
     }
     std::fs::write(root.path().join("tools/server"), "changed").expect("changed executable");
     assert!(
-        !original
-            .is_activated_by(&activation, REPOSITORY_IDENTITY, root.path())
+        original
+            .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
             .expect("file content comparison")
+            .is_none()
     );
 
     let mut proxy = stdio_server();
@@ -872,10 +886,40 @@ fn changed_server_definition_invalidates_activation_digest() {
     };
     proxy.executable = "http://127.0.0.1:4317/other".to_owned();
     assert!(
-        !proxy
-            .is_activated_by(&proxy_activation, REPOSITORY_IDENTITY, root.path())
+        proxy
+            .activated_resources(&proxy_activation, REPOSITORY_IDENTITY, root.path())
             .expect("endpoint")
+            .is_none()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn activation_retains_executable_across_symlink_swap() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let outside = tempfile::tempdir().expect("outside fixture");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    write_executable(&root.path().join("tools/server"), "safe");
+    write_executable(&outside.path().join("server"), "outside");
+    let server = stdio_server();
+    let activation = McpServerActivation {
+        repository_identity: REPOSITORY_IDENTITY.to_owned(),
+        server_id: SERVER.to_owned(),
+        definition_digest: server.definition_digest(root.path()).expect("definition digest"),
+        active: true,
+        updated_at_ms: 1,
+    };
+    let resources = server
+        .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
+        .expect("activation")
+        .expect("activated resources");
+    assert!(resources.workdir.is_some());
+    let mut executable = resources.executable.expect("retained executable");
+    std::fs::rename(root.path().join("tools"), root.path().join("held")).expect("rename directory");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("tools")).expect("swap in symlink");
+    let mut contents = String::new();
+    executable.read_to_string(&mut contents).expect("read retained executable");
+    assert_eq!(contents, "safe");
 }
 
 #[test]
@@ -895,9 +939,10 @@ fn guest_image_commands_and_unapproved_proxy_routes_cannot_activate() {
         updated_at_ms: 1,
     };
     assert!(
-        !command
-            .is_activated_by(&command_activation, REPOSITORY_IDENTITY, root.path())
+        command
+            .activated_resources(&command_activation, REPOSITORY_IDENTITY, root.path())
             .expect("command activation")
+            .is_none()
     );
 
     let mut proxy = stdio_server();
@@ -914,9 +959,10 @@ fn guest_image_commands_and_unapproved_proxy_routes_cannot_activate() {
         updated_at_ms: 1,
     };
     assert!(
-        !proxy
-            .is_activated_by(&proxy_activation, REPOSITORY_IDENTITY, root.path())
+        proxy
+            .activated_resources(&proxy_activation, REPOSITORY_IDENTITY, root.path())
             .expect("proxy activation")
+            .is_none()
     );
 }
 

@@ -240,6 +240,7 @@ pub enum StackImportVerificationReason {
     NoMatchingAccount,
     NoMatchingRepository,
     NoMatchingRequest,
+    BaseMismatch,
     Ambiguous,
     ProviderUnavailable,
     RateLimited,

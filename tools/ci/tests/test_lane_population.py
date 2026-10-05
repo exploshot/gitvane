@@ -20,7 +20,13 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
-        self.assertEqual(module.ADDITIONAL_TESTS, (('gitvane-core', 'stack_land', 22),))
+        self.assertEqual(
+            module.ADDITIONAL_TESTS,
+            (
+                ('gitvane-core', 'stack_land', 22),
+                ('gitvane-core', 'stack_import_binding', 23),
+            ),
+        )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
         names = re.findall(
             r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
@@ -30,6 +36,16 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],
+        )
+        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_import_binding.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertEqual(len(names), 23)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 682))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '47a875964ab130a130df04f58cad00eda714a24ef5786aafeb0fd1f24a3c20f0')

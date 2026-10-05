@@ -228,6 +228,18 @@ pub fn bind_import_hints_to_stacks(
                 continue;
             }
             found_branches.push(node.branch_name.clone());
+            let Some(parent) = stack
+                .edges
+                .iter()
+                .find(|edge| edge.child_branch == node.branch_name && edge.primary)
+                .map(|edge| edge.parent_branch.as_str())
+            else {
+                issues.extend(issues_for_hints(
+                    &node_hints.into_iter().cloned().collect::<Vec<_>>(),
+                    StackImportVerificationReason::NoMatchingRequest,
+                ));
+                continue;
+            };
             let branch_name = node.branch_name.as_str();
             let tip_oid = node.tip_oid.as_str();
             let mut matches: Vec<(&StackImportBindingHint, &StackImportProviderObservation)> =
@@ -260,6 +272,10 @@ pub fn bind_import_hints_to_stacks(
                         })
                     })
                     .collect();
+            let base_mismatch = matches
+                .iter()
+                .any(|(_, observation)| observation.request.target.ref_name != parent);
+            matches.retain(|(_, observation)| observation.request.target.ref_name == parent);
             matches.sort_by(|(_, left), (_, right)| {
                 (
                     left.request.number,
@@ -332,6 +348,8 @@ pub fn bind_import_hints_to_stacks(
             } else {
                 let reason = if matches.len() > 1 {
                     StackImportVerificationReason::Ambiguous
+                } else if matches.is_empty() && base_mismatch {
+                    StackImportVerificationReason::BaseMismatch
                 } else {
                     StackImportVerificationReason::NoMatchingRequest
                 };

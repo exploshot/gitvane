@@ -16,6 +16,14 @@ pub enum StackRejection {
     LandBindingMissing { branch_name: String },
     #[error("stack branch '{branch_name}' matches more than one provider pull request")]
     ProviderBindingAmbiguous { branch_name: String },
+    #[error(
+        "provider pull request for '{branch_name}' targets '{observed_base}', expected primary parent '{expected_base}'"
+    )]
+    ProviderBindingBaseMismatch {
+        branch_name: String,
+        expected_base: String,
+        observed_base: String,
+    },
     #[error("provider '{provider}' cannot remove a pull request from a native stack")]
     LandProviderUnsupported { provider: String },
     #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]

@@ -118,6 +118,46 @@ pub fn preview_stack_provider_binding_impl(
     for node in &original.nodes {
         if issues.iter().any(|issue| {
             issue.hint.branch_name == node.branch_name
+                && issue.reason == StackImportVerificationReason::BaseMismatch
+        }) {
+            let expected_base = original
+                .edges
+                .iter()
+                .find(|edge| edge.child_branch == node.branch_name && edge.primary)
+                .map(|edge| edge.parent_branch.as_str())
+                .ok_or_else(|| Error::Stack {
+                    reason: StackRejection::ParentlessNode {
+                        branch_name: node.branch_name.clone(),
+                    },
+                })?;
+            let observed_base = observations
+                .iter()
+                .find(|observation| {
+                    observation.request.source.ref_name == node.branch_name
+                        && observation.request.head_oid == node.tip_oid
+                        && observation.request.target.ref_name != expected_base
+                        && issues.iter().any(|issue| {
+                            issue.reason == StackImportVerificationReason::BaseMismatch
+                                && issue.hint.branch_name == node.branch_name
+                                && issue.hint.change_request_number == observation.request.number
+                        })
+                })
+                .map(|observation| observation.request.target.ref_name.clone())
+                .ok_or_else(|| Error::Stack {
+                    reason: StackRejection::LandBindingMissing {
+                        branch_name: node.branch_name.clone(),
+                    },
+                })?;
+            return Err(Error::Stack {
+                reason: StackRejection::ProviderBindingBaseMismatch {
+                    branch_name: node.branch_name.clone(),
+                    expected_base: expected_base.to_owned(),
+                    observed_base,
+                },
+            });
+        }
+        if issues.iter().any(|issue| {
+            issue.hint.branch_name == node.branch_name
                 && issue.reason == StackImportVerificationReason::Ambiguous
         }) {
             return Err(Error::Stack {

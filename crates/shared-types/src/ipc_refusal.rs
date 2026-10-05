@@ -673,6 +673,8 @@ pub enum IpcStackRefusal {
     LandTrunkUnavailable,
     LandHeadsOutsideTrunk,
     LandBindingMissing,
+    ProviderBindingAmbiguous,
+    ProviderBindingBaseMismatch,
     LandProviderUnsupported,
     LandPreviewStale,
     LandSourceRepositoryMismatch,
@@ -784,6 +786,12 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
                 Self::LandHeadsOutsideTrunk
             }
             shared_errors::StackRejection::LandBindingMissing { .. } => Self::LandBindingMissing,
+            shared_errors::StackRejection::ProviderBindingAmbiguous { .. } => {
+                Self::ProviderBindingAmbiguous
+            }
+            shared_errors::StackRejection::ProviderBindingBaseMismatch { .. } => {
+                Self::ProviderBindingBaseMismatch
+            }
             shared_errors::StackRejection::LandProviderUnsupported { .. } => {
                 Self::LandProviderUnsupported
             }

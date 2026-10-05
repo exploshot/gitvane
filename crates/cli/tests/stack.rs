@@ -1832,6 +1832,35 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
 }
 
 #[test]
+fn bind_provider_preview_reports_the_node_and_mismatched_base() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let observed_base = "release";
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(&stacked.node_branch, observed_base, tip, BIND_OPEN_PR_NUMBER),
+    ]);
+    let (store, provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let result =
+        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Stack {
+            reason: shared_errors::StackRejection::ProviderBindingBaseMismatch {
+                branch_name,
+                expected_base,
+                observed_base: actual_base,
+            },
+        }) if branch_name == stacked.node_branch
+            && expected_base == stacked.trunk_branch
+            && actual_base == observed_base
+    ));
+}
+
+#[test]
 fn bind_provider_preview_refuses_a_fork_head() {
     use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
 

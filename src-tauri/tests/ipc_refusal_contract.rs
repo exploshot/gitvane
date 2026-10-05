@@ -7,7 +7,7 @@ use shared_errors::{
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 99;
+const STACK_REFUSAL_VARIANTS: usize = 101;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
@@ -550,6 +550,26 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
     for (reason, wire_reason) in land_cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }
+    assert_mapping(
+        Error::Stack {
+            reason: Reason::ProviderBindingAmbiguous { branch_name: "private-branch".into() },
+        },
+        IpcErrorCode::Stack,
+        "stack",
+        "providerBindingAmbiguous",
+    );
+    assert_mapping(
+        Error::Stack {
+            reason: Reason::ProviderBindingBaseMismatch {
+                branch_name: "private-branch".into(),
+                expected_base: "private-parent".into(),
+                observed_base: "private-observed".into(),
+            },
+        },
+        IpcErrorCode::Stack,
+        "stack",
+        "providerBindingBaseMismatch",
+    );
     assert_mapping(
         Error::Stack { reason: Reason::StackSyncStale { stack_id: "private-stack".into() } },
         IpcErrorCode::Stack,

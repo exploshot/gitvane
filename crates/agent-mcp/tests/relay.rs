@@ -104,6 +104,13 @@ fn wire(messages: &[Value]) -> Vec<u8> {
     bytes
 }
 
+fn wire_raw(raw: &[u8]) -> Vec<u8> {
+    let mut bytes = wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]);
+    bytes.extend_from_slice(raw);
+    bytes.push(b'\n');
+    bytes
+}
+
 fn hello(run: AgentRunId, fence: u64, vm: &str, nonce: [u8; 32]) -> Value {
     json!({"runId":run,"fence":fence,"vmId":vm,"nonce":nonce})
 }
@@ -565,20 +572,17 @@ async fn duplicate_tool_name_is_audited_before_rmcp_decodes() {
     let authority = FakeAuthority::new(ToolDecision::Allowed);
     let executor = FakeExecutor::default();
     let audit = FakeAudit::default();
-    let mut bytes = wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]);
-    bytes.extend_from_slice(DUPLICATE_NAME_CALL);
-    bytes.push(b'\n');
-    let channel = FakeChannel::new(run(), vm(), bytes);
+    let channel = FakeChannel::new(run(), vm(), wire_raw(DUPLICATE_NAME_CALL));
     let observed = channel.clone();
     server(authority.clone(), executor.clone(), audit.clone())
         .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
-    assert_eq!(authority.calls.lock().await.len(), 1);
+    assert!(authority.calls.lock().await.is_empty());
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].tool(), "repository_status");
+    assert_eq!(records[0].tool(), "unknown_tool");
     assert_eq!(
         records[0].decision(),
         ToolDecision::Denied { source: ToolDecisionSource::Validation }
@@ -587,6 +591,90 @@ async fn duplicate_tool_name_is_audited_before_rmcp_decodes() {
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[1]["id"], 2);
     assert_eq!(replies[1]["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn duplicate_method_with_tool_call_is_audited_and_refused() {
+    const DUPLICATE_METHOD: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","method":"ping","params":{"name":"repository_status","arguments":{}}}"#;
+    let authority = FakeAuthority::new(ToolDecision::Allowed);
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(DUPLICATE_METHOD));
+    let observed = channel.clone();
+    server(authority.clone(), executor.clone(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert!(authority.calls.lock().await.is_empty());
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[1]["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn distinct_duplicate_tool_names_are_audited_as_unknown() {
+    const DUPLICATE_NAMES: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","name":"commit_diff","arguments":{}}}"#;
+    let authority = FakeAuthority::new(ToolDecision::Allowed);
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(DUPLICATE_NAMES));
+    server(authority.clone(), executor.clone(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert!(authority.calls.lock().await.is_empty());
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
+}
+
+#[tokio::test]
+async fn duplicate_id_tool_call_is_audited_without_a_reply() {
+    const DUPLICATE_ID: &[u8] = br#"{"jsonrpc":"2.0","id":2,"id":3,"method":"tools/call","params":{"name":"repository_status","arguments":{}}}"#;
+    let authority = FakeAuthority::new(ToolDecision::Allowed);
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(DUPLICATE_ID));
+    let observed = channel.clone();
+    server(authority.clone(), executor.clone(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert!(authority.calls.lock().await.is_empty());
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+    assert_eq!(observed.replies().await.len(), 1);
+}
+
+#[tokio::test]
+async fn duplicate_non_tool_params_are_refused_without_forwarding() {
+    const DUPLICATE_PARAMS: &[u8] =
+        br#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{},"params":{}}"#;
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(DUPLICATE_PARAMS));
+    let observed = channel.clone();
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert!(audit.0.lock().await.is_empty());
+    assert_eq!(observed.replies().await.len(), 1);
 }
 
 #[tokio::test]

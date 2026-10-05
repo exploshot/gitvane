@@ -10,6 +10,7 @@ use rmcp::model::{
 };
 use rmcp::service::{QuitReason, RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -19,6 +20,8 @@ use shared_types::agent_tooling::{
 };
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +38,140 @@ const UNKNOWN_TOOL: &str = "unknown_tool";
 const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_REJECTED: &str = "tool result rejected";
+const TOOL_CALL_METHOD: &str = "tools/call";
+
+struct RawMessage {
+    ambiguous: bool,
+    tool_call: bool,
+    id: Option<Value>,
+}
+
+struct RawParams {
+    duplicate: bool,
+}
+
+impl<'de> Deserialize<'de> for RawMessage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct RawMessageVisitor;
+
+        impl<'de> Visitor<'de> for RawMessageVisitor {
+            type Value = RawMessage;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON-RPC object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let mut seen = HashSet::new();
+                let mut message = RawMessage { ambiguous: false, tool_call: false, id: None };
+                while let Some(key) = map.next_key::<String>()? {
+                    let duplicate = !seen.insert(key.clone());
+                    message.ambiguous |= duplicate;
+                    match key.as_str() {
+                        "method" => {
+                            let value = map.next_value::<Value>()?;
+                            message.tool_call |= value.as_str() == Some(TOOL_CALL_METHOD);
+                        }
+                        "params" => {
+                            message.ambiguous |= map.next_value::<RawParams>()?.duplicate;
+                        }
+                        "id" => {
+                            let value = map.next_value::<Value>()?;
+                            if duplicate {
+                                message.id = None;
+                            } else {
+                                message.id = Some(value);
+                            }
+                        }
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(message)
+            }
+        }
+
+        deserializer.deserialize_map(RawMessageVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for RawParams {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct RawParamsVisitor;
+
+        impl<'de> Visitor<'de> for RawParamsVisitor {
+            type Value = RawParams;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("JSON parameters")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let mut seen = HashSet::new();
+                let mut duplicate = false;
+                while let Some(key) = map.next_key::<String>()? {
+                    duplicate |= !seen.insert(key);
+                    map.next_value::<IgnoredAny>()?;
+                }
+                Ok(RawParams { duplicate })
+            }
+
+            fn visit_seq<S: SeqAccess<'de>>(
+                self,
+                mut sequence: S,
+            ) -> std::result::Result<Self::Value, S::Error> {
+                while sequence.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_bool<E: serde::de::Error>(
+                self,
+                _: bool,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                _: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_string<E: serde::de::Error>(
+                self,
+                _: String,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+                Ok(RawParams { duplicate: false })
+            }
+        }
+
+        deserializer.deserialize_any(RawParamsVisitor)
+    }
+}
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -244,8 +381,22 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
     let (response_id_sender, mut response_id_receiver) = mpsc::unbounded_channel();
     let requests = async {
         while let Some(line) = reader.line().await? {
+            let raw: RawMessage = serde_json::from_slice(&line)
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
             let request: Value = serde_json::from_slice(&line)
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            if raw.ambiguous {
+                if raw.tool_call {
+                    let result = handler.audit_malformed(&request, &line, true).await?;
+                    if let Some(id) = raw.id {
+                        let response =
+                            serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
+                                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+                        request_sender.send(&response).await?;
+                    }
+                }
+                continue;
+            }
             let decoded = serde_json::from_slice::<ClientJsonRpcMessage>(&line);
             let typed_call = matches!(
                 &decoded,
@@ -263,8 +414,10 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                 }
                 Err(_) => InboundMessage::Malformed,
             };
-            if request.get("method").and_then(Value::as_str) == Some("tools/call") && !typed_call {
-                let result = handler.audit_malformed(&request, &line).await?;
+            if request.get("method").and_then(Value::as_str) == Some(TOOL_CALL_METHOD)
+                && !typed_call
+            {
+                let result = handler.audit_malformed(&request, &line, false).await?;
                 if let Some(id) = request.get("id") {
                     let response =
                         serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
@@ -360,22 +513,32 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         Ok(sequence)
     }
 
-    async fn audit_malformed(&self, request: &Value, raw: &[u8]) -> Result<CallToolResult> {
+    async fn audit_malformed(
+        &self,
+        request: &Value,
+        raw: &[u8],
+        ambiguous: bool,
+    ) -> Result<CallToolResult> {
         let start = Instant::now();
         let sequence = self.next_sequence()?;
-        let name = request
-            .get("params")
-            .and_then(Value::as_object)
-            .and_then(|params| params.get("name"))
-            .and_then(Value::as_str)
-            .filter(|name| valid_tool_name(name));
+        let name = if ambiguous {
+            None
+        } else {
+            request
+                .get("params")
+                .and_then(Value::as_object)
+                .and_then(|params| params.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| valid_tool_name(name))
+        };
         let name = match name {
             Some(name) => name,
             None => UNKNOWN_TOOL,
         };
         let decision = match named_tool(name) {
             Some(tool)
-                if raw.len() <= MAX_TOOL_PAYLOAD_BYTES
+                if !ambiguous
+                    && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
                     && self.grant.approved_tools().contains(&tool) =>
             {
                 match self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await? {

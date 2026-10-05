@@ -1,11 +1,14 @@
+use diesel::connection::SimpleConnection;
 use diesel::migration::MigrationSource;
 use diesel_migrations::MigrationHarness;
 use serde_json::json;
+use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
-use shared_types::agent_tooling::{GitVaneTool, ToolApproval, ToolApprovalScope};
+use shared_types::agent_tooling::{GitVaneTool, RunToolGrant, ToolApproval, ToolApprovalScope};
 use store::{
     MIGRATIONS, get_tool_approval_scope, matching_tool_approvals, open_app_sql_store,
-    put_tool_approval, revoke_tool_approval, set_tool_approval_scope,
+    put_tool_approval, revoke_tool_approval, set_tool_approval_policy_digest,
+    set_tool_approval_scope,
 };
 
 use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
@@ -20,6 +23,13 @@ const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const CHANGED_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FIRST_RUN_SEED: u8 = 1;
 const SECOND_RUN_SEED: u8 = 2;
+const GRANT_FENCE: u64 = 1;
+const GRANT_EXPIRY_MS: i64 = 1_700_000_000_000;
+const REJECT_SCOPE_UPDATE: &str = "CREATE TRIGGER reject_scope_update BEFORE UPDATE OF scope ON mcp_approval_scope BEGIN SELECT RAISE(ABORT, 'scope update rejected'); END";
+
+fn activate(runtime: &tokio::runtime::Runtime, store: &store::SqlStore, digest: &str) {
+    runtime.block_on(set_tool_approval_policy_digest(store, digest)).expect("policy activated");
+}
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().build().expect("runtime")
@@ -102,6 +112,7 @@ fn global_approval_matches_across_runs_and_repositories() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
     let approval = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
     runtime.block_on(put_tool_approval(&store, &approval)).expect("approval stored");
     let first = runtime
@@ -115,10 +126,34 @@ fn global_approval_matches_across_runs_and_repositories() {
 }
 
 #[test]
+fn stored_approval_suppresses_prompt_without_execution_grant() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    let approval = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, &approval)).expect("approval stored");
+    let prompt_suppressed: Vec<GitVaneTool> = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("prompt suppression lookup");
+    let execution_grant = RunToolGrant::new(
+        run(FIRST_RUN_SEED),
+        GRANT_FENCE,
+        DIGEST.to_owned(),
+        Vec::new(),
+        GRANT_EXPIRY_MS,
+    )
+    .expect("separate execution grant");
+    assert_eq!(prompt_suppressed, vec![GitVaneTool::CommitDiff]);
+    assert!(!execution_grant.approved_tools().contains(&GitVaneTool::CommitDiff));
+}
+
+#[test]
 fn repository_approval_matches_only_its_repository() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
     runtime
         .block_on(set_tool_approval_scope(&store, ToolApprovalScope::PerRepository))
         .expect("scope set");
@@ -139,6 +174,7 @@ fn run_approval_matches_only_its_run_and_repository() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
     runtime
         .block_on(set_tool_approval_scope(&store, ToolApprovalScope::PerRun))
         .expect("scope set");
@@ -163,6 +199,7 @@ fn narrowing_scope_revokes_broader_approvals_and_rejects_stale_writes() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
     let global = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
     runtime.block_on(put_tool_approval(&store, &global)).expect("global approval");
     runtime
@@ -192,10 +229,35 @@ fn narrowing_scope_revokes_broader_approvals_and_rejects_stale_writes() {
 }
 
 #[test]
+fn failed_scope_update_preserves_prior_scope_and_approvals() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    let global = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, &global)).expect("global approval");
+    let mut connection = open_in(directory.path());
+    connection.batch_execute(REJECT_SCOPE_UPDATE).expect("failure trigger installed");
+    let failure = runtime
+        .block_on(set_tool_approval_scope(&store, ToolApprovalScope::PerRepository))
+        .expect_err("scope update rejected");
+    assert!(matches!(failure, Error::Store { .. }));
+    assert_eq!(
+        runtime.block_on(get_tool_approval_scope(&store)).expect("scope"),
+        ToolApprovalScope::Global
+    );
+    let retained = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("prior approval");
+    assert_eq!(retained, vec![GitVaneTool::CommitDiff]);
+}
+
+#[test]
 fn explicit_revocation_removes_only_the_selected_tool() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
     let first = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
     let second = approval(ToolApprovalScope::Global, GitVaneTool::RepositoryStatus);
     runtime.block_on(put_tool_approval(&store, &first)).expect("first approval");
@@ -212,12 +274,40 @@ fn changed_digest_prunes_old_approval_so_it_cannot_revive() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
     let approval = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
     runtime.block_on(put_tool_approval(&store, &approval)).expect("approval stored");
+    activate(&runtime, &store, CHANGED_DIGEST);
     let changed = runtime
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, CHANGED_DIGEST))
         .expect("changed policy lookup");
     assert!(changed.is_empty());
+    activate(&runtime, &store, DIGEST);
+    let restored = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("restored policy lookup");
+    assert!(restored.is_empty());
+}
+
+#[test]
+fn policy_digest_round_trip_without_lookup_revokes_old_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    let approval = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, &approval)).expect("approval stored");
+    let prior = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("prior approval");
+    assert_eq!(prior, vec![GitVaneTool::CommitDiff]);
+    activate(&runtime, &store, CHANGED_DIGEST);
+    let stale = runtime.block_on(put_tool_approval(&store, &approval));
+    assert!(matches!(
+        stale,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    activate(&runtime, &store, DIGEST);
     let restored = runtime
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
         .expect("restored policy lookup");
@@ -229,6 +319,7 @@ fn configured_scope_and_approval_survive_reopen() {
     let directory = scratch();
     let runtime = runtime();
     let store = open_app_sql_store(directory.path()).expect("store opened");
+    activate(&runtime, &store, DIGEST);
     runtime
         .block_on(set_tool_approval_scope(&store, ToolApprovalScope::PerRepository))
         .expect("scope set");

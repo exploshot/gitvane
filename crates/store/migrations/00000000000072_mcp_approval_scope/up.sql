@@ -1,6 +1,10 @@
 CREATE TABLE mcp_approval_scope (
     singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-    scope TEXT NOT NULL CHECK (scope IN ('per_run', 'per_repository', 'global'))
+    scope TEXT NOT NULL CHECK (scope IN ('per_run', 'per_repository', 'global')),
+    active_digest TEXT CHECK (
+        active_digest IS NULL OR
+        (length(active_digest) = 64 AND active_digest NOT GLOB '*[^0-9a-f]*')
+    )
 ) STRICT;
 
 INSERT INTO mcp_approval_scope (singleton, scope) VALUES (1, 'global');

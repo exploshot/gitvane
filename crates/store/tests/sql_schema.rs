@@ -154,9 +154,13 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(activation_rows.is_empty());
     covered += 1;
     let approval_scope_rows = mcp_approval_scope::table
-        .select((mcp_approval_scope::singleton, mcp_approval_scope::scope))
+        .select((
+            mcp_approval_scope::singleton,
+            mcp_approval_scope::scope,
+            mcp_approval_scope::active_digest,
+        ))
         .limit(ZERO_ROWS)
-        .load::<(i32, String)>(&mut connection)
+        .load::<(i32, String, Option<String>)>(&mut connection)
         .expect("MCP approval scope projection");
     assert!(approval_scope_rows.is_empty());
     covered += 1;

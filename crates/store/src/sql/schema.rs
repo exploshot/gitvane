@@ -4,6 +4,7 @@ diesel::table! {
     mcp_approval_scope (singleton) {
         singleton -> Integer,
         scope -> Text,
+        active_digest -> Nullable<Text>,
     }
 }
 

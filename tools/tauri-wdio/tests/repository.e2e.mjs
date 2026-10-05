@@ -987,9 +987,15 @@ describe('real binary repository workflow', () => {
     assert.equal(await oid(WORKTREE_PATH), head)
     assert.equal((await gitAt(WORKTREE_PATH, 'symbolic-ref', '--short', 'HEAD')).trim(), WORKTREE_BRANCH)
     assert.equal(await oid(repo, `refs/heads/${WORKTREE_BRANCH}`), head)
-    const row = await manager.$(`[data-worktree-path="${WORKTREE_PATH}"]`)
-    await row.waitForDisplayed()
-    await row.$('[data-worktree-remove]').click()
+    const removeSelector = `[data-worktree-path="${WORKTREE_PATH}"] [data-worktree-remove]`
+    await browser.waitUntil(async () => await browser.execute((selector) => {
+      const manager = document.querySelector('[data-ui="worktree-manager"]')
+      const remove = manager?.querySelector(selector)
+      if (manager?.getAttribute('aria-busy') !== 'false'
+        || !(remove instanceof HTMLButtonElement) || !remove.isConnected || remove.disabled) return false
+      remove.click()
+      return true
+    }, removeSelector), { timeoutMsg: `worktree manager did not enable Remove for ${WORKTREE_PATH}` })
     const confirmation = await browser.$('[role="alertdialog"]')
     await confirmation.waitForDisplayed()
     assert.ok((await confirmation.getText()).includes(WORKTREE_PATH))

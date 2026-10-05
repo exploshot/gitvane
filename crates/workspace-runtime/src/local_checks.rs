@@ -360,18 +360,18 @@ async fn execute_in_worktree(
         excerpt
     });
     let started = Instant::now();
-    let waited = process.wait().await;
-    let excerpt = match drain.await {
-        Ok(excerpt) => excerpt,
-        Err(error) => return (Err(Error::Ipc { detail: error.to_string() }), false),
-    };
+    let completion = process.wait().await;
     let elapsed = started.elapsed();
     let timeout = Duration::from_secs(definition.timeout_secs);
     let safe_to_remove = match service.snapshot() {
-        Ok(snapshot) => snapshot.is_empty(),
+        Ok(snapshot) => completion.teardown_confirmed && snapshot.is_empty(),
         Err(error) => return (Err(worker_error(error)), false),
     };
-    let status = classify_contained_wait(waited, elapsed, timeout);
+    let excerpt = match drain.await {
+        Ok(excerpt) => excerpt,
+        Err(error) => return (Err(Error::Ipc { detail: error.to_string() }), safe_to_remove),
+    };
+    let status = classify_contained_wait(completion.outcome, elapsed, timeout);
     (
         Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt }),
         safe_to_remove,

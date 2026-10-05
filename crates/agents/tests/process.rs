@@ -1459,7 +1459,10 @@ async fn host_setsid_escape_does_not_release_permit() {
     assert!(fixture.occupied());
     assert!(child.lock().expect("child lock").try_wait().expect("probe").is_none());
     gate.notify_one();
-    assert_eq!(worker.wait().await.expect("worker wait"), WorkerOutcome::Exited { code: 0 });
+    assert_eq!(
+        worker.wait().await.outcome.expect("worker wait"),
+        WorkerOutcome::Exited { code: 0 }
+    );
     assert!(fixture.released());
 }
 

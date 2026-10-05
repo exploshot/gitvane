@@ -3,10 +3,15 @@
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask};
 use git2::{IndexAddOption, Repository, Signature, WorktreePruneOptions};
-use shared_errors::{Error, MicroVmSessionId, WorkerError, WorkerProcessWaitError, WorkerResult};
-use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerProcessWaitError,
+    WorkerResult,
+};
+use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
-use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
+use shared_types::{
+    LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+};
 use std::fs::{self, File};
 use std::io::Cursor;
 use std::os::unix::process::CommandExt;
@@ -208,6 +213,10 @@ impl ContainedWorkerBackend for RejectedAckBackend {
         Ok(())
     }
 }
+const FAILURE_EXIT_CODE: i32 = 17;
+const OUTPUT_BYTE: u8 = b'x';
+const OUTPUT_EXIT_SEQUENCE: u64 = 3;
+const OUTPUT_EVENTS: usize = 2;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -283,6 +292,10 @@ impl Fixture {
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
+    FailedOutput,
+    BootFailure,
+    HandshakeFailure,
+    OutsideWriteDenied,
     Hang,
     UncertainStop,
 }
@@ -292,6 +305,8 @@ struct FakeGuest {
     mode: Mode,
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
+    attempted: Arc<AtomicBool>,
+    outside_target: Option<PathBuf>,
 }
 
 impl FakeGuest {
@@ -301,6 +316,8 @@ impl FakeGuest {
             mode,
             stopping: Arc::new(AtomicBool::new(false)),
             stop_gate: Arc::new(Notify::new()),
+            attempted: Arc::new(AtomicBool::new(false)),
+            outside_target: None,
         }
     }
 }
@@ -319,6 +336,8 @@ impl LocalCheckGuest for FakeGuest {
             mode: self.mode,
             stopping: Arc::clone(&self.stopping),
             stop_gate: Arc::clone(&self.stop_gate),
+            attempted: Arc::clone(&self.attempted),
+            outside_target: self.outside_target.clone(),
         }))
     }
 }
@@ -327,6 +346,8 @@ struct FakeBackend {
     mode: Mode,
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
+    attempted: Arc<AtomicBool>,
+    outside_target: Option<PathBuf>,
 }
 
 impl ContainedWorkerBackend for FakeBackend {
@@ -344,11 +365,22 @@ impl ContainedWorkerBackend for FakeBackend {
         _id: MicroVmSessionId,
         _launch: agents::ContainedVmLaunch,
     ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        if matches!(self.mode, Mode::BootFailure) {
+            return Box::pin(async {
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Boot,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })
+            });
+        }
         let session = FakeSession {
             mode: self.mode,
             stopping: Arc::clone(&self.stopping),
             stop_gate: Arc::clone(&self.stop_gate),
             request: Vec::new(),
+            attempted: Arc::clone(&self.attempted),
+            outside_target: self.outside_target.clone(),
+            sequence: 0,
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
@@ -367,6 +399,9 @@ struct FakeSession {
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     request: Vec<u8>,
+    attempted: Arc<AtomicBool>,
+    outside_target: Option<PathBuf>,
+    sequence: usize,
 }
 
 impl ContainedWorkerSession for FakeSession {
@@ -376,10 +411,57 @@ impl ContainedWorkerSession for FakeSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
+        if matches!(self.mode, Mode::HandshakeFailure) {
+            return Box::pin(async move {
+                written?;
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Handshake,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })
+            });
+        }
+        if matches!(self.mode, Mode::OutsideWriteDenied) {
+            assert_eq!(task.profile().arguments().len(), 2);
+            assert_eq!(task.profile().arguments()[0], "-c");
+            let target = self.outside_target.as_ref().expect("outside target");
+            assert_eq!(
+                task.profile().arguments()[1].to_string_lossy(),
+                format!("printf changed > {}", target.display())
+            );
+            self.attempted.store(true, Ordering::Release);
+            return Box::pin(async move {
+                written?;
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::UnsafeWorktree,
+                })
+            });
+        }
         Box::pin(async move { written })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        if matches!(self.mode, Mode::FailedOutput) {
+            self.sequence += 1;
+            let sequence = self.sequence;
+            if sequence <= OUTPUT_EVENTS {
+                return Box::pin(async move {
+                    Ok(Some(SessionEvent::Stdout {
+                        sequence: sequence as u64,
+                        bytes: EventBytes::try_from(vec![
+                            OUTPUT_BYTE;
+                            MAX_LOCAL_CHECK_OUTPUT_BYTES
+                        ])?,
+                    }))
+                });
+            }
+            return Box::pin(async {
+                Ok(Some(SessionEvent::Exited {
+                    sequence: OUTPUT_EXIT_SEQUENCE,
+                    outcome: GuestExit::Code { code: FAILURE_EXIT_CODE },
+                }))
+            });
+        }
         match self.mode {
             Mode::Exit | Mode::UncertainStop => Box::pin(async {
                 Ok(Some(SessionEvent::Exited {
@@ -388,6 +470,10 @@ impl ContainedWorkerSession for FakeSession {
                 }))
             }),
             Mode::Hang => Box::pin(async { std::future::pending().await }),
+            Mode::FailedOutput
+            | Mode::BootFailure
+            | Mode::HandshakeFailure
+            | Mode::OutsideWriteDenied => unreachable!(),
         }
     }
 
@@ -525,6 +611,62 @@ async fn contained_check_preserves_success_and_cleans_worktree() {
 }
 
 #[tokio::test]
+async fn contained_check_preserves_nonzero_exit_and_bounds_drained_output() {
+    let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailedOutput);
+    let run = run_local_check_suite_contained(
+        fixture.path().to_str().expect("path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("failure", "sh", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("run");
+    assert_eq!(run.checks.len(), 1);
+    assert_eq!(run.checks[0].status, LocalCheckStatus::Failed { exit_code: FAILURE_EXIT_CODE });
+    assert_eq!(run.checks[0].output_excerpt.len(), MAX_LOCAL_CHECK_OUTPUT_BYTES);
+    assert!(run.checks[0].output_excerpt.bytes().all(|byte| byte == OUTPUT_BYTE));
+    assert_eq!(fixture.worktree_count(), 0);
+}
+
+#[tokio::test]
+async fn boot_failure_with_confirmed_teardown_removes_check_worktree() {
+    let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::BootFailure);
+    let run = run_local_check_suite_contained(
+        fixture.path().to_str().expect("path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("boot", "sh", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("run");
+    assert_eq!(run.checks.len(), 1);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert_eq!(fixture.worktree_count(), 0);
+}
+
+#[tokio::test]
+async fn handshake_failure_with_confirmed_teardown_removes_check_worktree() {
+    let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::HandshakeFailure);
+    let run = run_local_check_suite_contained(
+        fixture.path().to_str().expect("path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("handshake", "sh", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("run");
+    assert_eq!(run.checks.len(), 1);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert_eq!(fixture.worktree_count(), 0);
+}
+
+#[tokio::test]
 async fn uncertain_stop_retains_check_worktree() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::UncertainStop);
@@ -564,16 +706,20 @@ async fn outside_checkout_write_denied() {
         args: vec!["-c".to_owned(), format!("printf changed > {}", outside.display())],
         timeout_secs: NORMAL_TIMEOUT_SECS,
     };
-    let run = run_local_check_suite(
+    let mut guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::OutsideWriteDenied);
+    guest.outside_target = Some(outside.clone());
+    let run = run_local_check_suite_contained(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
         vec![definition],
+        Some(&guest),
     )
     .await
     .expect("run");
     assert_eq!(run.checks.len(), 1);
     assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert!(guest.attempted.load(Ordering::Acquire));
     assert_eq!(fs::read_to_string(&outside).expect("outside file"), FILE_CONTENT);
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();

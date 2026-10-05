@@ -162,6 +162,12 @@ pub struct OwnedContainedWorker {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     started: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    teardown_confirmed: Arc<AtomicBool>,
+}
+
+pub struct ContainedWorkerCompletion {
+    pub outcome: Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
+    pub teardown_confirmed: bool,
 }
 
 impl OwnedContainedWorker {
@@ -188,15 +194,19 @@ impl OwnedContainedWorker {
         self.worker.cancel();
     }
 
-    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
+    pub async fn wait(&self) -> ContainedWorkerCompletion {
         let completion = self.worker.wait().await;
         let outcome = self.outcome.get().copied();
-        match (completion, outcome) {
+        let outcome = match (completion, outcome) {
             (Ok(()), Some(outcome)) => Ok(outcome),
             (Ok(()), None) => {
                 Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
             }
             (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
+        };
+        ContainedWorkerCompletion {
+            outcome,
+            teardown_confirmed: self.teardown_confirmed.load(Ordering::Acquire),
         }
     }
 }
@@ -224,7 +234,9 @@ pub fn start_owned_contained_worker(
     let (started_sender, started_receiver) = sync_channel(1);
     let terminal = reserve(&sender)?;
     let outcome = Arc::new(OnceLock::new());
+    let teardown_confirmed = Arc::new(AtomicBool::new(false));
     let recorded = Arc::clone(&outcome);
+    let confirmed = Arc::clone(&teardown_confirmed);
     let finished = Arc::clone(&outcome);
     let worker = spawn_owned(
         service,
@@ -245,6 +257,7 @@ pub fn start_owned_contained_worker(
                     launch_common,
                     launch_directory,
                     started_sender,
+                    teardown_confirmed: confirmed,
                 },
             )
         },
@@ -255,7 +268,12 @@ pub fn start_owned_contained_worker(
         },
     )?;
     Ok((
-        OwnedContainedWorker { worker, outcome, started: Mutex::new(Some(started_receiver)) },
+        OwnedContainedWorker {
+            worker,
+            outcome,
+            started: Mutex::new(Some(started_receiver)),
+            teardown_confirmed,
+        },
         receiver,
     ))
 }
@@ -270,6 +288,7 @@ struct ContainedRun {
     launch_common: PathBuf,
     launch_directory: Arc<File>,
     started_sender: std::sync::mpsc::SyncSender<()>,
+    teardown_confirmed: Arc<AtomicBool>,
 }
 
 fn contained_run(context: WorkerContext, run: ContainedRun) -> WorkerResult<()> {
@@ -309,6 +328,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         launch_common,
         launch_directory,
         started_sender,
+        teardown_confirmed,
     } = run;
     let mut permit = ContainedMutationGuard {
         context,
@@ -348,6 +368,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
             &id,
             backend.stop_start(id.clone()),
         )?;
+        teardown_confirmed.store(true, Ordering::Release);
         permit.teardown_verified = true;
         return Err(error);
     }
@@ -401,6 +422,9 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
             false
         }
     };
+    if clean {
+        teardown_confirmed.store(true, Ordering::Release);
+    }
     permit.teardown_verified = clean && !acknowledgement_timed_out;
     drop(permit);
     let terminal = observed.or_else(|| {

@@ -81,18 +81,24 @@ describe('branch integration recovery', () => {
   })
 
   it('keeps a late local recovery result out of a remote repository', async () => {
-    let resolveRecovery!: (result: { status: 'ok'; data: [] }) => void
+    const request = {
+      sourceRef: source.fullName, targetRef: main.fullName,
+      expectedSourceOid: feature, expectedTargetOid: base, operation: 'merge' as const,
+    }
+    const lateSession = { request, worktreePath: '/repo', sourceWorktreePath: null, pause: null }
+    let resolveRecovery!: (result: { status: 'ok'; data: typeof lateSession[] }) => void
     commands.listBranchIntegrationSessions.mockImplementationOnce(() => new Promise((resolve) => { resolveRecovery = resolve }))
     const integration = useBranchIntegrationStore()
     const pending = integration.recover('/repo')
 
     useRepositoryStore().$patch({ repoPath: remoteEndpoint })
     await integration.recover(remoteEndpoint)
-    resolveRecovery({ status: 'ok', data: [] })
+    resolveRecovery({ status: 'ok', data: [lateSession] })
     await pending
 
     expect(integration.recoveryUnavailable).toBe('remoteRepository')
     expect(integration.sessions).toEqual([])
+    expect(integration.mergeRequest).not.toEqual(request)
     expect(integration.recoveryError).toBeNull()
   })
 

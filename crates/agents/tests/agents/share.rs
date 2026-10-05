@@ -19,6 +19,7 @@ const AUTHOR_EMAIL: &str = "author@example.test";
 const INITIAL_COMMIT: &str = "initial";
 const EXECUTABLE_MODE: u32 = 0o755;
 const FILE_BYTES: &[u8] = b"\xff\x80\r\nlast";
+const MOUNT_DIRECTORY: &str = "mounted-directory";
 
 struct Fixture {
     _root: TempDir,
@@ -155,6 +156,18 @@ fn changed_or_removed_worktree_is_refused_on_revalidation() {
         assert_unsafe(share.reader().read(Path::new(INITIAL_FILE)), MicroVmStage::Mount);
     }
     assert!(tested > 0);
+}
+
+#[test]
+fn changed_nested_directory_is_refused_after_mount() {
+    let fixture = Fixture::new();
+    let directory = fixture.identity.canonical_path.join(MOUNT_DIRECTORY);
+    fs::create_dir(&directory).expect("nested directory");
+    let share = fixture.share();
+    let moved = directory.with_extension("moved");
+    fs::rename(&directory, &moved).expect("move nested directory");
+    fs::create_dir(&directory).expect("replacement directory");
+    assert_unsafe(share.revalidate_after_mount(), MicroVmStage::Mount);
 }
 
 #[test]

@@ -198,6 +198,22 @@ fn contained_run(
     }
 }
 
+struct ContainedMutationGuard<'a> {
+    context: &'a WorkerContext,
+    _permit: MutationPermit,
+    teardown_verified: bool,
+}
+
+impl Drop for ContainedMutationGuard<'_> {
+    fn drop(&mut self) {
+        if !self.teardown_verified
+            && let Err(error) = self.context.quarantine()
+        {
+            eprintln!("contained worker quarantine failed: {error}");
+        }
+    }
+}
+
 fn contained_run_inner(
     context: &WorkerContext,
     task: GuestTask,
@@ -206,13 +222,14 @@ fn contained_run_inner(
     sender: Sender<WorkerOutputUpdate>,
     outcome: Arc<OnceLock<WorkerOutcome>>,
 ) -> WorkerResult<()> {
-    let permit = context.begin_mutation()?;
+    let mut permit = ContainedMutationGuard {
+        context,
+        _permit: context.begin_mutation()?,
+        teardown_verified: false,
+    };
     let mut session = match runtime.block_on(backend.start()) {
         Ok(session) => session,
-        Err(error) => {
-            context.quarantine()?;
-            return Err(WorkerError::Operation(error));
-        }
+        Err(error) => return Err(WorkerError::Operation(error)),
     };
     let id = session.session_id();
     let mut result = context.checkpoint().and_then(|()| session.acknowledge(&task));
@@ -254,9 +271,7 @@ fn contained_run_inner(
             false
         }
     };
-    if !clean {
-        context.quarantine()?;
-    }
+    permit.teardown_verified = clean;
     drop(permit);
     if clean && let Some(outcome_value) = observed {
         outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
@@ -330,7 +345,7 @@ fn contained_events(
                 )?;
             }
             SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
-            SessionEvent::EgressDenied { .. } => return Err(protocol_refusal()),
+            SessionEvent::EgressDenied { .. } => {}
         }
     }
 }
@@ -342,7 +357,8 @@ fn contained_output(
     bytes: &[u8],
     deadline: Duration,
 ) -> WorkerResult<()> {
-    let mut text = std::str::from_utf8(bytes).map_err(|_| protocol_refusal())?;
+    let output = String::from_utf8_lossy(bytes);
+    let mut text = output.as_ref();
     while !text.is_empty() {
         let mut end = text.len().min(MAX_WORKER_OUTPUT_CHUNK_BYTES);
         while !text.is_char_boundary(end) {

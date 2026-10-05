@@ -74,6 +74,14 @@ const EXPECTED_CONTAINED_UPDATES: usize = 5;
 const TEST_ERROR: &str = "guest stderr";
 const TEST_DROPPED: u64 = 7;
 const TEST_EXIT_CODE: i32 = 12;
+const TEST_EGRESS_HOST: &str = "blocked.example";
+const TEST_INVALID_OUTPUT: &[u8] = b"guest \xff";
+const TEST_LOSSY_OUTPUT: &str = "guest \u{fffd}";
+const MOUNT_LINK: &str = "outside-link";
+const MOUNT_OUTSIDE_FILE: &str = "README.md";
+const FIRST_EVENT_SEQUENCE: u64 = 1;
+const EXIT_EVENT_SEQUENCE: u64 = 2;
+const SUCCESS_EXIT_CODE: i32 = 0;
 #[cfg(target_os = "linux")]
 const PROC_START_FIELD_INDEX: usize = 19;
 
@@ -104,6 +112,7 @@ struct FakeContainedSession {
     stopping: Arc<AtomicBool>,
     stop_gate: Option<Arc<Notify>>,
     report: TeardownReport,
+    panic_on_event: bool,
 }
 
 impl ContainedWorkerSession for FakeContainedSession {
@@ -117,6 +126,9 @@ impl ContainedWorkerSession for FakeContainedSession {
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        if self.panic_on_event {
+            panic!("session event panic");
+        }
         assert!(self.acknowledged.load(Ordering::Acquire));
         Box::pin(async { Ok(self.events.recv().await) })
     }
@@ -186,6 +198,7 @@ fn contained_backend(
     events: tokio::sync::mpsc::Receiver<SessionEvent>,
     report: TeardownReport,
     stop_gate: Option<Arc<Notify>>,
+    panic_on_event: bool,
 ) -> (Arc<dyn ContainedWorkerBackend>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) {
     let started = Arc::new(AtomicBool::new(false));
     let acknowledged = Arc::new(AtomicBool::new(false));
@@ -199,6 +212,7 @@ fn contained_backend(
             stopping: Arc::clone(&stopping),
             stop_gate,
             report,
+            panic_on_event,
         })),
     });
     (backend, started, acknowledged, stopping)
@@ -235,7 +249,8 @@ async fn unavailable_vm_refuses_before_spawn() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
-    let (backend, started, _, _) = contained_backend(false, events, clean_contained_report(), None);
+    let (backend, started, _, _) =
+        contained_backend(false, events, clean_contained_report(), None, false);
     let result = start_owned_contained_worker(
         Arc::clone(&service),
         worktree,
@@ -290,7 +305,7 @@ async fn guest_output_and_exit_map_without_loss() {
         .await
         .expect("send exit");
     let (backend, started, acknowledged, _) =
-        contained_backend(true, events, clean_contained_report(), None);
+        contained_backend(true, events, clean_contained_report(), None, false);
     let (worker, mut output) = start_owned_contained_worker(
         service,
         worktree,
@@ -344,7 +359,7 @@ async fn setsid_descendant_blocks_release_until_vm_stop() {
         .expect("send exit");
     let gate = Arc::new(Notify::new());
     let (backend, _, _, stopping) =
-        contained_backend(true, events, clean_contained_report(), Some(Arc::clone(&gate)));
+        contained_backend(true, events, clean_contained_report(), Some(Arc::clone(&gate)), false);
     let (worker, mut output) = start_owned_contained_worker(
         Arc::clone(&service),
         worktree,
@@ -386,7 +401,7 @@ async fn teardown_residue_quarantines() {
         kind: ResidueKind::VmProcess,
         identifier: session_id().as_str().to_owned(),
     });
-    let (backend, _, _, _) = contained_backend(true, events, report, None);
+    let (backend, _, _, _) = contained_backend(true, events, report, None, false);
     let (worker, _output) = start_owned_contained_worker(
         Arc::clone(&service),
         worktree,
@@ -402,6 +417,107 @@ async fn teardown_residue_quarantines() {
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Quarantined);
+}
+
+#[tokio::test]
+async fn session_panic_quarantines_before_permit_drop() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, true);
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start");
+    let error = worker.wait().await.expect_err("session panic");
+    assert!(matches!(error.error, WorkerError::JoinFailed));
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Quarantined);
+}
+
+#[tokio::test]
+async fn egress_denial_does_not_abort_guest_task() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    sender
+        .send(SessionEvent::EgressDenied {
+            sequence: FIRST_EVENT_SEQUENCE,
+            host: EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("egress host"),
+            reason: EgressDenyReason::HostNotAllowed,
+        })
+        .await
+        .expect("send denial");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EXIT_EVENT_SEQUENCE,
+            outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+        })
+        .await
+        .expect("send exit");
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, mut output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start");
+    assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
+    assert_eq!(
+        worker.wait().await.expect("wait"),
+        WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
+    );
+}
+
+#[tokio::test]
+async fn non_utf8_guest_output_is_lossy() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: FIRST_EVENT_SEQUENCE,
+            bytes: EventBytes::try_from(TEST_INVALID_OUTPUT.to_vec()).expect("output bytes"),
+        })
+        .await
+        .expect("send output");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EXIT_EVENT_SEQUENCE,
+            outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+        })
+        .await
+        .expect("send exit");
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, mut output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start");
+    assert!(matches!(output.recv().await,
+        Some(WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, text })
+            if text.as_str() == TEST_LOSSY_OUTPUT));
+    assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
+    assert_eq!(
+        worker.wait().await.expect("wait"),
+        WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
+    );
 }
 
 #[test]
@@ -447,6 +563,7 @@ enum Failure {
     BadInstallAckNoRevokeReply,
     Identity,
     PendingLaunch,
+    MountHardlink,
 }
 
 struct FakeBackend {
@@ -455,6 +572,8 @@ struct FakeBackend {
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
+    worktree_path: PathBuf,
+    checkout_path: PathBuf,
 }
 
 impl SessionBackend for FakeBackend {
@@ -489,6 +608,13 @@ impl SessionBackend for FakeBackend {
         }
         if self.failure == Some(Failure::SlowLaunch) {
             std::thread::sleep(Duration::from_millis(150));
+        }
+        if self.failure == Some(Failure::MountHardlink) {
+            fs::hard_link(
+                self.checkout_path.join(MOUNT_OUTSIDE_FILE),
+                self.worktree_path.join(MOUNT_LINK),
+            )
+            .expect("mount hardlink");
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
@@ -974,6 +1100,8 @@ impl Fixture {
             stop_fails: Arc::clone(&stop_fails),
             early_exit: Arc::clone(&early_exit),
             launch_gate: Arc::clone(&launch_gate),
+            worktree_path: worktree.canonical_path.clone(),
+            checkout_path: checkout.clone(),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -1140,6 +1268,23 @@ async fn changed_worktree_refuses_immediately_before_launch() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].session.state, MicroVmState::Stopped);
     assert!(!Path::new(&records[0].scratch_path).exists());
+}
+
+#[tokio::test]
+async fn hardlink_added_during_mount_refuses_before_guest_task() {
+    let fixture = Fixture::new(Some(Failure::MountHardlink));
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+    let log = fixture.log.lock().expect("log");
+    assert!(log.contains(&"launch"));
+    assert!(log.contains(&"backend_stop"));
+    assert!(!log.contains(&"handshake"));
 }
 
 #[tokio::test]

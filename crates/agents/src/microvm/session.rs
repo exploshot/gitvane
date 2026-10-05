@@ -599,6 +599,7 @@ impl StartupGuard {
         share.revalidate()?;
         let backend = Arc::new(self.services.backend.launch(spec, share, scratch)?);
         self.backend = Some(Arc::clone(&backend));
+        share.revalidate_after_mount()?;
         Ok(backend)
     }
 

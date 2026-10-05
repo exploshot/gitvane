@@ -2,6 +2,7 @@ use crate::RepositoryLeaseFence;
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
 use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read;
 #[cfg(target_os = "linux")]
@@ -33,6 +34,7 @@ pub struct WorktreeShare {
     device: u64,
     inode: u64,
     owner: u32,
+    directories: BTreeMap<PathBuf, (u64, u64)>,
 }
 
 pub struct AnchoredReader<'a> {
@@ -62,7 +64,7 @@ impl WorktreeShare {
             metadata.uid(),
             MicroVmStage::Preflight,
         )?;
-        validate_contents(
+        let directories = validate_contents(
             &directory,
             &identity.canonical_path,
             metadata.dev(),
@@ -76,10 +78,26 @@ impl WorktreeShare {
             device: metadata.dev(),
             inode: metadata.ino(),
             owner: metadata.uid(),
+            directories,
         })
     }
 
     pub fn revalidate(&self) -> Result<()> {
+        self.scan().map(|_| ())
+    }
+
+    pub fn revalidate_after_mount(&self) -> Result<()> {
+        if self.scan()? != self.directories {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        Ok(())
+    }
+
+    fn scan(&self) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
+        let held = self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        if held.dev() != self.device || held.ino() != self.inode || held.uid() != self.owner {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
         check_directory_identity(
             &self.identity.canonical_path,
             self.device,
@@ -115,11 +133,12 @@ fn validate_contents(
     root: &Path,
     device: u64,
     stage: MicroVmStage,
-) -> Result<()> {
+) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
     #[cfg(target_os = "linux")]
     validate_mounts(root, stage)?;
     let mut pending =
         vec![(directory.try_clone().map_err(|_| unsafe_worktree(stage))?, root.to_path_buf())];
+    let mut directories = BTreeMap::new();
     while let Some((parent, path)) = pending.pop() {
         let before = parent.metadata().map_err(|_| unsafe_worktree(stage))?;
         let path_before = fs::symlink_metadata(&path).map_err(|_| unsafe_worktree(stage))?;
@@ -130,6 +149,7 @@ fn validate_contents(
         {
             return Err(unsafe_worktree(stage));
         }
+        directories.insert(path.clone(), (before.dev(), before.ino()));
         for entry in fs::read_dir(&path).map_err(|_| unsafe_worktree(stage))? {
             let entry = entry.map_err(|_| unsafe_worktree(stage))?;
             let name = entry.file_name();
@@ -157,7 +177,7 @@ fn validate_contents(
             return Err(unsafe_worktree(stage));
         }
     }
-    Ok(())
+    Ok(directories)
 }
 
 #[cfg(target_os = "linux")]

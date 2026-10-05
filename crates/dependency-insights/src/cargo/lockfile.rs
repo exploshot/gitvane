@@ -128,7 +128,7 @@ pub(super) fn resolve<'a>(
     declaration: &Declaration,
     packages: &'a LockedPackages,
     package_identity: Option<(&str, Option<&str>)>,
-    workspace_member_names: Option<&BTreeSet<String>>,
+    workspace_members: Option<&BTreeMap<String, (String, String)>>,
     path: &str,
 ) -> Result<Vec<&'a LockedPackage>> {
     let requirement = semver::VersionReq::parse(&declaration.requirement)
@@ -156,12 +156,17 @@ pub(super) fn resolve<'a>(
             };
             dependencies.iter().map(String::as_str).collect()
         }
-        None => match workspace_member_names {
-            Some(names) => packages
-                .iter()
-                .filter(|(name, _)| names.contains(name.as_str()))
-                .flat_map(|(_, packages)| packages)
-                .filter(|package| package.source.is_none())
+        None => match workspace_members {
+            Some(members) => members
+                .values()
+                .filter_map(|(name, version)| {
+                    packages.get(name).map(|packages| (version, packages))
+                })
+                .flat_map(|(version, packages)| {
+                    packages.iter().filter(move |package| {
+                        package.source.is_none() && package.resolved.version == version.as_str()
+                    })
+                })
                 .filter_map(|package| package.dependencies.as_deref())
                 .flatten()
                 .map(String::as_str)

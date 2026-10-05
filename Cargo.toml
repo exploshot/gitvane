@@ -87,6 +87,7 @@ tauri-plugin-single-instance = { version = "=2.4.4", features = ["deep-link"] }
 tempfile = "3"
 serde_yaml = "=0.9.34"
 semver = "1"
+glob = "0.3"
 node-semver = "=2.2.0"
 httpdate = "1"
 toml = "0.8"

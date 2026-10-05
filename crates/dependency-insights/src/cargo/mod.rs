@@ -88,21 +88,23 @@ pub(crate) fn analyze_cargo_cached(
     input::validate_scope(&input)?;
     let declarations = manifest::parse(&input, &mut cache.manifests, parser)?;
     let root_path = manifest::root_manifest_path(input.workspace_root);
-    let member_paths = cache
+    let member_patterns = cache
         .manifests
         .get(&root_path)
-        .and_then(|document| manifest::workspace_member_paths(&document.0))
-        .map(<[String]>::to_vec);
-    let workspace_member_names = member_paths.as_deref().and_then(|members| {
-        manifest::workspace_member_names(
+        .and_then(|document| manifest::workspace_member_patterns(&document.0))
+        .map(|(members, exclude)| (members.to_vec(), exclude.to_vec()));
+    let workspace_members = match member_patterns.as_ref() {
+        Some((members, exclude)) => manifest::workspace_members(
             input.workspace_root,
             members,
+            exclude,
             revision_documents,
             &mut cache.manifests,
             &mut cache.unreadable_members,
             parser,
-        )
-    });
+        )?,
+        None => None,
+    };
     let manifest = cache
         .manifests
         .get(input.manifest_path)
@@ -155,7 +157,7 @@ pub(crate) fn analyze_cargo_cached(
             &declaration,
             &packages.0,
             package_identity,
-            workspace_member_names.as_ref(),
+            workspace_members.as_ref(),
             input.manifest_path,
         )?;
         if matches.is_empty() {

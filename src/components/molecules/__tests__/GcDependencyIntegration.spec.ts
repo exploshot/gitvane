@@ -134,7 +134,7 @@ describe('dependency integration', () => {
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     wrapper.unmount()
   })
-  it('does_not_replay_corpus_syncs_from_while_consumer_was_ineligible', async () => {
+  it('does not replay corpus syncs from periods when the consumer was ineligible', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
       path: 'README.md', hunks: historyFile.hunks, surface: 'history' }
     const wrapper = mount(GcDependencyDiffInsights, { props: { context } })

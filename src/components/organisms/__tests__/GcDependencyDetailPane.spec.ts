@@ -8,7 +8,7 @@ import * as api from '@/api/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
-import { DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
+import { DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.mocked(api.getDependencyInsight).mockResolvedValue(dependencyInsight())
   vi.mocked(api.compareDependencies).mockResolvedValue(dependencyComparison())
   vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue({ provenance: dependencyInsight().provenance,
-    recordCount: 1, occupiedBytes: 1, budgetBytes: 1048576, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] })
+    recordCount: 1, occupiedBytes: 1, budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] })
 })
 
 describe('GcDependencyDetailPane', () => {
@@ -36,7 +36,7 @@ describe('GcDependencyDetailPane', () => {
     const second = mount(GcDependencyDetailPane)
     expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
     const data: AdvisoryCorpusStatus = { provenance: dependencyInsight().provenance, recordCount: 3,
-      occupiedBytes: 4096, budgetBytes: 1048576, countsByEcosystem: [{ ecosystem: 'npm', count: 3 }] }
+      occupiedBytes: 4096, budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, countsByEcosystem: [{ ecosystem: 'npm', count: 3 }] }
     pending.resolve(data)
     await flushPromises()
     expect(first.get('[data-definition-value="corpusFreshness"]').text()).toBe('Fresh')
@@ -162,7 +162,7 @@ describe('GcDependencyDetailPane', () => {
 it('syncs only on explicit action and renders corpus freshness without a security verdict', async () => {
   const settings = useSettingsStore()
   settings.loaded = true
-  const data = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
+  const data = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
     countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }, { ecosystem: 'cratesIo' as const, count: 2 }] }
   vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
   const wrapper = mount(GcDependencyDetailPane)

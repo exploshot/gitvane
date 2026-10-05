@@ -184,6 +184,51 @@ fn virtual_workspace_ignores_non_member_path_package_edges() {
 }
 
 #[test]
+fn virtual_workspace_globs_resolve_members_and_exclude_matching_directories() {
+    for pattern in ["crates/*", "crates/foo-imp?", "crates/foo-imp[l]"] {
+        let workspace = format!(
+            "[workspace]\nmembers = ['{pattern}']\nexclude = ['crates/detached']\n\n[workspace.dependencies]\nserde = '^1.0'\norphan = '^2.0'\n"
+        );
+        let documents = std::collections::BTreeMap::from([
+            ("Cargo.toml".to_owned(), workspace.into_bytes()),
+            ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+            ("crates/foo-impl/Cargo.toml".to_owned(), FOO_IMPL.as_bytes().to_vec()),
+            (
+                "crates/detached/Cargo.toml".to_owned(),
+                b"[package]\nname = 'detached'\nversion = '0.1.0'\n".to_vec(),
+            ),
+            (
+                "crates/nested/detached/Cargo.toml".to_owned(),
+                b"[package]\nname = 'detached'\nversion = '0.1.0'\n".to_vec(),
+            ),
+        ]);
+        let rows = dependency_insights::revision::analyze(
+            &documents,
+            &[shared_types::dependency_insights::Ecosystem::CratesIo],
+        )
+        .expect("workspace glob resolution");
+        assert_eq!(rows.len(), 2, "{pattern}");
+        let serde = rows.iter().find(|row| row.identity.name == "serde").expect("serde row");
+        assert_eq!(serde.resolution_state, ResolutionState::Resolved, "{pattern}");
+        let orphan = rows.iter().find(|row| row.identity.name == "orphan").expect("orphan row");
+        assert_eq!(orphan.resolution_state, ResolutionState::Unresolved, "{pattern}");
+    }
+}
+
+#[test]
+fn virtual_workspace_ignores_same_name_non_member_path_package() {
+    let lock = format!(
+        "{VIRTUAL_WORKSPACE_LOCK}\n[[package]]\nname = 'foo'\nversion = '0.2.0'\ndependencies = ['orphan 2.0.0']\n"
+    );
+    let rows = analyze_virtual_workspace(&lock).expect("same-name non-member lock package");
+    assert_eq!(rows.len(), 2);
+    let serde = rows.iter().find(|row| row.identity.name == "serde").expect("serde row");
+    assert_eq!(serde.resolution_state, ResolutionState::Resolved);
+    let orphan = rows.iter().find(|row| row.identity.name == "orphan").expect("orphan row");
+    assert_eq!(orphan.resolution_state, ResolutionState::Unresolved);
+}
+
+#[test]
 fn virtual_workspace_dependency_without_member_lock_edge_is_unresolved() {
     let lock =
         VIRTUAL_WORKSPACE_LOCK.replace("dependencies = [\"serde 1.0.219\"]", "dependencies = []");

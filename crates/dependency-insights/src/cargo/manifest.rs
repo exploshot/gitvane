@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use glob::{MatchOptions, Pattern};
 use serde::Deserialize;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
@@ -117,61 +118,127 @@ struct Workspace {
     package: Option<WorkspacePackage>,
     dependencies: Option<Dependencies>,
     members: Option<Vec<String>>,
+    exclude: Option<Vec<String>>,
 }
 
-pub(super) fn workspace_member_paths(manifest: &Manifest) -> Option<&[String]> {
-    manifest.workspace.as_ref()?.members.as_deref()
+pub(super) fn workspace_member_patterns(manifest: &Manifest) -> Option<(&[String], &[String])> {
+    let workspace = manifest.workspace.as_ref()?;
+    let exclude = match workspace.exclude.as_deref() {
+        Some(exclude) => exclude,
+        None => &[],
+    };
+    Some((workspace.members.as_deref()?, exclude))
 }
 
-pub(super) fn workspace_member_names(
+pub(super) fn workspace_members(
     root: &str,
     members: &[String],
+    exclude: &[String],
     revision_documents: Option<&BTreeMap<String, Vec<u8>>>,
     parsed: &mut BTreeMap<String, ParsedCargoManifest>,
     unreadable: &mut BTreeSet<String>,
     parser: &mut impl CargoDocumentParser,
-) -> Option<BTreeSet<String>> {
-    let documents = revision_documents?;
-    let mut names = BTreeSet::new();
+) -> Result<Option<BTreeMap<String, (String, String)>>> {
+    let Some(documents) = revision_documents else {
+        return Ok(None);
+    };
+    let Some(patterns) =
+        members.iter().map(|member| member_pattern(member)).collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let Some(excluded) =
+        exclude.iter().map(|member| member_pattern(member)).collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let options = MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let mut paths = BTreeSet::new();
     for member in members {
-        if member.is_empty()
-            || member.split('/').any(|part| part.is_empty() || part == "." || part == "..")
-            || member.contains(['\\', ':'])
-            || member.chars().any(char::is_control)
-        {
-            return None;
+        if !member.contains(['*', '?', '[']) {
+            let path = root_manifest_path(&if root.is_empty() {
+                member.to_owned()
+            } else {
+                format!("{root}/{member}")
+            });
+            if !excluded.iter().any(|pattern| pattern.matches_with(member, options)) {
+                paths.insert(path);
+            }
         }
-        let directory =
-            if root.is_empty() { member.to_owned() } else { format!("{root}/{member}") };
-        let path = root_manifest_path(&directory);
+    }
+    for path in documents.keys() {
+        let Some(directory) = path.strip_suffix("/Cargo.toml") else {
+            continue;
+        };
+        let relative = if root.is_empty() {
+            directory
+        } else {
+            let Some(relative) =
+                directory.strip_prefix(root).and_then(|path| path.strip_prefix('/'))
+            else {
+                continue;
+            };
+            relative
+        };
+        if patterns.iter().any(|pattern| pattern.matches_with(relative, options))
+            && !excluded.iter().any(|pattern| pattern.matches_with(relative, options))
+        {
+            paths.insert(path.clone());
+        }
+    }
+    let mut identities = BTreeMap::new();
+    for path in paths {
         if path.len() > MAX_DEPENDENCY_PATH_BYTES {
-            return None;
+            return Ok(None);
         }
         if unreadable.contains(&path) {
-            return None;
+            return Ok(None);
         }
         if !parsed.contains_key(&path) {
-            let bytes = documents.get(&path)?;
+            let Some(bytes) = documents.get(&path) else {
+                return Ok(None);
+            };
             let text = match std::str::from_utf8(bytes) {
                 Ok(text) => text,
                 Err(_) => {
                     unreadable.insert(path);
-                    return None;
+                    return Ok(None);
                 }
             };
             let manifest = match parser.parse_manifest(text, &path) {
                 Ok(manifest) => manifest,
                 Err(_) => {
                     unreadable.insert(path);
-                    return None;
+                    return Ok(None);
                 }
             };
             parsed.insert(path.clone(), manifest);
         }
-        let name = parsed.get(&path)?.0.package.as_ref()?.name.clone();
-        names.insert(name);
+        let Some(member) = parsed.get(&path).map(|document| &document.0) else {
+            return Ok(None);
+        };
+        let workspace = parsed.get(&root_manifest_path(root)).map(|document| &document.0);
+        let Some((name, Some(version))) = package_identity(member, workspace, &path)? else {
+            return Ok(None);
+        };
+        identities.insert(path, (name.to_owned(), version.to_owned()));
     }
-    Some(names)
+    Ok(Some(identities))
+}
+
+fn member_pattern(value: &str) -> Option<Pattern> {
+    if value.is_empty()
+        || value.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        || value.contains(['\\', ':'])
+        || value.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Pattern::new(value).ok()
 }
 
 #[derive(Debug, Deserialize)]

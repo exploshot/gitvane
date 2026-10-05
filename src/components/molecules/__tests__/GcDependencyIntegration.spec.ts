@@ -99,7 +99,7 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
-  it('only_fresh_corpus_is_configured_for_every_freshness_and_online_toggle', () => {
+  it('only fresh corpus is configured for every freshness and online toggle', () => {
     const freshness: readonly (AdvisoryFreshness | null)[] = ['fresh', 'stale', 'absent', 'invalid', null]
     const toggles = [false, true] as const
     const expectedCases = [
@@ -120,7 +120,7 @@ describe('dependency integration', () => {
     expect(checked.length).toBeGreaterThanOrEqual(expectedCases.length)
     expect(checked).toEqual(expectedCases)
   })
-  it('reruns_open_dependency_analysis_after_corpus_sync', async () => {
+  it('reruns open dependency analysis after corpus sync', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
       path: PATH, hunks: historyFile.hunks, surface: 'history' }
     const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
@@ -152,7 +152,7 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(2)
   })
-  it('analyzes_once_per_background_failure_and_pending_explicit_success', async () => {
+  it('analyzes once per background failure and pending explicit success', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorHandler: ((event: { payload: unknown }) => void) | undefined
     tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
@@ -180,7 +180,7 @@ describe('dependency integration', () => {
     expect(store.corpus.data).toEqual(corpusStatus())
     wrapper.unmount()
   })
-  it('one_corpus_sync_event_refreshes_status_once_and_reruns_each_mounted_consumer_once', async () => {
+  it('one corpus sync event refreshes status once and reruns each mounted consumer once', async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
       if (eventName === ADVISORY_CORPUS_STATUS_EVENT) statusHandler = handler
@@ -212,7 +212,7 @@ describe('dependency integration', () => {
       .map(call => (call[1] as DependencyAnalysisScope).selectionId)
     expect(rerunSelectionIds.sort()).toEqual(initialSelectionIds.sort())
   })
-  it('enabling_online_lookup_scans_visible_dependencies_automatically', async () => {
+  it('enabling online lookup scans visible dependencies automatically', async () => {
     const settings = useSettingsStore()
     settings.loaded = true
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
@@ -227,7 +227,7 @@ describe('dependency integration', () => {
     expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
-  it('reruns_initial_analysis_online_after_persisted_settings_finish_loading', async () => {
+  it('reruns initial analysis online after persisted settings finish loading', async () => {
     const settings = useSettingsStore()
     settings.loading = true
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
@@ -248,7 +248,7 @@ describe('dependency integration', () => {
     expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
-  it('online_lookup_off_banner_opens_general_dependency_settings', async () => {
+  it('online lookup off banner opens general dependency settings', async () => {
     const wrapper = mount(GcDependencyDiffInsights, {
       props: { context: { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
         path: PATH, hunks: historyFile.hunks, surface: 'history' } },

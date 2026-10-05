@@ -29,7 +29,7 @@ beforeEach(() => {
 })
 
 describe('GcDependencyDetailPane', () => {
-  it('loads_existing_corpus_status_once_when_panes_open', async () => {
+  it('loads existing corpus status once when panes open', async () => {
     const pending = deferred<AdvisoryCorpusStatus>()
     vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(pending.promise)
     const first = mount(GcDependencyDetailPane)

@@ -261,7 +261,11 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       try {
         const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
         if (request === null && generation !== this.corpusGeneration) return
-        if (request !== null) this.completeCorpusSync()
+        if (request !== null) {
+          const superseded = generation !== this.corpusGeneration && this.corpus.status !== 'failed'
+          this.completeCorpusSync()
+          if (superseded) return
+        }
         this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
       } catch (reason: unknown) {
         if (request === null && generation === this.corpusGeneration) {

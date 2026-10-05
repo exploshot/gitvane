@@ -22,7 +22,7 @@ beforeEach(() => {
 })
 
 describe('dependencyInsights store', () => {
-  it('registers_each_module_hmr_disposal_before_listeners_start', () => {
+  it('registers each module HMR disposal before listeners start', () => {
     const stores = new Set<{ stopCorpusEvents(): void; startCorpusEvents(): void }>()
     const callbacks: Array<{ dispose?: () => void; accept?: () => void }> = []
     let stops = 0
@@ -46,7 +46,7 @@ describe('dependencyInsights store', () => {
     expect(stops).toBe(2)
     expect(starts).toBe(1)
   })
-  it('releases_corpus_listeners_on_store_disposal_before_a_new_store_registers', async () => {
+  it('releases corpus listeners on store disposal before a new store registers', async () => {
     tauri.isTauri.mockReturnValue(true)
     const handlers: Array<{ event: string; callback: (event: { payload: AdvisoryCorpusStatus }) => void; active: boolean }> = []
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
@@ -73,7 +73,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.data).toBeNull()
     next.$dispose()
   })
-  it('retries_corpus_listener_registration_after_listen_rejects', async () => {
+  it('retries corpus listener registration after listen rejects', async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.listen.mockRejectedValueOnce(new Error('listener unavailable')).mockResolvedValue(vi.fn())
     const store = useDependencyInsightsStore()
@@ -86,7 +86,7 @@ describe('dependencyInsights store', () => {
     expect(tauri.listen).toHaveBeenCalledTimes(4)
     store.$dispose()
   })
-  it('drops_a_pre_sync_status_response_and_fetches_fresh_status', async () => {
+  it('drops a pre sync status response and fetches fresh status', async () => {
     tauri.isTauri.mockReturnValue(true)
     let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
@@ -112,7 +112,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.data).toEqual(current)
     store.$dispose()
   })
-  it('counts_an_explicit_sync_response_once', async () => {
+  it('counts an explicit sync response once', async () => {
     const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
     vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
     const store = useDependencyInsightsStore()
@@ -121,7 +121,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(initial + DEPENDENCY_GENERATION_STEP)
     expect(api.getAdvisoryCorpusStatus).not.toHaveBeenCalled()
   })
-  it('counts_a_background_sync_while_an_explicit_sync_is_pending', async () => {
+  it('counts a background sync while an explicit sync is pending', async () => {
     tauri.isTauri.mockReturnValue(true)
     let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
@@ -147,7 +147,32 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(initial + 2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('counts_a_revalidation_even_when_aggregate_status_identity_is_unchanged', async () => {
+  it('drops an explicit sync response after a newer background status refresh', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const response = deferred<AdvisoryCorpusStatus>()
+    const stale = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const current = { ...stale, recordCount: 2 }
+    vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
+    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(current)
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: stale.budgetBytes, force: false })
+    if (statusEvent === undefined) throw new Error('Corpus listener required')
+    statusEvent({ payload: current })
+    await store.loadCorpus()
+    expect(store.corpus.data).toEqual(current)
+    response.resolve(stale)
+    await pending
+    expect(store.corpus.data).toEqual(current)
+    store.$dispose()
+  })
+  it('counts a revalidation even when aggregate status identity is unchanged', async () => {
     tauri.isTauri.mockReturnValue(true)
     let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
@@ -166,7 +191,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('each_background_completion_supersedes_every_older_status_read', async () => {
+  it('each background completion supersedes every older status read', async () => {
     tauri.isTauri.mockReturnValue(true)
     let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
@@ -193,7 +218,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('counts_explicit_and_background_sync_failures_once_each', async () => {
+  it('counts explicit and background sync failures once each', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorEvent: ((event: { payload: unknown }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {
@@ -210,7 +235,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('counts_a_background_error_and_pending_explicit_failure_separately', async () => {
+  it('counts a background error and pending explicit failure separately', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorEvent: ((event: { payload: unknown }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {
@@ -231,7 +256,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.message).toContain('explicit sync failed')
     store.$dispose()
   })
-  it('publishes_pending_explicit_success_after_a_background_failure', async () => {
+  it('publishes pending explicit success after a background failure', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorEvent: ((event: { payload: unknown }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {

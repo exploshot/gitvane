@@ -10,7 +10,7 @@ import {
 } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type {
-  AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  AdvisoryCorpusStatus, ScheduledCorpusSnapshot, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, IpcError, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 
@@ -49,6 +49,8 @@ interface DependencyState {
   comparisonGeneration: number
   reportGeneration: number
   corpusGeneration: number
+  schedulerGeneration: number
+  schedulerFailed: boolean
   corpusSyncGeneration: number
   corpusSyncOutcome: CorpusSyncOutcome | null
   detail: DependencyLoad<DependencyInsight>
@@ -126,6 +128,8 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
     comparisonGeneration: DEPENDENCY_GENERATION_INITIAL, reportGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
+    schedulerGeneration: DEPENDENCY_GENERATION_INITIAL,
+    schedulerFailed: false,
     corpusSyncGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusSyncOutcome: null,
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
@@ -156,27 +160,43 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         }
         runtime[corpusDisposeWrappedKey] = true
       }
-      void listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, () => {
-        if (!active) return
-        this.completeCorpusSync()
-        void this.refreshCorpus(true)
-      }).then(unlisten => {
-        if (active) unlisteners.push(unlisten)
-        else unlisten()
-      }).catch(reason => {
-        if (active) { stop(); this.failCorpusSync(reason) }
-      })
-      void listen<unknown>(ADVISORY_CORPUS_ERROR_EVENT, event => {
-        if (active) this.failCorpusSync(event.payload)
-      }).then(unlisten => {
-        if (active) unlisteners.push(unlisten)
-        else unlisten()
-      }).catch(reason => {
+      void (async () => {
+        const stopStatus = await listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, event => {
+          if (active) this.receiveScheduledCorpus(event.payload)
+        })
+        if (!active) { stopStatus(); return }
+        unlisteners.push(stopStatus)
+        const stopError = await listen<unknown>(ADVISORY_CORPUS_ERROR_EVENT, event => {
+          if (active) this.receiveScheduledCorpus(event.payload)
+        })
+        if (!active) { stopError(); return }
+        unlisteners.push(stopError)
+        const snapshot = await api.getScheduledAdvisoryCorpusStatus()
+        if (active && snapshot !== null) this.applyScheduledCorpus(snapshot)
+      })().catch(reason => {
         if (active) { stop(); this.failCorpusSync(reason) }
       })
     },
     stopCorpusEvents(): void {
       (this as typeof this & CorpusRuntime)[corpusEventsKey]?.()
+    },
+    receiveScheduledCorpus(payload: unknown): void {
+      try {
+        this.applyScheduledCorpus(api.validateScheduledCorpusSnapshot(payload))
+      } catch (reason: unknown) {
+        this.failCorpusSync(reason)
+      }
+    },
+    applyScheduledCorpus(snapshot: ScheduledCorpusSnapshot): void {
+      if (snapshot.generation <= this.schedulerGeneration) return
+      this.schedulerGeneration = snapshot.generation
+      this.schedulerFailed = snapshot.error !== null
+      this.completeCorpusSync(snapshot.error === null
+        ? { kind: 'succeeded' } : { kind: 'refused', status: failed(snapshot.error).status })
+      this.corpus = snapshot.error === null
+        ? { status: snapshot.status?.provenance.freshness === 'fresh' ? 'unknown' : snapshot.status?.provenance.freshness ?? 'invalid',
+          data: snapshot.status, message: null, refusal: null }
+        : failed(snapshot.error)
     },
     clearSelection(): void {
       this.requestGeneration += DEPENDENCY_GENERATION_STEP
@@ -293,11 +313,14 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.corpus = empty('loading')
       try {
         const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
-        if (generation !== this.corpusGeneration) return
-        if (request !== null) this.completeCorpusSync()
+        if (generation !== this.corpusGeneration || request === null && this.schedulerFailed) return
+        if (request !== null) {
+          this.schedulerFailed = false
+          this.completeCorpusSync()
+        }
         this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
       } catch (reason: unknown) {
-        if (request === null && generation === this.corpusGeneration) {
+        if (request === null && generation === this.corpusGeneration && !this.schedulerFailed) {
           this.corpus = failed(reason)
         } else if (request !== null) {
           if (generation === this.corpusGeneration) {

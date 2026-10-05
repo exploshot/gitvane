@@ -10,7 +10,7 @@ use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{DependencyAnalysisScope, DependencyInsightSettings};
 use std::fs;
 
-const EXPECTED_COMMANDS: usize = 6;
+const EXPECTED_COMMANDS: usize = 7;
 const REGISTERED_COMMAND_FLOOR: usize = 200;
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MIN_OID_PREFIX_LENGTH: usize = 4;

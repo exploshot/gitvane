@@ -22,7 +22,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1954),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 682),
-    'ngg': ('ngg_integration', 425),
+    'ngg': ('ngg_integration', 428),
     'providers': ('providers_integration', 724),
     'shared-types': ('shared_types_integration', 313),
     'workspace-runtime': ('workspace_runtime_integration', 397),
@@ -51,10 +51,11 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 414)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '62efc0239f42ee2bfe821111c36d95906d45cad753aa86d1c4966d55555c0be3',
+    'git-engine': 'b1f781b743007c021b14c700d64c2c830d46d99a6a1265e37bb50ce5b9df1359',
+    'ngg': '6231b153f3fc6b25ce55fa8cfada818aa81b54e0d23ee1617e3f9a38049c2566',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': '0d8d2ab7eca72cb7ed0478d302d98b7af08aeb879caa5b280d23c61c13beb4e0',
-    'store': '6ae76d0317a5f0e0baa7235844d24b18aea727cd0ae1d4f81536da5188b348af',
+    'store': 'd18de8d3ff104dcde50fc85f9ab4e9f63683349bb3f4028dc54d9163e5f6f967',
     'ngg': '814f4a09e8e9717490b012f3548296549df2618276c234a44be3469649f93a1f',
     'providers': '5db06e4d1e465ac36f49bb155cb8964f6de6e7e45fb36c1befe2331955394652',
     'shared-types': '08e5258653ab21179efd43d203de9a5c8a70af7c38c84cac0d1f66632ae1aaf0',

@@ -128,6 +128,14 @@ pub async fn get_advisory_corpus_status() -> Result<AdvisoryCorpusStatus, IpcErr
 
 #[tauri::command]
 #[specta::specta]
+pub fn get_scheduled_advisory_corpus_status(
+    status: State<'_, Arc<implementation::AdvisorySchedulerStatus>>,
+) -> Result<Option<implementation::ScheduledCorpusSnapshot>, IpcError> {
+    status.latest().map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn sync_advisory_corpus(
     request: SyncAdvisoryCorpusRequest,
 ) -> Result<AdvisoryCorpusStatus, IpcError> {

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ngg::dependency_insights_commands::implementation::{
-    advisory_corpus_sync_due, run_advisory_corpus_scheduler_with,
+    AdvisorySchedulerStatus, advisory_corpus_sync_due, run_advisory_corpus_scheduler_with,
 };
 use shared_types::{AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind};
 
@@ -46,6 +46,18 @@ fn advisory_corpus_scheduler_syncs_absent_stale_invalid_and_aged_fresh_but_skips
         NOW_MILLIS,
         CADENCE_HOURS
     ));
+}
+
+#[test]
+fn advisory_scheduler_records_the_latest_failure_with_a_generation() {
+    let status = AdvisorySchedulerStatus::default();
+    let failure = ngg::error::IpcError::not_found("scheduled sync failed");
+    let recorded = status.record(&Err(failure)).expect("record scheduler failure");
+    let latest = status.latest().expect("read scheduler status").expect("status recorded");
+    assert_eq!(recorded.generation, 1);
+    assert_eq!(latest.generation, recorded.generation);
+    assert_eq!(latest.status, None);
+    assert_eq!(latest.error.expect("failure recorded").message, "scheduled sync failed");
 }
 
 #[tokio::test]

@@ -393,6 +393,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             dependency_insights_commands::get_dependency_insight,
             dependency_insights_commands::compare_dependencies,
             dependency_insights_commands::get_advisory_corpus_status,
+            dependency_insights_commands::get_scheduled_advisory_corpus_status,
             dependency_insights_commands::sync_advisory_corpus,
             dependency_insights_commands::scan_dependencies_online,
         ])

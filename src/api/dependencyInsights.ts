@@ -3,7 +3,7 @@ import { commands } from '@/types/generated/bindings'
 import type {
   AdvisoryBundleProvenance, AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, DependencyInsightSelector, Ecosystem, EcosystemAdvisoryCount, SyncAdvisoryCorpusRequest,
-  WorkspaceReview,
+  WorkspaceReview, ScheduledCorpusSnapshot,
 } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
 
@@ -213,6 +213,17 @@ export async function compareDependencies(target: DependencyRepositoryInput, ana
 }
 export async function getAdvisoryCorpusStatus(): Promise<AdvisoryCorpusStatus> {
   return validated(unwrapIpc(await commands.getAdvisoryCorpusStatus(), DependencyInsightsApiError), corpus)
+}
+export function validateScheduledCorpusSnapshot(value: unknown): ScheduledCorpusSnapshot {
+  return validated(value, (candidate): candidate is ScheduledCorpusSnapshot =>
+    fields(candidate) && count(candidate.generation) && candidate.generation > 0
+    && (candidate.status === null && fields(candidate.error)
+      && text(candidate.error.code, LIMIT.summary) && text(candidate.error.message, LIMIT.summary, true)
+      || candidate.error === null && corpus(candidate.status)))
+}
+export async function getScheduledAdvisoryCorpusStatus(): Promise<ScheduledCorpusSnapshot | null> {
+  const value = unwrapIpc(await commands.getScheduledAdvisoryCorpusStatus(), DependencyInsightsApiError)
+  return value === null ? null : validateScheduledCorpusSnapshot(value)
 }
 export async function syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest): Promise<AdvisoryCorpusStatus> {
   const selected = { ...request, ecosystems: [...request.ecosystems] }

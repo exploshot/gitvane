@@ -31,8 +31,68 @@ const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
 pub const ADVISORY_CORPUS_STATUS_EVENT: &str = "advisory-corpus-status-updated";
 pub const ADVISORY_CORPUS_ERROR_EVENT: &str = "advisory-corpus-sync-failed";
 pub const MAX_REQUEST_SELECTIONS: usize = 4096;
+const SCHEDULER_GENERATION_STEP: u32 = 1;
+const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
+const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
 
-pub type CorpusEventSink = Arc<dyn Fn(&Result<AdvisoryCorpusStatus, IpcError>) + Send + Sync>;
+#[derive(Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledCorpusError {
+    pub code: crate::error::IpcErrorCode,
+    pub message: String,
+    pub refusal: Option<IpcRefusal>,
+}
+
+#[derive(Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledCorpusSnapshot {
+    pub generation: u32,
+    pub status: Option<AdvisoryCorpusStatus>,
+    pub error: Option<ScheduledCorpusError>,
+}
+
+#[derive(Default)]
+pub struct AdvisorySchedulerStatus {
+    latest: Mutex<Option<ScheduledCorpusSnapshot>>,
+}
+
+impl AdvisorySchedulerStatus {
+    pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot>> {
+        let latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        Ok(latest.clone())
+    }
+
+    pub fn record(
+        &self,
+        result: &Result<AdvisoryCorpusStatus, IpcError>,
+    ) -> shared_errors::Result<ScheduledCorpusSnapshot> {
+        let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
+        let generation = previous
+            .checked_add(SCHEDULER_GENERATION_STEP)
+            .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
+        let snapshot = match result {
+            Ok(status) => ScheduledCorpusSnapshot {
+                generation,
+                status: Some(status.clone()),
+                error: None,
+            },
+            Err(error) => ScheduledCorpusSnapshot {
+                generation,
+                status: None,
+                error: Some(ScheduledCorpusError {
+                    code: error.code,
+                    message: error.message.clone(),
+                    refusal: error.refusal.clone(),
+                }),
+            },
+        };
+        *latest = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+}
+
+pub type CorpusEventSink = Arc<dyn Fn(&ScheduledCorpusSnapshot) + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) enum DependencyRepositoryAccess {
@@ -436,21 +496,30 @@ async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusStatus>, I
 
 fn emit_scheduled_sync_result(
     result: Result<Option<AdvisoryCorpusStatus>, IpcError>,
+    status: &AdvisorySchedulerStatus,
     events: &CorpusEventSink,
 ) {
-    match result {
-        Ok(Some(status)) => events(&Ok(status)),
-        Ok(None) => {}
-        Err(error) => events(&Err(error)),
+    let result = match result {
+        Ok(Some(status)) => Ok(status),
+        Ok(None) => return,
+        Err(error) => Err(error),
+    };
+    match status.record(&result) {
+        Ok(snapshot) => events(&snapshot),
+        Err(error) => eprintln!("advisory corpus status recording failed: {error}"),
     }
 }
 
-pub async fn run_advisory_corpus_scheduler(stop: tokio::sync::watch::Receiver<bool>) {
-    run_advisory_corpus_scheduler_with(stop, sync_advisory_corpus_if_due).await;
+pub async fn run_advisory_corpus_scheduler(
+    stop: tokio::sync::watch::Receiver<bool>,
+    status: Arc<AdvisorySchedulerStatus>,
+) {
+    run_advisory_corpus_scheduler_with(stop, status, sync_advisory_corpus_if_due).await;
 }
 
 pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
     mut stop: tokio::sync::watch::Receiver<bool>,
+    status: Arc<AdvisorySchedulerStatus>,
     mut sync: F,
 ) where
     F: FnMut() -> Fut,
@@ -465,7 +534,7 @@ pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
             return;
         }
         match service() {
-            Ok(service) => emit_scheduled_sync_result(result, &service.events),
+            Ok(service) => emit_scheduled_sync_result(result, &status, &service.events),
             Err(delivery_error) => {
                 eprintln!("advisory corpus event delivery failed: {delivery_error}")
             }

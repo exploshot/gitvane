@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOrigi
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
+  getScheduledAdvisoryCorpusStatus: vi.fn(),
   analyzeDependencies: vi.fn(), scanDependenciesOnline: vi.fn(),
 }))
 beforeEach(() => {
@@ -98,6 +99,23 @@ describe('dependencyInsights store', () => {
     store.startCorpusEvents()
     await Promise.resolve()
     expect(tauri.listen).toHaveBeenCalledTimes(4)
+    store.$dispose()
+  })
+  it('pulls a scheduled failure emitted before listeners registered', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    tauri.listen.mockResolvedValue(vi.fn())
+    vi.mocked(api.getScheduledAdvisoryCorpusStatus).mockResolvedValue({
+      generation: 1, status: null,
+      error: { code: 'provider', message: 'scheduled sync failed', refusal: null },
+    })
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(api.getScheduledAdvisoryCorpusStatus).toHaveBeenCalledOnce()
+    expect(store.schedulerFailed).toBe(true)
+    expect(store.corpus.status).toBe('failed')
     store.$dispose()
   })
   it('drops a pre sync status response and fetches fresh status', async () => {

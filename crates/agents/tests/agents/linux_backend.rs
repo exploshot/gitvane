@@ -271,6 +271,11 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let virtio_args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
     let virtio_lines: Vec<_> = virtio_args.lines().collect();
     assert!(virtio_lines.windows(2).any(|pair| pair == ["--sandbox", "namespace"]));
+    assert!(
+        virtio_lines
+            .windows(2)
+            .any(|pair| { pair[0] == "--shared-dir" && pair[1].starts_with("/proc/self/fd/") })
+    );
     assert_eq!(
         fs::metadata(fixture.runtime.join(SESSION_ID)).expect("runtime").permissions().mode()
             & 0o777,

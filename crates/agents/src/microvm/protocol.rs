@@ -268,9 +268,27 @@ pub struct GuestHandshake {
     pub session_id: MicroVmSessionId,
     pub nonce: Vec<u8>,
     pub manifest_digest: String,
+    #[serde(default)]
+    pub mount_root: Option<MountIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MountIdentity {
+    pub device: u64,
+    pub inode: u64,
 }
 
 impl GuestHandshake {
+    pub fn verify_mount_root(&self, expected: MountIdentity) -> Result<()> {
+        if self.mount_root != Some(expected) {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Mount,
+                reason: MicroVmRefusal::ShareMountMismatch,
+            });
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, session: &MicroVmSessionId, nonce: &[u8], manifest: &str) -> Result<()> {
         if self.version != PROTOCOL_VERSION
             || nonce.len() != HOST_NONCE_BYTES

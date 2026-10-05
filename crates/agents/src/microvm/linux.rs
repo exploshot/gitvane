@@ -27,7 +27,9 @@ use shared_types::{
     sidecar_manifest::{MAX_SIDECAR_MANIFEST_BYTES, SidecarArchitecture, decode_sidecar_manifest},
 };
 
-use super::backend::{BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, VmStream};
+use super::backend::{
+    BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, ShareBinding, VmStream,
+};
 
 const MANIFEST: &str = "manifest.json";
 const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
@@ -55,6 +57,7 @@ const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
+const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
 const POWER_BUTTON_REQUEST: &[u8] =
@@ -349,23 +352,16 @@ impl LinuxDriver {
         sidecars: &LinuxSidecars,
         namespace: bool,
     ) -> Result<()> {
-        let share = plan
-            .devices()
-            .iter()
-            .find_map(|device| match device {
-                Device::Share { host_path, .. } => Some(host_path),
-                _ => None,
-            })
-            .ok_or_else(|| failed(MicroVmStage::Mount, &self.session_id))?;
+        let share = plan.share_file();
         let mut virtio = verified_command(&sidecars.virtiofsd);
         virtio
             .arg("--shared-dir")
-            .arg(share)
+            .arg(format!("{PROC_FD_PATH_PREFIX}{}", share.as_raw_fd()))
             .arg("--socket-path")
             .arg(&self.paths.virtiofs)
             .arg("--sandbox")
             .arg("namespace");
-        prepare_child(&mut virtio, &[&sidecars.virtiofsd], namespace);
+        prepare_child(&mut virtio, &[&sidecars.virtiofsd, share], namespace);
         let child = virtio.spawn().map_err(|_| failed(MicroVmStage::Mount, &self.session_id))?;
         self.lock()?.virtiofsd = Some(child);
         self.await_socket(&self.paths.virtiofs, false)?;
@@ -543,6 +539,10 @@ fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
 }
 
 impl BackendDriver for LinuxDriver {
+    fn share_binding(&self) -> ShareBinding {
+        ShareBinding::HeldDescriptor
+    }
+
     fn recovery_identity(&self) -> Result<Option<String>> {
         let state = self.lock()?;
         let vm = state.vm.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
@@ -645,7 +645,7 @@ impl Drop for LinuxDriver {
 }
 
 fn verified_command(file: &File) -> Command {
-    Command::new(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    Command::new(format!("{PROC_FD_PATH_PREFIX}{}", file.as_raw_fd()))
 }
 
 fn build_vm_args(
@@ -670,17 +670,19 @@ fn build_vm_args(
         match device {
             Device::Kernel { .. } => {
                 kernel += 1;
-                vm.arg("--kernel").arg(format!("/proc/self/fd/{}", files[0].as_raw_fd()));
+                vm.arg("--kernel").arg(format!("{PROC_FD_PATH_PREFIX}{}", files[0].as_raw_fd()));
             }
             Device::BaseDisk { read_only: true, .. } => {
                 base += 1;
                 vm.arg("--disk")
-                    .arg(format!("path=/proc/self/fd/{},readonly=on", files[1].as_raw_fd()));
+                    .arg(format!("path={PROC_FD_PATH_PREFIX}{},readonly=on", files[1].as_raw_fd()));
             }
             Device::ScratchDisk { read_only: false, .. } => {
                 scratch += 1;
-                vm.arg("--disk")
-                    .arg(format!("path=/proc/self/fd/{},readonly=off", files[2].as_raw_fd()));
+                vm.arg("--disk").arg(format!(
+                    "path={PROC_FD_PATH_PREFIX}{},readonly=off",
+                    files[2].as_raw_fd()
+                ));
             }
             Device::Share { guest_tag, .. } => {
                 share += 1;

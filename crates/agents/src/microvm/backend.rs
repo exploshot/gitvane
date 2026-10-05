@@ -2,6 +2,7 @@ use std::{
     fs::File,
     future::Future,
     io::{Read, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     pin::Pin,
     time::Duration,
@@ -114,6 +115,7 @@ pub struct DevicePlan {
     kernel_file: File,
     base_file: File,
     scratch_file: File,
+    share_file: File,
     #[cfg(target_os = "macos")]
     kernel_sha256: [u8; SHA256_BYTES],
     #[cfg(target_os = "macos")]
@@ -124,6 +126,15 @@ pub struct DevicePlan {
 
 impl DevicePlan {
     pub fn from_spec(spec: &BackendSpec) -> Result<Self> {
+        if spec.architecture != host_architecture()? {
+            return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
+        }
+        let share_path = validate_share_path(&spec.share)?;
+        let share_file = open_share(&share_path)?;
+        Self::from_spec_with_share(spec, &share_file)
+    }
+
+    pub fn from_spec_with_share(spec: &BackendSpec, held_share: &File) -> Result<Self> {
         if spec.architecture != host_architecture()? {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
@@ -152,6 +163,21 @@ impl DevicePlan {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit));
         }
         let share_path = validate_share_path(&spec.share)?;
+        let share_file = held_share
+            .try_clone()
+            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let metadata = share_file
+            .metadata()
+            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        if !metadata.is_dir() {
+            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        }
+        let path_metadata = open_share(&share_path)?
+            .metadata()
+            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        if metadata.dev() != path_metadata.dev() || metadata.ino() != path_metadata.ino() {
+            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch));
+        }
         Ok(Self {
             session_id: spec.session_id.clone(),
             devices: vec![
@@ -167,6 +193,7 @@ impl DevicePlan {
             kernel_file,
             base_file,
             scratch_file,
+            share_file,
             #[cfg(target_os = "macos")]
             kernel_sha256: spec.kernel_sha256,
             #[cfg(target_os = "macos")]
@@ -191,6 +218,9 @@ impl DevicePlan {
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
     }
+    pub fn share_file(&self) -> &File {
+        &self.share_file
+    }
     #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
@@ -210,6 +240,19 @@ fn validate_share_path(path: &Path) -> Result<PathBuf> {
     let canonical = std::fs::canonicalize(path)
         .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
     Ok(canonical)
+}
+
+fn open_share(path: &Path) -> Result<File> {
+    let fd = open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let file = File::from(fd);
+    let metadata = file
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    if !metadata.is_dir() {
+        return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(file)
 }
 
 pub(crate) fn verify_digest(file: &mut File, expected: [u8; SHA256_BYTES]) -> Result<()> {
@@ -276,9 +319,18 @@ pub trait BackendDriver: Send + Sync {
     fn stop(&self, grace: Duration) -> Result<GuestExit>;
     fn wait(&self) -> GuestExitFuture<'_>;
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>>;
+    fn share_binding(&self) -> ShareBinding {
+        ShareBinding::GuestAttestation
+    }
     fn recovery_identity(&self) -> Result<Option<String>> {
         Ok(None)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ShareBinding {
+    HeldDescriptor,
+    GuestAttestation,
 }
 
 pub struct BackendHandle {
@@ -300,6 +352,9 @@ impl BackendHandle {
     }
     pub fn recovery_identity(&self) -> Result<Option<String>> {
         self.inner.recovery_identity()
+    }
+    pub fn share_binding(&self) -> ShareBinding {
+        self.inner.share_binding()
     }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {
         Self { inner }

@@ -27,7 +27,7 @@ use tempfile::TempDir;
 
 use super::backend::{
     BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, RELAY_PORT, SHA256_BYTES,
-    VmStream, verify_digest,
+    ShareBinding, VmStream, verify_digest,
 };
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
@@ -132,6 +132,10 @@ impl VzActor {
 }
 
 impl BackendDriver for VzActor {
+    fn share_binding(&self) -> ShareBinding {
+        ShareBinding::GuestAttestation
+    }
+
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         if self.state()? == VZVirtualMachineState::Stopped {
             return Ok(GuestExit::Lost);

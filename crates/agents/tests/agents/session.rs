@@ -12,9 +12,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
-use agents::microvm::backend::{BackendDriver, BackendHandle, GuestExitFuture, VmStream};
+use agents::microvm::backend::{
+    BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
+};
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
-use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, PROTOCOL_VERSION};
+use agents::microvm::protocol::{
+    GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, PROTOCOL_VERSION,
+};
 use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend,
     ResourceLimits, SelectedCliProfile, SessionArtifacts, SessionBackend, SessionCapacity,
@@ -837,6 +841,9 @@ enum Failure {
     Identity,
     PendingLaunch,
     MountHardlink,
+    MountSwapped,
+    MountMatching,
+    MountMissing,
 }
 
 struct FakeBackend {
@@ -847,6 +854,7 @@ struct FakeBackend {
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     worktree_path: PathBuf,
     checkout_path: PathBuf,
+    mounted_root: Arc<Mutex<Option<MountIdentity>>>,
 }
 
 impl SessionBackend for FakeBackend {
@@ -868,7 +876,7 @@ impl SessionBackend for FakeBackend {
     fn launch(
         &self,
         _spec: &SessionSpec,
-        _share: &agents::microvm::share::WorktreeShare,
+        share: &agents::microvm::share::WorktreeShare,
         _scratch: &agents::microvm::overlay::ScratchLayer,
     ) -> Result<BackendHandle> {
         self.log.lock().expect("log").push("launch");
@@ -889,12 +897,35 @@ impl SessionBackend for FakeBackend {
             )
             .expect("mount hardlink");
         }
+        if self.failure == Some(Failure::MountSwapped) {
+            let moved = self.worktree_path.with_extension("held");
+            fs::rename(&self.worktree_path, &moved).expect("move held worktree");
+            fs::create_dir(&self.worktree_path).expect("replacement share");
+            let metadata = fs::metadata(&self.worktree_path).expect("replacement identity");
+            *self.mounted_root.lock().expect("mounted root") = Some(MountIdentity {
+                device: std::os::unix::fs::MetadataExt::dev(&metadata),
+                inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+            });
+            fs::remove_dir(&self.worktree_path).expect("remove replacement");
+            fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
+        }
+        if self.failure == Some(Failure::MountMatching) {
+            *self.mounted_root.lock().expect("mounted root") = Some(share.mount_identity()?);
+        }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
             early_exit: Arc::clone(&self.early_exit),
             identity: self.failure == Some(Failure::Identity),
+            binding: if matches!(
+                self.failure,
+                Some(Failure::MountSwapped | Failure::MountMatching | Failure::MountMissing)
+            ) {
+                ShareBinding::GuestAttestation
+            } else {
+                ShareBinding::HeldDescriptor
+            },
         })))
     }
 
@@ -925,9 +956,14 @@ struct FakeDriver {
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     identity: bool,
+    binding: ShareBinding,
 }
 
 impl BackendDriver for FakeDriver {
+    fn share_binding(&self) -> ShareBinding {
+        self.binding
+    }
+
     fn recovery_identity(&self) -> Result<Option<String>> {
         if self.identity { Ok(Some("fake-proven-process-identity".to_owned())) } else { Ok(None) }
     }
@@ -1098,6 +1134,7 @@ struct FakeTransport {
     stream_frames: usize,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    mounted_root: Arc<Mutex<Option<MountIdentity>>>,
 }
 
 impl GuestTransport for FakeTransport {
@@ -1113,6 +1150,7 @@ impl GuestTransport for FakeTransport {
             session_id: description.session_id.clone(),
             nonce: nonce.to_vec(),
             manifest_digest: MANIFEST_DIGEST.to_owned(),
+            mount_root: *self.mounted_root.lock().expect("mounted root"),
         };
         if self.failure == Some(Failure::HandshakeNonce) {
             accepted.nonce[0] ^= 1;
@@ -1367,6 +1405,7 @@ impl Fixture {
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
+        let mounted_root = Arc::new(Mutex::new(None));
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
@@ -1375,6 +1414,7 @@ impl Fixture {
             launch_gate: Arc::clone(&launch_gate),
             worktree_path: worktree.canonical_path.clone(),
             checkout_path: checkout.clone(),
+            mounted_root: Arc::clone(&mounted_root),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -1391,6 +1431,7 @@ impl Fixture {
             stream_frames,
             frames: Arc::clone(&frames),
             profile_frames: Arc::clone(&profile_frames),
+            mounted_root,
         });
         let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
         let services = SessionServices::new(
@@ -1558,6 +1599,50 @@ async fn hardlink_added_during_mount_refuses_before_guest_task() {
     assert!(log.contains(&"launch"));
     assert!(log.contains(&"backend_stop"));
     assert!(!log.contains(&"handshake"));
+}
+
+#[tokio::test]
+async fn swapped_mount_root_is_refused_before_guest_task() {
+    let fixture = Fixture::new(Some(Failure::MountSwapped));
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::ShareMountMismatch,
+        })
+    ));
+    let log = fixture.log.lock().expect("log");
+    assert!(log.contains(&"launch"));
+    assert!(log.contains(&"handshake"));
+    assert!(log.contains(&"backend_stop"));
+    assert!(!log.contains(&"issue"));
+}
+
+#[tokio::test]
+async fn matching_mount_root_is_accepted() {
+    let fixture = Fixture::new(Some(Failure::MountMatching));
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("matching mount");
+    assert!(fixture.log.lock().expect("log").contains(&"issue"));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn missing_mount_attestation_is_refused_before_guest_task() {
+    let fixture = Fixture::new(Some(Failure::MountMissing));
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::ShareMountMismatch,
+        })
+    ));
+    let log = fixture.log.lock().expect("log");
+    assert!(log.contains(&"handshake"));
+    assert!(log.contains(&"backend_stop"));
+    assert!(!log.contains(&"issue"));
 }
 
 #[tokio::test]

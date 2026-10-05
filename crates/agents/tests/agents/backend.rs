@@ -8,6 +8,8 @@ use agents::microvm::backend::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -105,6 +107,27 @@ fn device_plan_has_one_vsock_no_network_and_correct_disk_access() {
     let network_device_count = devices.len() - known_device_count;
     assert_eq!(network_device_count, 0);
     assert_eq!(devices.len(), 6);
+}
+
+#[test]
+fn held_share_descriptor_rejects_replacement_root() {
+    let (root, spec) = fixture();
+    let share = root.path().join("share");
+    let held = fs::File::open(&share).expect("held share");
+    let identity = held.metadata().expect("held identity");
+    let moved = root.path().join("moved-share");
+    fs::rename(&share, &moved).expect("move share");
+    fs::create_dir(&share).expect("replacement share");
+    refusal(
+        DevicePlan::from_spec_with_share(&spec, &held).err().expect("replacement refused"),
+        MicroVmStage::Mount,
+        MicroVmRefusal::ShareMountMismatch,
+    );
+    fs::remove_dir(&share).expect("remove replacement");
+    fs::rename(&moved, &share).expect("restore share");
+    let plan = DevicePlan::from_spec_with_share(&spec, &held).expect("held share accepted");
+    let selected = plan.share_file().metadata().expect("selected identity");
+    assert_eq!((selected.dev(), selected.ino()), (identity.dev(), identity.ino()));
 }
 
 #[test]

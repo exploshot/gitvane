@@ -15,6 +15,7 @@ use std::time::SystemTime;
 
 mod scan;
 
+use super::protocol::MountIdentity;
 use scan::scan_held_tree;
 
 const DIRECTORY_FLAGS: OFlags =
@@ -127,6 +128,15 @@ impl WorktreeShare {
 
     pub fn fence(&self) -> RepositoryLeaseFence {
         self.fence
+    }
+
+    pub fn mount_identity(&self) -> Result<MountIdentity> {
+        let metadata =
+            self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        if metadata.dev() != self.device || metadata.ino() != self.inode {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        Ok(MountIdentity { device: metadata.dev(), inode: metadata.ino() })
     }
 
     pub(crate) fn directory(&self) -> Result<&File> {

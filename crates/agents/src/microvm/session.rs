@@ -32,7 +32,8 @@ use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
     BackendHandle, BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MAX_MEMORY_BYTES,
-    MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, SHA256_BYTES, VmStream,
+    MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, SHA256_BYTES,
+    ShareBinding, VmStream,
 };
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
@@ -838,6 +839,16 @@ impl MicroVmSession {
         let handshake_transport = Arc::clone(&services.transport);
         let handshake_backend = Arc::clone(&backend);
         let handshake_description = spec.description.clone();
+        let mount_identity = match guard
+            .share
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
+            .and_then(WorktreeShare::mount_identity)
+        {
+            Ok(identity) => identity,
+            Err(error) => return guard.abort(error).await,
+        };
+        let binding = backend.share_binding();
         let handshake = tokio::task::spawn_blocking(move || {
             handshake_transport.handshake(&handshake_backend, &handshake_description, &nonce)
         })
@@ -849,7 +860,11 @@ impl MicroVmSession {
                 &spec.description.session_id,
                 &nonce,
                 spec.description.guest_manifest_sha256(),
-            )
+            )?;
+            if binding == ShareBinding::GuestAttestation {
+                handshake.verify_mount_root(mount_identity)?;
+            }
+            Ok(())
         });
         if let Err(error) = handshake {
             return guard.abort(error).await;
@@ -1698,7 +1713,7 @@ impl SessionBackend for NativeSessionBackend {
                 scratch_bytes: spec.limits.scratch_bytes,
             },
         )?;
-        let plan = DevicePlan::from_spec(&backend)?;
+        let plan = DevicePlan::from_spec_with_share(&backend, share.directory()?)?;
         #[cfg(target_os = "linux")]
         {
             let directory =

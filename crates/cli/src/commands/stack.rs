@@ -1064,13 +1064,15 @@ async fn bind_provider_preview(
     stack_id: String,
     token: TokenArgs,
 ) -> Result<Output, Failure> {
-    let canonical = identity_path(repo_path_string(local)?).await?;
+    let repo_path = repo_path_string(local)?;
+    let canonical = identity_path(repo_path.clone()).await?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let preview = blocking(move || {
         gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl(
             &store,
             provider.as_ref(),
+            &repo_path,
             &canonical,
             &stack_id,
         )
@@ -1092,6 +1094,7 @@ async fn bind_provider(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let preview = decode_bind_provider_confirmation(&confirm, &stack_id)?;
+    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let bound = local
@@ -1100,6 +1103,7 @@ async fn bind_provider(
             gitvane_core::stack_provider_binding::confirm_stack_provider_binding_impl(
                 &store,
                 provider.as_ref(),
+                &repo_path,
                 &canonical,
                 preview,
             )

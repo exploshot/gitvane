@@ -1778,16 +1778,27 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
     let (store, provider, canonical, runtime) =
         bind_provider_fixture(&stacked, Arc::clone(&transport));
     let _runtime_guard = runtime.enter();
-    let preview =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
-            .unwrap();
+    let preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
     assert_eq!(preview.bound.nodes.len(), 1);
     assert_eq!(
         preview.bound.nodes[0].provider_binding.as_ref().unwrap().change_request_number,
         BIND_OPEN_PR_NUMBER
     );
-    let saved =
-        confirm_stack_provider_binding_impl(&store, &provider, &canonical, preview).unwrap();
+    let saved = confirm_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        preview,
+    )
+    .unwrap();
     assert_eq!(saved.nodes.len(), 1);
     let remote_trunk = format!("refs/remotes/{BIND_LAND_REMOTE}/{}", stacked.trunk_branch);
     stacked
@@ -1848,8 +1859,13 @@ fn bind_provider_preview_reports_the_node_and_mismatched_base() {
     ]);
     let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
     let _runtime_guard = runtime.enter();
-    let result =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
     assert!(matches!(
         result,
         Err(shared_errors::Error::Stack {
@@ -1884,8 +1900,13 @@ fn bind_provider_preview_refuses_a_fork_head() {
     let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
     let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
     let _runtime_guard = runtime.enter();
-    let result =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
     assert!(matches!(
         result,
         Err(Error::Stack {
@@ -1904,8 +1925,13 @@ fn bind_provider_preview_refuses_gitlab() {
     let _runtime_guard = runtime.enter();
     provider.account.kind = shared_types::provider::ProviderKind::GitLab;
     provider.repository.provider = shared_types::provider::ProviderKind::GitLab;
-    let result =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
     assert!(matches!(
         result,
         Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { provider } })
@@ -1940,11 +1966,22 @@ fn bind_provider_confirmation_refuses_a_stale_preview() {
     ]);
     let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
     let _runtime_guard = runtime.enter();
-    let mut preview =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
-            .unwrap();
+    let mut preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
     preview.store_revision += 1;
-    let result = confirm_stack_provider_binding_impl(&store, &provider, &canonical, preview);
+    let result = confirm_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        preview,
+    );
     assert!(matches!(
         result,
         Err(Error::Stack { reason: StackRejection::StackProviderBindingPreviewStale { stack_id } })
@@ -1980,8 +2017,13 @@ fn bind_provider_preview_refuses_ambiguous_existing_pull_requests() {
     let (store, provider, canonical, runtime) =
         bind_provider_fixture(&stacked, Arc::clone(&transport));
     let _runtime_guard = runtime.enter();
-    let result =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
     assert!(matches!(
         result,
         Err(Error::Stack { reason: StackRejection::ProviderBindingAmbiguous { branch_name } })
@@ -2004,8 +2046,13 @@ fn bind_provider_preview_refuses_a_stack_node_without_a_pull_request() {
     let (store, provider, canonical, runtime) =
         bind_provider_fixture(&stacked, Arc::clone(&transport));
     let _runtime_guard = runtime.enter();
-    let result =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
     assert!(matches!(
         result,
         Err(Error::Stack { reason: StackRejection::LandBindingMissing { branch_name } })
@@ -2040,9 +2087,14 @@ fn bind_provider_preview_accepts_a_merged_pull_request() {
     let (store, provider, canonical, runtime) =
         bind_provider_fixture(&stacked, Arc::clone(&transport));
     let _runtime_guard = runtime.enter();
-    let preview =
-        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
-            .unwrap();
+    let preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
     let binding = preview.bound.nodes[0].provider_binding.as_ref().unwrap();
     assert_eq!(preview.bound.nodes.len(), 1);
     assert_eq!(binding.change_request_number, BIND_MERGED_PR_NUMBER);

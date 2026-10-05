@@ -36,6 +36,7 @@ fn stale(stack_id: &StackId) -> Error {
 pub fn preview_stack_provider_binding_impl(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
+    repo_path: &str,
     canonical: &Path,
     stack_id: &str,
 ) -> Result<StackProviderBindPreview> {
@@ -58,7 +59,7 @@ pub fn preview_stack_provider_binding_impl(
         });
     }
     let repository =
-        git_engine::StackRepository::open(identity, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
     git_engine::validate_stack(&original, &repository)?;
     let repositories = block_on(bound_repositories(store, provider, &original))?;
     if let Some(((_, key), _)) =
@@ -202,12 +203,14 @@ pub fn preview_stack_provider_binding_impl(
 pub fn confirm_stack_provider_binding_impl(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
+    repo_path: &str,
     canonical: &Path,
     preview: StackProviderBindPreview,
 ) -> Result<Stack> {
     let live = preview_stack_provider_binding_impl(
         store,
         provider,
+        repo_path,
         canonical,
         preview.original.id.as_str(),
     )?;

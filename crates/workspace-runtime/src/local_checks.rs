@@ -11,11 +11,12 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
 };
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, WorkerError};
+use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
-    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
-    LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
+    LocalCheckVerdict, LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    RunLocalChecksOutcome,
 };
 
 const OWNER: &str = "local-check-runner";
@@ -56,6 +57,34 @@ pub trait LocalCheckGuest: Send + Sync {
         &self,
         worktree_directory: Arc<File>,
     ) -> Result<Arc<dyn ContainedWorkerBackend>, Error>;
+}
+
+pub struct ResolvedLocalCheck {
+    definition: LocalCheckDefinition,
+    program: PathBuf,
+}
+
+pub fn resolve_local_check_programs(
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal> {
+    let guest = guest.ok_or(LocalCheckRunRefusal::VmUnavailable)?;
+    definitions
+        .into_iter()
+        .map(|definition| {
+            let program = guest
+                .program_path(&definition.program)
+                .ok_or(LocalCheckRunRefusal::GuestTaskUnsupported)?;
+            if !program.is_absolute()
+                || !program
+                    .components()
+                    .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
+            {
+                return Err(LocalCheckRunRefusal::GuestTaskUnsupported);
+            }
+            Ok(ResolvedLocalCheck { definition, program })
+        })
+        .collect()
 }
 
 struct CheckAuthority {
@@ -136,7 +165,7 @@ pub async fn run_local_check_suite(
     pr_id: &str,
     head_oid: &str,
     definitions: Vec<LocalCheckDefinition>,
-) -> Result<LocalCheckRun, Error> {
+) -> Result<RunLocalChecksOutcome, Error> {
     run_local_check_suite_with_backend(repo_path, pr_id, head_oid, definitions, None).await
 }
 
@@ -146,28 +175,30 @@ pub async fn run_local_check_suite_with_backend(
     head_oid: &str,
     definitions: Vec<LocalCheckDefinition>,
     backend: Option<Arc<dyn ContainedWorkerBackend>>,
-) -> Result<LocalCheckRun, Error> {
+) -> Result<RunLocalChecksOutcome, Error> {
     let guest = backend.map(|backend| BackendGuest { backend });
-    run_local_check_suite_contained(
-        repo_path,
-        pr_id,
-        head_oid,
-        definitions,
-        guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
-    )
-    .await
+    let guest = guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest);
+    let checks = resolve_local_check_programs(definitions, guest);
+    run_local_check_suite_contained(repo_path, pr_id, head_oid, checks, guest).await
 }
 
 pub async fn run_local_check_suite_contained(
     repo_path: &str,
     pr_id: &str,
     head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
+    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
     guest: Option<&dyn LocalCheckGuest>,
-) -> Result<LocalCheckRun, Error> {
+) -> Result<RunLocalChecksOutcome, Error> {
+    let Some(guest) = guest else {
+        return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable });
+    };
+    let checks = match checks {
+        Ok(checks) => checks,
+        Err(reason) => return Ok(RunLocalChecksOutcome::Refused { reason }),
+    };
     if pr_id.is_empty()
         || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
-        || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
+        || checks.len() > MAX_LOCAL_CHECK_DEFINITIONS
     {
         return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
     }
@@ -176,51 +207,37 @@ pub async fn run_local_check_suite_contained(
         return Err(Error::Validation { reason: INVALID_HEAD_OID.to_owned() });
     }
     let mut names = BTreeSet::new();
-    for definition in &definitions {
-        store::validate_local_check_definition(definition)?;
-        if !names.insert(&definition.name) {
+    for check in &checks {
+        store::validate_local_check_definition(&check.definition)?;
+        if !names.insert(&check.definition.name) {
             return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
         }
     }
     let started_at = timestamp()?;
-    let mut checks = Vec::with_capacity(definitions.len());
-    for definition in definitions {
-        let Some(guest) = guest else {
-            checks.push(launch_failed(definition.name, &missing_vm().to_string()));
-            continue;
-        };
-        let Some(program) = guest.program_path(&definition.program) else {
-            checks.push(launch_failed(definition.name, &unsupported_command().to_string()));
-            continue;
-        };
-        if !program.is_absolute()
-            || !program
-                .components()
-                .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
-        {
-            checks.push(launch_failed(definition.name, &unsupported_command().to_string()));
-            continue;
-        }
-        checks.push(run_one(repo_path, head_oid, definition, program, guest).await?);
+    let mut results = Vec::with_capacity(checks.len());
+    for check in checks {
+        results.push(run_one(repo_path, head_oid, check.definition, check.program, guest).await?);
     }
-    let failed = checks
+    let failed = results
         .iter()
         .filter(|check| !matches!(check.status, LocalCheckStatus::Passed))
         .map(|check| check.name.clone())
         .collect::<Vec<_>>();
-    let verdict = if checks.is_empty() {
+    let verdict = if results.is_empty() {
         LocalCheckVerdict::NotRun
     } else if failed.is_empty() {
         LocalCheckVerdict::Green
     } else {
         LocalCheckVerdict::Red { failed }
     };
-    Ok(LocalCheckRun {
-        head_oid: LocalCommitOid::new(head_oid),
-        started_at,
-        finished_at: timestamp()?,
-        checks,
-        verdict,
+    Ok(RunLocalChecksOutcome::Started {
+        run: LocalCheckRun {
+            head_oid: LocalCommitOid::new(head_oid),
+            started_at,
+            finished_at: timestamp()?,
+            checks: results,
+            verdict,
+        },
     })
 }
 
@@ -254,20 +271,6 @@ async fn run_one(
     let executed = result?;
     let cleanup = worktree.remove();
     finish_check(Ok(executed), cleanup)
-}
-
-fn missing_vm() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Preflight,
-        reason: MicroVmRefusal::InsufficientIsolation,
-    }
-}
-
-fn unsupported_command() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Preflight,
-        reason: MicroVmRefusal::UnsupportedGuestCommand,
-    }
 }
 
 pub fn finish_check(

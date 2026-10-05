@@ -16,7 +16,7 @@ use crate::ipc::dispatch::{
     GitOperationKind, run_custom_repository_mutation, run_repository_identity_operation,
 };
 use gitvane_core::stack_journal::block_on;
-use workspace_runtime::local_checks::LocalCheckGuest;
+use workspace_runtime::local_checks::{LocalCheckGuest, resolve_local_check_programs};
 
 const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8";
 const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
@@ -119,26 +119,20 @@ pub fn run_local_checks_impl(
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;
-    let Some(guest) = guest else {
-        return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable });
-    };
-    if definitions.iter().any(|definition| guest.program_path(&definition.program).is_none()) {
-        return Ok(RunLocalChecksOutcome::Refused {
-            reason: LocalCheckRunRefusal::GuestTaskUnsupported,
-        });
-    }
-    let run = block_on(workspace_runtime::local_checks::run_local_check_suite_contained(
+    let checks = resolve_local_check_programs(definitions, guest);
+    let outcome = block_on(workspace_runtime::local_checks::run_local_check_suite_contained(
         path,
         request.id.as_str(),
         request.expected_head_oid.as_str(),
-        definitions,
-        Some(guest),
+        checks,
+        guest,
     ))?;
-    if !recordable_local_check_run(&run) {
-        return Ok(RunLocalChecksOutcome::Started { run });
+    if let RunLocalChecksOutcome::Started { run } = &outcome {
+        if recordable_local_check_run(run) {
+            block_on(store.record_local_check_run(repository_identity, request.id, run.clone()))?;
+        }
     }
-    block_on(store.record_local_check_run(repository_identity, request.id, run.clone()))?;
-    Ok(RunLocalChecksOutcome::Started { run })
+    Ok(outcome)
 }
 
 pub fn recordable_local_check_run(run: &LocalCheckRun) -> bool {

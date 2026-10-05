@@ -10,7 +10,8 @@ use shared_errors::{
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{
-    LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict,
+    MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
 };
 use std::fs::{self, File};
 use std::io::Cursor;
@@ -22,8 +23,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 use workspace_runtime::local_checks::{
-    LocalCheckGuest, WorktreeDirectoryIdentity, classify_wait, finish_check, run_local_check_suite,
-    run_local_check_suite_contained, run_local_check_suite_with_backend,
+    LocalCheckGuest, WorktreeDirectoryIdentity, classify_wait, finish_check,
+    resolve_local_check_programs, run_local_check_suite, run_local_check_suite_contained,
+    run_local_check_suite_with_backend,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -295,7 +297,7 @@ enum Mode {
     FailedOutput,
     BootFailure,
     HandshakeFailure,
-    OutsideWriteDenied,
+    StreamRefusal,
     Hang,
     UncertainStop,
 }
@@ -306,7 +308,6 @@ struct FakeGuest {
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
-    outside_target: Option<PathBuf>,
 }
 
 impl FakeGuest {
@@ -317,7 +318,6 @@ impl FakeGuest {
             stopping: Arc::new(AtomicBool::new(false)),
             stop_gate: Arc::new(Notify::new()),
             attempted: Arc::new(AtomicBool::new(false)),
-            outside_target: None,
         }
     }
 }
@@ -337,7 +337,6 @@ impl LocalCheckGuest for FakeGuest {
             stopping: Arc::clone(&self.stopping),
             stop_gate: Arc::clone(&self.stop_gate),
             attempted: Arc::clone(&self.attempted),
-            outside_target: self.outside_target.clone(),
         }))
     }
 }
@@ -347,7 +346,6 @@ struct FakeBackend {
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
-    outside_target: Option<PathBuf>,
 }
 
 impl ContainedWorkerBackend for FakeBackend {
@@ -379,7 +377,6 @@ impl ContainedWorkerBackend for FakeBackend {
             stop_gate: Arc::clone(&self.stop_gate),
             request: Vec::new(),
             attempted: Arc::clone(&self.attempted),
-            outside_target: self.outside_target.clone(),
             sequence: 0,
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
@@ -400,7 +397,6 @@ struct FakeSession {
     stop_gate: Arc<Notify>,
     request: Vec<u8>,
     attempted: Arc<AtomicBool>,
-    outside_target: Option<PathBuf>,
     sequence: usize,
 }
 
@@ -420,14 +416,7 @@ impl ContainedWorkerSession for FakeSession {
                 })
             });
         }
-        if matches!(self.mode, Mode::OutsideWriteDenied) {
-            assert_eq!(task.profile().arguments().len(), 2);
-            assert_eq!(task.profile().arguments()[0], "-c");
-            let target = self.outside_target.as_ref().expect("outside target");
-            assert_eq!(
-                task.profile().arguments()[1].to_string_lossy(),
-                format!("printf changed > {}", target.display())
-            );
+        if matches!(self.mode, Mode::StreamRefusal) {
             self.attempted.store(true, Ordering::Release);
             return Box::pin(async move {
                 written?;
@@ -473,7 +462,7 @@ impl ContainedWorkerSession for FakeSession {
             Mode::FailedOutput
             | Mode::BootFailure
             | Mode::HandshakeFailure
-            | Mode::OutsideWriteDenied => unreachable!(),
+            | Mode::StreamRefusal => unreachable!(),
         }
     }
 
@@ -509,24 +498,64 @@ fn clean_report() -> TeardownReport {
     }
 }
 
+async fn run_suite(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<LocalCheckRun, Error> {
+    let checks = resolve_local_check_programs(definitions, guest);
+    match run_local_check_suite_contained(repo_path, pr_id, head_oid, checks, guest).await? {
+        RunLocalChecksOutcome::Started { run } => Ok(run),
+        RunLocalChecksOutcome::Refused { reason } => panic!("unexpected refusal: {reason:?}"),
+    }
+}
+
 #[tokio::test]
-async fn unsupported_check_fails_closed() {
+async fn unsupported_check_is_typed_refusal() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(None, Mode::Exit);
-    let run = run_local_check_suite_contained(
+    let checks = resolve_local_check_programs(
+        vec![fixture.definition("unsupported", "sh", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    );
+    let outcome = run_local_check_suite_contained(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.definition("unsupported", "sh", NORMAL_TIMEOUT_SECS)],
+        checks,
         Some(&guest),
     )
     .await
-    .expect("run");
-    assert_eq!(run.checks.len(), 1);
-    assert!(
-        matches!(&run.checks[0].status, LocalCheckStatus::LaunchFailed { reason } if reason.contains("unsupported guest command"))
+    .expect("outcome");
+    assert_eq!(
+        outcome,
+        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::GuestTaskUnsupported }
     );
-    assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec!["unsupported".to_owned()] });
+    assert_eq!(fixture.worktree_count(), 0);
+}
+
+#[tokio::test]
+async fn missing_guest_is_typed_refusal() {
+    let fixture = Fixture::new();
+    let checks = resolve_local_check_programs(
+        vec![fixture.definition("missing", "sh", NORMAL_TIMEOUT_SECS)],
+        None,
+    );
+    let outcome = run_local_check_suite_contained(
+        fixture.path().to_str().expect("path"),
+        PR_ID,
+        &fixture.head_oid,
+        checks,
+        None,
+    )
+    .await
+    .expect("outcome");
+    assert_eq!(
+        outcome,
+        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable }
+    );
     assert_eq!(fixture.worktree_count(), 0);
 }
 
@@ -534,18 +563,22 @@ async fn unsupported_check_fails_closed() {
 async fn relative_guest_program_is_refused_before_worktree_creation() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some("relative/sh"), Mode::Exit);
-    let run = run_local_check_suite_contained(
+    let checks = resolve_local_check_programs(
+        vec![fixture.definition("relative", "sh", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    );
+    let outcome = run_local_check_suite_contained(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.definition("relative", "sh", NORMAL_TIMEOUT_SECS)],
+        checks,
         Some(&guest),
     )
     .await
-    .expect("run");
-    assert_eq!(run.checks.len(), 1);
-    assert!(
-        matches!(&run.checks[0].status, LocalCheckStatus::LaunchFailed { reason } if reason.contains("unsupported guest command"))
+    .expect("outcome");
+    assert_eq!(
+        outcome,
+        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::GuestTaskUnsupported }
     );
     assert_eq!(fixture.worktree_count(), 0);
 }
@@ -559,7 +592,7 @@ async fn timeout_waits_for_vm_teardown() {
     let stopping = Arc::clone(&guest.stopping);
     let gate = Arc::clone(&guest.stop_gate);
     let run = tokio::spawn(async move {
-        run_local_check_suite_contained(
+        run_suite(
             &path,
             PR_ID,
             &head,
@@ -594,7 +627,7 @@ async fn timeout_waits_for_vm_teardown() {
 async fn contained_check_preserves_success_and_cleans_worktree() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
-    let run = run_local_check_suite_contained(
+    let run = run_suite(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
@@ -614,7 +647,7 @@ async fn contained_check_preserves_success_and_cleans_worktree() {
 async fn contained_check_preserves_nonzero_exit_and_bounds_drained_output() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailedOutput);
-    let run = run_local_check_suite_contained(
+    let run = run_suite(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
@@ -634,7 +667,7 @@ async fn contained_check_preserves_nonzero_exit_and_bounds_drained_output() {
 async fn boot_failure_with_confirmed_teardown_removes_check_worktree() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::BootFailure);
-    let run = run_local_check_suite_contained(
+    let run = run_suite(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
@@ -652,7 +685,7 @@ async fn boot_failure_with_confirmed_teardown_removes_check_worktree() {
 async fn handshake_failure_with_confirmed_teardown_removes_check_worktree() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::HandshakeFailure);
-    let run = run_local_check_suite_contained(
+    let run = run_suite(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
@@ -670,7 +703,7 @@ async fn handshake_failure_with_confirmed_teardown_removes_check_worktree() {
 async fn uncertain_stop_retains_check_worktree() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::UncertainStop);
-    let run = run_local_check_suite_contained(
+    let run = run_suite(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
@@ -696,33 +729,24 @@ async fn uncertain_stop_retains_check_worktree() {
 }
 
 #[tokio::test]
-async fn outside_checkout_write_denied() {
+async fn fake_guest_stream_refusal_becomes_launch_failed() {
     let fixture = Fixture::new();
-    let outside = fixture.path().join("outside.txt");
-    fs::write(&outside, FILE_CONTENT).expect("outside file");
-    let definition = LocalCheckDefinition {
-        name: "write-outside".to_owned(),
-        program: "sh".to_owned(),
-        args: vec!["-c".to_owned(), format!("printf changed > {}", outside.display())],
-        timeout_secs: NORMAL_TIMEOUT_SECS,
-    };
-    let mut guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::OutsideWriteDenied);
-    guest.outside_target = Some(outside.clone());
-    let run = run_local_check_suite_contained(
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::StreamRefusal);
+    let run = run_suite(
         fixture.path().to_str().expect("path"),
         PR_ID,
         &fixture.head_oid,
-        vec![definition],
+        vec![fixture.definition("refused", "sh", NORMAL_TIMEOUT_SECS)],
         Some(&guest),
     )
     .await
     .expect("run");
     assert_eq!(run.checks.len(), 1);
-    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert!(
+        matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { ref reason } if reason.contains(&MicroVmRefusal::UnsafeWorktree.to_string()))
+    );
     assert!(guest.attempted.load(Ordering::Acquire));
-    assert_eq!(fs::read_to_string(&outside).expect("outside file"), FILE_CONTENT);
     assert_eq!(fixture.worktree_count(), 0);
-    fixture.assert_active_checkout_untouched();
 }
 
 #[test]
@@ -797,41 +821,39 @@ fn recorded_zero_exit_does_not_pass_after_worker_failure() {
 async fn configured_checks_refuse_without_a_contained_vm() {
     let fixture = Fixture::new();
     let path = fixture.path().to_str().expect("fixture path");
-    let first = run_local_check_suite(
-        path,
-        PR_ID,
-        &fixture.head_oid,
-        vec![fixture.script_definition("test", "cat >/dev/null; cat tracked.txt", 10)],
-    )
-    .await
-    .expect("first run");
-    assert_eq!(first.checks.len(), 1, "first check population");
-    assert!(matches!(first.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
-    assert_eq!(first.verdict, LocalCheckVerdict::Red { failed: vec!["test".to_owned()] });
-    assert!(first.checks[0].output_excerpt.is_empty());
+    let definitions = [
+        fixture.script_definition("test", "cat >/dev/null; cat tracked.txt", NORMAL_TIMEOUT_SECS),
+        fixture.script_definition(
+            "lint",
+            "cat >/dev/null; printf fail >&2; exit 7",
+            NORMAL_TIMEOUT_SECS,
+        ),
+    ];
+    assert!(!definitions.is_empty());
+    for definition in definitions {
+        let outcome = run_local_check_suite(path, PR_ID, &fixture.head_oid, vec![definition])
+            .await
+            .expect("refusal");
+        assert_eq!(
+            outcome,
+            RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable }
+        );
+    }
 
-    let second = run_local_check_suite(
+    let outcome = run_local_check_suite_with_backend(
         path,
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.script_definition("lint", "cat >/dev/null; printf fail >&2; exit 7", 10)],
-    )
-    .await
-    .expect("second run");
-    assert_eq!(second.checks.len(), 1, "second check population");
-    assert!(matches!(second.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
-    assert_eq!(second.verdict, LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] });
-    let rejected = run_local_check_suite_with_backend(
-        path,
-        PR_ID,
-        &fixture.head_oid,
-        vec![fixture.script_definition("guest-ack", "exit 0", 10)],
+        vec![fixture.script_definition("guest-ack", "exit 0", NORMAL_TIMEOUT_SECS)],
         Some(Arc::new(RejectedAckBackend)),
     )
     .await
     .expect("rejected acknowledgement run");
-    assert_eq!(rejected.checks.len(), 1);
-    assert!(matches!(rejected.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected started run");
+    };
+    assert_eq!(run.checks.len(), 1);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
 }
@@ -856,7 +878,7 @@ async fn local_check_setsid_descendant_retains_worktree_until_stop() {
     });
     let path = fixture.path().to_str().expect("fixture path").to_owned();
     let head_oid = fixture.head_oid.clone();
-    let definition = fixture.script_definition("contained", "exit 0", 10);
+    let definition = fixture.script_definition("contained", "exit 0", NORMAL_TIMEOUT_SECS);
     let running = tokio::spawn(async move {
         run_local_check_suite_with_backend(&path, PR_ID, &head_oid, vec![definition], Some(backend))
             .await
@@ -872,7 +894,10 @@ async fn local_check_setsid_descendant_retains_worktree_until_stop() {
     assert_eq!(repository.worktrees().expect("worktrees").len(), 1);
     assert!(descendant.lock().expect("descendant lock").try_wait().expect("probe").is_none());
     gate.notify_one();
-    let run = running.await.expect("task join").expect("check run");
+    let outcome = running.await.expect("task join").expect("check run");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected started run");
+    };
     assert_eq!(run.checks.len(), 1);
     assert_eq!(run.checks[0].status, LocalCheckStatus::Passed);
     assert_eq!(fixture.worktree_count(), 0);
@@ -892,28 +917,31 @@ async fn prunable_missing_worktree_does_not_change_vm_refusal() {
     assert!(!worktrees.is_empty(), "worktree population");
     assert!(worktrees.iter().any(|worktree| worktree.prunable));
 
-    let run = run_local_check_suite(
+    let outcome = run_local_check_suite(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.script_definition("test", "cat tracked.txt", 10)],
+        vec![fixture.script_definition("test", "cat tracked.txt", NORMAL_TIMEOUT_SECS)],
     )
     .await
     .expect("contained launch refusal");
 
-    assert_eq!(run.checks.len(), 1, "check population");
-    assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec!["test".to_owned()] });
-    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert_eq!(
+        outcome,
+        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable }
+    );
 }
 
 #[tokio::test]
 async fn empty_definitions_are_not_run_and_do_not_create_a_worktree() {
     let fixture = Fixture::new();
-    let run = run_local_check_suite(
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let run = run_suite(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,
         Vec::new(),
+        Some(&guest),
     )
     .await
     .expect("empty run");
@@ -926,7 +954,10 @@ async fn empty_definitions_are_not_run_and_do_not_create_a_worktree() {
 #[tokio::test]
 async fn empty_definitions_reject_an_invalid_head_oid() {
     let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
     let path = fixture.path().to_str().expect("fixture path");
-    let result = run_local_check_suite(path, PR_ID, "invalid", Vec::new()).await;
+    let checks = resolve_local_check_programs(Vec::new(), Some(&guest));
+    let result =
+        run_local_check_suite_contained(path, PR_ID, "invalid", checks, Some(&guest)).await;
     assert!(matches!(result, Err(Error::Validation { .. })));
 }

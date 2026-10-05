@@ -3,7 +3,7 @@
 let
   lib = pkgs.lib;
   busybox = pkgs.busybox;
-  git = pkgs.git;
+  git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs_22;
   python3 = pkgs.python3;
   claudeCode = pkgsUnstable.claude-code;
@@ -47,7 +47,7 @@ let
   sourceDateEpoch = "1";
   filesystemBlockBytes = 4096;
   filesystemHeadroomBytes = 134217728;
-  filesystemCapacityFactor = 2;
+  previousFilesystemCapacityFactor = 2;
   inodeHeadroom = 4096;
   runtimes = [
     { name = "busybox"; package = busybox; }
@@ -93,7 +93,7 @@ pkgs.stdenvNoCC.mkDerivation {
     pname = "gitvane-agent-guest-image";
     version = "1";
     dontUnpack = true;
-    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.libfaketime pkgs.python3 ];
+    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
       for option in DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
@@ -130,9 +130,9 @@ PY
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
       find root -exec touch -h -d @${sourceDateEpoch} {} +
       bytes=$(du -sb root | cut -f1)
-      blocks=$(( (bytes * ${toString filesystemCapacityFactor} + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
+      blocks=$(( (bytes + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
       inodes=$(find root | wc -l)
-      inodes=$(( inodes * ${toString filesystemCapacityFactor} + ${toString inodeHeadroom} ))
+      inodes=$(( inodes + ${toString inodeHeadroom} ))
       truncate -s "$((blocks * ${toString filesystemBlockBytes}))" rootfs.img
       export SOURCE_DATE_EPOCH=${sourceDateEpoch}
       export E2FSPROGS_FAKE_TIME=${sourceDateEpoch}
@@ -147,12 +147,25 @@ PY
       dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
       debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
       cmp guest-manifest.json extracted-manifest.json
+      gzip -n -9 -c rootfs.img > rootfs.img.gz
+      python3 - "$bytes" "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json
+import json
+import sys
+
+staged, raw, shipped = map(int, sys.argv[1:])
+block = ${toString filesystemBlockBytes}
+headroom = ${toString filesystemHeadroomBytes}
+before = ((staged * ${toString previousFilesystemCapacityFactor} + headroom + block - 1) // block) * block
+print(json.dumps({'stagedBytes': staged, 'previousCapacityBytes': before,
+                  'rootfsBytes': raw, 'shippedBytes': shipped}, sort_keys=True))
+PY
     '';
     installPhase = ''
       mkdir -p "$out"
       cp ${kernelImage} "$out/kernel"
-      cp rootfs.img "$out/rootfs.img"
-      python3 - "$out" guest-manifest.json <<'PY'
+      cp rootfs.img.gz "$out/rootfs.img.gz"
+      cp size-report.json "$out/size-report.json"
+      python3 - "$out" guest-manifest.json rootfs.img <<'PY'
 import hashlib
 import json
 import pathlib
@@ -160,7 +173,10 @@ import sys
 
 destination = pathlib.Path(sys.argv[1])
 manifest = json.loads(pathlib.Path(sys.argv[2]).read_text())
-with (destination / 'rootfs.img').open('rb') as artifact:
+with pathlib.Path(sys.argv[3]).open('rb') as artifact:
+    manifest['rootfsUncompressedSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
+manifest['rootfsUncompressedBytes'] = pathlib.Path(sys.argv[3]).stat().st_size
+with (destination / 'rootfs.img.gz').open('rb') as artifact:
     manifest['rootfsSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
 (destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 PY

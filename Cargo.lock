@@ -7553,6 +7553,7 @@ name = "workspace-runtime"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "flate2",
  "getrandom 0.3.4",
  "git-engine",
  "git2",

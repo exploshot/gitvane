@@ -1,11 +1,17 @@
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmStage};
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
+const WRITABLE_MODE_BITS: u32 = 0o222;
+const TAMPERED_DISK_MODE: u32 = 0o600;
 #[cfg(target_os = "linux")]
 const SIDECAR_BYTES: &[u8] = b"fixture-sidecar";
 
@@ -13,17 +19,26 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn compressed_disk() -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(DISK_BYTES).expect("compress disk");
+    encoder.finish().expect("finish disk")
+}
+
 fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     fs::create_dir_all(app_data).expect("app data");
     let guest = resource.join("guest-image");
     fs::create_dir_all(&guest).expect("guest directory");
     fs::write(guest.join("kernel"), KERNEL_BYTES).expect("kernel");
-    fs::write(guest.join("rootfs.img"), DISK_BYTES).expect("disk");
+    let compressed = compressed_disk();
+    fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     let manifest = serde_json::json!({
         "arch": arch,
         "kernelSha256": digest(KERNEL_BYTES),
-        "rootfsSha256": digest(DISK_BYTES),
+        "rootfsSha256": digest(&compressed),
+        "rootfsUncompressedSha256": digest(DISK_BYTES),
+        "rootfsUncompressedBytes": DISK_BYTES.len(),
     });
     fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).expect("manifest json"))
         .expect("manifest");
@@ -61,6 +76,19 @@ fn bundle_locates_verified_fixture() {
     let app_data = resource.join("app-data");
     fixture(&resource, &app_data);
     assert!(MicroVmBundle::locate(&resource, &app_data).is_ok());
+    assert_eq!(
+        fs::read(app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES))))
+            .expect("unpacked disk"),
+        DISK_BYTES
+    );
+    assert_eq!(
+        fs::metadata(app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES))))
+            .expect("unpacked mode")
+            .permissions()
+            .mode()
+            & WRITABLE_MODE_BITS,
+        0
+    );
 }
 
 #[test]
@@ -74,11 +102,16 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         "digest",
         "wrong_arch",
         "base_disk",
+        "compressed_digest",
+        "raw_digest",
+        "oversized_output",
+        "truncated_gzip",
+        "cached_disk",
     ];
     if cfg!(target_os = "linux") {
         cases.push("sidecar");
     }
-    let expected = if cfg!(target_os = "linux") { 9 } else { 8 };
+    let expected = if cfg!(target_os = "linux") { 14 } else { 13 };
     assert!(!cases.is_empty());
     assert_eq!(cases.len(), expected);
     for case in cases {
@@ -110,7 +143,39 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 )
                 .expect("write");
             }
-            "base_disk" => fs::remove_file(guest.join("rootfs.img")).expect("remove disk"),
+            "base_disk" => fs::remove_file(guest.join("rootfs.img.gz")).expect("remove disk"),
+            "compressed_digest" => {
+                fs::write(guest.join("rootfs.img.gz"), b"tampered").expect("tamper disk")
+            }
+            "cached_disk" => {
+                MicroVmBundle::locate(&resource, &app_data).expect("cache disk");
+                let cached =
+                    app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES)));
+                fs::set_permissions(&cached, fs::Permissions::from_mode(TAMPERED_DISK_MODE))
+                    .expect("cache permissions");
+                fs::write(&cached, b"tampered").expect("tamper cached disk");
+            }
+            "raw_digest" | "oversized_output" | "truncated_gzip" => {
+                let mut manifest: serde_json::Value = serde_json::from_slice(
+                    &fs::read(guest.join("manifest.json")).expect("manifest"),
+                )
+                .expect("parse");
+                if case == "raw_digest" {
+                    manifest["rootfsUncompressedSha256"] = serde_json::json!(digest(b"other"));
+                } else if case == "oversized_output" {
+                    manifest["rootfsUncompressedBytes"] = serde_json::json!(DISK_BYTES.len() - 1);
+                } else {
+                    let compressed = compressed_disk();
+                    let truncated = &compressed[..DISK_BYTES.len()];
+                    fs::write(guest.join("rootfs.img.gz"), truncated).expect("truncate disk");
+                    manifest["rootfsSha256"] = serde_json::json!(digest(truncated));
+                }
+                fs::write(
+                    guest.join("manifest.json"),
+                    serde_json::to_vec(&manifest).expect("encode"),
+                )
+                .expect("write");
+            }
             "sidecar" => {
                 #[cfg(target_os = "linux")]
                 fs::remove_file(resource.join("sidecars/manifest.json"))

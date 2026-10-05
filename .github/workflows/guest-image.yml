@@ -72,7 +72,7 @@ jobs:
           manifest = json.loads((image / 'manifest.json').read_text())
           if manifest['arch'] != os.environ['GUEST_IMAGE_ARCH']:
               raise SystemExit('guest architecture mismatch')
-          for name, key in (('kernel', 'kernelSha256'), ('rootfs.img', 'rootfsSha256')):
+          for name, key in (('kernel', 'kernelSha256'), ('rootfs.img.gz', 'rootfsSha256')):
               path = image / name
               with path.open('rb') as artifact:
                   digest = hashlib.file_digest(artifact, 'sha256').hexdigest()

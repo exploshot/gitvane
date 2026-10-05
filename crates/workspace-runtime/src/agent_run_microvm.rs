@@ -3,14 +3,15 @@ use agents::microvm::session::{
     GuestTransport, MicroVmRunner, NativeGuestTransport, NativeSessionBackend, ResourceLimits,
     SessionArtifacts, SessionGateway, SessionServices, SqlSessionRecords, SystemSessionClock,
 };
+use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
 use std::fs::{self, File};
-use std::io::Read;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,10 +24,15 @@ const GUEST_DIRECTORY: &str = "guest-image";
 const SIDECAR_DIRECTORY: &str = "sidecars";
 const MANIFEST_FILE: &str = "manifest.json";
 const KERNEL_FILE: &str = "kernel";
-const BASE_DISK_FILE: &str = "rootfs.img";
+const BASE_DISK_FILE: &str = "rootfs.img.gz";
 const SCRATCH_DIRECTORY: &str = "microvm-scratch";
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_COMPRESSED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_UNCOMPRESSED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const HASH_BUFFER_BYTES: usize = 64 * 1024;
+const READ_ONLY_DISK_MODE: u32 = 0o400;
+const WRITABLE_MODE_BITS: u32 = 0o222;
 const SECURE_DIRECTORY_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SINGLE_LINK: u64 = 1;
@@ -45,6 +51,8 @@ struct GuestManifest {
     arch: String,
     kernel_sha256: String,
     rootfs_sha256: String,
+    rootfs_uncompressed_sha256: String,
+    rootfs_uncompressed_bytes: u64,
 }
 
 pub struct MicroVmBundle {
@@ -75,6 +83,12 @@ impl MicroVmBundle {
         }
         let kernel_digest = parse_digest(&manifest.kernel_sha256)?;
         let base_digest = parse_digest(&manifest.rootfs_sha256)?;
+        let raw_digest = parse_digest(&manifest.rootfs_uncompressed_sha256)?;
+        if manifest.rootfs_uncompressed_bytes == 0
+            || manifest.rootfs_uncompressed_bytes > MAX_UNCOMPRESSED_DISK_BYTES
+        {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
         #[cfg(target_os = "linux")]
         let sidecar = {
@@ -86,14 +100,22 @@ impl MicroVmBundle {
         #[cfg(not(target_os = "linux"))]
         let sidecar = None;
         let runtime_directory = secure_directory(app_data_dir.join(RUNTIME_DIRECTORY))?;
+        let base_disk = unpack_disk(
+            &guest_dir.join(BASE_DISK_FILE),
+            base_digest,
+            raw_digest,
+            &manifest.rootfs_uncompressed_sha256,
+            manifest.rootfs_uncompressed_bytes,
+            &runtime_directory,
+        )?;
         let scratch_root =
             ScratchRoot::new(secure_directory(app_data_dir.join(SCRATCH_DIRECTORY))?)?;
         let artifacts = SessionArtifacts::new(
             manifest_path,
             guest_dir.join(KERNEL_FILE),
             kernel_digest,
-            guest_dir.join(BASE_DISK_FILE),
-            base_digest,
+            base_disk,
+            raw_digest,
             sidecar,
             runtime_directory,
         )?;
@@ -133,6 +155,87 @@ impl MicroVmBundle {
             services,
         )?))
     }
+}
+
+fn verify_disk(
+    path: &Path,
+    expected: [u8; SHA256_BYTES],
+    max_bytes: u64,
+    read_only: bool,
+) -> Result<u64> {
+    let mut file = File::from(
+        open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
+    );
+    let metadata =
+        file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    if !metadata.is_file()
+        || metadata.len() == 0
+        || metadata.len() > max_bytes
+        || metadata.nlink() != SINGLE_LINK
+        || (read_only && metadata.mode() & WRITABLE_MODE_BITS != 0)
+        || (metadata.uid() != 0 && metadata.uid() != rustix::process::geteuid().as_raw())
+    {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let actual: [u8; SHA256_BYTES] = hasher.finalize().into();
+    if actual != expected {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    Ok(metadata.len())
+}
+
+fn unpack_disk(
+    shipped: &Path,
+    shipped_digest: [u8; SHA256_BYTES],
+    raw_digest: [u8; SHA256_BYTES],
+    raw_hex: &str,
+    raw_bytes: u64,
+    runtime_directory: &Path,
+) -> Result<PathBuf> {
+    verify_disk(shipped, shipped_digest, MAX_COMPRESSED_DISK_BYTES, false)?;
+    let destination = runtime_directory.join(format!("rootfs-{raw_hex}.img"));
+    if destination.exists() {
+        if verify_disk(&destination, raw_digest, raw_bytes, true)? == raw_bytes {
+            return Ok(destination);
+        }
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    let compressed = File::from(
+        open(shipped, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
+    );
+    let mut temporary = tempfile::NamedTempFile::new_in(runtime_directory)
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    let mut decoder = GzDecoder::new(compressed).take(raw_bytes + 1);
+    let written = std::io::copy(&mut decoder, temporary.as_file_mut())
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    if written != raw_bytes {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    temporary.flush().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    temporary
+        .as_file_mut()
+        .set_permissions(fs::Permissions::from_mode(READ_ONLY_DISK_MODE))
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    verify_disk(temporary.path(), raw_digest, raw_bytes, true)?;
+    if temporary.persist_noclobber(&destination).is_err()
+        && verify_disk(&destination, raw_digest, raw_bytes, true)? != raw_bytes
+    {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    Ok(destination)
 }
 
 fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {

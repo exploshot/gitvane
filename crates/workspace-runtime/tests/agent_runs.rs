@@ -565,6 +565,7 @@ async fn trusted_profile_dispatches_and_live_handle_pauses_resumes_and_cancels()
     let paused =
         fixture.services.pause(started.run_id, started.revision).await.expect("pause process");
     assert_eq!(paused.state, RunState::Paused);
+    fixture.services.read_validated_output(started.run_id).await.expect("paused output");
     let resumed =
         fixture.services.resume(paused.run_id, paused.revision).await.expect("resume process");
     assert_eq!(resumed.state, RunState::Running);

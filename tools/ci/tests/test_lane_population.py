@@ -311,6 +311,10 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('local_task_with_stored_approval_is_denied_guest_mcp_admission', names)
         self.assertIn('distinct_submissions_preserve_each_durable_payload', names)
         self.assertIn('restart_without_verified_artifact_reference_refuses_replay', names)
+        self.assertIn('invalid_direct_output_bytes_are_refused', names)
+        self.assertIn('unread_prior_attempt_output_refuses_resume', names)
+        self.assertIn('unread_outputs_refuse_dispatch_at_retention_capacity', names)
+        self.assertIn('deterministic_stream_preserves_every_output_byte', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

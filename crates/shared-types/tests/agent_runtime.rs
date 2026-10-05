@@ -296,13 +296,19 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
         AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
         AgentRunError::RunnerLost { run_id: RUN_HEX.into() },
+        AgentRunError::InputUnavailable { run_id: RUN_HEX.into() },
+        AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },
+        AgentRunError::OutputTerminalMissing { run_id: RUN_HEX.into() },
+        AgentRunError::OutputInvalid { run_id: RUN_HEX.into() },
+        AgentRunError::OutputUnread { run_id: RUN_HEX.into() },
+        AgentRunError::OutputRetentionCapacity,
         AgentRunError::StopUnconfirmed { run_id: RUN_HEX.into() },
         AgentRunError::Persistence,
         AgentRunError::RandomUnavailable,
     ];
     let mapped_code_count =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped_code_count >= 15);
+    assert!(!reasons.is_empty());
     assert_eq!(reasons.len(), mapped_code_count);
     let offenders: Vec<_> = reasons
         .into_iter()

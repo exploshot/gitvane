@@ -51,6 +51,7 @@ use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
+pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
 const FIRST_REVISION: u64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
@@ -428,6 +429,12 @@ impl RunServices {
             || has_unresolved_owner(self.store.as_ref(), &run.repository_id).await?
         {
             return Ok(run);
+        }
+        if self.outputs.lock().await.contains_key(&run.run_id) {
+            return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
+        }
+        if self.outputs.lock().await.len() >= MAX_RETAINED_RUN_OUTPUTS {
+            return Err(run_error(AgentRunError::OutputRetentionCapacity));
         }
         match self.dispatch(run.clone(), launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
@@ -1002,6 +1009,12 @@ impl RunServices {
             .map_err(|_| launch_unavailable(record.run.required_isolation))?;
         self.validate_guest_launch(record.run.required_isolation)?;
         let _dispatch = self.dispatch_lock.lock().await;
+        if self.outputs.lock().await.contains_key(&run_id) {
+            return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
+        }
+        if self.outputs.lock().await.len() >= MAX_RETAINED_RUN_OUTPUTS {
+            return Err(run_error(AgentRunError::OutputRetentionCapacity));
+        }
         if count_active(self.store.as_ref()).await? >= self.capacity {
             return Err(run_error(AgentRunError::Capacity));
         }

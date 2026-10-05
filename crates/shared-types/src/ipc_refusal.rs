@@ -199,6 +199,12 @@ pub enum IpcAgentRunRefusal {
     LeaseFenced,
     WorktreeChanged,
     RunnerLost,
+    InputUnavailable,
+    ArtifactReferenceRequired,
+    OutputTerminalMissing,
+    OutputInvalid,
+    OutputUnread,
+    OutputRetentionCapacity,
     StopUnconfirmed,
     Persistence,
     RandomUnavailable,
@@ -219,6 +225,12 @@ impl IpcAgentRunRefusal {
             Self::LeaseFenced => "agent_run_lease_fenced",
             Self::WorktreeChanged => "agent_run_worktree_changed",
             Self::RunnerLost => "agent_run_runner_lost",
+            Self::InputUnavailable => "agent_run_input_unavailable",
+            Self::ArtifactReferenceRequired => "agent_run_artifact_reference_required",
+            Self::OutputTerminalMissing => "agent_run_output_terminal_missing",
+            Self::OutputInvalid => "agent_run_output_invalid",
+            Self::OutputUnread => "agent_run_output_unread",
+            Self::OutputRetentionCapacity => "agent_run_output_retention_capacity",
             Self::StopUnconfirmed => "agent_run_stop_unconfirmed",
             Self::Persistence => "agent_run_persistence",
             Self::RandomUnavailable => "agent_run_random_unavailable",
@@ -241,6 +253,16 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::LeaseFenced { .. } => Self::LeaseFenced,
             shared_errors::AgentRunError::WorktreeChanged { .. } => Self::WorktreeChanged,
             shared_errors::AgentRunError::RunnerLost { .. } => Self::RunnerLost,
+            shared_errors::AgentRunError::InputUnavailable { .. } => Self::InputUnavailable,
+            shared_errors::AgentRunError::ArtifactReferenceRequired { .. } => {
+                Self::ArtifactReferenceRequired
+            }
+            shared_errors::AgentRunError::OutputTerminalMissing { .. } => {
+                Self::OutputTerminalMissing
+            }
+            shared_errors::AgentRunError::OutputInvalid { .. } => Self::OutputInvalid,
+            shared_errors::AgentRunError::OutputUnread { .. } => Self::OutputUnread,
+            shared_errors::AgentRunError::OutputRetentionCapacity => Self::OutputRetentionCapacity,
             shared_errors::AgentRunError::StopUnconfirmed { .. } => Self::StopUnconfirmed,
             shared_errors::AgentRunError::Persistence => Self::Persistence,
             shared_errors::AgentRunError::RandomUnavailable => Self::RandomUnavailable,

@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 15;
+const EXPECTED_RUN_ERRORS: usize = 21;
 
 #[test]
 fn agent_run_errors_have_distinct_codes_and_classes() {
@@ -56,6 +56,36 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::RunnerLost { run_id: "run".into() },
             "agent_run_runner_lost",
             ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::InputUnavailable { run_id: "run".into() },
+            "agent_run_input_unavailable",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::ArtifactReferenceRequired { run_id: "run".into() },
+            "agent_run_artifact_reference_required",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputTerminalMissing { run_id: "run".into() },
+            "agent_run_output_terminal_missing",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputInvalid { run_id: "run".into() },
+            "agent_run_output_invalid",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputUnread { run_id: "run".into() },
+            "agent_run_output_unread",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputRetentionCapacity,
+            "agent_run_output_retention_capacity",
+            ErrorClass::Refused,
         ),
         (
             AgentRunError::StopUnconfirmed { run_id: "run".into() },

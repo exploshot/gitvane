@@ -359,6 +359,10 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("pause VM timeout")
         .expect("pause VM");
     assert_eq!(paused.state, RunState::Paused);
+    timeout(SERVICE_AWAIT_TIMEOUT, services.read_validated_output(paused.run_id))
+        .await
+        .expect("paused output timeout")
+        .expect("paused output");
     let resumed = timeout(SERVICE_AWAIT_TIMEOUT, services.resume(paused.run_id, paused.revision))
         .await
         .expect("resume VM timeout")

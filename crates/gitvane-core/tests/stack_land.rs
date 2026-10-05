@@ -719,8 +719,8 @@ async fn duplicated_preview_entry_is_refused_without_writes_or_store_changes() {
         let provider = Arc::clone(&provider);
         let recovery_plan = plan.clone();
         move || {
-            let attempt = confirm_with_provider(&store, &plan, &provider);
-            let recovery = recover_with_store(&store, &recovery_plan, &provider);
+            let attempt = confirm_with_provider(&store, &plan, provider.as_ref());
+            let recovery = recover_with_store(&store, &recovery_plan, provider.as_ref());
             (attempt, recovery)
         }
     })
@@ -770,7 +770,7 @@ async fn recovery_accepts_fast_forwarded_trunk_after_partial_land() {
         let store = Arc::clone(&store);
         let provider = Arc::clone(&provider);
         let plan = plan.clone();
-        move || confirm_with_provider(&store, &plan, &provider).unwrap()
+        move || confirm_with_provider(&store, &plan, provider.as_ref()).unwrap()
     })
     .await
     .unwrap();
@@ -786,7 +786,7 @@ async fn recovery_accepts_fast_forwarded_trunk_after_partial_land() {
         let store = Arc::clone(&store);
         let provider = Arc::clone(&provider);
         let plan = plan.clone();
-        move || recover_with_store(&store, &plan, &provider).unwrap()
+        move || recover_with_store(&store, &plan, provider.as_ref()).unwrap()
     })
     .await
     .unwrap();

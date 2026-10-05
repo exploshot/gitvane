@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1941),
+    'git-engine': ('git_engine_integration', 1954),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 684),
     'ngg': ('ngg_integration', 442),
@@ -33,8 +33,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_import_binding', 23),
     ('agents', 'process', 32),
 )
-TOOLS_CI_TEST_COUNT = 187
-TOOLS_CI_TEST_DIGEST = 'dfc2fcad81e642317d2e656b08ca29ce908e8569ce98d895ceb1c601c7d8864f'
+TOOLS_CI_TEST_COUNT = 188
+TOOLS_CI_TEST_DIGEST = '4d687f1e7094934340dc788dccac1163d02d8a6b794698d8b9877de1c4b32d21'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -59,6 +59,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'd9469aa8b1c687acb81ba59913d2e464a1891a9c2031317b44f33f91782457d9',
     'gitvane-core/stack_import_binding': '022ab0248f38d144ca8cd56b20ac07af84194c498726d6c03ff2082182678a05',
+    'agents/process': 'b8fa5823c4d9fed4d39375de99b032c4339e89c82f4ca6c9db1e50088e08e9d0',
     'store': '2e4210cf2b023d7dafe0791cd315f8bbdf400a79eaf5aecdf72126e904c60cf5',
     'providers': 'a405c26b22c89df096546bb5a6102d21e3e5de5a061a2ebc3987608fcb54defa',
     'shared-types': 'ea3cc7639373c9e121a4976f7e6a8742d44d4373094ff6f4ef10f1443cbf2422',

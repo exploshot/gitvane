@@ -34,10 +34,23 @@ class LanePopulationTests(unittest.TestCase):
             module.TOOLS_CI_TEST_DIGEST,
         )
 
+    def test_agent_process_inventory_matches_source(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/process.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertEqual(len(names), 32)
+        self.assertIn(('agents', 'process', 32), module.ADDITIONAL_TESTS)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agents/process'],
+        )
+
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1941))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1940)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
             module.ADDITIONAL_TESTS,
@@ -88,7 +101,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 14)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1941),
+            ('git-engine', 'git_engine_integration', 1954),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

@@ -492,7 +492,7 @@ impl TrackerService {
                         TrackerProjectLookupFailure {
                             connection_id: connection_id.clone(),
                             project_key,
-                            reason,
+                            reason: reason.clone(),
                         }
                     }));
                     continue;
@@ -958,7 +958,7 @@ where
                 .lookup_failures
                 .iter()
                 .find(|failure| failure.project_key == project_key)
-                .map(|failure| failure.reason);
+                .map(|failure| failure.reason.clone());
             return Ok(match failure {
                 Some(reason) => TrackerIssueListOutcome::Unavailable {
                     reason,

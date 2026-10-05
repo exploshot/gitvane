@@ -347,7 +347,7 @@ async fn issue_preview_accepts_short_and_long_hex_colors() {
         .collect();
     let server = Server::new(replies);
     let client = server.client(true);
-    for (background, expected) in accept_cases {
+    for (_, expected) in accept_cases {
         let result = client.issue_preview("NGG-303").await.unwrap();
         assert!(matches!(result, TrackerIssueOutcome::Found { issue }
             if issue.state.as_ref().and_then(|state| state.color) == Some(expected)));

@@ -9,6 +9,7 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
+use crate::error::refusal::IpcRefusal;
 use crate::ipc::dispatch::{self, GitOperationKind};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::*;

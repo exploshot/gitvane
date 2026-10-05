@@ -103,14 +103,24 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
         )))
     }
 
+    fn session_id(&self) -> Result<MicroVmSessionId> {
+        Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
+    }
+
     fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         Box::pin(async {
             Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
         })
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async {
+            Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
+        })
+    }
+
+    fn force_stop(&self) -> Result<()> {
+        Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
     }
 }
 

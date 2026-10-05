@@ -8,6 +8,7 @@ use rustix::pipe::pipe;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
 };
+use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
@@ -114,8 +115,10 @@ pub trait ContainedWorkerSession: Send {
 
 pub trait ContainedWorkerBackend: Send + Sync {
     fn preflight(&self, task: &GuestTask) -> WorkerResult<()>;
+    fn session_id(&self) -> shared_errors::Result<MicroVmSessionId>;
     fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>>;
-    fn stop_start(&self) -> ContainedFuture<'_, ()>;
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport>;
+    fn force_stop(&self) -> shared_errors::Result<()>;
 }
 
 pub struct OwnedContainedWorker {
@@ -230,6 +233,7 @@ fn contained_run_inner(
         _permit: context.begin_mutation()?,
         teardown_verified: false,
     };
+    let id = backend.session_id().map_err(WorkerError::Operation)?;
     let start = runtime.block_on(async {
         tokio::time::timeout(
             task.limits().max_runtime.min(CONTAINED_VM_START_DEADLINE),
@@ -237,22 +241,38 @@ fn contained_run_inner(
         )
         .await
     });
-    let mut session = match start {
-        Ok(Ok(session)) => session,
-        Ok(Err(error)) => return Err(WorkerError::Operation(error)),
-        Err(_) => {
-            let _cleanup = runtime.block_on(async {
-                tokio::time::timeout(task.limits().drain_deadline, backend.stop_start()).await
-            });
-            return Err(WorkerError::Operation(Error::MicroVmRefused {
+    let (session, start_error) = match start {
+        Ok(Ok(session)) => (Some(session), None),
+        Ok(Err(error)) => (None, Some(WorkerError::Operation(error))),
+        Err(_) => (
+            None,
+            Some(WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Boot,
                 reason: MicroVmRefusal::InsufficientIsolation,
-            }));
-        }
+            })),
+        ),
     };
-    let id = session.session_id();
+    if let Some(error) = start_error {
+        contained_teardown(
+            &runtime,
+            task.limits().drain_deadline,
+            &*backend,
+            &id,
+            backend.stop_start(),
+        )?;
+        permit.teardown_verified = true;
+        return Err(error);
+    }
+    let mut session = session.ok_or(WorkerError::JoinFailed)?;
+    let mut result = if session.session_id() == id {
+        context.checkpoint()
+    } else {
+        Err(WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Boot,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }))
+    };
     let mut acknowledgement_timed_out = false;
-    let mut result = context.checkpoint();
     if result.is_ok() {
         result = match runtime.block_on(async {
             tokio::time::timeout(
@@ -277,36 +297,16 @@ fn contained_run_inner(
         result = contained_events(context, &task, &runtime, &sender, &mut *session)
             .map(|exit| observed = Some(exit));
     }
-    let teardown = runtime.block_on(async {
-        tokio::time::timeout(task.limits().drain_deadline, session.stop()).await
-    });
-    let clean = match teardown {
-        Ok(Ok(report))
-            if report.session_id == id
-                && report.guest_stopped
-                && report.sidecars_reaped
-                && report.mounts_released
-                && report.overlay_removed
-                && report.residue.is_empty() =>
-        {
-            true
-        }
-        Ok(Ok(report)) => {
-            result = Err(WorkerError::Operation(Error::MicroVmTeardown {
-                session_id: id,
-                residue: report.residue,
-            }));
-            false
-        }
-        Ok(Err(Error::MicroVmTeardown { session_id, residue })) => {
-            result = Err(WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }));
-            false
-        }
-        Ok(Err(_)) | Err(_) => {
-            result = Err(WorkerError::Operation(Error::MicroVmTeardown {
-                session_id: id,
-                residue: Vec::new(),
-            }));
+    let clean = match contained_teardown(
+        &runtime,
+        task.limits().drain_deadline,
+        &*backend,
+        &id,
+        session.stop(),
+    ) {
+        Ok(()) => true,
+        Err(error) => {
+            result = Err(error);
             false
         }
     };
@@ -316,6 +316,40 @@ fn contained_run_inner(
         outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
     }
     result
+}
+
+fn contained_teardown(
+    runtime: &tokio::runtime::Handle,
+    deadline: Duration,
+    backend: &dyn ContainedWorkerBackend,
+    id: &MicroVmSessionId,
+    stop: ContainedFuture<'_, TeardownReport>,
+) -> WorkerResult<()> {
+    let result = runtime.block_on(async { tokio::time::timeout(deadline, stop).await });
+    let residue = match result {
+        Ok(Ok(report))
+            if report.session_id == *id
+                && report.guest_stopped
+                && report.sidecars_reaped
+                && report.mounts_released
+                && report.overlay_removed
+                && report.residue.is_empty() =>
+        {
+            return Ok(());
+        }
+        Ok(Ok(report)) => report.residue,
+        Ok(Err(Error::MicroVmTeardown { residue, .. })) => residue,
+        Ok(Err(_)) | Err(_) => Vec::new(),
+    };
+    let force_result = backend.force_stop();
+    let mut residue = residue;
+    if residue.is_empty() || force_result.is_err() {
+        residue.push(TeardownResidue {
+            kind: ResidueKind::VmProcess,
+            identifier: id.as_str().to_owned(),
+        });
+    }
+    Err(WorkerError::Operation(Error::MicroVmTeardown { session_id: id.clone(), residue }))
 }
 
 fn contained_events(

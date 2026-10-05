@@ -13,6 +13,29 @@ const HARDLINK_FILE: &str = "linked";
 const REPLACEMENT_FILE: &str = "replacement";
 const MOVED_DIRECTORY: &str = "moved";
 const EXPECTED_HELD_DIRECTORIES: usize = 2;
+const EXPECTED_REPEATED_DIRECTORIES: usize = 3;
+
+#[test]
+fn repeated_scan_reads_complete_held_tree() {
+    let temporary = tempfile::tempdir().expect("temporary root");
+    let root = temporary.path().join(HELD_DIRECTORY);
+    let nested = root.join(NESTED_DIRECTORY);
+    let deeper = nested.join(MOVED_DIRECTORY);
+    fs::create_dir_all(&deeper).expect("held tree");
+    fs::write(deeper.join(REPLACEMENT_FILE), b"safe").expect("nested file");
+    let held = File::open(&root).expect("held root descriptor");
+    let device = held.metadata().expect("held metadata").dev();
+
+    let first =
+        scan::scan_held_tree(&held, device, MicroVmStage::Preflight).expect("first complete scan");
+    let second =
+        scan::scan_held_tree(&held, device, MicroVmStage::Mount).expect("second complete scan");
+    assert_eq!(first.len(), EXPECTED_REPEATED_DIRECTORIES);
+    assert_eq!(second.len(), EXPECTED_REPEATED_DIRECTORIES);
+    assert!(first.contains_key(Path::new(NESTED_DIRECTORY)));
+    assert!(first.contains_key(&Path::new(NESTED_DIRECTORY).join(MOVED_DIRECTORY)));
+    assert_eq!(first, second);
+}
 
 #[test]
 fn swapped_path_does_not_hide_hardlink_in_held_tree() {

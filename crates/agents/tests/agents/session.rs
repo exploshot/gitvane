@@ -3,8 +3,10 @@ use std::fs;
 use std::future::Future;
 use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -83,6 +85,8 @@ const MOUNT_OUTSIDE_FILE: &str = "README.md";
 const FIRST_EVENT_SEQUENCE: u64 = 1;
 const EXIT_EVENT_SEQUENCE: u64 = 2;
 const SUCCESS_EXIT_CODE: i32 = 0;
+const DESCENDANT_COMMAND: &str = "/bin/sleep";
+const DESCENDANT_SECONDS: &str = "30";
 #[cfg(target_os = "linux")]
 const PROC_START_FIELD_INDEX: usize = 19;
 
@@ -115,6 +119,32 @@ struct FakeContainedSession {
     report: TeardownReport,
     panic_on_event: bool,
     hang_ack: bool,
+    descendant: Option<Arc<FakeDescendant>>,
+}
+
+struct FakeDescendant {
+    child: Mutex<Child>,
+}
+
+impl FakeDescendant {
+    fn running(&self) -> bool {
+        self.child.lock().expect("descendant lock").try_wait().expect("descendant status").is_none()
+    }
+
+    fn stop(&self) {
+        let mut child = self.child.lock().expect("descendant lock");
+        child.kill().expect("descendant kill");
+        child.wait().expect("descendant reap");
+    }
+}
+
+impl Drop for FakeDescendant {
+    fn drop(&mut self) {
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 impl ContainedWorkerSession for FakeContainedSession {
@@ -145,9 +175,13 @@ impl ContainedWorkerSession for FakeContainedSession {
         self.stopping.store(true, Ordering::Release);
         let gate = self.stop_gate.clone();
         let report = self.report.clone();
+        let descendant = self.descendant.clone();
         Box::pin(async move {
             if let Some(gate) = gate {
                 gate.notified().await;
+            }
+            if let Some(descendant) = descendant {
+                descendant.stop();
             }
             Ok(report)
         })
@@ -158,6 +192,7 @@ struct FakeContainedBackend {
     available: bool,
     started: Arc<AtomicBool>,
     session: Mutex<Option<FakeContainedSession>>,
+    forced: Arc<AtomicBool>,
 }
 
 impl ContainedWorkerBackend for FakeContainedBackend {
@@ -169,6 +204,10 @@ impl ContainedWorkerBackend for FakeContainedBackend {
             }));
         }
         Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId> {
+        Ok(session_id())
     }
 
     fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
@@ -183,8 +222,13 @@ impl ContainedWorkerBackend for FakeContainedBackend {
         })
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_contained_report()) })
+    }
+
+    fn force_stop(&self) -> Result<()> {
+        self.forced.store(true, Ordering::Release);
+        Ok(())
     }
 }
 
@@ -193,6 +237,10 @@ fn contained_task() -> GuestTask {
 }
 
 fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
+    contained_task_with_drain(max_runtime, CONTAINED_WAIT)
+}
+
+fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) -> GuestTask {
     let profile =
         WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
             .expect("profile");
@@ -202,7 +250,7 @@ fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
         limits: WorkerProcessLimits {
             max_runtime,
             termination_grace: CONTAINED_WAIT,
-            drain_deadline: CONTAINED_WAIT,
+            drain_deadline,
             output_updates: CONTAINED_OUTPUT_CAPACITY,
         },
     })
@@ -230,7 +278,9 @@ fn contained_backend(
             report,
             panic_on_event,
             hang_ack: false,
+            descendant: None,
         })),
+        forced: Arc::new(AtomicBool::new(false)),
     });
     (backend, started, acknowledged, stopping)
 }
@@ -263,6 +313,9 @@ fn contained_timing() -> WorkerTiming {
 
 struct HangingStartBackend {
     cleanup: Arc<AtomicBool>,
+    forced: Arc<AtomicBool>,
+    start_error: bool,
+    teardown_fails: bool,
 }
 
 impl ContainedWorkerBackend for HangingStartBackend {
@@ -270,22 +323,55 @@ impl ContainedWorkerBackend for HangingStartBackend {
         Ok(())
     }
 
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
-        Box::pin(std::future::pending())
+    fn session_id(&self) -> Result<MicroVmSessionId> {
+        Ok(session_id())
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, ()> {
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        if self.start_error {
+            Box::pin(async {
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Boot,
+                    reason: MicroVmRefusal::InsufficientIsolation,
+                })
+            })
+        } else {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
         self.cleanup.store(true, Ordering::Release);
-        Box::pin(async { Ok(()) })
+        if self.teardown_fails {
+            Box::pin(async {
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stop,
+                    reason: MicroVmRefusal::InsufficientIsolation,
+                })
+            })
+        } else {
+            Box::pin(async { Ok(clean_contained_report()) })
+        }
+    }
+
+    fn force_stop(&self) -> Result<()> {
+        self.forced.store(true, Ordering::Release);
+        Ok(())
     }
 }
 
 #[tokio::test]
-async fn vm_start_timeout_stops_start_and_quarantines() {
+async fn vm_start_timeout_forces_stop_and_quarantines_after_failed_teardown() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let cleanup = Arc::new(AtomicBool::new(false));
-    let backend = Arc::new(HangingStartBackend { cleanup: Arc::clone(&cleanup) });
+    let forced = Arc::new(AtomicBool::new(false));
+    let backend = Arc::new(HangingStartBackend {
+        cleanup: Arc::clone(&cleanup),
+        forced: Arc::clone(&forced),
+        start_error: false,
+        teardown_fails: true,
+    });
     let (worker, _output) = start_owned_contained_worker(
         Arc::clone(&service),
         worktree,
@@ -302,12 +388,47 @@ async fn vm_start_timeout_stops_start_and_quarantines() {
         .expect_err("start timeout refused");
     assert!(matches!(
         error.error,
-        WorkerError::Operation(Error::MicroVmRefused {
-            stage: MicroVmStage::Boot,
-            reason: MicroVmRefusal::InsufficientIsolation,
-        })
+        WorkerError::Operation(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
     ));
     assert!(cleanup.load(Ordering::Acquire));
+    assert!(forced.load(Ordering::Acquire));
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Quarantined);
+}
+
+#[tokio::test]
+async fn vm_start_error_forces_stop_and_quarantines_after_failed_teardown() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let cleanup = Arc::new(AtomicBool::new(false));
+    let forced = Arc::new(AtomicBool::new(false));
+    let backend = Arc::new(HangingStartBackend {
+        cleanup: Arc::clone(&cleanup),
+        forced: Arc::clone(&forced),
+        start_error: true,
+        teardown_fails: true,
+    });
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start");
+    let error = tokio::time::timeout(CONTAINED_WAIT, worker.wait())
+        .await
+        .expect("bounded wait")
+        .expect_err("start error refused");
+    assert!(matches!(
+        error.error,
+        WorkerError::Operation(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
+    ));
+    assert!(cleanup.load(Ordering::Acquire));
+    assert!(forced.load(Ordering::Acquire));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Quarantined);
@@ -321,6 +442,7 @@ async fn vm_acknowledgement_timeout_stops_and_quarantines() {
     let started = Arc::new(AtomicBool::new(false));
     let acknowledged = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
+    let forced = Arc::new(AtomicBool::new(false));
     let backend = Arc::new(FakeContainedBackend {
         available: true,
         started: Arc::clone(&started),
@@ -328,11 +450,13 @@ async fn vm_acknowledgement_timeout_stops_and_quarantines() {
             events,
             acknowledged: Arc::clone(&acknowledged),
             stopping: Arc::clone(&stopping),
-            stop_gate: None,
+            stop_gate: Some(Arc::new(Notify::new())),
             report: clean_contained_report(),
             panic_on_event: false,
             hang_ack: true,
+            descendant: None,
         })),
+        forced: Arc::clone(&forced),
     });
     let (worker, _output) = start_owned_contained_worker(
         Arc::clone(&service),
@@ -340,7 +464,7 @@ async fn vm_acknowledgement_timeout_stops_and_quarantines() {
         CONTAINED_OWNER,
         CONTAINED_TASK,
         contained_timing(),
-        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        contained_task_with_drain(CONTAINED_TIMEOUT_WAIT, CONTAINED_TIMEOUT_WAIT),
         backend,
     )
     .expect("start");
@@ -350,14 +474,12 @@ async fn vm_acknowledgement_timeout_stops_and_quarantines() {
         .expect_err("acknowledgement timeout refused");
     assert!(matches!(
         error.error,
-        WorkerError::Operation(Error::MicroVmRefused {
-            stage: MicroVmStage::Handshake,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
-        })
+        WorkerError::Operation(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
     ));
     assert!(started.load(Ordering::Acquire));
     assert!(acknowledged.load(Ordering::Acquire));
     assert!(stopping.load(Ordering::Acquire));
+    assert!(forced.load(Ordering::Acquire));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Quarantined);
@@ -477,8 +599,31 @@ async fn setsid_descendant_blocks_release_until_vm_stop() {
         .await
         .expect("send exit");
     let gate = Arc::new(Notify::new());
-    let (backend, _, _, stopping) =
-        contained_backend(true, events, clean_contained_report(), Some(Arc::clone(&gate)), false);
+    let mut command = Command::new(DESCENDANT_COMMAND);
+    command.arg(DESCENDANT_SECONDS);
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    }
+    let descendant =
+        Arc::new(FakeDescendant { child: Mutex::new(command.spawn().expect("setsid descendant")) });
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(FakeContainedBackend {
+        available: true,
+        started: Arc::new(AtomicBool::new(false)),
+        session: Mutex::new(Some(FakeContainedSession {
+            events,
+            acknowledged: Arc::new(AtomicBool::new(false)),
+            stopping: Arc::clone(&stopping),
+            stop_gate: Some(Arc::clone(&gate)),
+            report: clean_contained_report(),
+            panic_on_event: false,
+            hang_ack: false,
+            descendant: Some(Arc::clone(&descendant)),
+        })),
+        forced: Arc::new(AtomicBool::new(false)),
+    });
     let (worker, mut output) = start_owned_contained_worker(
         Arc::clone(&service),
         worktree,
@@ -499,10 +644,12 @@ async fn setsid_descendant_blocks_release_until_vm_stop() {
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Active);
+    assert!(descendant.running());
     assert!(output.try_recv().is_err());
     gate.notify_one();
     assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
     assert_eq!(worker.wait().await.expect("wait"), WorkerOutcome::Exited { code: 0 });
+    assert!(!descendant.running());
 }
 
 #[tokio::test]

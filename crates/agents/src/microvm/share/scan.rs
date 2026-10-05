@@ -22,8 +22,16 @@ pub(crate) fn scan_held_tree(
 ) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
     #[cfg(target_os = "linux")]
     let root_mount = mount_id(directory, stage)?;
-    let mut pending =
-        vec![(directory.try_clone().map_err(|_| unsafe_worktree(stage))?, PathBuf::new())];
+    let root = File::from(
+        openat(directory, OsStr::new("."), DIRECTORY_FLAGS, Mode::empty())
+            .map_err(|_| unsafe_worktree(stage))?,
+    );
+    let held = directory.metadata().map_err(|_| unsafe_worktree(stage))?;
+    let opened = root.metadata().map_err(|_| unsafe_worktree(stage))?;
+    if held.dev() != opened.dev() || held.ino() != opened.ino() {
+        return Err(unsafe_worktree(stage));
+    }
+    let mut pending = vec![(root, PathBuf::new())];
     let mut directories = BTreeMap::new();
     while let Some((parent, path)) = pending.pop() {
         let before = parent.metadata().map_err(|_| unsafe_worktree(stage))?;

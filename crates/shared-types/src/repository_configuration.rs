@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::RepositoryConfigurationRejection as Rejection;
 use specta::Type;
 use std::io::Read;
+use std::os::fd::OwnedFd;
 use std::path::Path;
 
 pub const REPOSITORY_CONFIGURATION_SCHEMA_VERSION: u16 = 2;
@@ -54,6 +55,8 @@ const HTTP_PROXY_PREFIX: &str = "http://127.0.0.1:";
 const IPV6_HTTP_PROXY_PREFIX: &str = "http://[::1]:";
 const LEGACY_REPOSITORY_CONFIGURATION_SCHEMA_VERSION: u16 = 1;
 const DIGEST_READ_CHUNK_BYTES: usize = 8192;
+const RAW_SECRET_ARGUMENT_MARKERS: &[&str] =
+    &["token=", "password=", "secret=", "api_key=", "apikey=", "bearer "];
 const FIELD_LAYERS: &str = "layers";
 const FIELD_BRANCH_NAME: &str = "branchName";
 
@@ -322,15 +325,91 @@ pub enum McpServerTransport {
     GuestStreamableHttp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(into = "String")]
+pub struct McpSecretReference(String);
+
+impl McpSecretReference {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for McpSecretReference {
+    type Error = Rejection;
+
+    fn try_from(value: String) -> Result<Self> {
+        let handle = value
+            .strip_prefix(KEYCHAIN_REF_PREFIX)
+            .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_ENV_REFS })?;
+        valid_identifier(handle, FIELD_MCP_ENV_REFS)?;
+        Ok(Self(value))
+    }
+}
+
+impl From<McpSecretReference> for String {
+    fn from(value: McpSecretReference) -> Self {
+        value.0
+    }
+}
+
+impl<'de> Deserialize<'de> for McpSecretReference {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::try_from(value).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct McpServerDefinition {
     pub id: String,
     pub transport: McpServerTransport,
     pub executable: String,
     pub args: Vec<String>,
-    pub env_refs: Vec<String>,
+    pub env_refs: Vec<McpSecretReference>,
     pub workdir: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireMcpServerDefinition {
+    id: String,
+    transport: McpServerTransport,
+    executable: String,
+    args: Vec<String>,
+    env_refs: Vec<McpSecretReference>,
+    workdir: Option<String>,
+}
+
+impl TryFrom<WireMcpServerDefinition> for McpServerDefinition {
+    type Error = Rejection;
+
+    fn try_from(wire: WireMcpServerDefinition) -> Result<Self> {
+        let definition = Self {
+            id: wire.id,
+            transport: wire.transport,
+            executable: wire.executable,
+            args: wire.args,
+            env_refs: wire.env_refs,
+            workdir: wire.workdir,
+        };
+        definition.validate()?;
+        Ok(definition)
+    }
+}
+
+impl<'de> Deserialize<'de> for McpServerDefinition {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = WireMcpServerDefinition::deserialize(deserializer)?;
+        Self::try_from(wire).map_err(serde::de::Error::custom)
+    }
 }
 
 fn valid_relative_path(value: &str, field: &'static str) -> Result<()> {
@@ -364,6 +443,12 @@ fn valid_proxy_url(value: &str) -> Result<()> {
     valid_relative_path(route, FIELD_MCP_EXECUTABLE)
 }
 
+fn contains_raw_secret(value: &str) -> bool {
+    let normalized = value.to_ascii_lowercase();
+    RAW_SECRET_ARGUMENT_MARKERS.iter().any(|marker| normalized.contains(marker))
+        || value.contains('@') && value.contains("://")
+}
+
 fn repository_executable_path(value: &str) -> Option<&str> {
     if let Some(relative) = value.strip_prefix("./") {
         Some(relative)
@@ -374,7 +459,7 @@ fn repository_executable_path(value: &str) -> Option<&str> {
     }
 }
 
-fn check_repository_path(root: &Path, value: &str, field: &'static str, file: bool) -> Result<()> {
+fn check_repository_directory(root: &Path, value: &str, field: &'static str) -> Result<()> {
     let mut candidate =
         std::fs::canonicalize(root).map_err(|_| Rejection::InvalidIdentifier { field })?;
     for part in value.split('/') {
@@ -387,10 +472,34 @@ fn check_repository_path(root: &Path, value: &str, field: &'static str, file: bo
     }
     let metadata =
         std::fs::metadata(candidate).map_err(|_| Rejection::InvalidIdentifier { field })?;
-    if (file && !metadata.is_file()) || (!file && !metadata.is_dir()) {
+    if !metadata.is_dir() {
         return Err(Rejection::InvalidIdentifier { field });
     }
     Ok(())
+}
+
+fn open_repository_file(root: &Path, value: &str) -> Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+
+    let mut directory: OwnedFd =
+        open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+    let mut components = value.split('/').peekable();
+    while let Some(component) = components.next() {
+        let flags = if components.peek().is_some() {
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+        } else {
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+        };
+        let opened = openat(&directory, component, flags, Mode::empty())
+            .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+        if components.peek().is_some() {
+            directory = opened;
+        } else {
+            return Ok(std::fs::File::from(opened));
+        }
+    }
+    Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })
 }
 
 fn digest_part(hasher: &mut Sha256, value: &str) {
@@ -399,11 +508,14 @@ fn digest_part(hasher: &mut Sha256, value: &str) {
 }
 
 fn digest_executable_file(hasher: &mut Sha256, root: &Path, value: &str) -> Result<()> {
-    let root = std::fs::canonicalize(root)
-        .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
-    let path = root.join(value);
-    let mut file = std::fs::File::open(path)
-        .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?;
+    let mut file = open_repository_file(root, value)?;
+    if !file
+        .metadata()
+        .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?
+        .is_file()
+    {
+        return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
+    }
     let mut buffer = [0u8; DIGEST_READ_CHUNK_BYTES];
     let mut count = 0usize;
     loop {
@@ -453,6 +565,9 @@ impl McpServerDefinition {
         }
         for arg in &self.args {
             valid_bounded_text(arg, FIELD_MCP_ARGS, MAX_MCP_ARGUMENT_BYTES)?;
+            if contains_raw_secret(arg) {
+                return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_ARGS });
+            }
         }
         if self.env_refs.len() > MAX_MCP_ENV_REFS {
             return Err(Rejection::TooManyEntries {
@@ -462,10 +577,6 @@ impl McpServerDefinition {
             });
         }
         for (index, env_ref) in self.env_refs.iter().enumerate() {
-            let handle = env_ref
-                .strip_prefix(KEYCHAIN_REF_PREFIX)
-                .ok_or(Rejection::InvalidIdentifier { field: FIELD_MCP_ENV_REFS })?;
-            valid_identifier(handle, FIELD_MCP_ENV_REFS)?;
             if self.env_refs[..index].contains(env_ref) {
                 return Err(Rejection::DuplicateEntry { field: FIELD_MCP_ENV_REFS });
             }
@@ -480,11 +591,18 @@ impl McpServerDefinition {
         self.validate()?;
         if self.transport == McpServerTransport::GuestStdio {
             if let Some(relative) = repository_executable_path(&self.executable) {
-                check_repository_path(root, relative, FIELD_MCP_EXECUTABLE, true)?;
+                let file = open_repository_file(root, relative)?;
+                if !file
+                    .metadata()
+                    .map_err(|_| Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE })?
+                    .is_file()
+                {
+                    return Err(Rejection::InvalidIdentifier { field: FIELD_MCP_EXECUTABLE });
+                }
             }
         }
         if let Some(workdir) = &self.workdir {
-            check_repository_path(root, workdir, FIELD_MCP_WORKDIR, false)?;
+            check_repository_directory(root, workdir, FIELD_MCP_WORKDIR)?;
         }
         Ok(())
     }
@@ -507,7 +625,7 @@ impl McpServerDefinition {
         }
         hasher.update((self.env_refs.len() as u64).to_be_bytes());
         for env_ref in &self.env_refs {
-            digest_part(&mut hasher, env_ref);
+            digest_part(&mut hasher, env_ref.as_str());
         }
         match &self.workdir {
             Some(workdir) => {
@@ -535,6 +653,11 @@ impl McpServerDefinition {
         repository_identity: &str,
         root: &Path,
     ) -> Result<bool> {
+        if self.transport == McpServerTransport::GuestStreamableHttp
+            || repository_executable_path(&self.executable).is_none()
+        {
+            return Ok(false);
+        }
         let digest = self.definition_digest(root)?;
         Ok(activation.active
             && activation.repository_identity == repository_identity
@@ -613,8 +736,17 @@ struct WireRepositoryConfiguration {
     rules: Vec<ConfigurationRule>,
     skills: Vec<SkillReference>,
     mcp_policy: McpPolicy,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_mcp_servers")]
     mcp_servers: Option<Vec<McpServerDefinition>>,
+}
+
+fn deserialize_mcp_servers<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<McpServerDefinition>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Vec::deserialize(deserializer).map(Some)
 }
 
 impl TryFrom<WireRepositoryConfiguration> for RepositoryConfiguration {
@@ -754,8 +886,8 @@ impl ResolutionContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct EffectiveConfiguration {
     pub schema_version: u16,
     pub applied_scopes: Vec<ConfigurationScope>,
@@ -763,6 +895,55 @@ pub struct EffectiveConfiguration {
     pub skills: Vec<SkillReference>,
     pub mcp_policy: McpPolicy,
     pub mcp_servers: Vec<McpServerDefinition>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireEffectiveConfiguration {
+    schema_version: u16,
+    applied_scopes: Vec<ConfigurationScope>,
+    rules: Vec<ConfigurationRule>,
+    skills: Vec<SkillReference>,
+    mcp_policy: McpPolicy,
+    mcp_servers: Vec<McpServerDefinition>,
+}
+
+impl TryFrom<WireEffectiveConfiguration> for EffectiveConfiguration {
+    type Error = Rejection;
+
+    fn try_from(wire: WireEffectiveConfiguration) -> Result<Self> {
+        if wire.schema_version != REPOSITORY_CONFIGURATION_SCHEMA_VERSION {
+            return Err(Rejection::UnsupportedSchemaVersion {
+                found: wire.schema_version,
+                expected: REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+            });
+        }
+        validate_rules(&wire.rules)?;
+        validate_skills(&wire.skills)?;
+        wire.mcp_policy.validate()?;
+        validate_mcp_servers(&wire.mcp_servers)?;
+        for scope in &wire.applied_scopes {
+            scope.validate()?;
+        }
+        Ok(Self {
+            schema_version: wire.schema_version,
+            applied_scopes: wire.applied_scopes,
+            rules: wire.rules,
+            skills: wire.skills,
+            mcp_policy: wire.mcp_policy,
+            mcp_servers: wire.mcp_servers,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for EffectiveConfiguration {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = WireEffectiveConfiguration::deserialize(deserializer)?;
+        Self::try_from(wire).map_err(serde::de::Error::custom)
+    }
 }
 
 impl EffectiveConfiguration {

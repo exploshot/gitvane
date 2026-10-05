@@ -2,9 +2,10 @@ use shared_errors::RepositoryConfigurationRejection as Rejection;
 use shared_types::agent_tooling::McpServerActivation;
 use shared_types::repository_configuration::{
     ConfigurationRule, ConfigurationScope, MAX_BRANCH_PATTERN_BYTES, MAX_IDENTIFIER_BYTES,
-    MAX_REVISION_BYTES, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
-    McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration,
-    ResolutionContext, SkillReference, branch_pattern_matches, resolve_configuration,
+    MAX_REVISION_BYTES, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
+    McpServerDefinition, McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    RepositoryConfiguration, ResolutionContext, SkillReference, branch_pattern_matches,
+    resolve_configuration,
 };
 
 const SERVER: &str = "filesystem";
@@ -24,7 +25,7 @@ fn stdio_server() -> McpServerDefinition {
         transport: McpServerTransport::GuestStdio,
         executable: "tools/server".to_owned(),
         args: vec!["--read-only".to_owned()],
-        env_refs: vec!["keychain:mcp_token".to_owned()],
+        env_refs: vec!["keychain:mcp_token".to_owned().try_into().expect("keychain reference")],
         workdir: Some("tools".to_owned()),
     }
 }
@@ -476,6 +477,7 @@ fn a_wire_payload_carrying_a_permissive_default_is_refused_at_deserialization() 
         "rules": [],
         "skills": [],
         "mcpPolicy": { "defaultDecision": "allow", "entries": [] },
+        "mcpServers": [],
     });
     let decoded = serde_json::from_value::<RepositoryConfiguration>(payload);
     assert!(decoded.is_err(), "a permissive mcp default crossed the wire");
@@ -536,6 +538,76 @@ fn v1_repository_configuration_decodes_as_v2_with_its_populated_policy() {
         serde_json::json!(REPOSITORY_CONFIGURATION_SCHEMA_VERSION)
     );
     assert_eq!(encoded["mcpServers"], serde_json::json!([]));
+}
+
+#[test]
+fn explicit_null_server_lists_are_rejected_in_v1_and_v2_payloads() {
+    let base = serde_json::json!({
+        "scope": { "kind": "repository" },
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+        "mcpServers": null
+    });
+    let mut v1 = base.clone();
+    v1["schemaVersion"] = serde_json::json!(1);
+    let mut v2 = base;
+    v2["schemaVersion"] = serde_json::json!(2);
+    assert!(serde_json::from_value::<RepositoryConfiguration>(v1).is_err());
+    assert!(serde_json::from_value::<RepositoryConfiguration>(v2).is_err());
+}
+
+#[test]
+fn server_and_effective_wire_types_validate_before_deserialization_succeeds() {
+    let invalid = serde_json::json!({
+        "id": "*",
+        "transport": "guestStdio",
+        "executable": "server",
+        "args": [],
+        "envRefs": [],
+        "workdir": null
+    });
+    assert!(serde_json::from_value::<McpServerDefinition>(invalid).is_err());
+
+    let effective = serde_json::json!({
+        "schemaVersion": 2,
+        "appliedScopes": [],
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+        "mcpServers": [{
+            "id": "*",
+            "transport": "guestStdio",
+            "executable": "server",
+            "args": [],
+            "envRefs": [],
+            "workdir": null
+        }]
+    });
+    assert!(
+        serde_json::from_value::<shared_types::repository_configuration::EffectiveConfiguration>(
+            effective
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn secret_inputs_require_opaque_keychain_references() {
+    assert!(McpSecretReference::try_from("literal-secret".to_owned()).is_err());
+    assert!(McpSecretReference::try_from("keychain:bad handle".to_owned()).is_err());
+    let mut server = stdio_server();
+    server.args = vec!["--token=literal-secret".to_owned()];
+    assert!(server.validate().is_err());
+    let wire = serde_json::json!({
+        "id": SERVER,
+        "transport": "guestStdio",
+        "executable": "server",
+        "args": ["--token=literal-secret"],
+        "envRefs": [],
+        "workdir": null
+    });
+    assert!(serde_json::from_value::<McpServerDefinition>(wire).is_err());
 }
 
 #[test]
@@ -658,7 +730,7 @@ fn changed_server_definition_invalidates_activation_digest() {
     arguments.args.push("--verbose".to_owned());
     variants.push(arguments);
     let mut environment = original.clone();
-    environment.env_refs.push("keychain:other".to_owned());
+    environment.env_refs.push("keychain:other".to_owned().try_into().expect("keychain reference"));
     variants.push(environment);
     let mut workdir = original.clone();
     workdir.workdir = Some("other".to_owned());
@@ -693,6 +765,48 @@ fn changed_server_definition_invalidates_activation_digest() {
         !proxy
             .is_activated_by(&proxy_activation, REPOSITORY_IDENTITY, root.path())
             .expect("endpoint")
+    );
+}
+
+#[test]
+fn guest_image_commands_and_unapproved_proxy_routes_cannot_activate() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    std::fs::write(root.path().join("server"), "fake").expect("executable");
+    let command = McpServerDefinition {
+        executable: "fixed_guest_command".to_owned(),
+        workdir: None,
+        ..stdio_server()
+    };
+    let command_activation = McpServerActivation {
+        repository_identity: REPOSITORY_IDENTITY.to_owned(),
+        server_id: SERVER.to_owned(),
+        definition_digest: command.definition_digest(root.path()).expect("command digest"),
+        active: true,
+        updated_at_ms: 1,
+    };
+    assert!(
+        !command
+            .is_activated_by(&command_activation, REPOSITORY_IDENTITY, root.path())
+            .expect("command activation")
+    );
+
+    let mut proxy = stdio_server();
+    proxy.transport = McpServerTransport::GuestStreamableHttp;
+    proxy.executable = "http://127.0.0.1:4317/proxy".to_owned();
+    proxy.args.clear();
+    proxy.env_refs.clear();
+    proxy.workdir = None;
+    let proxy_activation = McpServerActivation {
+        repository_identity: REPOSITORY_IDENTITY.to_owned(),
+        server_id: SERVER.to_owned(),
+        definition_digest: proxy.definition_digest(root.path()).expect("proxy digest"),
+        active: true,
+        updated_at_ms: 1,
+    };
+    assert!(
+        !proxy
+            .is_activated_by(&proxy_activation, REPOSITORY_IDENTITY, root.path())
+            .expect("proxy activation")
     );
 }
 

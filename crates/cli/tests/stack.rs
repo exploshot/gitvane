@@ -1800,6 +1800,7 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
     )
     .unwrap();
     assert_eq!(saved.nodes.len(), 1);
+    stacked.fixture.repo.remote(BIND_LAND_REMOTE, "https://github.com/group/project.git").unwrap();
     let remote_trunk = format!("refs/remotes/{BIND_LAND_REMOTE}/{}", stacked.trunk_branch);
     stacked
         .fixture

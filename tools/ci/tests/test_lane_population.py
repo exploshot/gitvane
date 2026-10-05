@@ -35,6 +35,10 @@ class LanePopulationTests(unittest.TestCase):
                     continue
                 names.append(name)
         self.assertGreater(len(names), 0)
+        self.assertIn('protocol_backend_requires_ack_before_execution', names)
+        self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', names)
+        self.assertNotIn('native_guest_task_requires_ack_before_execution', names)
+        self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

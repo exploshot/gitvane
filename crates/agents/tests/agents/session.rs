@@ -905,7 +905,7 @@ async fn fake_teardown_residue_quarantines() {
 }
 
 #[tokio::test]
-async fn native_guest_task_requires_ack_before_execution() {
+async fn protocol_backend_requires_ack_before_execution() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let gate = Arc::new(Notify::new());
@@ -947,7 +947,7 @@ async fn native_guest_task_requires_ack_before_execution() {
 }
 
 #[tokio::test]
-async fn native_guest_setsid_descendant_blocks_release_until_vm_stop() {
+async fn protocol_backend_setsid_descendant_blocks_release_until_vm_stop() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let mut command = Command::new(DESCENDANT_COMMAND);

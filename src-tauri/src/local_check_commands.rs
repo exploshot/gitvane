@@ -5,7 +5,7 @@ use shared_types::{
     LocalCommitOid, LocalRepositoryIdentity, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 use crate::error::IpcError;
@@ -18,7 +18,7 @@ const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8"
 const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
 const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
 
-fn local_check_backend(app: &AppHandle) -> Option<Arc<dyn ContainedWorkerBackend>> {
+fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<dyn ContainedWorkerBackend>> {
     let bundle = app
         .path()
         .resource_dir()
@@ -112,6 +112,14 @@ pub async fn run_local_checks(
     request: RunLocalChecksRequest,
     store: State<'_, std::sync::Arc<store::SqlStore>>,
     app: AppHandle,
+) -> Result<RunLocalChecksOutcome, IpcError> {
+    run_local_checks_with_runtime(request, store, app).await
+}
+
+pub async fn run_local_checks_with_runtime<R: Runtime>(
+    request: RunLocalChecksRequest,
+    store: State<'_, std::sync::Arc<store::SqlStore>>,
+    app: AppHandle<R>,
 ) -> Result<RunLocalChecksOutcome, IpcError> {
     let repo_path = request.repository_path.clone();
     let store = std::sync::Arc::clone(store.inner());

@@ -69,7 +69,7 @@ async fn local_check_ipc_missing_vm_does_not_record_run() {
         .expect("definition");
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&store)));
-    let outcome = ngg::local_check_commands::run_local_checks(
+    let outcome = ngg::local_check_commands::run_local_checks_with_runtime(
         RunLocalChecksRequest {
             repository_path: path_text.clone(),
             id: LocalPullRequestId::new(PR_ID),

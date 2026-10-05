@@ -172,7 +172,8 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     assert_eq!(
         args.last().unwrap(),
         &format!(
-            "exec '{}' --serve-owned '{}'",
+            "GITVANE_RESOURCE_DIR='{}' exec '{}' --serve-owned '{}'",
+            Path::new(prepared.executable_path()).parent().unwrap().display(),
             prepared.executable_path(),
             prepared.runtime_directory()
         )

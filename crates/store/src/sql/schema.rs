@@ -79,6 +79,90 @@ diesel::table! {
 }
 
 diesel::table! {
+    bus_principals (id) {
+        id -> Text,
+        kind -> Text,
+        run_id -> Nullable<Text>,
+        session_id -> Nullable<Text>,
+        repository_id -> Nullable<Text>,
+        owner_instance -> Nullable<Text>,
+        owner_fence -> BigInt,
+        created_at_ms -> BigInt,
+        retired_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    bus_mailboxes (principal_id) {
+        principal_id -> Text,
+        mode -> Text,
+        pending_cap -> BigInt,
+        changed_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    bus_grants (sender_id, recipient_id, scope_kind, scope_id) {
+        sender_id -> Text,
+        recipient_id -> Text,
+        scope_kind -> Text,
+        scope_id -> Text,
+        expires_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    bus_threads (id) {
+        id -> Text,
+        kind -> Text,
+        repository_id -> Nullable<Text>,
+        review_ref -> Nullable<Text>,
+        created_at_ms -> BigInt,
+        closed_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    bus_messages (seq) {
+        seq -> BigInt,
+        id -> Text,
+        thread_id -> Text,
+        sender_id -> Text,
+        provenance -> Text,
+        kind -> Text,
+        body -> Text,
+        body_digest -> Text,
+        idempotency_key -> Text,
+        parent_message_id -> Nullable<Text>,
+        hop_count -> BigInt,
+        sent_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    bus_deliveries (id) {
+        id -> Text,
+        message_id -> Text,
+        recipient_id -> Text,
+        state -> Text,
+        attempts -> BigInt,
+        claim_generation -> BigInt,
+        lease_owner -> Nullable<Text>,
+        lease_fence -> Nullable<BigInt>,
+        leased_until_ms -> Nullable<BigInt>,
+        acked_at_ms -> Nullable<BigInt>,
+        refusal_reason -> Nullable<Text>,
+    }
+}
+
+diesel::joinable!(bus_mailboxes -> bus_principals (principal_id));
+diesel::joinable!(bus_principals -> agent_runs (run_id));
+diesel::joinable!(bus_messages -> bus_principals (sender_id));
+diesel::joinable!(bus_messages -> bus_threads (thread_id));
+diesel::joinable!(bus_deliveries -> bus_messages (message_id));
+diesel::joinable!(bus_deliveries -> bus_principals (recipient_id));
+
+diesel::table! {
     recent_repository_import (profile) {
         profile -> Text,
     }
@@ -791,6 +875,12 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     agent_runs,
     agent_run_steps,
+    bus_principals,
+    bus_mailboxes,
+    bus_grants,
+    bus_threads,
+    bus_messages,
+    bus_deliveries,
     microvm_sessions,
     microvm_residue,
     recent_repository,

@@ -2,6 +2,12 @@ pub const SQL_RECORD_SUBJECT: &str = "sql_record";
 pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
 pub const AGENT_RUNS_TABLE: &str = "agent_runs";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
+pub const BUS_PRINCIPALS_TABLE: &str = "bus_principals";
+pub const BUS_MAILBOXES_TABLE: &str = "bus_mailboxes";
+pub const BUS_GRANTS_TABLE: &str = "bus_grants";
+pub const BUS_THREADS_TABLE: &str = "bus_threads";
+pub const BUS_MESSAGES_TABLE: &str = "bus_messages";
+pub const BUS_DELIVERIES_TABLE: &str = "bus_deliveries";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
@@ -67,9 +73,15 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 66] = [
+pub const SQL_TABLE_NAMES: [&str; 72] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_STEPS_TABLE,
+    BUS_PRINCIPALS_TABLE,
+    BUS_MAILBOXES_TABLE,
+    BUS_GRANTS_TABLE,
+    BUS_THREADS_TABLE,
+    BUS_MESSAGES_TABLE,
+    BUS_DELIVERIES_TABLE,
     MICROVM_SESSIONS_TABLE,
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,

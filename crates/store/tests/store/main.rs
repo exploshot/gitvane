@@ -36,6 +36,8 @@ mod recovery_retention;
 mod redb_sqlite_durable_migration;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
+#[path = "../sql_agent_bus.rs"]
+mod sql_agent_bus;
 #[path = "../sql_agent_runs.rs"]
 mod sql_agent_runs;
 #[path = "../sql_backup.rs"]

@@ -1,5 +1,6 @@
 pub mod agent_runs;
 mod backup;
+pub mod bus;
 pub mod conditional_validators;
 mod connection;
 mod db_models;
@@ -11,6 +12,7 @@ mod limits;
 mod local_checks;
 pub mod microvm;
 mod migrate;
+mod network_mount;
 mod open;
 mod presets;
 pub mod provider_account_teams;
@@ -37,6 +39,10 @@ mod worker;
 #[path = "../../tests/unit/sql_error.rs"]
 mod sql_error_tests;
 
+pub use bus::{
+    BUS_DELIVERY_MAX_ATTEMPTS, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusRecipient,
+    StoredBusSend, StoredBusSendOutcome,
+};
 pub use conditional_validators::{
     DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
     LOAD_CONDITIONAL_VALIDATORS_OPERATION, UPSERT_CONDITIONAL_VALIDATOR_OPERATION,

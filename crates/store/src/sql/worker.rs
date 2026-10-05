@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
@@ -24,6 +24,9 @@ use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_file,
 };
 use crate::sql::backup::{RestoreCandidate, backup_to};
+use crate::sql::bus::{
+    self, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusSend, StoredBusSendOutcome,
+};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::dropped_entity_change;
@@ -264,6 +267,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
 // see NGG-471: peers must not sweep the GUI's in-flight drafts.
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
+    crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
     let connection = with_migration_lock(&path, || {
         match std::fs::symlink_metadata(&path) {
@@ -307,6 +311,7 @@ fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
 
 fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
     create_private_directory(app_data_dir)?;
+    crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
     let connection = open_migrated(&path)?;
     Ok((connection, path))
@@ -347,6 +352,41 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
+    pub async fn insert_bus_outbox(&self, send: StoredBusSend) -> Result<StoredBusSendOutcome> {
+        self.with_state(move |state| {
+            require_gui_bus_worker(state)?;
+            bus::insert_bus_outbox(state.connection()?, send)
+        })
+        .await
+    }
+
+    pub async fn claim_bus_delivery(
+        &self,
+        claim: StoredBusClaim,
+    ) -> Result<Option<StoredBusDelivery>> {
+        self.with_state(move |state| {
+            require_gui_bus_worker(state)?;
+            bus::claim_bus_delivery(state.connection()?, claim)
+        })
+        .await
+    }
+
+    pub async fn ack_bus_delivery(&self, ack: StoredBusAck) -> Result<()> {
+        self.with_state(move |state| {
+            require_gui_bus_worker(state)?;
+            bus::ack_bus_delivery(state.connection()?, ack)
+        })
+        .await
+    }
+
+    pub async fn expire_bus_leases(&self, now_ms: i64, batch_limit: u32) -> Result<u32> {
+        self.with_state(move |state| {
+            require_gui_bus_worker(state)?;
+            bus::expire_bus_leases(state.connection()?, now_ms, batch_limit)
+        })
+        .await
+    }
+
     pub async fn insert_dropped_entity_changes(
         &self,
         records: Vec<NewDroppedEntityChange>,
@@ -2162,6 +2202,15 @@ impl SqlStore {
                     )),
                 }
             }
+        }
+    }
+}
+
+fn require_gui_bus_worker(state: &WorkerState) -> Result<()> {
+    match state.schema_policy {
+        SchemaPolicy::Migrate => Ok(()),
+        SchemaPolicy::RequireCurrent => {
+            Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
         }
     }
 }

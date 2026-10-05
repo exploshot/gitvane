@@ -12,12 +12,12 @@ use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_d
 
 use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
 
-const LATEST_VERSION: &str = "00000000000064";
+const LATEST_VERSION: &str = "00000000000070";
 const MICROVM_VERSION: &str = "00000000000063";
 const STACK_ACTION_VERSION: &str = "00000000000062";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 64;
+const MIGRATION_COUNT: usize = 70;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const PAGE_FIXTURE_FLOOR: i64 = 2;

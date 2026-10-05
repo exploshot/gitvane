@@ -279,6 +279,10 @@ pub use sql::{
     validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{
+    BUS_DELIVERY_MAX_ATTEMPTS, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusRecipient,
+    StoredBusSend, StoredBusSendOutcome,
+};
+pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,
     replace_recent_repositories,
 };

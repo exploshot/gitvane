@@ -445,13 +445,27 @@ fn expire_in_transaction(
 ) -> core::result::Result<u32, SqlTransactionError> {
     advance_clock(connection, now_ms)?;
     let limit = i64::from(batch_limit);
-    diesel::sql_query("UPDATE bus_deliveries SET state = CASE WHEN attempts >= ? THEN 'dead' ELSE 'pending' END, lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
+    let cap = i64::from(BUS_CLAIM_EXPIRY_BATCH_SIZE);
+    let mut total = 0u32;
+    loop {
+        let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'dead', lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND attempts >= ? AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
+            .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
+            .bind::<BigInt, _>(now_ms)
+            .bind::<BigInt, _>(cap)
+            .execute(connection)?;
+        let page = u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+        total = total.checked_add(page).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
+        if page < BUS_CLAIM_EXPIRY_BATCH_SIZE {
+            break;
+        }
+    }
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'pending', lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND attempts < ? AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
         .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
         .bind::<BigInt, _>(now_ms)
         .bind::<BigInt, _>(limit)
-        .execute(connection)
-        .and_then(|changed| u32::try_from(changed).map_err(|_| diesel::result::Error::RollbackTransaction))
-        .map_err(Into::into)
+        .execute(connection)?;
+    let page = u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    total.checked_add(page).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP).into())
 }
 
 fn digest(send: &StoredBusSend) -> String {

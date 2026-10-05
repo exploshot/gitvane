@@ -34,6 +34,8 @@ pub enum AgentBusRejection {
     CursorExpired,
     #[error("bus storage is unavailable")]
     StorageUnavailable,
+    #[error("bus database requires a local filesystem")]
+    NetworkMountRefused,
     #[error("another GUI owns the bus database")]
     GuiOwnerBusy,
 }

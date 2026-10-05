@@ -165,6 +165,7 @@ diesel::table! {
 }
 
 diesel::joinable!(bus_mailboxes -> bus_principals (principal_id));
+diesel::joinable!(bus_grants -> bus_principals (sender_id));
 diesel::joinable!(bus_principals -> agent_runs (run_id));
 diesel::joinable!(bus_messages -> bus_principals (sender_id));
 diesel::joinable!(bus_messages -> bus_threads (thread_id));
@@ -884,6 +885,7 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     agent_runs,
     agent_run_steps,
+    bus_clock_state,
     bus_principals,
     bus_mailboxes,
     bus_grants,

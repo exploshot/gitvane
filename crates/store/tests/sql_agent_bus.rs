@@ -33,8 +33,10 @@ const EXPECTED_EXPIRY_INDEX: &str = "bus_deliveries_expiry";
 const COMPETING_GUI_DIRECTORY_ENV: &str = "NGG535_COMPETING_GUI_DIRECTORY";
 const INITIAL_CLOCK_FLOOR: i64 = 0;
 const CLAIM_EXPIRY_BATCH_SIZE: i64 = 256;
-const EXPIRED_BACKLOG_COUNT: i64 = CLAIM_EXPIRY_BATCH_SIZE + 1;
+const REQUIRED_SWEEP_PAGES: i64 = 2;
+const EXPIRED_BACKLOG_COUNT: i64 = 513;
 const BACKLOG_LEASE_MILLIS: i64 = 1;
+const NO_LEASED_DELIVERIES: i64 = 0;
 
 struct TestClock(AtomicI64);
 
@@ -151,6 +153,7 @@ fn insert_expired_backlog(connection: &mut diesel::SqliteConnection) {
     .get_result::<CountRow>(connection)
     .expect("backlog delivery population")
     .count;
+    assert!(inserted > CLAIM_EXPIRY_BATCH_SIZE * REQUIRED_SWEEP_PAGES);
     assert_eq!(inserted, EXPIRED_BACKLOG_COUNT);
 }
 
@@ -627,6 +630,47 @@ fn public_expiry_sweep_clamps_oversized_batch() {
 }
 
 #[test]
+fn capped_expiry_sweep_drains_multiple_pages() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    seed(&mut connection);
+    insert_expired_backlog(&mut connection);
+    diesel::sql_query("UPDATE bus_deliveries SET attempts = ? WHERE state = 'leased'")
+        .bind::<diesel::sql_types::BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
+        .execute(&mut connection)
+        .expect("cap backlog attempts");
+    let capped: i64 = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'leased' AND attempts >= ?",
+    )
+    .bind::<diesel::sql_types::BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
+    .get_result::<CountRow>(&mut connection)
+    .expect("capped lease population")
+    .count;
+    assert!(capped > CLAIM_EXPIRY_BATCH_SIZE * REQUIRED_SWEEP_PAGES);
+    drop(connection);
+    let clock = Arc::new(TestClock::new(AFTER_LEASE));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let expired =
+        runtime.block_on(worker.expire_bus_leases(SWEEP_LIMIT)).expect("expire capped backlog");
+    assert_eq!(i64::from(expired), capped);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    let leased: i64 =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'leased'")
+            .get_result::<CountRow>(&mut connection)
+            .expect("remaining leased population")
+            .count;
+    assert_eq!(leased, NO_LEASED_DELIVERIES);
+    let dead: i64 =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'dead'")
+            .get_result::<CountRow>(&mut connection)
+            .expect("dead population")
+            .count;
+    assert_eq!(dead, capped);
+}
+
+#[test]
 fn attempt_cap_transitions_delivery_to_dead() {
     let directory = scratch();
     seed(&mut open(&directory));
@@ -690,11 +734,31 @@ fn filesystem_classifier_fails_closed() {
     ];
     assert!(!LINUX_FIXTURES.is_empty());
     assert!(!MACOS_FIXTURES.is_empty());
+    assert!(LINUX_FIXTURES.iter().any(|(_, expected)| *expected));
+    assert!(LINUX_FIXTURES.iter().any(|(_, expected)| !*expected));
+    assert!(MACOS_FIXTURES.iter().any(|(_, _, expected)| *expected));
+    assert!(MACOS_FIXTURES.iter().any(|(_, _, expected)| !*expected));
     for (kind, expected) in LINUX_FIXTURES {
         assert_eq!(store::is_local_linux_filesystem(*kind), *expected);
+        let result = store::sql::network_mount::require_local_linux_filesystem(*kind);
+        assert_eq!(result.is_ok(), *expected);
+        if !expected {
+            assert!(matches!(
+                result,
+                Err(Error::AgentBus { reason: AgentBusRejection::NetworkMountRefused })
+            ));
+        }
     }
     for (kind, local_flag, expected) in MACOS_FIXTURES {
         assert_eq!(store::is_local_macos_filesystem(kind, *local_flag), *expected);
+        let result = store::sql::network_mount::require_local_macos_filesystem(kind, *local_flag);
+        assert_eq!(result.is_ok(), *expected);
+        if !expected {
+            assert!(matches!(
+                result,
+                Err(Error::AgentBus { reason: AgentBusRejection::NetworkMountRefused })
+            ));
+        }
     }
 }
 

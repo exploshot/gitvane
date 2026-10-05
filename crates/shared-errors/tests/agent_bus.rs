@@ -1,6 +1,6 @@
 use shared_errors::{AgentBusRejection, ERROR_CODES, Error, ErrorClass};
 
-const BUS_REJECTION_COUNT: usize = 18;
+const BUS_REJECTION_COUNT: usize = 19;
 
 #[test]
 fn bus_rejections_have_distinct_codes_and_classes() {
@@ -24,6 +24,7 @@ fn bus_rejections_have_distinct_codes_and_classes() {
         (Reason::ClockRegression, "agent_bus_clock_regression", ErrorClass::Conflict),
         (Reason::CursorExpired, "agent_bus_cursor_expired", ErrorClass::Conflict),
         (Reason::StorageUnavailable, "agent_bus_storage_unavailable", ErrorClass::Internal),
+        (Reason::NetworkMountRefused, "agent_bus_network_mount_refused", ErrorClass::Refused),
         (Reason::GuiOwnerBusy, "agent_bus_gui_owner_busy", ErrorClass::Busy),
     ];
     let mapped = ERROR_CODES.iter().filter(|code| code.starts_with("agent_bus_")).count();

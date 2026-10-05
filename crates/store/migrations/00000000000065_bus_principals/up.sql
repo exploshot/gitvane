@@ -6,8 +6,8 @@ CREATE TABLE bus_principals (
     repository_id TEXT,
     owner_instance TEXT,
     owner_fence INTEGER NOT NULL DEFAULT 0 CHECK (owner_fence >= 0),
-    created_at_ms BIGINT NOT NULL,
-    retired_at_ms BIGINT,
+    created_at_ms INTEGER NOT NULL,
+    retired_at_ms INTEGER,
     CHECK (retired_at_ms IS NULL OR retired_at_ms >= created_at_ms)
 );
 

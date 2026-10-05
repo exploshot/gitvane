@@ -1,5 +1,5 @@
 CREATE TABLE bus_messages (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     id TEXT NOT NULL UNIQUE,
     thread_id TEXT NOT NULL REFERENCES bus_threads(id) ON DELETE RESTRICT,
     sender_id TEXT NOT NULL REFERENCES bus_principals(id) ON DELETE RESTRICT,
@@ -10,7 +10,7 @@ CREATE TABLE bus_messages (
     idempotency_key TEXT NOT NULL,
     parent_message_id TEXT REFERENCES bus_messages(id),
     hop_count INTEGER NOT NULL CHECK (hop_count >= 0),
-    sent_at_ms BIGINT NOT NULL,
+    sent_at_ms INTEGER NOT NULL,
     UNIQUE (sender_id, idempotency_key)
 );
 

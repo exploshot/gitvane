@@ -125,11 +125,17 @@ impl<C: RelayChannel> RelayReader<C> {
                 return Err(self.reject_line());
             }
             let bytes =
-                tokio::time::timeout(RELAY_READ_TIMEOUT, self.channel.read(RELAY_READ_BYTES))
+                match tokio::time::timeout(RELAY_READ_TIMEOUT, self.channel.read(RELAY_READ_BYTES))
                     .await
-                    .map_err(|_| Error::AgentTooling {
-                        reason: AgentToolingRejection::TimedOut,
-                    })??;
+                {
+                    Ok(result) => result?,
+                    Err(_) => {
+                        self.rejection_evidence = Some(std::mem::take(&mut self.pending));
+                        return Err(Error::AgentTooling {
+                            reason: AgentToolingRejection::TimedOut,
+                        });
+                    }
+                };
             if bytes.is_empty() {
                 return if self.pending.is_empty() { Ok(None) } else { Err(self.reject_line()) };
             }
@@ -196,6 +202,7 @@ impl RelayAuthenticator {
             return Err(rejected());
         }
         let line = channel.line().await?.ok_or_else(rejected)?;
+        channel.rejection_evidence = Some(line.clone());
         let hello: RelayHello = serde_json::from_slice(&line).map_err(|_| rejected())?;
         if hello.run_id != run
             || hello.fence != fence.get()
@@ -207,6 +214,7 @@ impl RelayAuthenticator {
         if !self.used.lock().await.insert(nonce) {
             return Err(rejected());
         }
+        channel.rejection_evidence = None;
         Ok(ToolContext { run_id: run, fence, vm_id: vm_id.clone() })
     }
 }

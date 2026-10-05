@@ -44,6 +44,7 @@ const CALL_REJECTED: &str = "tool result rejected";
 const TOOL_CALL_METHOD: &str = "tools/call";
 const BATCH_REFUSED: &str = "batch_refused";
 const INBOUND_LINE_REJECTED: &str = "inbound_line_rejected";
+const HELLO_LINE_REJECTED: &str = "hello_line_rejected";
 pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
@@ -398,9 +399,6 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         let vm_id = channel.peer_session_id().clone();
         let nonce = channel.peer_nonce();
         let mut reader = RelayReader::new(channel);
-        self.authenticator
-            .authenticate_relay(&mut reader, grant.run_id(), fence, &vm_id, nonce)
-            .await?;
         let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
@@ -409,6 +407,16 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             fence,
             sequence: AtomicU64::new(0),
         });
+        if let Err(error) = self
+            .authenticator
+            .authenticate_relay(&mut reader, grant.run_id(), fence, &vm_id, nonce)
+            .await
+        {
+            if let Some(evidence) = reader.take_rejection_evidence() {
+                handler.audit_malformed(Some(HELLO_LINE_REJECTED), &evidence, false).await?;
+            }
+            return Err(error);
+        }
         let (server_stream, bridge_stream) = tokio::io::duplex(crate::relay::MAX_RELAY_LINE_BYTES);
         let (read, write) = tokio::io::split(server_stream);
         let mut bridge = tokio::spawn(bridge_relay(reader, bridge_stream, Arc::clone(&handler)));
@@ -667,6 +675,31 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         Ok(result)
     }
 
+    async fn audit_failed_execution(
+        &self,
+        sequence: u64,
+        name: &str,
+        digest: &str,
+        start: Instant,
+        error: &Error,
+    ) -> Result<()> {
+        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?
+            .min(MAX_TOOL_CALL_ELAPSED_MS);
+        let record = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            name.to_owned(),
+            ToolDecision::Allowed,
+            digest.to_owned(),
+            Some(format!("{:x}", Sha256::digest(error.to_string().as_bytes()))),
+            elapsed_ms,
+        )?;
+        self.audit.append(&record).await
+    }
+
     async fn call(
         &self,
         request: CallToolRequestParams,
@@ -679,6 +712,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
         let digest = format!("{:x}", Sha256::digest(&raw));
         let valid_payload = raw.len() <= MAX_TOOL_PAYLOAD_BYTES;
+        let audit_name = if valid_tool_name(name) { name } else { UNKNOWN_TOOL };
         let tool = named_tool(name);
         let mut decision = match tool {
             Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
@@ -686,53 +720,101 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             }
             _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
         };
-        let result = if decision == ToolDecision::Allowed {
+        let mut outcome_sequence = None;
+        let result: Result<CallToolResult> = if decision == ToolDecision::Allowed {
             let input: std::result::Result<ToolCallInput, _> = serde_json::from_value(json!({
                 "name": name, "arguments": request.arguments
             }));
             match input {
                 Ok(input) => {
-                    let output = self.executor.execute(input).await?;
-                    let encoded = serde_json::to_string(&output)
-                        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-                    let result = if output.is_error() {
-                        CallToolResult::error(vec![ContentBlock::text(encoded)])
-                    } else {
-                        CallToolResult::success(vec![ContentBlock::text(encoded)])
+                    let completion_sequence = self.next_sequence()?;
+                    let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
+                        .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+                    let attempt = ToolCallRecord::new(
+                        self.grant.run_id(),
+                        self.fence.get(),
+                        sequence,
+                        HOST_TOOL_SERVER.to_owned(),
+                        audit_name.to_owned(),
+                        decision,
+                        digest.clone(),
+                        None,
+                        attempt_elapsed_ms,
+                    )?;
+                    self.audit.append(&attempt).await?;
+                    outcome_sequence = Some(completion_sequence);
+                    let executed = async {
+                        let output = self.executor.execute(input).await?;
+                        let encoded = serde_json::to_string(&output)
+                            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+                        let result = if output.is_error() {
+                            CallToolResult::error(vec![ContentBlock::text(encoded)])
+                        } else {
+                            CallToolResult::success(vec![ContentBlock::text(encoded)])
+                        };
+                        if serialized_response_len(&result, request_id)?
+                            >= crate::relay::MAX_RELAY_LINE_BYTES - 1
+                        {
+                            decision =
+                                ToolDecision::Denied { source: ToolDecisionSource::Validation };
+                            Ok(CallToolResult::error(vec![ContentBlock::text(CALL_REJECTED)]))
+                        } else {
+                            Ok(result)
+                        }
                     };
-                    if serialized_response_len(&result, request_id)?
-                        >= crate::relay::MAX_RELAY_LINE_BYTES - 1
-                    {
-                        decision = ToolDecision::Denied { source: ToolDecisionSource::Validation };
-                        CallToolResult::error(vec![ContentBlock::text(CALL_REJECTED)])
-                    } else {
-                        result
-                    }
+                    executed.await
                 }
                 Err(_) => {
                     decision = ToolDecision::Denied { source: ToolDecisionSource::Validation };
-                    CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)])
+                    Ok(CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)]))
                 }
             }
         } else {
-            CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)])
+            Ok(CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)]))
         };
-        let result_bytes = serde_json::to_vec(&result)
-            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
-        if elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS {
-            return Err(rejected(AgentToolingRejection::LimitExceeded));
-        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some(sequence) = outcome_sequence {
+                    self.audit_failed_execution(sequence, audit_name, &digest, start, &error)
+                        .await?;
+                }
+                return Err(error);
+            }
+        };
+        let completion = (|| -> Result<(String, u64)> {
+            let result_bytes = serde_json::to_vec(&result)
+                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+            let elapsed_ms = u64::try_from(start.elapsed().as_millis())
+                .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+            if elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS {
+                return Err(rejected(AgentToolingRejection::LimitExceeded));
+            }
+            Ok((format!("{:x}", Sha256::digest(&result_bytes)), elapsed_ms))
+        })();
+        let (result_digest, elapsed_ms) = match completion {
+            Ok(completion) => completion,
+            Err(error) => {
+                if let Some(sequence) = outcome_sequence {
+                    self.audit_failed_execution(sequence, audit_name, &digest, start, &error)
+                        .await?;
+                }
+                return Err(error);
+            }
+        };
+        let record_sequence = match outcome_sequence {
+            Some(sequence) => sequence,
+            None => sequence,
+        };
         let record = ToolCallRecord::new(
             self.grant.run_id(),
             self.fence.get(),
-            sequence,
+            record_sequence,
             HOST_TOOL_SERVER.to_owned(),
-            if valid_tool_name(name) { name.to_owned() } else { UNKNOWN_TOOL.to_owned() },
+            audit_name.to_owned(),
             decision,
             digest,
-            Some(format!("{:x}", Sha256::digest(&result_bytes))),
+            Some(result_digest),
             elapsed_ms,
         )?;
         self.audit.append(&record).await?;

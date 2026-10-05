@@ -232,7 +232,7 @@ fn directory_argument_matches_files_beneath_it() {
     drop(parent);
     drop(index);
 
-    let (status, reply) = json_in(&fixture.path, ["history", "purge", "secrets/", "--dry-run"]);
+    let (status, reply) = json_in(&fixture.path, ["history", "purge", "secrets", "--dry-run"]);
     assert_eq!(status, 0, "{reply}");
     assert!(reply["result"]["data"]["commitsScanned"].as_u64().unwrap() > 0);
     assert!(reply["result"]["data"]["blobsRemoved"].as_u64().unwrap() > 0);

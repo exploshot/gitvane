@@ -51,6 +51,7 @@ struct Rewrite<'a> {
     commits: HashMap<Oid, Option<Oid>>,
     removed: HashSet<Oid>,
     redacted: HashSet<Oid>,
+    matched_paths: Vec<bool>,
     rewritten: usize,
     dropped: usize,
     unsigned: usize,
@@ -146,6 +147,7 @@ fn purge_history_inner(
         commits: HashMap::new(),
         removed: HashSet::new(),
         redacted: HashSet::new(),
+        matched_paths: vec![false; request.paths.len()],
         rewritten: EMPTY,
         dropped: EMPTY,
         unsigned: EMPTY,
@@ -167,6 +169,12 @@ fn purge_history_inner(
         rewrite.commit(oid)?;
         scanned += ONE;
         checkpoint(scanned, total)?;
+    }
+    if let Some(index) = rewrite.matched_paths.iter().position(|matched| !matched) {
+        return Err(refused(format!(
+            "purge path matcher {} matched no entries in selected commits",
+            index + ONE
+        )));
     }
     let id = random_id()?;
     let mut refs_updated = Vec::new();
@@ -996,6 +1004,17 @@ fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
 }
 
 impl Rewrite<'_> {
+    fn matches_path(&mut self, path: &[u8]) -> bool {
+        let mut matched = false;
+        for (index, matcher) in self.request.paths.iter().enumerate() {
+            if path_matches(matcher, path) {
+                self.matched_paths[index] = true;
+                matched = true;
+            }
+        }
+        matched
+    }
+
     fn object(&mut self, kind: ObjectType, bytes: Vec<u8>) -> Result<Oid, Error> {
         let oid = Oid::hash_object(kind, &bytes).map_err(|error| git_err(OPERATION, error))?;
         self.objects.insert(oid, (kind, bytes));
@@ -1016,6 +1035,12 @@ impl Rewrite<'_> {
             path.extend_from_slice(entry.name_bytes());
             let kind = entry.kind().ok_or_else(|| refused("unknown tree entry kind"))?;
             if kind == ObjectType::Tree {
+                for (index, matcher) in self.request.paths.iter().enumerate() {
+                    if matches!(matcher, PathMatcher::Exact { path: selected } | PathMatcher::Directory { path: selected } if selected == &path)
+                    {
+                        self.matched_paths[index] = true;
+                    }
+                }
                 path.push(b'/');
                 let next = self.tree(entry.id(), &path)?;
                 if next != entry.id() {
@@ -1026,7 +1051,7 @@ impl Rewrite<'_> {
                 } else {
                     changed = true;
                 }
-            } else if self.request.paths.iter().any(|matcher| path_matches(matcher, &path)) {
+            } else if self.matches_path(&path) {
                 if kind == ObjectType::Blob && self.removed.insert(entry.id()) {
                     self.repo
                         .odb()
@@ -1374,7 +1399,10 @@ fn git_tree_name(name: &[u8], mode: i32) -> Vec<u8> {
 
 fn path_matches(matcher: &PathMatcher, path: &[u8]) -> bool {
     match matcher {
-        PathMatcher::Exact { path: selected } => path == selected,
+        PathMatcher::Exact { path: selected } => {
+            path == selected
+                || path.starts_with(selected) && path.get(selected.len()) == Some(&b'/')
+        }
         PathMatcher::Directory { path: selected } => {
             path.starts_with(selected) && path.get(selected.len()) == Some(&b'/')
         }

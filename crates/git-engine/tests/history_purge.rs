@@ -143,7 +143,7 @@ fn atomic_publication_contract_is_registered() {
 }
 
 #[test]
-fn deep_linear_history_rewrites_without_recursive_parent_calls() {
+fn deep_linear_history_refuses_unmatched_path_without_recursive_parent_calls() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "history_purge::deep_linear_history_worker", "--nocapture"])
         .env("GV_DEEP_PURGE_WORKER", "1")
@@ -187,11 +187,20 @@ fn deep_linear_history_worker() {
         add_to_gitignore: false,
         expected_plan_fingerprint: None,
     };
-    let report =
-        purge_history(directory.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
-            .unwrap();
-    assert_eq!(report.commits_scanned, DEEP_LINEAR_HISTORY);
-    assert_eq!(report.commits_rewritten, 0);
+    let mut scanned = 0;
+    let error = purge_history_with_checkpoint(
+        directory.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|completed, total| {
+            assert_eq!(total, DEEP_LINEAR_HISTORY);
+            scanned = completed;
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(scanned, DEEP_LINEAR_HISTORY);
+    assert!(matches!(error, Error::HistoryPurgeRefused { .. }));
 }
 
 #[test]
@@ -229,6 +238,36 @@ fn root_secret_is_removed_and_undo_restores_the_original_ref() {
     undo_history_purge(path, &report.purge_id, git_engine::GitEnvironmentPolicy::ScrubInherited)
         .unwrap();
     assert_eq!(git(path, &["rev-parse", "HEAD"]), old_head);
+}
+
+#[test]
+fn exact_path_matching_a_tree_removes_every_blob_beneath_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::create_dir_all(path.join("docs/handovers/archive")).unwrap();
+    fs::write(path.join("docs/handovers/one.md"), b"first").unwrap();
+    fs::write(path.join("docs/handovers/archive/two.md"), b"second").unwrap();
+    fs::write(path.join("docs/readme.md"), b"keep").unwrap();
+    git(path, &["add", "."]);
+    git(path, &["commit", "-qm", "fixture"]);
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"docs/handovers".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+
+    assert_eq!(report.blobs_removed, 2);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "docs/readme.md");
 }
 
 #[test]

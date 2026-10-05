@@ -61,8 +61,8 @@ class LanePopulationTests(unittest.TestCase):
             r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
             source.read_text(),
         )
-        self.assertEqual(len(names), 32)
-        self.assertIn(('agents', 'process', 32), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), 33)
+        self.assertIn(('agents', 'process', 33), module.ADDITIONAL_TESTS)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/process'],
@@ -107,7 +107,7 @@ class LanePopulationTests(unittest.TestCase):
             (
                 ('gitvane-core', 'stack_land', 22),
                 ('gitvane-core', 'stack_import_binding', 23),
-                ('agents', 'process', 32),
+                ('agents', 'process', 33),
                 ('agents', 'cli_driver', 25),
                 ('agents', 'run_output', 8),
             ),
@@ -137,8 +137,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 734))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 442))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'aa9bfc408b62b89a7a76bd084034d455a4d333492fbfe12e619349a5c3fd98e1')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 443))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'badeeb63747dd602bd6be97cd98f514a9bb01d415a6390ba7f6eb21cbc130b0d')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 747))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))

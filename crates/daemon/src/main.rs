@@ -115,7 +115,8 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
         let credentials = Arc::new(host_transport::prepare()?);
-        let workers = worker_catalog::host()?;
+        let workers = worker_catalog::host()?
+            .with_contained_backend(Arc::new(agents::microvm::session::MicroVmWorkerBackend));
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

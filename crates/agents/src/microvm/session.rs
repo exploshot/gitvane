@@ -100,6 +100,8 @@ struct PersistedRecoveryIdentity {
 }
 
 const OUTPUT_READER_NAME: &str = "gitvane-vm-output";
+const GUEST_COMMANDS: [&str; 7] =
+    ["/bin/cat", "/bin/claude", "/bin/codex", "/bin/git", "/bin/node", "/bin/python3", "/bin/sh"];
 #[cfg(target_os = "macos")]
 const CODESIGN_PATH: &str = "/usr/bin/codesign";
 #[cfg(target_os = "macos")]
@@ -111,11 +113,16 @@ pub type SessionFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 pub struct MicroVmWorkerBackend;
 
 impl ContainedWorkerBackend for MicroVmWorkerBackend {
-    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
-        Err(WorkerError::Operation(refused(
-            MicroVmStage::Preflight,
-            MicroVmRefusal::InvalidGuestProtocol,
-        )))
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
+        let reason = if GUEST_COMMANDS
+            .iter()
+            .any(|command| task.profile().executable() == Path::new(*command))
+        {
+            MicroVmRefusal::InvalidGuestProtocol
+        } else {
+            MicroVmRefusal::UnsupportedGuestCommand
+        };
+        Err(WorkerError::Operation(refused(MicroVmStage::Preflight, reason)))
     }
 
     fn session_id(&self) -> Result<MicroVmSessionId> {

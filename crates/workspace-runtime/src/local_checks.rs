@@ -8,11 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agents::{
-    LeaseError, LeaseResult, LeaseService, MIN_WORKER_OUTPUT_UPDATES, SystemLeaseClock,
-    WORKER_PROCESS_RUNTIME_OPERATION, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_process,
+    ContainedWorkerBackend, GuestTask, LeaseError, LeaseResult, LeaseService,
+    MIN_WORKER_OUTPUT_UPDATES, SystemLeaseClock, WORKER_PROCESS_RUNTIME_OPERATION,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_contained_worker,
 };
-use shared_errors::{Error, WorkerError};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
@@ -34,6 +35,8 @@ const PROGRAM_NOT_FOUND: &str = "local check program was not found on the runner
 const PROGRAM_UNSAFE: &str = "local check program resolves inside the repository";
 const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
 const WORKER_FAILURE: &str = "local check worker failed";
+const GUEST_SHELL: &str = "/bin/sh";
+const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
 const _: () = assert!(OUTPUT_UPDATES >= MIN_WORKER_OUTPUT_UPDATES);
 
@@ -118,6 +121,16 @@ pub async fn run_local_check_suite(
     head_oid: &str,
     definitions: Vec<LocalCheckDefinition>,
 ) -> Result<LocalCheckRun, Error> {
+    run_local_check_suite_with_backend(repo_path, pr_id, head_oid, definitions, None).await
+}
+
+pub async fn run_local_check_suite_with_backend(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+) -> Result<LocalCheckRun, Error> {
     if pr_id.is_empty()
         || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
         || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
@@ -145,35 +158,9 @@ pub async fn run_local_check_suite(
             verdict: LocalCheckVerdict::NotRun,
         });
     }
-    let repository_identity = Path::new(repo_path).canonicalize().map_err(|error| Error::Repo {
-        operation: TASK,
-        path: Some(PathBuf::from(repo_path)),
-        detail: error.to_string(),
-    })?;
-    let mut repository_roots = vec![repository_identity];
-    for worktree in git_engine::list_worktrees(repo_path)? {
-        if worktree.prunable {
-            continue;
-        }
-        let worktree_path = Path::new(&worktree.path);
-        match worktree_path.canonicalize() {
-            Ok(path) => repository_roots.push(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(Error::Repo {
-                    operation: TASK,
-                    path: Some(PathBuf::from(worktree.path)),
-                    detail: error.to_string(),
-                });
-            }
-        }
-    }
-    let search_path = std::env::var_os(PATH_VARIABLE)
-        .ok_or_else(|| Error::Validation { reason: PROGRAM_NOT_FOUND.to_owned() })?;
     let mut checks = Vec::with_capacity(definitions.len());
     for definition in definitions {
-        checks
-            .push(run_one(repo_path, &repository_roots, &search_path, head_oid, definition).await?);
+        checks.push(run_one(repo_path, head_oid, definition, backend.as_ref()).await?);
     }
     let failed = checks
         .iter()
@@ -196,21 +183,16 @@ pub async fn run_local_check_suite(
 
 async fn run_one(
     repo_path: &str,
-    repository_roots: &[PathBuf],
-    search_path: &OsString,
     head_oid: &str,
     definition: LocalCheckDefinition,
+    backend: Option<&Arc<dyn ContainedWorkerBackend>>,
 ) -> Result<LocalCheckResult, Error> {
-    let executable = match resolve_program(search_path, &definition.program, repository_roots) {
-        Ok(executable) => executable,
-        Err(reason) => {
-            return Ok(LocalCheckResult {
-                name: definition.name,
-                status: LocalCheckStatus::LaunchFailed { reason },
-                output_excerpt: String::new(),
-            });
-        }
+    let Some(backend) = backend else {
+        return Ok(launch_failed(definition.name, &missing_vm().to_string()));
     };
+    if definition.program != GUEST_SHELL_NAME {
+        return Ok(launch_failed(definition.name, &unsupported_command().to_string()));
+    }
     let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
     let identity = match WorktreeDirectoryIdentity::capture(worktree.path()) {
         Ok(identity) => identity,
@@ -225,10 +207,34 @@ async fn run_one(
             );
         }
     };
-    let result =
-        execute_in_worktree(search_path, executable, &definition, &worktree, identity).await;
+    let result = execute_in_worktree(backend, &definition, &worktree, identity).await;
+    if result.is_err() {
+        return result;
+    }
     let cleanup = worktree.remove();
     finish_check(result, cleanup)
+}
+
+fn launch_failed(name: String, reason: &str) -> LocalCheckResult {
+    LocalCheckResult {
+        name,
+        status: LocalCheckStatus::LaunchFailed { reason: bounded_reason(reason) },
+        output_excerpt: String::new(),
+    }
+}
+
+fn missing_vm() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::InsufficientIsolation,
+    }
+}
+
+fn unsupported_command() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::UnsupportedGuestCommand,
+    }
 }
 
 pub fn finish_check(
@@ -247,8 +253,7 @@ pub fn finish_check(
 }
 
 async fn execute_in_worktree(
-    search_path: &OsString,
-    executable: File,
+    backend: &Arc<dyn ContainedWorkerBackend>,
     definition: &LocalCheckDefinition,
     worktree: &git_engine::LocalCheckWorktree,
     identity: WorktreeDirectoryIdentity,
@@ -269,29 +274,32 @@ async fn execute_in_worktree(
     let handle = service.register_worktree(authority).map_err(worker_error)?;
     let timeout = Duration::from_secs(definition.timeout_secs);
     let ttl = Duration::from_secs(shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS);
-    let profile = WorkerProcessProfile::new_pinned(
-        executable,
+    let profile = WorkerProcessProfile::new(
+        PathBuf::from(GUEST_SHELL),
         definition.args.iter().map(OsString::from).collect(),
-        vec![(OsString::from(PATH_VARIABLE), search_path.clone())],
+        Vec::new(),
     )
     .map_err(worker_error)?
     .with_working_directory(identity.directory());
-    let launched = start_owned_process(
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: timeout,
+            termination_grace: Duration::from_secs(STOP_WINDOW_SECS),
+            drain_deadline: Duration::from_secs(STOP_WINDOW_SECS),
+            output_updates: OUTPUT_UPDATES,
+        },
+    })
+    .map_err(worker_error)?;
+    let launched = start_owned_contained_worker(
         Arc::clone(&service),
         handle,
         OWNER,
         TASK,
         WorkerTiming { ttl, heartbeat_interval: Duration::from_secs(HEARTBEAT_SECS) },
-        WorkerProcessLaunch {
-            profile: Arc::new(profile),
-            input: None,
-            limits: WorkerProcessLimits {
-                max_runtime: timeout,
-                termination_grace: Duration::from_secs(STOP_WINDOW_SECS),
-                drain_deadline: Duration::from_secs(STOP_WINDOW_SECS),
-                output_updates: OUTPUT_UPDATES,
-            },
-        },
+        task,
+        Arc::clone(backend),
     );
     let (process, mut output) = match launched {
         Ok(value) => value,
@@ -315,9 +323,34 @@ async fn execute_in_worktree(
         excerpt
     });
     let waited = process.wait().await;
+    if let Err(error) = &waited {
+        return match teardown_error(&error.error) {
+            Some(teardown) => Err(teardown),
+            None => Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Stop,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            }),
+        };
+    }
     let excerpt = drain.await.map_err(|error| Error::Ipc { detail: error.to_string() })?;
     let status = classify_wait(waited);
     Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt })
+}
+
+fn teardown_error(error: &WorkerError) -> Option<Error> {
+    match error {
+        WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }) => {
+            Some(Error::MicroVmTeardown {
+                session_id: session_id.clone(),
+                residue: residue.clone(),
+            })
+        }
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            teardown_error(cause).or_else(|| teardown_error(completion))
+        }
+        _ => None,
+    }
 }
 
 pub fn classify_wait(

@@ -1,7 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
-    GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalCommitOid,
-    LocalRepositoryIdentity, RunLocalChecksOutcome, RunLocalChecksRequest,
+    GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
+    LocalCommitOid, LocalRepositoryIdentity, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use tauri::State;
 
@@ -68,8 +68,15 @@ fn run_local_checks_impl(
         request.expected_head_oid.as_str(),
         definitions,
     ))?;
+    if !recordable_local_check_run(&run) {
+        return Ok(RunLocalChecksOutcome::Started { run });
+    }
     block_on(store.record_local_check_run(repository_identity, request.id, run.clone()))?;
     Ok(RunLocalChecksOutcome::Started { run })
+}
+
+pub fn recordable_local_check_run(run: &LocalCheckRun) -> bool {
+    !run.checks.iter().any(|check| matches!(check.status, LocalCheckStatus::LaunchFailed { .. }))
 }
 
 #[tauri::command]

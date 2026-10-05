@@ -473,7 +473,7 @@ async fn vm_start_error_forces_stop_and_quarantines_after_failed_teardown() {
 }
 
 #[tokio::test]
-async fn vm_acknowledgement_timeout_stops_and_quarantines() {
+async fn native_guest_task_requires_ack_before_execution() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
@@ -663,7 +663,7 @@ async fn empty_frame_limit_evidence_reaches_contained_worker_output() {
 }
 
 #[tokio::test]
-async fn setsid_descendant_blocks_release_until_vm_stop() {
+async fn native_guest_setsid_descendant_blocks_release_until_vm_stop() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
@@ -726,7 +726,7 @@ async fn setsid_descendant_blocks_release_until_vm_stop() {
 }
 
 #[tokio::test]
-async fn teardown_residue_quarantines() {
+async fn uncertain_native_stop_quarantines_lease() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);

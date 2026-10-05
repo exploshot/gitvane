@@ -8,6 +8,9 @@ license.workspace = true
 name = "agents"
 path = "src/lib.rs"
 
+[features]
+test-support = []
+
 [dependencies]
 base64 = { workspace = true }
 git-engine = { workspace = true }
@@ -31,6 +34,7 @@ objc2-virtualization = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+agents = { path = ".", features = ["test-support"] }
 git2 = { workspace = true }
 tokio = { workspace = true, features = ["time", "macros"] }
 tempfile = { workspace = true }

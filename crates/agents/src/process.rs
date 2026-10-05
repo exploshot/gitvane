@@ -320,7 +320,14 @@ fn contained_run_inner(
     };
     permit.teardown_verified = clean && !acknowledgement_timed_out;
     drop(permit);
-    if clean && let Some(outcome_value) = observed {
+    let terminal = observed.or_else(|| {
+        result
+            .as_ref()
+            .err()
+            .filter(|error| crate::cancellation_refusal(error))
+            .map(|_| WorkerOutcome::Fenced {})
+    });
+    if clean && let Some(outcome_value) = terminal {
         outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
     }
     result
@@ -678,6 +685,12 @@ fn start_owned_process_inner(
     launch: WorkerProcessLaunch,
     raw: bool,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
+    if !cfg!(feature = "test-support") {
+        return Err(WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        }));
+    }
     launch.limits.validate()?;
     let (sender, receiver) = mpsc::channel(launch.limits.output_updates);
     let terminal = reserve(&sender)?;

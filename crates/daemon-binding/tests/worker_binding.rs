@@ -7,20 +7,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agents::{
-    LeaseClock, LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits,
-    WorkerProcessProfile,
+    ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask, LeaseClock,
+    LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
 };
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
 use providers_remote::{
     AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
     TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
 };
-use shared_errors::Error;
+use shared_errors::{Error, MicroVmSessionId, WorkerResult};
+use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use workspace_runtime::jobs::GitScheduler;
@@ -69,6 +71,79 @@ const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not st
 const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
+const FAKE_VM_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn fake_vm_id() -> MicroVmSessionId {
+    MicroVmSessionId::try_from(FAKE_VM_ID.to_owned()).expect("session id")
+}
+
+fn clean_vm_report() -> TeardownReport {
+    TeardownReport {
+        session_id: fake_vm_id(),
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed: true,
+        residue: Vec::new(),
+    }
+}
+
+struct DelayedVmBackend {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+}
+
+struct DelayedVmSession {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+}
+
+impl ContainedWorkerSession for DelayedVmSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        fake_vm_id()
+    }
+
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async { std::future::pending().await })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stopping.store(true, Ordering::Release);
+        let gate = Arc::clone(&self.gate);
+        Box::pin(async move {
+            gate.notified().await;
+            Ok(clean_vm_report())
+        })
+    }
+}
+
+impl ContainedWorkerBackend for DelayedVmBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(fake_vm_id())
+    }
+
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session =
+            DelayedVmSession { gate: Arc::clone(&self.gate), stopping: Arc::clone(&self.stopping) };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_vm_report()) })
+    }
+
+    fn force_stop(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct ExpireBeforeAdmissionClock {
@@ -208,11 +283,25 @@ fn binding_with_clock(
     markers: &Path,
     clock: Arc<dyn LeaseClock>,
 ) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
+    binding_with_clock_and_backend(repository, markers, clock, None)
+}
+
+fn binding_with_clock_and_backend(
+    repository: &Repository,
+    markers: &Path,
+    clock: Arc<dyn LeaseClock>,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
     let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, clock)?);
     let mut repositories = vec![(text(MAIN)?, Arc::new(repository.scope.admit(&repository.main)?))];
     for (index, path) in repository.agents.iter().enumerate() {
         repositories.push((text(&agent_label(index))?, Arc::new(repository.scope.admit(path)?)));
     }
+    let worker_host = host(markers)?;
+    let worker_host = match backend {
+        Some(backend) => worker_host.with_contained_backend(backend),
+        None => worker_host,
+    };
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&repository.scope),
         GitScheduler::default(),
@@ -220,7 +309,7 @@ fn binding_with_clock(
         Arc::clone(&leases),
         repositories,
     )?
-    .with_worker_host(host(markers)?);
+    .with_worker_host(worker_host);
     Ok((binding, leases))
 }
 
@@ -250,9 +339,20 @@ fn failure(response: RpcResponse<RepositoryResult>) -> TestResult<RpcFailure> {
 }
 
 async fn daemon() -> TestResult<Daemon> {
+    daemon_with_backend(None).await
+}
+
+async fn daemon_with_backend(
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+) -> TestResult<Daemon> {
     let repository = repository()?;
     let markers = tempfile::tempdir()?;
-    let (binding, leases) = binding(&repository, markers.path())?;
+    let (binding, leases) = binding_with_clock_and_backend(
+        &repository,
+        markers.path(),
+        Arc::new(SystemLeaseClock::default()),
+        backend,
+    )?;
     let server = RemoteServer::new(
         binding.clone(),
         AuthSecret::from_bytes(SECRET),
@@ -912,6 +1012,35 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
     let lease = daemon.launched(&other, SLEEPER, "task-unrevoked", "unrevoked").await?;
     assert_eq!(daemon.ready().await?, lease);
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn remote_worker_revocation_waits_for_clean_vm_stop() -> TestResult {
+    let gate = Arc::new(Notify::new());
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend: Arc<dyn ContainedWorkerBackend> =
+        Arc::new(DelayedVmBackend { gate: Arc::clone(&gate), stopping: Arc::clone(&stopping) });
+    let mut daemon = daemon_with_backend(Some(backend)).await?;
+    let grant = daemon.agent(0)?;
+    let lease = daemon.launched(&grant, SLEEPER, "task-contained", "input").await?;
+    let binding = daemon.binding.clone();
+    let session = daemon.session();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    timeout(WAIT, async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let held = daemon.leases.snapshot()?;
+    assert_eq!(held.len(), 1);
+    assert!(!revocation.is_finished());
+    gate.notify_one();
+    assert!(revocation.await??);
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(frames.len(), 1);
+    assert!(daemon.leases.snapshot()?.is_empty());
     daemon.disconnect_and_drain().await
 }
 

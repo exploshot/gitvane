@@ -28,6 +28,7 @@ store = { workspace = true }
 getrandom = { workspace = true }
 
 [dev-dependencies]
+agents = { path = "../agents", features = ["test-support"] }
 workspace-runtime = { path = ".", features = ["test-support"] }
 diesel = { workspace = true }
 git2 = { workspace = true }

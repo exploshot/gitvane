@@ -1,16 +1,18 @@
 use agents::{
-    DirectoryIdentity, LeaseClock, LeaseError, LeaseResult, LeaseService,
-    MAX_WORKER_PROCESS_STOP_WINDOW, MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock,
-    WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, WorktreeHandle, start_owned_process,
+    ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, DirectoryIdentity, GuestTask,
+    LeaseClock, LeaseError, LeaseResult, LeaseService, MAX_WORKER_PROCESS_STOP_WINDOW,
+    MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_OUTPUT_OPERATION,
+    WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    start_owned_contained_worker, start_owned_process,
 };
 use rustix::io::Errno;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process,
     test_kill_process_group, waitid,
 };
-use shared_errors::{Error, WorkerError, WorkerResult};
+use shared_errors::{Error, MicroVmSessionId, WorkerError, WorkerResult};
+use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
     MAX_WORKER_TASK_INPUT_BYTES, WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput,
 };
@@ -19,10 +21,11 @@ use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 const WAIT: Duration = Duration::from_secs(20);
 const TTL: Duration = Duration::from_secs(20);
@@ -58,6 +61,92 @@ const PANIC_RELEASE: &str = "monitor-panic-release";
 const PANIC_POLL_SECONDS: &str = "0.01";
 const FILE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 const UNRELATED_PROCESS_SCRIPT: &str = "exec sleep 10";
+const ESCAPED_SESSION_ID: &str = "cccccccccccccccccccccccccccccccc";
+const ESCAPED_DESCENDANT_PROGRAM: &str = "/bin/sleep";
+const ESCAPED_DESCENDANT_SECONDS: &str = "30";
+
+fn escaped_session_id() -> MicroVmSessionId {
+    MicroVmSessionId::try_from(ESCAPED_SESSION_ID.to_owned()).expect("session id")
+}
+
+fn escaped_report() -> TeardownReport {
+    TeardownReport {
+        session_id: escaped_session_id(),
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed: true,
+        residue: Vec::new(),
+    }
+}
+
+struct EscapedBackend {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+    child: Arc<Mutex<Child>>,
+}
+
+struct EscapedSession {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+    child: Arc<Mutex<Child>>,
+}
+
+impl ContainedWorkerSession for EscapedSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        escaped_session_id()
+    }
+
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async {
+            Ok(Some(SessionEvent::Exited { sequence: 1, outcome: GuestExit::Code { code: 0 } }))
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stopping.store(true, Ordering::Release);
+        let gate = Arc::clone(&self.gate);
+        let child = Arc::clone(&self.child);
+        Box::pin(async move {
+            gate.notified().await;
+            let mut child = child.lock().expect("child lock");
+            child.kill().expect("kill child");
+            child.wait().expect("reap child");
+            Ok(escaped_report())
+        })
+    }
+}
+
+impl ContainedWorkerBackend for EscapedBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(escaped_session_id())
+    }
+
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session = EscapedSession {
+            gate: Arc::clone(&self.gate),
+            stopping: Arc::clone(&self.stopping),
+            child: Arc::clone(&self.child),
+        };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(escaped_report()) })
+    }
+
+    fn force_stop(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 struct Authority(PathBuf, Option<PathBuf>);
 impl WorktreeAuthority for Authority {
@@ -1320,6 +1409,54 @@ async fn retention_timeout_quarantines_worktree_while_group_is_alive() {
     assert!(fixture.occupied());
     updates.extend(drain(&mut output).await);
     assert_eq!(terminal(&updates), terminated());
+}
+
+#[tokio::test]
+async fn host_setsid_escape_does_not_release_permit() {
+    let fixture = Fixture::new();
+    let mut command = Command::new(ESCAPED_DESCENDANT_PROGRAM);
+    command.arg(ESCAPED_DESCENDANT_SECONDS);
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    }
+    let child = Arc::new(Mutex::new(command.spawn().expect("setsid descendant")));
+    let gate = Arc::new(Notify::new());
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(EscapedBackend {
+        gate: Arc::clone(&gate),
+        stopping: Arc::clone(&stopping),
+        child: Arc::clone(&child),
+    });
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(shell("exit 0")),
+        input: None,
+        limits: limits(),
+    })
+    .expect("guest task");
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&fixture.service),
+        fixture.worktree(),
+        "fixture-owner",
+        "setsid-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        task,
+        backend,
+    )
+    .expect("contained worker");
+    tokio::time::timeout(WAIT, async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("stop entered");
+    assert!(fixture.occupied());
+    assert!(child.lock().expect("child lock").try_wait().expect("probe").is_none());
+    gate.notify_one();
+    assert_eq!(worker.wait().await.expect("worker wait"), WorkerOutcome::Exited { code: 0 });
+    assert!(fixture.released());
 }
 
 #[tokio::test]

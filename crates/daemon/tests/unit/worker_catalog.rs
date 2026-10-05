@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 const HELPER: &str = "/bin/cat";
+const HOST_ONLY_HELPER: &str = "/usr/bin/host-only-worker";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
 const GROUP_WRITABLE_MODE: u32 = 0o775;
 
@@ -66,6 +67,14 @@ fn bytes(value: &Value) -> Vec<u8> {
 }
 fn valid() -> Value {
     catalog(vec![entry("reviewer", HELPER), entry("summarizer", HELPER)])
+}
+
+#[test]
+fn unsupported_catalog_command_refuses_before_lease() {
+    let home = Home::new();
+    home.provision(&bytes(&catalog(vec![entry("host-only", HOST_ONLY_HELPER)])));
+    let result = home.load();
+    assert!(result.is_err());
 }
 
 #[test]

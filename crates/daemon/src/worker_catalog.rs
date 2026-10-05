@@ -7,6 +7,7 @@ use agents::{
 use daemon_binding::WorkerHost;
 use serde::Deserialize;
 use shared_errors::DaemonBootstrapError as Error;
+use shared_errors::{MicroVmRefusal, MicroVmStage};
 use shared_types::remote_workers::{
     WorkerProfile, WorkerProfileId, WorkerProfileLabel, WorkerProfileList,
 };
@@ -22,6 +23,8 @@ const CATALOG_LIMIT: u64 = 64 * 1024;
 const CATALOG_VERSION: u16 = 1;
 const CATALOG_OPERATION: &str = "worker_catalog";
 const MALFORMED: &str = "worker profile catalog is malformed";
+const GUEST_COMMANDS: [&str; 7] =
+    ["/bin/cat", "/bin/claude", "/bin/codex", "/bin/git", "/bin/node", "/bin/python3", "/bin/sh"];
 const LEASE_TTL: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_secs(10);
 const LIMITS: WorkerProcessLimits = WorkerProcessLimits {
@@ -93,6 +96,12 @@ fn parse(bytes: &[u8]) -> Result<Profiles> {
 }
 
 fn profile(entry: Entry) -> Result<(WorkerProfile, WorkerProcessProfile)> {
+    if !GUEST_COMMANDS.iter().any(|command| Path::new(*command) == entry.executable.as_path()) {
+        return Err(refused(shared_errors::Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::UnsupportedGuestCommand,
+        }));
+    }
     let mut names = BTreeSet::new();
     let mut environment = Vec::with_capacity(entry.environment.len());
     for variable in entry.environment {

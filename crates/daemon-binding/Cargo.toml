@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+test-support = ["agents/test-support"]
+
 [dependencies]
 agents = { workspace = true }
 git-engine = { workspace = true }
@@ -16,6 +19,7 @@ tokio = { workspace = true, features = ["sync", "rt", "time"] }
 getrandom = { workspace = true }
 
 [dev-dependencies]
+daemon-binding = { path = ".", features = ["test-support"] }
 git2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

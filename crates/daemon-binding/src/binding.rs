@@ -1,8 +1,11 @@
 use agents::{
-    LeaseError, LeaseService, OwnedProcess, WorkerOutputReceiver, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, start_owned_process,
+    ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,
+    WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    WorkerTiming, start_owned_contained_worker,
 };
-use shared_errors::WorkerError;
+#[cfg(feature = "test-support")]
+use agents::{OwnedProcess, start_owned_process};
+use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError};
 use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
@@ -17,8 +20,8 @@ use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
-    RepositoryLeaseHold, RepositoryLeaseState, hold_repository_lease, inspect_repository_lease,
-    retire_broken_repository_lease,
+    RepositoryLeaseHold, RepositoryLeaseState, break_repository_lease, hold_repository_lease,
+    inspect_repository_lease, retire_broken_repository_lease,
 };
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{
@@ -177,7 +180,7 @@ struct Session {
 // see NGG-243
 struct WorkerEntry {
     grant: RemoteGrantId,
-    process: Arc<OwnedProcess>,
+    process: Arc<WorkerExecution>,
     activation: Option<oneshot::Sender<()>>,
 }
 
@@ -187,6 +190,7 @@ pub struct WorkerHost {
     limits: WorkerProcessLimits,
     ttl: Duration,
     heartbeat: Duration,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
 }
 impl WorkerHost {
     pub fn new(
@@ -202,7 +206,12 @@ impl WorkerHost {
             listed.push(profile);
         }
         let profiles = WorkerProfileList::try_from(listed)?;
-        Ok(Self { profiles, processes, limits, ttl, heartbeat })
+        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend: None })
+    }
+
+    pub fn with_contained_backend(mut self, backend: Arc<dyn ContainedWorkerBackend>) -> Self {
+        self.backend = Some(backend);
+        self
     }
 }
 
@@ -236,7 +245,7 @@ struct Forwarder {
     grant_id: RemoteGrantId,
     key: RequestId,
     stream: Option<FrameStream>,
-    process: Arc<OwnedProcess>,
+    process: Arc<WorkerExecution>,
     leases: Arc<LeaseService>,
     scope: Arc<RepositoryScope>,
     repository_lease: Arc<RepositoryLeaseHold>,
@@ -244,6 +253,43 @@ struct Forwarder {
     activation: oneshot::Receiver<()>,
     _registration: WorkerRegistration,
     repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
+}
+
+enum WorkerExecution {
+    Contained(OwnedContainedWorker),
+    #[cfg(feature = "test-support")]
+    Direct(OwnedProcess),
+}
+
+impl WorkerExecution {
+    fn id(&self) -> agents::LeaseId {
+        match self {
+            Self::Contained(worker) => worker.id(),
+            #[cfg(feature = "test-support")]
+            Self::Direct(worker) => worker.id(),
+        }
+    }
+
+    fn cancel(&self) {
+        match self {
+            Self::Contained(worker) => worker.cancel(),
+            #[cfg(feature = "test-support")]
+            Self::Direct(worker) => worker.cancel(),
+        }
+    }
+
+    async fn wait(
+        &self,
+    ) -> std::result::Result<
+        shared_types::remote_workers::WorkerOutcome,
+        shared_errors::WorkerProcessWaitError<shared_types::remote_workers::WorkerOutcome>,
+    > {
+        match self {
+            Self::Contained(worker) => worker.wait().await,
+            #[cfg(feature = "test-support")]
+            Self::Direct(worker) => worker.wait().await,
+        }
+    }
 }
 
 struct FrameStream {
@@ -976,6 +1022,22 @@ impl DaemonReadBinding {
             .get(profile_id)
             .cloned()
             .ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
+        let backend = host.backend.as_ref().cloned();
+        if backend.is_none() && !cfg!(feature = "test-support") {
+            return Err(missing_worker_vm());
+        }
+        let task = if let Some(backend) = &backend {
+            let task = GuestTask::new(WorkerProcessLaunch {
+                profile: Arc::clone(&profile),
+                input: Some(input.clone()),
+                limits: host.limits,
+            })
+            .map_err(worker_error)?;
+            backend.preflight(&task).map_err(worker_error)?;
+            Some(task)
+        } else {
+            None
+        };
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
         let owner = worker_owner(&bound.session, &grant_id);
@@ -992,14 +1054,30 @@ impl DaemonReadBinding {
         }
         stop.checkpoint()?;
         let repository_lease = self.worker_repository_lease(bound.admission(), &owner, task_id)?;
-        let started = start_owned_process(
-            Arc::clone(&self.leases),
-            worktree,
-            &owner,
-            task_id.as_str(),
-            WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat },
-            WorkerProcessLaunch { profile, input: Some(input), limits: host.limits },
-        );
+        let timing = WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat };
+        let started = match (backend, task) {
+            (Some(backend), Some(task)) => start_owned_contained_worker(
+                Arc::clone(&self.leases),
+                worktree,
+                &owner,
+                task_id.as_str(),
+                timing,
+                task,
+                backend,
+            )
+            .map(|(worker, output)| (WorkerExecution::Contained(worker), output)),
+            #[cfg(feature = "test-support")]
+            (None, None) => start_owned_process(
+                Arc::clone(&self.leases),
+                worktree,
+                &owner,
+                task_id.as_str(),
+                timing,
+                WorkerProcessLaunch { profile, input: Some(input), limits: host.limits },
+            )
+            .map(|(worker, output)| (WorkerExecution::Direct(worker), output)),
+            _ => Err(WorkerError::Operation(missing_worker_vm())),
+        };
         let (process, output) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -1131,7 +1209,7 @@ fn fence_worker_if_lease_revoked(
     bound: &BoundRepository,
     repository_lease: &RepositoryLeaseHold,
     leases: &LeaseService,
-    process: &OwnedProcess,
+    process: &WorkerExecution,
 ) -> Result<()> {
     let inspection: Result<bool> = (|| {
         let current = inspect_repository_lease(Arc::clone(scope), bound.admission())?;
@@ -1287,7 +1365,12 @@ fn finish_worker_repository_lease(
         let snapshot =
             leases.snapshot().map_err(|error| worker_error(WorkerError::Lease(error)))?;
         if snapshot.iter().any(|entry| entry.common.as_path() == admission.common()) {
-            return Ok(false);
+            break_repository_lease(
+                Arc::clone(scope),
+                Arc::clone(&admission),
+                &repository_lease.view().lease_id,
+            )?;
+            return Ok(true);
         }
         let broken = inspect_repository_lease(Arc::clone(scope), Arc::clone(&admission))?
             .is_some_and(|view| {
@@ -1313,7 +1396,7 @@ fn finish_worker_repository_lease(
             hold.release()
         }
         Err(error) => {
-            drop(repository_lease);
+            std::mem::forget(repository_lease);
             Err(error)
         }
     }
@@ -1406,6 +1489,13 @@ fn worker_error(error: WorkerError) -> Error {
             operation: WORKER_LAUNCH_OPERATION,
             detail: other.to_string(),
         },
+    }
+}
+
+fn missing_worker_vm() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::InsufficientIsolation,
     }
 }
 

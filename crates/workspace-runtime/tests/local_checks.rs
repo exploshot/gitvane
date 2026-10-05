@@ -1,22 +1,30 @@
 #![cfg(unix)]
 
 use agents::{
-    LeaseService, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
-    WorkerTiming, WorktreeAuthority, start_owned_process,
+    ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask, LeaseService,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_process,
 };
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::WorkerProcessWaitError;
 use shared_errors::{Error, WorkerError};
+use shared_errors::{MicroVmSessionId, WorkerResult};
+use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
+use tokio::sync::Notify;
 use workspace_runtime::local_checks::{
     WorktreeDirectoryIdentity, classify_wait, finish_check, resolve_program, run_local_check_suite,
+    run_local_check_suite_with_backend,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -41,6 +49,94 @@ const PINNED_WORKER_STOP_WINDOW: Duration = Duration::from_secs(1);
 const PINNED_OUTPUT_UPDATES: usize = 8;
 const PINNED_WORKER_OWNER: &str = "local-check-test";
 const PINNED_WORKER_TASK: &str = "pinned-executable";
+const FAKE_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const DESCENDANT_PROGRAM: &str = "/bin/sleep";
+const DESCENDANT_SECONDS: &str = "30";
+const FAKE_STOP_WAIT: Duration = Duration::from_secs(5);
+
+fn fake_session_id() -> MicroVmSessionId {
+    MicroVmSessionId::try_from(FAKE_SESSION_ID.to_owned()).expect("session id")
+}
+
+fn clean_report() -> TeardownReport {
+    TeardownReport {
+        session_id: fake_session_id(),
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed: true,
+        residue: Vec::new(),
+    }
+}
+
+struct DelayedCheckBackend {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+    descendant: Arc<Mutex<Child>>,
+}
+
+struct DelayedCheckSession {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+    descendant: Arc<Mutex<Child>>,
+}
+
+impl ContainedWorkerSession for DelayedCheckSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        fake_session_id()
+    }
+
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async {
+            Ok(Some(SessionEvent::Exited { sequence: 1, outcome: GuestExit::Code { code: 0 } }))
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stopping.store(true, Ordering::Release);
+        let gate = Arc::clone(&self.gate);
+        let descendant = Arc::clone(&self.descendant);
+        Box::pin(async move {
+            gate.notified().await;
+            let mut child = descendant.lock().expect("descendant lock");
+            child.kill().expect("stop descendant");
+            child.wait().expect("reap descendant");
+            Ok(clean_report())
+        })
+    }
+}
+
+impl ContainedWorkerBackend for DelayedCheckBackend {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
+        assert_eq!(task.profile().executable(), Path::new("/bin/sh"));
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(fake_session_id())
+    }
+
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session = DelayedCheckSession {
+            gate: Arc::clone(&self.gate),
+            stopping: Arc::clone(&self.stopping),
+            descendant: Arc::clone(&self.descendant),
+        };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_report()) })
+    }
+
+    fn force_stop(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 #[test]
 fn pinned_worktree_identity_rejects_same_path_directory_replacement() {
@@ -200,38 +296,38 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
+async fn configured_checks_refuse_without_a_contained_vm() {
     let fixture = Fixture::new();
     let path = fixture.path().to_str().expect("fixture path");
-    let green = run_local_check_suite(
+    let first = run_local_check_suite(
         path,
         PR_ID,
         &fixture.head_oid,
         vec![fixture.definition("test", "cat >/dev/null; cat tracked.txt", 10)],
     )
     .await
-    .expect("green run");
-    assert_eq!(green.checks.len(), 1, "green check population");
-    assert_eq!(green.verdict, LocalCheckVerdict::Green);
-    assert_eq!(green.checks[0].status, LocalCheckStatus::Passed);
-    assert_eq!(green.checks[0].output_excerpt, FILE_CONTENT);
+    .expect("first run");
+    assert_eq!(first.checks.len(), 1, "first check population");
+    assert!(matches!(first.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert_eq!(first.verdict, LocalCheckVerdict::Red { failed: vec!["test".to_owned()] });
+    assert!(first.checks[0].output_excerpt.is_empty());
 
-    let red = run_local_check_suite(
+    let second = run_local_check_suite(
         path,
         PR_ID,
         &fixture.head_oid,
         vec![fixture.definition("lint", "cat >/dev/null; printf fail >&2; exit 7", 10)],
     )
     .await
-    .expect("red run");
-    assert_eq!(red.checks.len(), 1, "red check population");
-    assert_eq!(red.checks[0].status, LocalCheckStatus::Failed { exit_code: 7 });
-    assert_eq!(red.verdict, LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] });
+    .expect("second run");
+    assert_eq!(second.checks.len(), 1, "second check population");
+    assert!(matches!(second.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert_eq!(second.verdict, LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] });
     fixture.assert_untouched_and_cleaned();
 }
 
 #[tokio::test]
-async fn output_is_drained_while_a_check_process_runs() {
+async fn missing_vm_local_check_reports_launch_failure_without_spawn() {
     let fixture = Fixture::new();
     let path = fixture.path().to_str().expect("fixture path");
     let script = format!(
@@ -246,12 +342,55 @@ async fn output_is_drained_while_a_check_process_runs() {
     .await
     .expect("output run");
     assert_eq!(run.checks.len(), 1, "output check population");
-    assert!(run.checks[0].output_excerpt.contains(OUTPUT_TAIL));
-    assert!(run.checks[0].output_excerpt.len() <= shared_types::MAX_LOCAL_CHECK_OUTPUT_BYTES);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
+    assert!(run.checks[0].output_excerpt.is_empty());
+    fixture.assert_untouched_and_cleaned();
 }
 
 #[tokio::test]
-async fn prunable_missing_worktree_does_not_block_checks_in_the_repository() {
+async fn local_check_setsid_descendant_retains_worktree_until_stop() {
+    let fixture = Fixture::new();
+    let mut command = Command::new(DESCENDANT_PROGRAM);
+    command.arg(DESCENDANT_SECONDS);
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    }
+    let descendant = Arc::new(Mutex::new(command.spawn().expect("setsid descendant")));
+    let gate = Arc::new(Notify::new());
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(DelayedCheckBackend {
+        gate: Arc::clone(&gate),
+        stopping: Arc::clone(&stopping),
+        descendant: Arc::clone(&descendant),
+    });
+    let path = fixture.path().to_str().expect("fixture path").to_owned();
+    let head_oid = fixture.head_oid.clone();
+    let definition = fixture.definition("contained", "exit 0", 10);
+    let running = tokio::spawn(async move {
+        run_local_check_suite_with_backend(&path, PR_ID, &head_oid, vec![definition], Some(backend))
+            .await
+    });
+    tokio::time::timeout(FAKE_STOP_WAIT, async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("stop entered");
+    let repository = Repository::open(fixture.path()).expect("open fixture");
+    assert_eq!(repository.worktrees().expect("worktrees").len(), 1);
+    assert!(descendant.lock().expect("descendant lock").try_wait().expect("probe").is_none());
+    gate.notify_one();
+    let run = running.await.expect("task join").expect("check run");
+    assert_eq!(run.checks.len(), 1);
+    assert_eq!(run.checks[0].status, LocalCheckStatus::Passed);
+    fixture.assert_untouched_and_cleaned();
+}
+
+#[tokio::test]
+async fn prunable_missing_worktree_does_not_change_vm_refusal() {
     let fixture = Fixture::new();
     let stale_parent = tempfile::tempdir().expect("stale worktree parent");
     let stale_path = stale_parent.path().join("linked");
@@ -270,15 +409,15 @@ async fn prunable_missing_worktree_does_not_block_checks_in_the_repository() {
         vec![fixture.definition("test", "cat tracked.txt", 10)],
     )
     .await
-    .expect("healthy repository check remains runnable");
+    .expect("contained launch refusal");
 
     assert_eq!(run.checks.len(), 1, "check population");
-    assert_eq!(run.verdict, LocalCheckVerdict::Green);
-    assert_eq!(run.checks[0].status, LocalCheckStatus::Passed);
+    assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec!["test".to_owned()] });
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
 }
 
 #[tokio::test]
-async fn sleeping_check_times_out_and_cleans_its_worktree() {
+async fn sleeping_check_refuses_before_worktree_creation_without_vm() {
     let fixture = Fixture::new();
     let run = run_local_check_suite(
         fixture.path().to_str().expect("fixture path"),
@@ -287,9 +426,9 @@ async fn sleeping_check_times_out_and_cleans_its_worktree() {
         vec![fixture.definition("slow", "sleep 3", 1)],
     )
     .await
-    .expect("timeout run");
-    assert_eq!(run.checks.len(), 1, "timeout check population");
-    assert_eq!(run.checks[0].status, LocalCheckStatus::TimedOut);
+    .expect("refused run");
+    assert_eq!(run.checks.len(), 1, "refused check population");
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
     assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec!["slow".to_owned()] });
     fixture.assert_untouched_and_cleaned();
 }

@@ -1,10 +1,29 @@
 use shared_types::{
-    LocalCheckDefinition, LocalCheckRunRefusal, LocalCommitOid, LocalPullRequestId,
-    PutLocalCheckDefinitionRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
+    LocalCheckVerdict, LocalCommitOid, LocalPullRequestId, PutLocalCheckDefinitionRequest,
+    RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 
 const REPOSITORY_PATH: &str = "/fixture/repository";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const VM_REFUSAL: &str = "microvm preflight refused";
+
+#[test]
+fn local_check_ipc_missing_vm_does_not_record_run() {
+    let run = LocalCheckRun {
+        head_oid: LocalCommitOid::new(HEAD),
+        started_at: 1,
+        finished_at: 2,
+        checks: vec![LocalCheckResult {
+            name: "lint".to_owned(),
+            status: LocalCheckStatus::LaunchFailed { reason: VM_REFUSAL.to_owned() },
+            output_excerpt: String::new(),
+        }],
+        verdict: LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] },
+    };
+    assert_eq!(run.checks.len(), 1);
+    assert!(!ngg::local_check_commands::recordable_local_check_run(&run));
+}
 
 #[test]
 fn local_check_request_wire_shapes_are_stable() {

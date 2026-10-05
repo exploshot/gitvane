@@ -120,6 +120,7 @@ PY
       printf '::respawn:/bin/sh\n' > root/etc/inittab
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/sh root/bin/sh
+      ln -s ${busybox}/bin/cat root/bin/cat
       ln -s ${busybox}/bin/busybox root/bin/true
       ln -s ${git}/bin/git root/bin/git
       ln -s ${nodejs}/bin/node root/bin/node

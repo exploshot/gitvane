@@ -22,15 +22,37 @@ class MacosClippyWiringTests(unittest.TestCase):
         for recipe in recipes:
             with self.subTest(recipe=recipe.splitlines()[0]):
                 self.assertIn('set --;', recipe)
-                self.assertIn('if [ "$(CLI_HOST_OS)" = Darwin ]; then', recipe)
                 self.assertIn('sdk="$${MACOS_SDK:-}"', recipe)
+                self.assertIn('if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then', recipe)
                 self.assertIn('xcrun --sdk macosx --show-sdk-path', recipe)
+                self.assertIn('if [ -n "$$sdk" ]; then', recipe)
                 self.assertIn('"$$sdk/usr/include/stdio.h"', recipe)
                 self.assertIn('"$$sdk/usr/lib/libSystem.tbd"', recipe)
                 self.assertIn('set -- "--macos-sdk=$$sdk"', recipe)
                 self.assertIn('$(GATE_DAGGER_RUN) verify', recipe)
                 self.assertIn('"$$@"', recipe.split('$(GATE_DAGGER_RUN) verify', 1)[1])
-                self.assertLess(recipe.index('if [ "$(CLI_HOST_OS)" = Darwin ]'), recipe.index('$(GATE_DAGGER_RUN) verify'))
+                self.assertLess(recipe.index('if [ -n "$$sdk" ]; then'), recipe.index('$(GATE_DAGGER_RUN) verify'))
+
+    def test_explicit_sdk_is_validated_on_every_host(self):
+        makefile = MAKEFILE.read_text()
+        for target in ('verify-fast', 'verify'):
+            recipe = self.recipe(makefile, target)
+            with self.subTest(target=target):
+                self.assertLess(recipe.index('sdk="$${MACOS_SDK:-}"'), recipe.index('$(CLI_HOST_OS)'))
+                self.assertLess(recipe.index('if [ -n "$$sdk" ]; then'), recipe.index('test -f "$$sdk/usr/include/stdio.h"'))
+                self.assertIn('MACOS_SDK does not point to a complete macOS SDK directory', recipe)
+                self.assertLess(recipe.index('exit 1; };', recipe.index('test -f "$$sdk/usr/include/stdio.h"')), recipe.index('$(GATE_DAGGER_RUN) verify'))
+                self.assertLess(recipe.index('test -f "$$sdk/usr/lib/libSystem.tbd"'), recipe.index('set -- "--macos-sdk=$$sdk"'))
+
+    def test_missing_sdk_is_reported_as_skipped_without_a_pass(self):
+        source = CI_SOURCE.read_text()
+        lanes = LANE_NAMES.read_text()
+        self.assertIn("const skippedMacosClippy = macosSdk === undefined ? '\\n\\n[macosClippy] SKIPPED\\nno macOS SDK' : ''", source)
+        self.assertIn('})}${skippedMacosClippy}`', source)
+        self.assertIn('${error.message}${skippedMacosClippy}`', source)
+        self.assertIn('new Error(`${sizingReport}${skippedMacosClippy}`, { cause: error })', source)
+        self.assertIn('macosSdk === undefined\n      ? baseLaneNames\n      : [...baseLaneNames, \'macosClippy\']', source)
+        self.assertNotIn("'macosClippy'", lanes.split('export const CARGO_LANE_NAMES', 1)[0])
 
     def test_optional_sdk_adds_a_sized_clippy_lane_to_both_gate_modes(self):
         source = CI_SOURCE.read_text()

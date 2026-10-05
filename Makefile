@@ -377,9 +377,10 @@ verify-fast: gate-lock-acquire
 	@trap 'status=$$?; trap - EXIT; python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict" || exit 1; \
 	set --; \
-	if [ "$(CLI_HOST_OS)" = Darwin ]; then \
-		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
-		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'verify-fast: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	sdk="$${MACOS_SDK:-}"; \
+	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
+	if [ -n "$$sdk" ]; then \
+		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'verify-fast: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
 	python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"
@@ -394,9 +395,10 @@ verify: gate-lock-acquire
 		exit 1; \
 	fi; \
 	set --; \
-	if [ "$(CLI_HOST_OS)" = Darwin ]; then \
-		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
-		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: set MACOS_SDK to a complete macOS SDK directory' > .gate.log; echo 'verify: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	sdk="$${MACOS_SDK:-}"; \
+	if [ -z "$$sdk" ] && [ "$(CLI_HOST_OS)" = Darwin ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=; fi; \
+	if [ -n "$$sdk" ]; then \
+		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
 	if python3 tools/ci/gate.py run --stream --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"; then \

@@ -969,6 +969,7 @@ export class Ci {
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']
+    const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
@@ -1042,13 +1043,13 @@ export class Ci {
     } }))
 
     try {
-      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency, reportAll })}`
+      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency, reportAll })}${skippedMacosClippy}`
     } catch (error) {
       if (error instanceof Error) {
-        error.message = `${sizingReport}\n${error.message}`
+        error.message = `${sizingReport}\n${error.message}${skippedMacosClippy}`
         throw error
       }
-      throw new Error(sizingReport, { cause: error })
+      throw new Error(`${sizingReport}${skippedMacosClippy}`, { cause: error })
     }
   }
 

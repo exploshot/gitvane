@@ -410,7 +410,7 @@ async fn discover(
     command: &'static str,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path.clone()).await?;
+    let identity = identity_path(local)?;
     let repository_identity = stack_commands::path_to_utf8_owned(&identity)?;
     let discovery = blocking(move || {
         let repository =
@@ -455,8 +455,8 @@ where
     }
 }
 
-async fn identity_path(repo_path: String) -> Result<PathBuf, Failure> {
-    blocking(move || git_engine::repository_identity(&repo_path)).await
+fn identity_path(local: &Local) -> Result<PathBuf, Failure> {
+    Ok(local.admission()?.common().to_path_buf())
 }
 
 async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
@@ -466,8 +466,7 @@ async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
 }
 
 async fn list(local: &Local) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let stacks =
         stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, &store, identity).await?;
@@ -477,8 +476,7 @@ async fn list(local: &Local) -> Result<Output, Failure> {
 }
 
 async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let text = views::stack::show(&stack);
@@ -561,7 +559,7 @@ async fn preview(
     show_verdicts: bool,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path.clone()).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let stack =
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
@@ -576,7 +574,7 @@ async fn preview(
 
 async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path.clone()).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let stack =
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
@@ -591,7 +589,7 @@ async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
 
 async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path.clone()).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let updated = local
@@ -613,7 +611,7 @@ async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
 
 async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path.clone()).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let stack =
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
@@ -860,7 +858,7 @@ async fn submit_preview(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = identity_path(repo_path.clone()).await?;
+    let canonical = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let stack = stack_commands::get_stack_impl(
@@ -952,8 +950,7 @@ async fn submit_recover(
     stack_id: String,
     token: TokenArgs,
 ) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
-    let canonical = identity_path(repo_path).await?;
+    let canonical = identity_path(local)?;
     let store = open_store().await?;
     let candidates = stack_commands::list_recoverable_stack_operation_candidates_impl(
         &STACK_SERVICES,
@@ -1065,7 +1062,7 @@ async fn bind_provider_preview(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = identity_path(repo_path.clone()).await?;
+    let canonical = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let preview = blocking(move || {
@@ -1095,7 +1092,7 @@ async fn bind_provider(
 ) -> Result<Output, Failure> {
     let preview = decode_bind_provider_confirmation(&confirm, &stack_id)?;
     let repo_path = repo_path_string(local)?;
-    let identity = identity_path(repo_path.clone()).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let bound = local
@@ -1147,7 +1144,7 @@ async fn land_preview(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = identity_path(repo_path.clone()).await?;
+    let canonical = identity_path(local)?;
     let store = open_store().await?;
     let stack = stack_commands::get_stack_impl(
         &STACK_SERVICES,
@@ -1186,7 +1183,7 @@ async fn land(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let preview = decode_land_confirmation(&confirm, &stack_id)?;
-    let identity = identity_path(repo_path_string(local)?).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let receipt = local
@@ -1213,7 +1210,7 @@ async fn land_recover(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let preview = decode_land_confirmation(&confirm, &stack_id)?;
-    let identity = identity_path(repo_path_string(local)?).await?;
+    let identity = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let receipt = local

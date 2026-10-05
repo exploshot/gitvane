@@ -2,6 +2,9 @@ use crate::common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
+use gitvane_cli::commands::stack::{self, StackCommand};
+use gitvane_cli::commands::transport::TokenArgs;
+use gitvane_cli::{Failure, GlobalArgs, Target};
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, sync_stack_impl};
 use serde_json::Value;
 use shared_errors::{Error, StackRejection};
@@ -39,6 +42,8 @@ const BIND_MERGED_PR_NUMBER: u64 = 21;
 const BIND_FORK_REPOSITORY_ID: u64 = 99;
 const BIND_LAND_REMOTE: &str = "origin";
 const BIND_UNEXPECTED_LAND_WRITE: &str = "unexpected land write";
+const UNAVAILABLE_LINKED_WORKTREE: &str = "linked-unavailable";
+const BIND_TEST_STORE_REVISION: i64 = 0;
 
 struct NoCancellation;
 
@@ -1928,6 +1933,79 @@ fn bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout()
     assert_ne!(exit, 0, "{reply}");
     assert_failure(&reply, "stack", "refused");
     assert!(reply["message"].as_str().unwrap().contains("no nodes"), "{reply}");
+}
+
+#[tokio::test]
+async fn removed_linked_worktree_reports_typed_unavailable_for_stack_binding_and_list() {
+    use gitvane_core::stack_provider_binding::StackProviderBindPreview;
+
+    let stacked = stacked_fixture();
+    let head = stacked.fixture.repo.find_commit(stacked.fixture.head).unwrap();
+    let branch = stacked.fixture.repo.branch(UNAVAILABLE_LINKED_WORKTREE, &head, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked =
+        stacked.fixture.temp.path().canonicalize().unwrap().join(UNAVAILABLE_LINKED_WORKTREE);
+    stacked.fixture.repo.worktree(UNAVAILABLE_LINKED_WORKTREE, &linked, Some(&options)).unwrap();
+    drop(branch);
+    drop(head);
+
+    let main = Target::open(&GlobalArgs {
+        repo: Some(stacked.fixture.path.clone()),
+        ..GlobalArgs::default()
+    })
+    .await
+    .unwrap();
+    let linked_target =
+        Target::open(&GlobalArgs { repo: Some(linked.clone()), ..GlobalArgs::default() })
+            .await
+            .unwrap();
+    let main_identity =
+        git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let linked_identity = git_engine::repository_identity(linked.to_str().unwrap()).unwrap();
+    assert_eq!(main_identity, linked_identity);
+    assert_eq!(main.local().unwrap().admission().unwrap().common(), main_identity.as_path());
+    assert_eq!(
+        linked_target.local().unwrap().admission().unwrap().common(),
+        linked_identity.as_path()
+    );
+
+    let stack: Stack = serde_json::from_str(&stacked.payload).unwrap();
+    let preview = StackProviderBindPreview {
+        original: stack.clone(),
+        bound: stack,
+        store_revision: BIND_TEST_STORE_REVISION,
+    };
+    let confirm = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(&serde_json::json!({
+            "version": CONFIRMATION_VERSION,
+            "preview": preview,
+        }))
+        .unwrap(),
+    );
+    std::fs::remove_dir_all(&linked).unwrap();
+
+    let binding = stack::run(
+        StackCommand::BindProvider {
+            stack_id: stacked.stack_id.clone(),
+            confirm,
+            token: TokenArgs::default(),
+        },
+        &linked_target,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        binding,
+        Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
+    ));
+
+    let listing = stack::run(StackCommand::List, &linked_target).await.unwrap_err();
+    assert!(matches!(
+        listing,
+        Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
+    ));
 }
 
 #[test]

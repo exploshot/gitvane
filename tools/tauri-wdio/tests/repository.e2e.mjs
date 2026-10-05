@@ -581,8 +581,12 @@ describe('real binary repository workflow', () => {
     await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
     await browser.$('[data-ui="repo.history"]').click()
     const commitRowSelector = `[data-commit-row][data-commit-sha="${expectedSha}"] [data-commit-row-select]`
-    await browser.waitUntil(async () => await browser.$(commitRowSelector).isDisplayed())
-    await browser.$(commitRowSelector).click()
+    await browser.waitUntil(async () => await browser.execute((selector) => {
+      const row = document.querySelector(selector)
+      if (!(row instanceof HTMLElement) || !row.isConnected) return false
+      row.click()
+      return true
+    }, commitRowSelector))
     await browser.$('.repo-inspector [data-commit-sha]').waitForDisplayed()
     await browser.waitUntil(async () => await browser.execute(() => {
       const viewport = document.querySelector('.repo-diff-slot .diff-viewport')

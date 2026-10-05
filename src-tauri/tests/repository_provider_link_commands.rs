@@ -8,18 +8,18 @@ use gitvane_core::repository_provider_links::{
     RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery, partition_remote_identities,
     resolve_forward_link, resolve_remote_forward_link, resolve_reverse_link,
 };
-use ngg::error::IpcErrorCode;
+use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
     GrantSource, grant_repository_to_scope, repository_identity_from_directory,
 };
 use ngg::repository_provider_link_commands::{
-    resolve_local_repository_id_impl, start_connection_error,
+    repository_link_read_error, resolve_local_repository_id_impl, start_connection_error,
 };
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
-use shared_errors::Error;
+use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::{
     AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
     ReverseRepositoryLinkResolution,
@@ -80,6 +80,34 @@ fn provider_connection_failure_keeps_its_error_code() {
         error.message,
         format!("provider 'github' request failed: {CONNECTION_FAILURE_DETAIL}")
     );
+}
+
+#[test]
+fn malformed_remote_response_preserves_protocol_error() {
+    let malformed =
+        IpcError::from(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope });
+
+    let error = repository_link_read_error(malformed).expect_err("malformed response must fail");
+    assert_eq!(error.code, IpcErrorCode::RemoteProtocol);
+    assert!(error.message.contains("remote envelope is malformed"));
+}
+
+#[test]
+fn missing_remote_session_returns_unavailable_link() {
+    let missing = IpcError::from(Error::RepositoryNotInSession { path: None });
+
+    let outcome = repository_link_read_error(missing).expect("missing session is unavailable");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+}
+
+#[test]
+fn unavailable_repository_path_error_propagates() {
+    let unavailable =
+        IpcError::from(Error::RepositoryPathUnavailable { path: PathBuf::from("/repos/missing") });
+
+    let error = repository_link_read_error(unavailable)
+        .expect_err("only a missing remote session is unavailable");
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
 }
 
 fn provider_host(raw: &str) -> ProviderHost {

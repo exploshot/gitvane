@@ -134,6 +134,56 @@ it('shows an unavailable remote session without a provider error toast', async (
   expect(ipc.getIssueTrackerBindings).not.toHaveBeenCalled()
 })
 
+it('suppresses a rejected unavailable remote branch session', async () => {
+  const endpoint = 'remote://session/grant'
+  ipc.listBranches.mockRejectedValueOnce({ code: 'repository_not_in_session', message: 'session closed' })
+
+  mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  await flushPromises()
+
+  expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
+  expect(useToastStore().items).toEqual([])
+})
+
+it('toasts a rejected branch IPC failure for a live remote session', async () => {
+  const endpoint = 'remote://session/grant'
+  ipc.listBranches.mockRejectedValueOnce(new Error('IPC failed'))
+
+  mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  await flushPromises()
+
+  expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
+  expect(useToastStore().items).toEqual([expect.objectContaining({
+    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+  })])
+})
+
+it('toasts a typed repository failure while loading remote branch mentions', async () => {
+  const endpoint = 'remote://session/grant'
+  ipc.listBranches.mockRejectedValueOnce({ code: 'repository_path_unavailable', message: 'path vanished' })
+
+  mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  await flushPromises()
+
+  expect(useToastStore().items).toEqual([expect.objectContaining({
+    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+  })])
+})
+
+it('toasts a remote protocol refusal from listBranches', async () => {
+  const endpoint = 'remote://session/grant'
+  ipc.listBranches.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'remote_protocol', message: 'invalid server envelope',
+  } })
+
+  mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  await flushPromises()
+
+  expect(useToastStore().items).toEqual([expect.objectContaining({
+    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
+  })])
+})
+
 it('loads provider issues for a remote endpoint without looking up local tracker bindings', async () => {
   const endpoint = 'remote://session/grant'
   const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })

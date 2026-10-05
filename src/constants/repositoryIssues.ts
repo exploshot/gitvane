@@ -2,8 +2,9 @@ export const ISSUE_MENTION_LOOKUP_LIMIT = 100
 export const TRACKER_HOVER_LOOKUP_CONCURRENCY = 3
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES = new Set([
   'repository_not_found', 'repository_not_in_session', 'repository_path_unavailable',
-  'repository_endpoint_unsupported', 'repo', 'transport', 'remote_protocol',
+  'repository_endpoint_unsupported', 'repo', 'transport',
 ])
+export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODES = new Set(['repository_not_in_session'])
 
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',

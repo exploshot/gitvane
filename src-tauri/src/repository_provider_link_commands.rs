@@ -103,8 +103,7 @@ pub async fn resolve_repository_provider_link(
         .await
         {
             Ok(result) => result.into_list_remotes().map_err(IpcError::from)?,
-            Err(error) if repository_unavailable(&error) => return Ok(unavailable_link()),
-            Err(error) => return Err(error),
+            Err(error) => return repository_link_read_error(error),
         };
         return gitvane_core::repository_provider_links::resolve_remote_forward_link(
             store.inner(),
@@ -137,6 +136,16 @@ pub async fn resolve_repository_provider_link(
     .await
 }
 
+pub fn repository_link_read_error(
+    error: IpcError,
+) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
+    if error.code == IpcErrorCode::RepositoryNotInSession {
+        Ok(unavailable_link())
+    } else {
+        Err(error)
+    }
+}
+
 fn repository_unavailable(error: &IpcError) -> bool {
     matches!(
         error.code,
@@ -146,7 +155,6 @@ fn repository_unavailable(error: &IpcError) -> bool {
             | IpcErrorCode::RepositoryEndpointUnsupported
             | IpcErrorCode::Repo
             | IpcErrorCode::Transport
-            | IpcErrorCode::RemoteProtocol
     )
 }
 

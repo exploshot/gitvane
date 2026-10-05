@@ -3,7 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
-import { isUnavailableRepositoryError, trackerFailureDetail } from '@/composables/issueErrors'
+import {
+  isUnavailableRemoteSessionError,
+  isUnavailableRepositoryError,
+  trackerFailureDetail,
+} from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -248,7 +252,10 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     const branches = await commands.listBranches(path)
     if (owner !== generation || requestId !== mentionRequest) return
     if (branches.status === 'error') {
-      if (!isUnavailableRepositoryError(branches.error)) failure(path)
+      const unavailable = isRemoteRepository(path)
+        ? isUnavailableRemoteSessionError(branches.error)
+        : isUnavailableRepositoryError(branches.error)
+      if (!unavailable) failure(path)
       return
     }
     const references = new Set<string>()
@@ -262,8 +269,9 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     mentioned.value = references
     mentionsReady.value = true
     void loadMentionedIssues(path, owner)
-  } catch {
-    if (owner === generation && requestId === mentionRequest && !isRemoteRepository(path)) failure(path)
+  } catch (error) {
+    const unavailable = isRemoteRepository(path) && isUnavailableRemoteSessionError(error)
+    if (owner === generation && requestId === mentionRequest && !unavailable) failure(path)
   }
 }
 

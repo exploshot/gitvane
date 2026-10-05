@@ -128,3 +128,25 @@ fn retained_sequencer_replacement_outside_granted_common_is_refused() {
         Err(shared_errors::Error::RepositoryNotInSession { .. })
     ));
 }
+
+#[test]
+fn resolved_common_identity_must_match_the_opened_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let common = root.path().join("common");
+    let parked = root.path().join("parked");
+    let replacement = root.path().join("replacement");
+    std::fs::create_dir(&common).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    let resolved_identity = repository_identity_from_directory(&common).unwrap();
+    let pin = pin_resolved_common_directory(&common, &resolved_identity).unwrap();
+    std::fs::rename(&common, &parked).unwrap();
+    std::fs::rename(&replacement, &common).unwrap();
+
+    assert!(matches!(
+        pin_resolved_common_directory(&common, &resolved_identity),
+        Err(shared_errors::Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(repository_identity_from_directory(&parked).unwrap(), resolved_identity);
+    assert_eq!(RepositoryIdentity::open_directory(&parked).unwrap().0, resolved_identity);
+    drop(pin);
+}

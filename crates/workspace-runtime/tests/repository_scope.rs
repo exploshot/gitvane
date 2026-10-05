@@ -69,6 +69,24 @@ fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
     }
 }
 
+#[cfg(unix)]
+fn copy_directory_contents(source: &Path, destination: &Path) {
+    std::fs::create_dir(destination).unwrap();
+    for item in std::fs::read_dir(source).unwrap() {
+        let item = item.unwrap();
+        let from = item.path();
+        let to = destination.join(item.file_name());
+        let kind = item.file_type().unwrap();
+        if kind.is_dir() {
+            copy_directory_contents(&from, &to);
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&from).unwrap(), &to).unwrap();
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
 #[test]
 fn local_pull_request_reads_use_the_admitted_workdir_for_main_and_linked_checkouts() {
     let root = tempfile::tempdir().unwrap();
@@ -128,6 +146,32 @@ fn admitted_repository_conflict_sequencer_is_admitted() {
     assert!(matches!(
         scope.validate_repository_admission(&admission),
         Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn byte_identical_replacement_of_retained_sequencer_is_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    scope.admit(&sequencer).unwrap();
+    let parked = root.path().join("original-sequencer");
+    std::fs::rename(&sequencer, &parked).unwrap();
+    copy_directory_contents(&parked, &sequencer);
+
+    let recoveries = git_engine::list_rebase_recoveries(source.to_str().unwrap()).unwrap();
+    assert!(!recoveries.entries.is_empty());
+    assert!(recoveries.entries.iter().any(|entry| matches!(
+        entry,
+        shared_types::RebaseRecoveryEntry::Available(state)
+            if state.execution.pause.as_ref().is_some_and(|pause| Path::new(&pause.sequencer_path) == sequencer)
+    )));
+    assert!(matches!(
+        scope.admit(&sequencer),
+        Err(Error::RepositoryPathUnavailable { path }) if path == sequencer
     ));
 }
 

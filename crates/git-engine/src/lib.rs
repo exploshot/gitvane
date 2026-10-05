@@ -183,6 +183,8 @@ pub use pull::{
 };
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
+#[cfg(unix)]
+pub use rebase::verify_retained_rebase_sequencer_identity;
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,

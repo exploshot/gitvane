@@ -1,3 +1,7 @@
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
+use std::sync::{Mutex, OnceLock};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -95,6 +99,51 @@ const NON_UTF8_PATH_DETAIL: &str = "the repository git directory must be valid U
 const APPLIED_STEP_COUNT_DETAIL: &str = "the applied rebase step count exceeds the supported range";
 const DURABLE_OBJECT_DETAIL: &str = "the durable object database returned an unexpected object id";
 const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
+#[cfg(unix)]
+const SEQUENCER_IDENTITY_REGISTRY_DETAIL: &str =
+    "the retained sequencer identity registry is unavailable";
+#[cfg(unix)]
+static SEQUENCER_IDENTITIES: OnceLock<Mutex<HashMap<PathBuf, (u64, u64)>>> = OnceLock::new();
+
+#[cfg(unix)]
+fn sequencer_identities() -> &'static Mutex<HashMap<PathBuf, (u64, u64)>> {
+    SEQUENCER_IDENTITIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(unix)]
+fn register_sequencer_identity(path: &Path) -> Result<(), Error> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(invalid_sequencer_path());
+    }
+    let mut identities = sequencer_identities()
+        .lock()
+        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
+    identities.insert(path.to_path_buf(), (metadata.dev(), metadata.ino()));
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn verify_retained_rebase_sequencer_identity(
+    path: &Path,
+    directory: &fs::File,
+) -> Result<bool, Error> {
+    let metadata = directory.metadata().map_err(|_| invalid_sequencer_path())?;
+    let identities = sequencer_identities()
+        .lock()
+        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
+    Ok(identities.get(path) == Some(&(metadata.dev(), metadata.ino())))
+}
+
+#[cfg(unix)]
+fn unregister_sequencer_identity(path: &Path) -> Result<(), Error> {
+    let mut identities = sequencer_identities()
+        .lock()
+        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
+    identities.remove(path);
+    Ok(())
+}
 const ABANDONED_SEQUENCER_DETAIL: &str = "sequencer creation was interrupted before its marker was written; explicit cleanup removes the registered incomplete directory";
 const UNOWNED_ABANDONED_SEQUENCER_DETAIL: &str = "unregistered sequencer directory has no marker; GitVane cannot prove it created the directory and will not remove it";
 const DAMAGED_SEQUENCER_DETAIL: &str =
@@ -1083,7 +1132,11 @@ fn discard_retained_sequencer(source: &Repository, path: &Path, error: Error) ->
 
 fn remove_sequencer_directory(path: &Path) -> Result<(), Error> {
     match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            unregister_sequencer_identity(path)?;
+            return Ok(());
+        }
         Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
         Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
             return Err(invalid_sequencer_path());
@@ -1092,7 +1145,10 @@ fn remove_sequencer_directory(path: &Path) -> Result<(), Error> {
     }
     fs::remove_dir_all(path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    sync_recovery_directory(path.parent().ok_or_else(invalid_sequencer_path)?)
+    sync_recovery_directory(path.parent().ok_or_else(invalid_sequencer_path)?)?;
+    #[cfg(unix)]
+    unregister_sequencer_identity(path)?;
+    Ok(())
 }
 
 fn remove_journal_entry(directory: &Path, entry: &Path) -> Result<(), Error> {
@@ -1510,7 +1566,13 @@ impl SequencerRepository {
             .prefix(SEQUENCER_DIRECTORY_PREFIX)
             .tempdir_in(&root)
             .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-        register_recovery(source_repository, directory.path())?;
+        #[cfg(unix)]
+        register_sequencer_identity(directory.path())?;
+        if let Err(error) = register_recovery(source_repository, directory.path()) {
+            #[cfg(unix)]
+            unregister_sequencer_identity(directory.path())?;
+            return Err(error);
+        }
         match populate_sequencer(source_repository, directory.path(), upstream, session) {
             Ok(repository) => Ok(Self { repository, directory }),
             Err(error) => Err(discard_sequencer(source_repository, directory, error)),

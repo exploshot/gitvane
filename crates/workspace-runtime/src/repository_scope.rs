@@ -45,6 +45,21 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
     }
 }
 
+#[cfg(unix)]
+fn pin_resolved_common_directory(
+    common: &Path,
+    resolved_identity: &RepositoryIdentity,
+) -> shared_errors::Result<std::fs::File> {
+    let (opened_identity, file) =
+        RepositoryIdentity::open_directory(common).map_err(|_| refuse_repository(common))?;
+    let current_identity =
+        RepositoryIdentity::from_directory(common).map_err(|_| refuse_repository(common))?;
+    if opened_identity != *resolved_identity || current_identity != *resolved_identity {
+        return Err(refuse_repository(common));
+    }
+    Ok(file)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantSource {
     HostConfiguration,
@@ -208,9 +223,22 @@ impl RepositoryScope {
         let common_pin = granted_common
             .as_deref()
             .map(|common| {
-                RepositoryIdentity::open_directory(common)
-                    .map(|(_, file)| std::sync::Arc::new(file))
-                    .map_err(|_| refuse_repository(&entry.canonical))
+                let resolved_identity = RepositoryIdentity::from_directory(common)
+                    .map_err(|_| refuse_repository(&entry.canonical))?;
+                let file = pin_resolved_common_directory(common, &resolved_identity)
+                    .map_err(|_| refuse_repository(&entry.canonical))?;
+                let source =
+                    entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
+                let current_common = git_engine::repository_identity(source)
+                    .map_err(|_| refuse_repository(&entry.canonical))?;
+                if current_common != common
+                    || RepositoryIdentity::from_directory(common)
+                        .map_err(|_| refuse_repository(&entry.canonical))?
+                        != resolved_identity
+                {
+                    return Err(refuse_repository(&entry.canonical));
+                }
+                Ok(std::sync::Arc::new(file))
             })
             .transpose()?;
         Ok(PreparedScopeEntry {
@@ -776,6 +804,11 @@ fn pin_authorized_directory(
     }
     git_engine::verify_retained_rebase_sequencer_directory(&directory)
         .map_err(|_| refuse_repository(path))?;
+    if !git_engine::verify_retained_rebase_sequencer_identity(path, &directory)
+        .map_err(|_| shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
+    {
+        return Err(shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() });
+    }
     Ok((identity, directory))
 }
 

@@ -27,7 +27,7 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 747),
     'shared-errors': ('shared_errors_integration', 21),
     'shared-types': ('shared_types_integration', 372),
-    'workspace-runtime': ('workspace_runtime_integration', 431),
+    'workspace-runtime': ('workspace_runtime_integration', 432),
     'gitvane-cli': ('gitvane_cli_integration', 607),
 }
 ADDITIONAL_TESTS = (
@@ -56,7 +56,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 449)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 450)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': 'fd4975df3e6fb68f7e3e2f0dedcfc14d72cf901994a212cd2497302bfc9c27e9',
     'agents': '3f322662e071482cb9553bd4dc938f988fe7a7922a5a59dbd76cfa44b053f72d',

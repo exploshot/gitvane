@@ -48,13 +48,15 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
 #[cfg(unix)]
 fn pin_resolved_common_directory(
     common: &Path,
-    resolved_identity: &RepositoryIdentity,
+    resolved: &git_engine::RepositoryMetadata,
 ) -> shared_errors::Result<std::fs::File> {
     let (opened_identity, file) =
         RepositoryIdentity::open_directory(common).map_err(|_| refuse_repository(common))?;
-    let current_identity =
-        RepositoryIdentity::from_directory(common).map_err(|_| refuse_repository(common))?;
-    if opened_identity != *resolved_identity || current_identity != *resolved_identity {
+    if resolved.common() != common
+        || !resolved.matches_common_directory(&file).map_err(|_| refuse_repository(common))?
+        || RepositoryIdentity::from_directory(common).map_err(|_| refuse_repository(common))?
+            != opened_identity
+    {
         return Err(refuse_repository(common));
     }
     Ok(file)
@@ -223,21 +225,12 @@ impl RepositoryScope {
         let common_pin = granted_common
             .as_deref()
             .map(|common| {
-                let resolved_identity = RepositoryIdentity::from_directory(common)
-                    .map_err(|_| refuse_repository(&entry.canonical))?;
-                let file = pin_resolved_common_directory(common, &resolved_identity)
-                    .map_err(|_| refuse_repository(&entry.canonical))?;
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
-                let current_common = git_engine::repository_identity(source)
+                let resolved = git_engine::repository_metadata(source)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
-                if current_common != common
-                    || RepositoryIdentity::from_directory(common)
-                        .map_err(|_| refuse_repository(&entry.canonical))?
-                        != resolved_identity
-                {
-                    return Err(refuse_repository(&entry.canonical));
-                }
+                let file = pin_resolved_common_directory(common, &resolved)
+                    .map_err(|_| refuse_repository(&entry.canonical))?;
                 Ok(std::sync::Arc::new(file))
             })
             .transpose()?;

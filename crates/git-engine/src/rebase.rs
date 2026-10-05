@@ -1,4 +1,6 @@
 #[cfg(unix)]
+use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
 use std::sync::{Mutex, OnceLock};
@@ -51,7 +53,7 @@ const LEGACY_SESSION_VERSION: u32 = 1;
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
 const SEQUENCER_ROOT_DIRECTORY: &str = "ngg-rebase-sequencers";
 const EARLIER_LOCATION_DETAIL: &str = "earlier temporary session or different repository location requires explicit migration; retained files and journal were not modified";
-const RECOVERY_JOURNAL_VERSION: u32 = 2;
+const RECOVERY_JOURNAL_VERSION: u32 = 3;
 const MAX_RECOVERY_SESSIONS: usize = 64;
 const MAX_RECOVERY_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_SESSION_BYTES: u64 = 4 * 1024 * 1024;
@@ -101,6 +103,14 @@ const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directo
 #[cfg(unix)]
 const SEQUENCER_RANDOM_BYTES: usize = 16;
 #[cfg(unix)]
+const SEQUENCER_TOKEN_FILE: &str = ".ngg-creation-token";
+#[cfg(unix)]
+const SEQUENCER_TOKEN_DIRECTORY: &str = ".git";
+#[cfg(unix)]
+const SEQUENCER_TOKEN_BYTES: usize = SEQUENCER_RANDOM_BYTES * 2;
+#[cfg(unix)]
+const SEQUENCER_STAGING_PREFIX: &str = ".pending-";
+#[cfg(unix)]
 const SEQUENCER_CREATE_ATTEMPTS: usize = 16;
 #[cfg(unix)]
 const SEQUENCER_DIRECTORY_MODE: rustix::fs::Mode = rustix::fs::Mode::RWXU;
@@ -110,19 +120,24 @@ const SEQUENCER_CREATE_EXHAUSTED_DETAIL: &str = "could not reserve a unique sequ
 const SEQUENCER_IDENTITY_REGISTRY_DETAIL: &str =
     "the retained sequencer identity registry is unavailable";
 #[cfg(unix)]
-static SEQUENCER_IDENTITIES: OnceLock<Mutex<HashMap<PathBuf, fs::File>>> = OnceLock::new();
+static SEQUENCER_IDENTITIES: OnceLock<Mutex<HashMap<PathBuf, (fs::File, String)>>> =
+    OnceLock::new();
 
 #[cfg(unix)]
-fn sequencer_identities() -> &'static Mutex<HashMap<PathBuf, fs::File>> {
+fn sequencer_identities() -> &'static Mutex<HashMap<PathBuf, (fs::File, String)>> {
     SEQUENCER_IDENTITIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[cfg(unix)]
-fn register_sequencer_identity(path: &Path, directory: fs::File) -> Result<(), Error> {
+fn register_sequencer_identity(
+    path: &Path,
+    directory: fs::File,
+    token: String,
+) -> Result<(), Error> {
     let mut identities = sequencer_identities()
         .lock()
         .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
-    identities.insert(path.to_path_buf(), directory);
+    identities.insert(path.to_path_buf(), (directory, token));
     Ok(())
 }
 
@@ -139,15 +154,20 @@ pub fn verify_retained_rebase_sequencer_identity(
         &recovery_directory(&source)?.join(registration_name(path)?),
     )?;
     let identity = sequencer_identity(directory)?;
-    if registration.sequencer_identity != identity {
+    let identity_matches = registration.sequencer_identity == identity;
+    if !identity_matches {
         return Ok(false);
+    }
+    let token_matches = read_sequencer_token(directory)? == registration.sequencer_token;
+    if !token_matches {
+        return Err(invalid_recovery());
     }
     let identities = sequencer_identities()
         .lock()
         .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
     match identities.get(path) {
-        Some(created) => Ok(sequencer_identity(created)? == identity),
-        None => Ok(true),
+        Some((created, _)) => Ok(identity_matches && sequencer_identity(created)? == identity),
+        None => Ok(identity_matches && token_matches),
     }
 }
 
@@ -161,6 +181,73 @@ fn sequencer_identity(directory: &fs::File) -> Result<String, Error> {
 }
 
 #[cfg(unix)]
+fn read_sequencer_token(directory: &fs::File) -> Result<String, Error> {
+    let git_directory = rustix::fs::openat(
+        directory,
+        SEQUENCER_TOKEN_DIRECTORY,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::DIRECTORY
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| invalid_recovery())?;
+    let descriptor = rustix::fs::openat(
+        &git_directory,
+        SEQUENCER_TOKEN_FILE,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| invalid_recovery())?;
+    let file = fs::File::from(descriptor);
+    let metadata = file.metadata().map_err(|_| invalid_recovery())?;
+    if !metadata.is_file() || metadata.len() != SEQUENCER_TOKEN_BYTES as u64 {
+        return Err(invalid_recovery());
+    }
+    let mut token = String::new();
+    file.take((SEQUENCER_TOKEN_BYTES + 1) as u64)
+        .read_to_string(&mut token)
+        .map_err(|_| invalid_recovery())?;
+    if token.len() != SEQUENCER_TOKEN_BYTES || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid_recovery());
+    }
+    Ok(token)
+}
+
+#[cfg(unix)]
+fn write_sequencer_token(directory: &fs::File, token: &str) -> Result<(), Error> {
+    let git_directory = rustix::fs::openat(
+        directory,
+        SEQUENCER_TOKEN_DIRECTORY,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::DIRECTORY
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| invalid_sequencer_path())?;
+    let descriptor = rustix::fs::openat(
+        &git_directory,
+        SEQUENCER_TOKEN_FILE,
+        rustix::fs::OFlags::WRONLY
+            | rustix::fs::OFlags::CREATE
+            | rustix::fs::OFlags::EXCL
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .map_err(|_| invalid_sequencer_path())?;
+    let mut file = fs::File::from(descriptor);
+    file.write_all(token.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    fs::File::from(git_directory)
+        .sync_all()
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    Ok(())
+}
+
+#[cfg(unix)]
 fn unregister_sequencer_identity(path: &Path) -> Result<(), Error> {
     let mut identities = sequencer_identities()
         .lock()
@@ -170,7 +257,7 @@ fn unregister_sequencer_identity(path: &Path) -> Result<(), Error> {
 }
 
 #[cfg(unix)]
-fn create_sequencer_directory(root: &Path) -> Result<(PathBuf, fs::File), Error> {
+fn create_sequencer_directory(root: &Path) -> Result<(PathBuf, fs::File, String), Error> {
     let flags = rustix::fs::OFlags::RDONLY
         | rustix::fs::OFlags::DIRECTORY
         | rustix::fs::OFlags::NOFOLLOW
@@ -183,30 +270,53 @@ fn create_sequencer_directory(root: &Path) -> Result<(PathBuf, fs::File), Error>
             .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
         let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         let name = format!("{SEQUENCER_DIRECTORY_PREFIX}{suffix}");
-        match rustix::fs::mkdirat(&parent, name.as_str(), SEQUENCER_DIRECTORY_MODE) {
+        let staging = format!("{SEQUENCER_STAGING_PREFIX}{name}");
+        match rustix::fs::mkdirat(&parent, staging.as_str(), SEQUENCER_DIRECTORY_MODE) {
             Ok(()) => {
                 let path = root.join(&name);
-                let directory = match rustix::fs::openat(
-                    &parent,
-                    name.as_str(),
-                    flags,
-                    rustix::fs::Mode::empty(),
-                ) {
-                    Ok(directory) => fs::File::from(directory),
-                    Err(error) => {
-                        fs::remove_dir(&path).map_err(|cleanup| {
-                            rebase_error(REBASE_EXECUTE_STEP, cleanup.to_string())
-                        })?;
-                        return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string()));
-                    }
-                };
-                return Ok((path, directory));
+                let directory = fs::File::from(
+                    rustix::fs::openat(&parent, staging.as_str(), flags, rustix::fs::Mode::empty())
+                        .map_err(|_| invalid_sequencer_path())?,
+                );
+                sequencer_identity(&directory)?;
+                publish_sequencer_directory(&parent, &staging, &name, &directory)?;
+                let mut token_bytes = [0; SEQUENCER_RANDOM_BYTES];
+                getrandom::fill(&mut token_bytes)
+                    .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+                let token = token_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+                return Ok((path, directory, token));
             }
             Err(rustix::io::Errno::EXIST) => {}
             Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
         }
     }
     Err(rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_CREATE_EXHAUSTED_DETAIL))
+}
+
+#[cfg(unix)]
+fn publish_sequencer_directory(
+    parent: &impl AsFd,
+    staging: &str,
+    name: &str,
+    directory: &fs::File,
+) -> Result<(), Error> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    rustix::fs::renameat_with(parent, staging, parent, name, rustix::fs::RenameFlags::NOREPLACE)
+        .map_err(|_| invalid_sequencer_path())?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    rustix::fs::renameat(parent, staging, parent, name).map_err(|_| invalid_sequencer_path())?;
+    let flags = rustix::fs::OFlags::RDONLY
+        | rustix::fs::OFlags::DIRECTORY
+        | rustix::fs::OFlags::NOFOLLOW
+        | rustix::fs::OFlags::CLOEXEC;
+    let published = fs::File::from(
+        rustix::fs::openat(parent, name, flags, rustix::fs::Mode::empty())
+            .map_err(|_| invalid_sequencer_path())?,
+    );
+    if sequencer_identity(&published)? != sequencer_identity(directory)? {
+        return Err(invalid_sequencer_path());
+    }
+    Ok(())
 }
 const ABANDONED_SEQUENCER_DETAIL: &str = "sequencer creation was interrupted before its marker was written; explicit cleanup removes the registered incomplete directory";
 const UNOWNED_ABANDONED_SEQUENCER_DETAIL: &str = "unregistered sequencer directory has no marker; GitVane cannot prove it created the directory and will not remove it";
@@ -308,6 +418,7 @@ struct RecoveryRegistration {
     sequencer_path: String,
     source_git_dir: PathBuf,
     sequencer_identity: String,
+    sequencer_token: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1412,6 +1523,7 @@ fn read_journal_entry(
         serde_json::from_slice(&bytes).map_err(|_| invalid_recovery())?;
     if registration.version != RECOVERY_JOURNAL_VERSION
         || registration.sequencer_identity.is_empty()
+        || registration.sequencer_token.is_empty()
         || registration.source_git_dir != canonical_repository_path(source)?
         || path.file_name()
             != Some(std::ffi::OsStr::new(&journal_entry_name(
@@ -1497,20 +1609,23 @@ fn register_recovery(source: &Repository, path: &Path) -> Result<(), Error> {
     }
     validate_recovery_directory(&directory)?;
     #[cfg(unix)]
-    let sequencer_identity = {
+    let (sequencer_identity, sequencer_token) = {
         let identities = sequencer_identities()
             .lock()
             .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
-        let created = identities.get(path).ok_or_else(invalid_recovery)?;
-        sequencer_identity(created)?
+        let (created, token) = identities.get(path).ok_or_else(invalid_recovery)?;
+        (sequencer_identity(created)?, token.clone())
     };
     #[cfg(not(unix))]
     let sequencer_identity = path_to_string(path)?;
+    #[cfg(not(unix))]
+    let sequencer_token = path_to_string(path)?;
     let entry = RecoveryRegistration {
         version: RECOVERY_JOURNAL_VERSION,
         sequencer_path: path_to_string(path)?,
         source_git_dir: canonical_repository_path(source)?,
         sequencer_identity,
+        sequencer_token,
     };
     let bytes = serde_json::to_vec(&entry)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
@@ -1640,7 +1755,7 @@ impl SequencerRepository {
         }
         validate_recovery_directory(&root)?;
         #[cfg(unix)]
-        let (directory, descriptor) = create_sequencer_directory(&root)?;
+        let (directory, descriptor, token) = create_sequencer_directory(&root)?;
         #[cfg(not(unix))]
         let directory = tempfile::Builder::new()
             .prefix(SEQUENCER_DIRECTORY_PREFIX)
@@ -1648,7 +1763,7 @@ impl SequencerRepository {
             .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?
             .keep();
         #[cfg(unix)]
-        if let Err(error) = register_sequencer_identity(&directory, descriptor) {
+        if let Err(error) = register_sequencer_identity(&directory, descriptor, token) {
             return Err(discard_sequencer(source_repository, directory, error));
         }
         if let Err(error) = register_recovery(source_repository, &directory) {
@@ -1681,6 +1796,14 @@ fn populate_sequencer(
         .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, NON_UTF8_PATH_DETAIL))?;
     let repository = Repository::clone(source_path, directory)
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    #[cfg(unix)]
+    {
+        let identities = sequencer_identities()
+            .lock()
+            .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, SEQUENCER_IDENTITY_REGISTRY_DETAIL))?;
+        let (created, token) = identities.get(directory).ok_or_else(invalid_recovery)?;
+        write_sequencer_token(created, token)?;
+    }
     repository
         .set_head_detached(upstream)
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;

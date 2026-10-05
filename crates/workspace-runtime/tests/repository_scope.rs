@@ -20,6 +20,8 @@ const RESTART_SEQUENCER_ENV: &str = "NGG_1495_RESTART_SEQUENCER";
 const RESTART_REFUSE_ENV: &str = "NGG_1495_RESTART_REFUSE";
 const RESTART_WORKER_TEST: &str = "repository_scope::retained_sequencer_restart_worker";
 const RESTART_WORKER_MARKER: &str = "ngg-1495-restart-worker-ran";
+const SEQUENCER_CREATION_TOKEN: &str = ".git/.ngg-creation-token";
+const REPLACEMENT_TOKEN: &str = "ffeeddccbbaa99887766554433221100";
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -205,6 +207,31 @@ fn byte_identical_sequencer_copy_is_refused_with_a_fresh_process_registry() {
     let parked = root.path().join("original-sequencer");
     std::fs::rename(&sequencer, &parked).unwrap();
     copy_directory_contents(&parked, &sequencer);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+        .env(RESTART_SOURCE_ENV, &source)
+        .env(RESTART_SEQUENCER_ENV, &sequencer)
+        .env(RESTART_REFUSE_ENV, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_creation_token_is_refused_with_a_fresh_process_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let token = sequencer.join(SEQUENCER_CREATION_TOKEN);
+    assert_ne!(std::fs::read_to_string(&token).unwrap(), REPLACEMENT_TOKEN);
+    std::fs::write(&token, REPLACEMENT_TOKEN).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
         .env(RESTART_SOURCE_ENV, &source)

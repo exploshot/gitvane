@@ -135,18 +135,33 @@ fn resolved_common_identity_must_match_the_opened_directory() {
     let common = root.path().join("common");
     let parked = root.path().join("parked");
     let replacement = root.path().join("replacement");
-    std::fs::create_dir(&common).unwrap();
-    std::fs::create_dir(&replacement).unwrap();
+    git2::Repository::init_bare(&common).unwrap();
+    git2::Repository::init_bare(&replacement).unwrap();
     let resolved_identity = repository_identity_from_directory(&common).unwrap();
-    let pin = pin_resolved_common_directory(&common, &resolved_identity).unwrap();
+    let resolved = git_engine::repository_metadata(common.to_str().unwrap()).unwrap();
+    let pin = pin_resolved_common_directory(&common, &resolved).unwrap();
     std::fs::rename(&common, &parked).unwrap();
     std::fs::rename(&replacement, &common).unwrap();
 
     assert!(matches!(
-        pin_resolved_common_directory(&common, &resolved_identity),
+        pin_resolved_common_directory(&common, &resolved),
         Err(shared_errors::Error::RepositoryNotInSession { .. })
     ));
     assert_eq!(repository_identity_from_directory(&parked).unwrap(), resolved_identity);
     assert_eq!(RepositoryIdentity::open_directory(&parked).unwrap().0, resolved_identity);
     drop(pin);
+}
+
+#[test]
+fn common_pin_refuses_a_directory_other_than_the_one_git_resolved() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    git2::Repository::init_bare(&first).unwrap();
+    git2::Repository::init_bare(&second).unwrap();
+    let resolved = git_engine::repository_metadata(first.to_str().unwrap()).unwrap();
+    assert!(matches!(
+        pin_resolved_common_directory(&second, &resolved),
+        Err(shared_errors::Error::RepositoryNotInSession { .. })
+    ));
 }

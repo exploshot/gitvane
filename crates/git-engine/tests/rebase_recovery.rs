@@ -23,6 +23,7 @@ const RECOVERY_LIMIT: usize = 64;
 const RECOVERY_SCAN_LIMIT: usize = 2 * RECOVERY_LIMIT;
 const COMPLETED_EXTENSION: &str = "completed";
 const REGISTRATION_EXTENSION: &str = "json";
+const INVALID_REGISTRATION_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase/";
 const RECOVERY_REF_SUFFIXES: [&str; 2] = ["original", "result"];
 
@@ -1477,9 +1478,12 @@ fn recovery_registration_without_creation_identity_is_unavailable() {
     let registration = &journal[0];
     let mut value: serde_json::Value =
         serde_json::from_slice(&fs::read(registration).unwrap()).unwrap();
-    assert_eq!(value["version"], 2);
+    assert_eq!(value["version"], 3);
     assert!(value["sequencer_identity"].is_string());
+    assert!(value["sequencer_token"].is_string());
+    value["version"] = 1.into();
     value.as_object_mut().unwrap().remove("sequencer_identity");
+    value.as_object_mut().unwrap().remove("sequencer_token");
     fs::write(registration, serde_json::to_vec(&value).unwrap()).unwrap();
 
     let unavailable = unavailable_recoveries(fixture.path());
@@ -1489,7 +1493,10 @@ fn recovery_registration_without_creation_identity_is_unavailable() {
         shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid
     );
     assert!(available_recoveries(fixture.path()).unwrap().is_empty());
-    assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
+    assert!(matches!(
+        git_engine::abort_rebase(fixture.path(), pause),
+        Err(shared_errors::Error::Rebase { detail, .. }) if detail == INVALID_REGISTRATION_DETAIL
+    ));
 }
 
 #[test]

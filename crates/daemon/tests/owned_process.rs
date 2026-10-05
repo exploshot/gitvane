@@ -37,12 +37,12 @@ const MAIN_LABEL: &str = "Owned repository";
 const AGENT_LABEL: &str = "Agent worktree";
 const AGENT_WORKTREE: &str = "agent";
 const CATALOG_NAME: &str = "worker-profiles.json";
+const CATALOG_VERSION: u16 = 2;
+const GUEST_SHELL_COMMAND: &str = "sh";
 const MARKER_PROFILE: &str = "marker-helper";
 const MARKER_LABEL: &str = "Marker helper";
-const MARKER_EXECUTABLE: &str = "/bin/sh";
 const IDLE_PROFILE: &str = "idle-helper";
 const IDLE_LABEL: &str = "Idle helper";
-const IDLE_EXECUTABLE: &str = "/bin/cat";
 const GROUP_WRITABLE_CONFIG_MODE: u32 = 0o775;
 const MISSING_WORKER_IMAGE: &str =
     "worker microVM unavailable: microVM refused at artifact: invalid guest digest";
@@ -688,13 +688,14 @@ impl Workers {
         fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(home.join(".config"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
-        let catalog_bytes = serde_json::to_vec(&serde_json::json!({"version":1,"profiles":[
-            {"id":MARKER_PROFILE,"label":MARKER_LABEL,"executable":MARKER_EXECUTABLE,"arguments":[],
-             "environment":[]},
-            {"id":IDLE_PROFILE,"label":IDLE_LABEL,"executable":IDLE_EXECUTABLE,
-             "arguments":[],"environment":[]}
-        ]}))
-        .unwrap();
+        let catalog_bytes =
+            serde_json::to_vec(&serde_json::json!({"version":CATALOG_VERSION,"profiles":[
+                {"id":MARKER_PROFILE,"label":MARKER_LABEL,"command":GUEST_SHELL_COMMAND,
+                 "arguments":[],"environment":[]},
+                {"id":IDLE_PROFILE,"label":IDLE_LABEL,"command":GUEST_SHELL_COMMAND,
+                 "arguments":[],"environment":[]}
+            ]}))
+            .unwrap();
         let catalog = directory.join(CATALOG_NAME);
         fs::write(&catalog, &catalog_bytes).unwrap();
         fs::set_permissions(&catalog, fs::Permissions::from_mode(0o600)).unwrap();

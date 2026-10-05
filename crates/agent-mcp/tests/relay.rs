@@ -184,7 +184,7 @@ impl ToolExecutor for FailingExecutor {
     async fn execute(&self, _input: ToolCallInput) -> Result<ToolCallOutput> {
         let records = self.0.0.lock().await;
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].decision(), ToolDecision::Allowed);
+        assert_eq!(records[0].decision(), ToolDecision::Attempted);
         assert_eq!(records[0].result_sha256(), None);
         Err(Error::AgentTooling { reason: AgentToolingRejection::RejectedResult })
     }
@@ -507,6 +507,13 @@ async fn denied_call_is_audited_before_arguments_are_decoded() {
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
+    assert_eq!(
+        records.iter().map(ToolCallRecord::decision).collect::<Vec<_>>(),
+        vec![
+            ToolDecision::Attempted,
+            ToolDecision::Denied { source: ToolDecisionSource::RunFence }
+        ]
+    );
     assert!(observed.replies().await.iter().any(|reply| reply["id"] == 2));
     assert_eq!(records[0].result_sha256(), None);
     assert_eq!(records[0].sequence() + 1, records[1].sequence());
@@ -1231,7 +1238,10 @@ async fn allowed_call_reaches_executor_and_is_audited() {
     assert_eq!(executor.0.lock().await.len(), 1);
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
-    assert_eq!(records[0].decision(), ToolDecision::Allowed);
+    assert_eq!(
+        records.iter().map(ToolCallRecord::decision).collect::<Vec<_>>(),
+        vec![ToolDecision::Attempted, ToolDecision::Allowed]
+    );
     assert_eq!(records[0].result_sha256(), None);
     assert!(records[1].result_sha256().is_some());
 }
@@ -1259,6 +1269,10 @@ async fn executed_call_error_is_audited_after_persisted_attempt() {
     assert_eq!(observed.replies().await.len(), 2);
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
+    assert_eq!(
+        records.iter().map(ToolCallRecord::decision).collect::<Vec<_>>(),
+        vec![ToolDecision::Attempted, ToolDecision::Allowed]
+    );
     assert_eq!(records[0].sequence() + 1, records[1].sequence());
     assert_eq!(records[0].result_sha256(), None);
     assert!(records[1].result_sha256().is_some());
@@ -1287,6 +1301,10 @@ async fn authorization_error_is_audited_after_persisted_attempt() {
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
+    assert_eq!(
+        records.iter().map(ToolCallRecord::decision).collect::<Vec<_>>(),
+        vec![ToolDecision::Attempted, ToolDecision::AuthorizationFailed]
+    );
     assert_eq!(records[0].sequence() + 1, records[1].sequence());
     assert_eq!(records[0].result_sha256(), None);
     assert!(records[1].result_sha256().is_some());

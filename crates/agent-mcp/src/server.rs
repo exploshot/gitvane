@@ -681,6 +681,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         name: &str,
         digest: &str,
         start: Instant,
+        decision: ToolDecision,
         error: &Error,
     ) -> Result<()> {
         let elapsed_ms = u64::try_from(start.elapsed().as_millis())
@@ -692,7 +693,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             sequence,
             HOST_TOOL_SERVER.to_owned(),
             name.to_owned(),
-            ToolDecision::Allowed,
+            decision,
             digest.to_owned(),
             Some(format!("{:x}", Sha256::digest(error.to_string().as_bytes()))),
             elapsed_ms,
@@ -723,12 +724,13 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             sequence,
             HOST_TOOL_SERVER.to_owned(),
             audit_name.to_owned(),
-            ToolDecision::Allowed,
+            ToolDecision::Attempted,
             digest.clone(),
             None,
             attempt_elapsed_ms,
         )?;
         self.audit.append(&attempt).await?;
+        let mut failed_decision = ToolDecision::AuthorizationFailed;
         let outcome: Result<(ToolDecision, CallToolResult)> = async {
             let mut decision = match tool {
                 Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
@@ -736,6 +738,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 }
                 _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
             };
+            failed_decision = decision;
             let result = if decision == ToolDecision::Allowed {
                 let input: std::result::Result<ToolCallInput, _> = serde_json::from_value(json!({
                     "name": name, "arguments": request.arguments
@@ -774,8 +777,15 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let (decision, result) = match outcome {
             Ok(outcome) => outcome,
             Err(error) => {
-                self.audit_failed_call(outcome_sequence, audit_name, &digest, start, &error)
-                    .await?;
+                self.audit_failed_call(
+                    outcome_sequence,
+                    audit_name,
+                    &digest,
+                    start,
+                    failed_decision,
+                    &error,
+                )
+                .await?;
                 return Err(error);
             }
         };
@@ -792,8 +802,15 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let (result_digest, elapsed_ms) = match completion {
             Ok(completion) => completion,
             Err(error) => {
-                self.audit_failed_call(outcome_sequence, audit_name, &digest, start, &error)
-                    .await?;
+                self.audit_failed_call(
+                    outcome_sequence,
+                    audit_name,
+                    &digest,
+                    start,
+                    decision,
+                    &error,
+                )
+                .await?;
                 return Err(error);
             }
         };

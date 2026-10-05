@@ -667,6 +667,8 @@ pub enum ToolDecisionSource {
 pub enum ToolDecision {
     Allowed,
     Denied { source: ToolDecisionSource },
+    Attempted,
+    AuthorizationFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

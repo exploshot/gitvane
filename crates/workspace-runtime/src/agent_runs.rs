@@ -297,10 +297,10 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
+        let admitted = self.try_dispatch(run, launch).await;
         self.start_queue_worker();
         self.queue_notify.notify_one();
-        let admitted = self.try_dispatch(run, launch).await?;
-        Ok(admitted)
+        admitted
     }
 
     #[cfg(feature = "test-support")]
@@ -342,9 +342,6 @@ impl RunServices {
                     scope.admit(&path)?;
                     return Ok(existing);
                 }
-                if block_on(store.unread_agent_run_output_count())? >= MAX_RETAINED_RUN_OUTPUTS {
-                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
-                }
                 scope.admit(&path)?;
                 job.checkpoint()?;
                 let run_id = request.run_id;
@@ -376,7 +373,9 @@ impl RunServices {
                     ended_at_ms: None,
                 };
                 record.run.validate()?;
-                match block_on(store.insert_agent_run(record.clone())) {
+                match block_on(
+                    store.insert_bounded_agent_run(record.clone(), MAX_RETAINED_RUN_OUTPUTS),
+                ) {
                     Ok(()) => Ok(record.run),
                     Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
                         Some(existing) => Ok(existing),
@@ -436,9 +435,6 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
-        if self.store.unread_agent_run_output_count().await? >= MAX_RETAINED_RUN_OUTPUTS {
-            return Err(run_error(AgentRunError::OutputRetentionCapacity));
-        }
         match self.dispatch(run.clone(), launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
             other => other,
@@ -496,7 +492,6 @@ impl RunServices {
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
-        self.store.reserve_agent_run_unread_output(run_id, MAX_RETAINED_RUN_OUTPUTS).await?;
         let started = self.start_prepared(prepared.clone(), grant, launch).await;
         match started {
             Ok((running, handle)) => {
@@ -598,6 +593,7 @@ impl RunServices {
                 Ok(running.run)
             }
             Err(error) => {
+                self.store.release_agent_run_pending_output(run_id).await?;
                 let current = self.store.get_agent_run(run_id).await?;
                 let transition = match &error {
                     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
@@ -1020,9 +1016,6 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
-        if self.store.unread_agent_run_output_count().await? >= MAX_RETAINED_RUN_OUTPUTS {
-            return Err(run_error(AgentRunError::OutputRetentionCapacity));
-        }
         if count_active(self.store.as_ref()).await? >= self.capacity {
             return Err(run_error(AgentRunError::Capacity));
         }
@@ -1049,15 +1042,24 @@ impl RunServices {
             )
             .map_err(map_lease_conflict)?,
         );
+        let resume_at_ms = now_ms()?.max(record.run.updated_at_ms);
+        self.store.reserve_agent_run_pending_output(run_id, MAX_RETAINED_RUN_OUTPUTS).await?;
         let queued = self
             .lifecycle
             .resume(
                 run_id,
                 revision,
                 RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
-                now_ms()?.max(record.run.updated_at_ms),
+                resume_at_ms,
             )
-            .await?;
+            .await;
+        let queued = match queued {
+            Ok(queued) => queued,
+            Err(error) => {
+                self.store.release_agent_run_pending_output(run_id).await?;
+                return Err(error);
+            }
+        };
         self.paused_proofs.lock().await.remove(&run_id);
         let grant = RunGrant { permit, admission, repository_path, owner };
         self.dispatch_with_permit(queued.run, launch, grant).await

@@ -62,6 +62,40 @@ struct RecordingRunner {
     inputs: Arc<Mutex<Vec<AgentRunInput>>>,
 }
 
+struct FailingRunner {
+    direct: DirectProcessRunner,
+}
+
+impl AgentRunner for FailingRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        self.direct.recover_lost(run_id, attempt)
+    }
+}
+
 impl AgentRunner for RecordingRunner {
     fn isolation(&self) -> IsolationClass {
         self.direct.isolation()
@@ -321,6 +355,31 @@ async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
     let oldest = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
     let output = fixture.services.read_validated_output(oldest).await.expect("oldest output");
     assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
+}
+
+#[tokio::test]
+async fn failed_start_releases_pending_capacity_without_unread_output() {
+    const RECOVERED_CAPACITY: usize = 1;
+    let fixture = fixture().await;
+    let services = fixture.services.clone().with_runner_for_test(Arc::new(FailingRunner {
+        direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+    }));
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    assert!(matches!(
+        services.submit(run.clone()).await,
+        Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })
+    ));
+    assert_eq!(
+        fixture.store.get_agent_run(run.run_id).await.expect("failed run").run.state,
+        RunState::Failed
+    );
+    assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread status"));
+    fixture
+        .store
+        .reserve_agent_run_pending_output(run.run_id, RECOVERED_CAPACITY)
+        .await
+        .expect("failed start released capacity");
+    fixture.store.release_agent_run_pending_output(run.run_id).await.expect("release probe");
 }
 
 struct FakeBackend {

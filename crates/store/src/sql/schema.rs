@@ -150,6 +150,7 @@ diesel::table! {
 diesel::table! {
     agent_run_unread_output (run_id) {
         run_id -> Text,
+        state -> Text,
     }
 }
 

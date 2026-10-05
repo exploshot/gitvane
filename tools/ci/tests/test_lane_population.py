@@ -132,9 +132,9 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 734))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 735))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '45aacfca11c86f3cfdc2acb90769c1c536b99ec17c14401d562d1a015792544a')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 733))
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 734))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 442))
@@ -274,6 +274,7 @@ class LanePopulationTests(unittest.TestCase):
                     names.append(name)
         self.assertGreaterEqual(len(names), 598)
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
+        self.assertIn('concurrent_admissions_share_one_durable_output_slot', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
@@ -336,6 +337,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('unread_prior_attempt_output_refuses_resume', names)
         self.assertIn('unread_outputs_refuse_dispatch_at_retention_capacity', names)
         self.assertIn('deterministic_stream_preserves_every_output_byte', names)
+        self.assertIn('failed_start_releases_pending_capacity_without_unread_output', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

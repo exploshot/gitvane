@@ -163,9 +163,8 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let initial = record(1, REPOSITORY, 10);
-    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
-    AgentRunRepository::reserve_unread_output(&mut connection, initial.run.run_id, OUTPUT_CAPACITY)
-        .expect("output reserved");
+    AgentRunRepository::insert_bounded(&mut connection, &initial, OUTPUT_CAPACITY)
+        .expect("run and output reserved");
     let (mut next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
     next.run.attempt = RunAttempt::new(1);
     let mut step = step;
@@ -182,6 +181,13 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
 
     let mut reopened = open_in(directory.path());
     assert!(
+        !AgentRunRepository::has_unread_output(&mut reopened, initial.run.run_id)
+            .expect("pending output")
+    );
+    assert_eq!(AgentRunRepository::unread_output_count(&mut reopened).expect("unread count"), 0);
+    AgentRunRepository::promote_pending_output(&mut reopened, initial.run.run_id)
+        .expect("output became unread");
+    assert!(
         AgentRunRepository::has_unread_output(&mut reopened, initial.run.run_id)
             .expect("unread marker")
     );
@@ -190,7 +196,7 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
         OUTPUT_CAPACITY
     );
     assert!(matches!(
-        AgentRunRepository::reserve_unread_output(
+        AgentRunRepository::reserve_pending_output(
             &mut reopened,
             initial.run.run_id,
             OUTPUT_CAPACITY
@@ -204,6 +210,59 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
             .expect("cleared marker")
     );
     assert_eq!(AgentRunRepository::unread_output_count(&mut reopened).expect("empty markers"), 0);
+}
+
+#[test]
+fn concurrent_admissions_share_one_durable_output_slot() {
+    use store::sql_schema::{agent_run_unread_output, agent_runs};
+
+    const OUTPUT_CAPACITY: usize = 1;
+    const CONTENDERS: usize = 2;
+    let directory = scratch();
+    let connection = open_in(directory.path());
+    drop(connection);
+    let path = sql_database_path(directory.path());
+    let barrier = Arc::new(Barrier::new(CONTENDERS));
+    let writers = [record(11, REPOSITORY, 110), record(12, REPOSITORY, 120)]
+        .into_iter()
+        .map(|record| {
+            let path = path.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let mut connection = open_migrated(&path).expect("writer opened");
+                barrier.wait();
+                AgentRunRepository::insert_bounded(&mut connection, &record, OUTPUT_CAPACITY)
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(writers.len(), CONTENDERS);
+    let results = writers
+        .into_iter()
+        .map(|writer| writer.join().expect("writer completed"))
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), CONTENDERS);
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), OUTPUT_CAPACITY);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(
+                result,
+                Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+            ))
+            .count(),
+        CONTENDERS - OUTPUT_CAPACITY
+    );
+    let mut connection = open_migrated(&path).expect("reopened store");
+    let population: i64 =
+        agent_runs::table.count().get_result(&mut connection).expect("run population");
+    assert!(population >= 1);
+    assert_eq!(population, OUTPUT_CAPACITY as i64);
+    let reservations: i64 = agent_run_unread_output::table
+        .count()
+        .get_result(&mut connection)
+        .expect("reservation population");
+    assert_eq!(reservations, population);
+    assert_eq!(AgentRunRepository::unread_output_count(&mut connection).expect("unread count"), 0);
 }
 
 #[test]

@@ -25,6 +25,7 @@ const onlineEnabled = computed(() => settings.loaded && !settings.busy
   && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
 const refreshDisabled = computed(() => store.selection === null || store.detail.status === 'loading')
 const security = computed(() => {
+  if (store.corpus.status === 'failed') return 'failed'
   const data = insight.value
   if (store.detail.status !== 'clear') return store.detail.status
   if (data === null) return 'absent'

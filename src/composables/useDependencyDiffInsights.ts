@@ -124,7 +124,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     if (selected === null) return null
     return {
       ...selected,
-      status: report.value.truncated ? 'unknown' : selected.status,
+      status: store.corpus.status === 'failed' ? 'failed' : report.value.truncated ? 'unknown' : selected.status,
     }
   }
   const popover = useDependencyPopover(contextKey, async (identity, version) => {
@@ -198,7 +198,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
         return
       }
       report.value = result
-      status.value = dependencyEvidenceStatus(result.provenance)
+      status.value = store.corpus.status === 'failed' ? 'failed' : dependencyEvidenceStatus(result.provenance)
       if (result.truncated) message.value = COPY.truncated
     } catch (reason: unknown) {
       if (!current()) return
@@ -230,7 +230,8 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       const spans = result.get(key) ?? []
       const decoration: DecorationSpan = {
         span, lineByteStart: span.byteStart - span.column + DEPENDENCY_SOURCE_POSITION_BASE,
-        content: line.content, identity: insight.identity, version: insight.resolved?.version ?? null, status: data.truncated ? 'unknown' : insight.status,
+        content: line.content, identity: insight.identity, version: insight.resolved?.version ?? null,
+        status: store.corpus.status === 'failed' ? 'failed' : data.truncated ? 'unknown' : insight.status,
         freshness: insight.provenance.freshness,
       }
       if (span.column < DEPENDENCY_SOURCE_POSITION_BASE || spans.length >= DEPENDENCY_DECORATION_LIMITS.spansPerLine) {

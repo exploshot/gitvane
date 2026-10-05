@@ -134,6 +134,31 @@ describe('dependency integration', () => {
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     wrapper.unmount()
   })
+  it('keeps resolved advisory states non-green after failed sync until a successful sync', async () => {
+    const wrapper = history()
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
+
+    const store = useDependencyInsightsStore()
+    store.failCorpusSync(new Error('background sync failed'))
+    await flushPromises()
+    expect(store.corpus.status).toBe('failed')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('failed')
+
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+    await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    await flushPromises()
+    expect(store.corpus.status).toBe('unknown')
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
+  })
   it('does not replay corpus syncs from periods when the consumer was ineligible', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
       path: 'README.md', hunks: historyFile.hunks, surface: 'history' }

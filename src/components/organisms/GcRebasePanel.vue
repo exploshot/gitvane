@@ -54,7 +54,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
 </script>
 
 <template>
-  <section :aria-label="REBASE_COPY.heading" :aria-busy="session?.busy === true" :data-rebase-recovery-state="session?.recoveryState ?? 'idle'" class="min-w-0">
+  <section :aria-label="REBASE_COPY.heading" :aria-busy="session?.busy === true" class="min-w-0">
     <GcCard class="flex flex-col gap-gc-12 p-gc-16">
       <h2 class="text-gc-15 font-semibold text-tx">{{ REBASE_COPY.heading }}</h2>
       <p v-if="!session || repoPath === null" class="text-gc-13 text-tx2">{{ REBASE_COPY.idle }}</p>

@@ -29,5 +29,5 @@ export const config = {
   logLevels: { 'tauri-service': 'info' },
   waitforTimeout: ELEMENT_WAIT_MS,
   connectionRetryTimeout: CONNECTION_WAIT_MS,
-  mochaOpts: { ui: 'bdd', timeout: FLOW_TIMEOUT_MS, bail: true },
+  mochaOpts: { ui: 'bdd', timeout: FLOW_TIMEOUT_MS },
 }

@@ -259,7 +259,6 @@ describe('GcRebasePanel', () => {
     session.headOid = 'head'
     await nextTick()
     expect(session.recoveryState).toBe('loading')
-    expect(wrapper.get('section[aria-label="Interactive rebase"]').attributes('data-rebase-recovery-state')).toBe('loading')
     const labels: string[] = [REBASE_COPY.build, REBASE_COPY.execute]
     const controls = wrapper.findAll('button').filter(button => labels.includes(button.text()))
     expect(controls).toHaveLength(2)
@@ -269,7 +268,6 @@ describe('GcRebasePanel', () => {
     settle({ status: 'ok', data: { entries: [] } })
     await flushPromises()
     expect(session.recoveryState).toBe('ready')
-    expect(wrapper.get('section[aria-label="Interactive rebase"]').attributes('data-rebase-recovery-state')).toBe('ready')
     for (const control of controls) expect(control.attributes('disabled')).toBeUndefined()
   })
 })

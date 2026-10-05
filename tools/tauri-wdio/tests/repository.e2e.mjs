@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, appendFile, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { config as wdioConfig } from '../wdio.conf.mjs'
 
 const exec = promisify(execFile)
 const repo = process.env.GITVANE_E2E_REPOSITORY_PATH
@@ -312,8 +311,9 @@ async function abortableRecoveryPaths() {
 async function abortRetainedRebases() {
   if (!(await exists(await gitPath(SEQUENCER_ROOT)))) return
   await openRebaseMode()
-  await browser.waitUntil(async () => browser.execute((query) =>
-    document.querySelector(query)?.getAttribute('data-rebase-recovery-state') === 'ready', REBASE_PANEL))
+  await browser.$('[data-rebase-recoveries-refresh]').waitForEnabled()
+  const recoveryError = await browser.$(`${REBASE_PANEL} [role="alert"]`)
+  if (await recoveryError.isExisting()) throw new Error(await recoveryError.getText())
   for (const path of await abortableRecoveryPaths()) {
     const inspect = await (await recoveryRow(path)).$('button=Inspect retained rebase')
     await inspect.waitForEnabled()
@@ -506,29 +506,15 @@ async function resolveBuffer(content, expectedState) {
 }
 
 async function prepareRebasePlan(upstream, head) {
-  await browser.waitUntil(async () => browser.execute((query, label, expectedUpstream, expectedHead) => {
-    const panel = document.querySelector(query)
-    if (panel?.getAttribute('data-rebase-recovery-state') !== 'ready') return false
-    const fieldset = panel.querySelector('fieldset')
-    const inputs = fieldset?.querySelectorAll('input')
-    const button = Array.from(fieldset?.querySelectorAll('button') ?? []).find(candidate => candidate.textContent?.trim() === label)
-    if (!fieldset || fieldset.disabled || inputs?.length !== 2 || !button) return false
-    if (inputs[0].value !== expectedUpstream) {
-      inputs[0].value = expectedUpstream
-      inputs[0].dispatchEvent(new Event('input', { bubbles: true }))
-      return false
-    }
-    if (inputs[1].value !== expectedHead) {
-      inputs[1].value = expectedHead
-      inputs[1].dispatchEvent(new Event('input', { bubbles: true }))
-      return false
-    }
-    if (button.disabled) return false
-    button.click()
-    return true
-  }, REBASE_PANEL, PREPARE_PLAN, upstream, head))
+  const inputs = await browser.$$(`${REBASE_PANEL} fieldset input`)
+  assert.equal(inputs.length, 2)
+  await inputs[0].waitForEnabled()
+  await inputs[0].setValue(upstream)
+  await inputs[1].setValue(head)
+  const prepare = await browser.$(`${REBASE_PANEL} fieldset`).$(`button=${PREPARE_PLAN}`)
+  await prepare.waitForClickable()
+  await prepare.click()
 }
-function isFailedWorkflow(test) { return test?.state === 'failed' }
 
 async function prepareConflictingRebase() {
   const base = await commitFile('rebase.txt', 'base\n', 'Rebase base')
@@ -555,23 +541,28 @@ async function prepareConflictingRebase() {
   return { base, original, sequencer }
 }
 
-describe('real binary repository workflow', () => {
-  let savedRecentRepositories
-  let savedUserRecentRepositories
-  let previousWorkflowFailed = false
-
-  before(async () => {
-    await browser.switchToWindow(await browser.getWindowHandle())
-    assert.equal(await browser.execute(() => window.__GITVANE_E2E_PROFILE__ === true), true)
-    savedUserRecentRepositories = await browser.execute((key) => localStorage.getItem(key), USER_RECENT_REPOSITORIES_STORAGE_KEY)
-    savedRecentRepositories = await browser.execute((key) => {
+async function guardRecentRepositories() {
+  return browser.execute((key) => {
+    if (typeof window.__gitvaneOriginalStorageSetItem !== 'function') {
       const originalSetItem = Storage.prototype.setItem
       window.__gitvaneOriginalStorageSetItem = originalSetItem
       Storage.prototype.setItem = function (candidate, value) {
         if (candidate !== key) originalSetItem.call(this, candidate, value)
       }
-      return localStorage.getItem(key)
-    }, RECENT_REPOSITORIES_STORAGE_KEY)
+    }
+    return localStorage.getItem(key)
+  }, RECENT_REPOSITORIES_STORAGE_KEY)
+}
+
+describe('real binary repository workflow', () => {
+  let savedRecentRepositories
+  let savedUserRecentRepositories
+
+  before(async () => {
+    await browser.switchToWindow(await browser.getWindowHandle())
+    assert.equal(await browser.execute(() => window.__GITVANE_E2E_PROFILE__ === true), true)
+    savedUserRecentRepositories = await browser.execute((key) => localStorage.getItem(key), USER_RECENT_REPOSITORIES_STORAGE_KEY)
+    savedRecentRepositories = await guardRecentRepositories()
   })
 
   after(async () => {
@@ -585,12 +576,15 @@ describe('real binary repository workflow', () => {
     assert.equal(await browser.execute((key) => localStorage.getItem(key), USER_RECENT_REPOSITORIES_STORAGE_KEY), savedUserRecentRepositories)
   })
 
-  afterEach(function () {
-    if (isFailedWorkflow(this.currentTest)) previousWorkflowFailed = true
+  afterEach(async function () {
+    if (this.currentTest?.state !== 'failed') return
+    await browser.reloadSession()
+    await browser.switchToWindow(await browser.getWindowHandle())
+    assert.equal(await browser.execute(() => window.__GITVANE_E2E_PROFILE__ === true), true)
+    await guardRecentRepositories()
   })
 
-  beforeEach(async function () {
-    if (previousWorkflowFailed) this.skip()
+  beforeEach(async () => {
     await closeOverlays()
     await abortNativeOperations()
     await abortRetainedRebases()
@@ -602,12 +596,6 @@ describe('real binary repository workflow', () => {
     assert.equal(repo, await realpath(repo))
     assert.equal(remote, await realpath(remote))
     assert.equal(peer, await realpath(peer))
-  })
-
-  it('stops after a failed workflow before the next repository setup', () => {
-    assert.equal(wdioConfig.mochaOpts.bail, true)
-    assert.equal(isFailedWorkflow({ state: 'failed' }), true)
-    assert.equal(isFailedWorkflow({ state: 'passed' }), false)
   })
 
   it('keeps the document fixed after commit list and details reach their ends', async () => {

@@ -45,8 +45,6 @@ const TOOL_ELAPSED_MS: u64 = 12;
 const EXPECTED_SINGLE_ROW: i64 = 1;
 const ENCODING_ONE: u8 = 1;
 const ENCODING_TWO: u8 = 2;
-const SCHEMA_VERSION_ONE: i64 = 1;
-const SCHEMA_VERSION_TWO: i64 = 2;
 const FIRST_SEQUENCE: i64 = 1;
 const NEXT_SEQUENCE: i64 = MAX_TOOL_CALLS_PER_RUN + 1;
 
@@ -57,11 +55,11 @@ struct PayloadRow {
 }
 
 #[derive(QueryableByName)]
-struct OriginalEncodingRow {
+struct LegacyPayloadRow {
     #[diesel(sql_type = Binary)]
-    original_encoding: Vec<u8>,
-    #[diesel(sql_type = BigInt)]
-    original_schema_version: i64,
+    original_payload: Vec<u8>,
+    #[diesel(sql_type = Binary)]
+    upgraded_payload: Vec<u8>,
 }
 
 #[derive(QueryableByName)]
@@ -194,7 +192,7 @@ fn tooling_migration_rejects_unknown_field_in_prefix_one_payload() {
     let mut payload: Value =
         serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
     payload["scope"]["unexpected"] = json!(true);
-    let mut invalid = vec![1];
+    let mut invalid = vec![ENCODING_ONE];
     invalid.extend(serde_json::to_vec(&payload).expect("unknown field fixture"));
     insert_configuration(&mut connection, &key, &invalid);
     assert!(connection.run_next_migration(MIGRATIONS).is_err());
@@ -256,15 +254,15 @@ fn tooling_migration_restores_encoding_one_schema_two_bytes_on_downgrade() {
         let upgraded = stored_configuration(&mut connection, &key);
         assert_eq!(upgraded.first(), Some(&ENCODING_TWO));
         assert_eq!(&upgraded[1..], &original[1..]);
-        let encoding = diesel::sql_query(
-            "SELECT original_encoding, original_schema_version \
+        let legacy = diesel::sql_query(
+            "SELECT original_payload, upgraded_payload \
              FROM repository_configuration_legacy_keys WHERE record_key = ?",
         )
         .bind::<Text, _>(&key)
-        .get_result::<OriginalEncodingRow>(&mut connection)
-        .expect("original encoding recorded");
-        assert_eq!(encoding.original_encoding, vec![ENCODING_ONE]);
-        assert_eq!(encoding.original_schema_version, SCHEMA_VERSION_TWO);
+        .get_result::<LegacyPayloadRow>(&mut connection)
+        .expect("original payload recorded");
+        assert_eq!(legacy.original_payload, original);
+        assert_eq!(legacy.upgraded_payload, upgraded);
         connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
         assert_eq!(stored_configuration(&mut connection, &key), original);
     }
@@ -284,6 +282,50 @@ fn tooling_migration_preserves_schema_two_payload_on_downgrade() {
         connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
         assert_eq!(stored_configuration(&mut connection, &key), original);
     }
+}
+
+#[test]
+fn tooling_migration_restores_noncanonical_schema_one_bytes_on_downgrade() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
+    let key = configuration_key();
+    let payload: Value =
+        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
+    let mut original = vec![ENCODING_ONE];
+    original.extend(serde_json::to_vec_pretty(&payload).expect("spaced configuration fixture"));
+    assert_ne!(original, legacy_configuration());
+    insert_configuration(&mut connection, &key, &original);
+    connection.run_next_migration(MIGRATIONS).expect("apply tooling");
+    let upgraded = stored_configuration(&mut connection, &key);
+    assert_eq!(upgraded.first(), Some(&ENCODING_TWO));
+    assert_ne!(upgraded, original);
+    connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
+    assert_eq!(stored_configuration(&mut connection, &key), original);
+}
+
+#[test]
+fn tooling_migration_rejects_downgrade_after_upgraded_payload_changes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
+    let key = configuration_key();
+    insert_configuration(&mut connection, &key, &legacy_configuration());
+    connection.run_next_migration(MIGRATIONS).expect("apply tooling");
+    let mut edited = stored_configuration(&mut connection, &key);
+    edited.push(b' ');
+    diesel::sql_query(
+        "UPDATE durable_repository_configuration SET payload = ? WHERE record_key = ?",
+    )
+    .bind::<Binary, _>(edited.as_slice())
+    .bind::<Text, _>(&key)
+    .execute(&mut connection)
+    .expect("edit upgraded configuration");
+    assert!(connection.revert_last_migration(MIGRATIONS).is_err());
+    assert_eq!(stored_configuration(&mut connection, &key), edited);
+    let versions = applied_migration_versions(&mut connection);
+    assert!(!versions.is_empty());
+    assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
 }
 
 #[test]
@@ -356,15 +398,15 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     insert_configuration(&mut connection, &key, &legacy_configuration());
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply tooling");
     assert_eq!(applied.to_string(), MIGRATION_VERSION);
-    let encoding = diesel::sql_query(
-        "SELECT original_encoding, original_schema_version \
+    let legacy = diesel::sql_query(
+        "SELECT original_payload, upgraded_payload \
          FROM repository_configuration_legacy_keys WHERE record_key = ?",
     )
     .bind::<Text, _>(&key)
-    .get_result::<OriginalEncodingRow>(&mut connection)
-    .expect("legacy encoding recorded");
-    assert_eq!(encoding.original_encoding, vec![ENCODING_ONE]);
-    assert_eq!(encoding.original_schema_version, SCHEMA_VERSION_ONE);
+    .get_result::<LegacyPayloadRow>(&mut connection)
+    .expect("legacy payload recorded");
+    assert_eq!(legacy.original_payload, legacy_configuration());
+    assert_eq!(legacy.upgraded_payload, stored_configuration(&mut connection, &key));
     let tables = user_table_names(&mut connection);
     assert!(tables.len() >= ADDED_TABLES.len());
     for table in ADDED_TABLES {
@@ -374,7 +416,7 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
 
     let mut reopened = open_migrated(&sql_database_path(directory.path())).expect("reopen");
     let payload = stored_configuration(&mut reopened, &key);
-    assert_eq!(payload.first(), Some(&2));
+    assert_eq!(payload.first(), Some(&ENCODING_TWO));
     let configuration: RepositoryConfiguration =
         serde_json::from_slice(&payload[1..]).expect("upgraded configuration");
     assert_eq!(configuration.schema_version(), 2);
@@ -384,7 +426,7 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     let reverted = reopened.revert_last_migration(MIGRATIONS).expect("revert tooling");
     assert_eq!(reverted.to_string(), MIGRATION_VERSION);
     let downgraded = stored_configuration(&mut reopened, &key);
-    assert_eq!(downgraded.first(), Some(&1));
+    assert_eq!(downgraded.first(), Some(&ENCODING_ONE));
     let legacy: Value = serde_json::from_slice(&downgraded[1..]).expect("downgraded policy");
     assert_eq!(legacy["schemaVersion"], json!(1));
     assert_eq!(

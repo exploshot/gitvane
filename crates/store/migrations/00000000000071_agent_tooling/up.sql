@@ -108,24 +108,25 @@ DROP TABLE repository_configuration_upgrade_guard;
 
 CREATE TABLE repository_configuration_legacy_keys (
     record_key TEXT PRIMARY KEY NOT NULL,
-    original_encoding BLOB NOT NULL CHECK (original_encoding = X'01'),
-    original_schema_version INTEGER NOT NULL CHECK (original_schema_version IN (1, 2))
+    original_payload BLOB NOT NULL,
+    upgraded_payload BLOB NOT NULL
 ) STRICT;
 
 INSERT INTO repository_configuration_legacy_keys
-    (record_key, original_encoding, original_schema_version)
-SELECT record_key, substr(payload, 1, 1),
-    json_extract(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion')
+    (record_key, original_payload, upgraded_payload)
+SELECT record_key, payload,
+    CAST(X'02' || CAST(
+        CASE WHEN json_extract(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion') = 1
+            THEN json_set(CAST(substr(payload, 2) AS TEXT),
+                '$.schemaVersion', 2, '$.mcpServers', json('[]'))
+            ELSE CAST(substr(payload, 2) AS TEXT)
+        END AS BLOB) AS BLOB)
 FROM durable_repository_configuration
 WHERE hex(substr(payload, 1, 1)) = '01';
 
 UPDATE durable_repository_configuration
-SET payload = CAST(X'02' || CAST(
-    CASE WHEN json_extract(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion') = 1
-        THEN json_set(CAST(substr(payload, 2) AS TEXT),
-            '$.schemaVersion', 2, '$.mcpServers', json('[]'))
-        ELSE CAST(substr(payload, 2) AS TEXT)
-    END AS BLOB) AS BLOB)
+SET payload = (SELECT upgraded_payload FROM repository_configuration_legacy_keys
+    WHERE record_key = durable_repository_configuration.record_key)
 WHERE hex(substr(payload, 1, 1)) = '01';
 
 CREATE TABLE agent_run_provenance (

@@ -560,6 +560,36 @@ async fn malformed_input_responses_are_audited_before_rmcp_decodes() {
 }
 
 #[tokio::test]
+async fn duplicate_tool_name_is_audited_before_rmcp_decodes() {
+    const DUPLICATE_NAME_CALL: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","name":"repository_status","arguments":{}}}"#;
+    let authority = FakeAuthority::new(ToolDecision::Allowed);
+    let executor = FakeExecutor::default();
+    let audit = FakeAudit::default();
+    let mut bytes = wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]);
+    bytes.extend_from_slice(DUPLICATE_NAME_CALL);
+    bytes.push(b'\n');
+    let channel = FakeChannel::new(run(), vm(), bytes);
+    let observed = channel.clone();
+    server(authority.clone(), executor.clone(), audit.clone())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    assert_eq!(authority.calls.lock().await.len(), 1);
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "repository_status");
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[1]["result"]["isError"], true);
+}
+
+#[tokio::test]
 async fn oversized_rmcp_error_response_is_rejected_before_relay_write() {
     let empty_id_request = json!({"jsonrpc":"2.0","id":"","method":"x"});
     let request_overhead = serde_json::to_vec(&empty_id_request).unwrap().len();

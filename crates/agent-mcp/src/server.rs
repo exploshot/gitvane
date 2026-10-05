@@ -246,7 +246,7 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
         while let Some(line) = reader.line().await? {
             let request: Value = serde_json::from_slice(&line)
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-            let decoded = serde_json::from_value::<ClientJsonRpcMessage>(request.clone());
+            let decoded = serde_json::from_slice::<ClientJsonRpcMessage>(&line);
             let typed_call = matches!(
                 &decoded,
                 Ok(ClientJsonRpcMessage::Request(message))

@@ -721,6 +721,11 @@ pub struct RepositoryAdmission {
 }
 
 impl RepositoryAdmission {
+    pub fn matches_directory(&self, directory: &std::fs::File) -> shared_errors::Result<bool> {
+        let expected = self.grant.pin.metadata().map_err(|_| refuse_repository(&self.local))?;
+        let actual = directory.metadata().map_err(|_| refuse_repository(&self.local))?;
+        Ok(expected.dev() == actual.dev() && expected.ino() == actual.ino())
+    }
     pub fn local(&self) -> &Path {
         &self.local
     }

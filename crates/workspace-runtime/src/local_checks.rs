@@ -94,6 +94,14 @@ impl WorktreeAuthority for CheckAuthority {
         }
         Ok(())
     }
+    fn validate_directory(&self, directory: &File) -> LeaseResult<()> {
+        let metadata = directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
+        if metadata.dev() == self.identity.device && metadata.ino() == self.identity.inode {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
+    }
 }
 
 pub async fn run_local_check_suite(

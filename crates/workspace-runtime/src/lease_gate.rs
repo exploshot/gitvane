@@ -11,6 +11,7 @@ use agents::{
 };
 use shared_errors::Error;
 use std::any::Any;
+use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -122,6 +123,13 @@ impl WorktreeAuthority for PinnedAuthority {
         self.scope
             .validate_repository_admission(&self.admission)
             .map_err(|_| LeaseError::AuthorityRefused)
+    }
+    fn validate_directory(&self, directory: &File) -> Result<(), LeaseError> {
+        if self.admission.matches_directory(directory).map_err(|_| LeaseError::AuthorityRefused)? {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
     }
 }
 struct Guard {

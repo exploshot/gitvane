@@ -48,6 +48,13 @@ impl WorktreeAuthority for Authority {
     fn validate(&self) -> Result<(), LeaseError> {
         if self.valid.load(Ordering::Acquire) { Ok(()) } else { Err(LeaseError::AuthorityRefused) }
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
 }
 struct Fixture {
     _root: tempfile::TempDir,

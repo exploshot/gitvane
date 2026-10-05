@@ -36,14 +36,15 @@ class LanePopulationTests(unittest.TestCase):
 
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1941))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1940)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
             module.ADDITIONAL_TESTS,
             (
                 ('gitvane-core', 'stack_land', 22),
                 ('gitvane-core', 'stack_import_binding', 23),
+                ('agents', 'process', 31),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
@@ -84,10 +85,10 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 13)
+        self.assertEqual(discovered.call_count, 14)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1954),
+            ('git-engine', 'git_engine_integration', 1941),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

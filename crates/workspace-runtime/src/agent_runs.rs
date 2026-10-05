@@ -13,7 +13,9 @@ use agents::{
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree, list_worktrees,
+    validate_agent_worktree_directory,
 };
+use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
@@ -24,6 +26,7 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerTaskInput;
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +80,8 @@ struct RunWorktreeAuthority {
     admission: Arc<RepositoryAdmission>,
     identity: AgentWorktreeIdentity,
     repository_path: String,
+    common_directory: File,
+    root_directory: File,
 }
 
 struct UnavailableRunner;
@@ -123,6 +128,20 @@ impl WorktreeAuthority for RunWorktreeAuthority {
         inspect_agent_worktree(&self.repository_path, &self.identity)
             .map_err(|_| LeaseError::AuthorityRefused)?;
         Ok(())
+    }
+
+    fn validate_directory(&self, directory: &File) -> std::result::Result<(), LeaseError> {
+        validate_agent_worktree_directory(
+            &self.common_directory,
+            directory,
+            self.admission.common(),
+            &self.identity,
+        )
+        .map_err(|_| LeaseError::AuthorityRefused)
+    }
+
+    fn directory_parent(&self) -> Option<&File> {
+        Some(&self.root_directory)
     }
 }
 
@@ -586,11 +605,37 @@ impl RunServices {
         launch.profile =
             Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
         launch.input = Some(WorkerTaskInput::try_from(prepared.task_ref.clone())?);
+        let common_directory = File::from(
+            open(
+                admission.common(),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?,
+        );
+        if !admission
+            .metadata()
+            .matches_common_directory(&common_directory)
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?
+        {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        }
+        let root = agent_worktree_path(&repository_path, run_id)?;
+        let root_directory = File::from(
+            open(
+                &root,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?,
+        );
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
             admission,
             identity: identity.clone(),
             repository_path: repository_path.clone(),
+            common_directory,
+            root_directory,
         });
         let worktree_handle = self
             .leases

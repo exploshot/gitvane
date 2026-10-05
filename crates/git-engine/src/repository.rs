@@ -56,6 +56,16 @@ pub struct RepositoryMetadata {
 }
 
 impl RepositoryMetadata {
+    #[cfg(unix)]
+    pub fn matches_common_directory(&self, directory: &std::fs::File) -> Result<bool, Error> {
+        let metadata = directory.metadata().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(self.common.clone()),
+            detail: error.to_string(),
+        })?;
+        Ok(metadata.dev() == self.common_identity.device
+            && metadata.ino() == self.common_identity.inode)
+    }
     pub fn gitdir(&self) -> &Path {
         &self.gitdir
     }

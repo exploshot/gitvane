@@ -106,6 +106,13 @@ impl WorktreeAuthority for Authority {
     fn validate(&self) -> LeaseResult<()> {
         Ok(())
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
 }
 
 #[test]
@@ -176,6 +183,13 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
                 panic!("controlled authority panic");
             }
             Ok(())
+        }
+        fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+            if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+                Ok(())
+            } else {
+                Err(agents::LeaseError::AuthorityRefused)
+            }
         }
     }
     let root = tempfile::tempdir().unwrap();

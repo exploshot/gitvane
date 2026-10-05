@@ -1,3 +1,4 @@
+use rustix::fs::{Mode, OFlags, openat};
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::io::{Read, Write};
@@ -21,8 +22,12 @@ pub const AGENT_WORKTREE_DIRECTORY: &str = "gitvane-agent-worktrees";
 pub(crate) const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
 const ADMIN_WORKTREES_DIRECTORY: &str = "worktrees";
 const ADMIN_MARKER_FILE: &str = "gitvane-agent-run";
+const ADMIN_GITDIR_FILE: &str = "gitdir";
+const WORKTREE_GIT_FILE: &str = ".git";
+const GITDIR_PREFIX: &str = "gitdir: ";
 const MARKER_VERSION: &str = "1";
 const MAX_MARKER_BYTES: usize = 8192;
+const MAX_BACKLINK_BYTES: u64 = 4096;
 const ID_HEX_BYTES: usize = 32;
 const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
@@ -55,6 +60,64 @@ pub struct AgentWorktreeInspection {
     pub identity_matches: bool,
     pub dirty: bool,
     pub locked: bool,
+}
+
+pub fn validate_agent_worktree_directory(
+    common: &File,
+    directory: &File,
+    common_path: &Path,
+    identity: &AgentWorktreeIdentity,
+) -> Result<(), Error> {
+    let run_id = identity_run_id(identity)?;
+    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let worktrees = openat(common, ADMIN_WORKTREES_DIRECTORY, directory_flags, Mode::empty())
+        .map_err(|_| changed(run_id))?;
+    let admin = openat(&worktrees, &identity.admin_identity, directory_flags, Mode::empty())
+        .map_err(|_| changed(run_id))?;
+    let gitfile = File::from(
+        openat(directory, WORKTREE_GIT_FILE, file_flags, Mode::empty())
+            .map_err(|_| changed(run_id))?,
+    );
+    let backlink = File::from(
+        openat(&admin, ADMIN_GITDIR_FILE, file_flags, Mode::empty())
+            .map_err(|_| changed(run_id))?,
+    );
+    let marker = File::from(
+        openat(&admin, ADMIN_MARKER_FILE, file_flags, Mode::empty())
+            .map_err(|_| changed(run_id))?,
+    );
+    let expected_gitfile = format!(
+        "{GITDIR_PREFIX}{}",
+        common_path.join(ADMIN_WORKTREES_DIRECTORY).join(&identity.admin_identity).display()
+    );
+    let expected_backlink = identity.canonical_path.join(WORKTREE_GIT_FILE);
+    if !matches_backlink(gitfile, &expected_gitfile, run_id)?
+        || !matches_backlink(backlink, &expected_backlink.to_string_lossy(), run_id)?
+        || read_bounded(marker, MAX_MARKER_BYTES as u64, run_id)? != marker_bytes(identity, run_id)?
+    {
+        return Err(changed(run_id));
+    }
+    Ok(())
+}
+
+fn matches_backlink(file: File, expected: &str, run_id: AgentRunId) -> Result<bool, Error> {
+    let bytes = read_bounded(file, MAX_BACKLINK_BYTES, run_id)?;
+    let value = std::str::from_utf8(&bytes).map_err(|_| changed(run_id))?;
+    Ok(value.trim_end_matches(|ch| ch == '\n' || ch == '/') == expected)
+}
+
+fn read_bounded(file: File, limit: u64, run_id: AgentRunId) -> Result<Vec<u8>, Error> {
+    let metadata = file.metadata().map_err(|_| changed(run_id))?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(changed(run_id));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|_| changed(run_id))?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(changed(run_id));
+    }
+    Ok(bytes)
 }
 
 pub fn create_agent_worktree(

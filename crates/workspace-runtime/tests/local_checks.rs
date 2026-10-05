@@ -69,6 +69,13 @@ impl WorktreeAuthority for ProcessAuthority {
     fn validate(&self) -> Result<(), agents::LeaseError> {
         if self.0.is_dir() { Ok(()) } else { Err(agents::LeaseError::AuthorityRefused) }
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
 }
 
 #[tokio::test]

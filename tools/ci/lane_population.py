@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1954),
+    'git-engine': ('git_engine_integration', 1941),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 684),
     'ngg': ('ngg_integration', 442),
@@ -31,6 +31,7 @@ CONSOLIDATED_TESTS = {
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 22),
     ('gitvane-core', 'stack_import_binding', 23),
+    ('agents', 'process', 31),
 )
 TOOLS_CI_TEST_COUNT = 187
 TOOLS_CI_TEST_DIGEST = 'dfc2fcad81e642317d2e656b08ca29ce908e8569ce98d895ceb1c601c7d8864f'
@@ -210,7 +211,12 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
-        identity = package if target == CONSOLIDATED_TESTS[package][0] else f'{package}/{target}'
+        consolidated_target = CONSOLIDATED_TESTS.get(package)
+        identity = (
+            package
+            if consolidated_target is not None and target == consolidated_target[0]
+            else f'{package}/{target}'
+        )
         if features is not None:
             identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)

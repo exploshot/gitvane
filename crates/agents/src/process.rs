@@ -1,8 +1,8 @@
 use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerTiming, spawn_owned,
 };
-use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use crate::{DirectoryIdentity, LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
+use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
 use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionread};
 use rustix::pipe::pipe;
 use rustix::process::{
@@ -50,6 +50,7 @@ pub const WORKER_PROCESS_RUNTIME_OPERATION: &str = "worker_process_runtime";
 pub const WORKER_PROCESS_SIGNAL_OPERATION: &str = "worker_process_signal";
 pub const WORKER_PROCESS_WAIT_OPERATION: &str = "worker_process_wait";
 pub const WORKER_PROCESS_DRAIN_OPERATION: &str = "worker_process_drain";
+pub const WORKER_PROCESS_DIRECTORY_OPERATION: &str = "worker_process_directory";
 const AGENT: &str = "worker-process";
 const MONITOR_NAME: &str = "gitvane-worker-process";
 const READ_CHUNK: usize = 4096;
@@ -644,7 +645,7 @@ pub fn start_owned_process(
     let entered = Arc::new(AtomicBool::new(false));
     let admitted = Arc::clone(&entered);
     let (ready_sender, ready_receiver) = watch::channel(LaunchStatus::Pending);
-    let directory = worktree.path().to_path_buf();
+    let pinned = pin_directory(worktree.path())?;
     let worker = spawn_owned(
         service,
         worktree,
@@ -653,7 +654,7 @@ pub fn start_owned_process(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, directory, sink, recorded, ready_sender)
+            run(context, launch, pinned, sink, recorded, ready_sender)
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
@@ -667,7 +668,7 @@ pub fn start_owned_process(
 fn run(
     context: WorkerContext,
     launch: WorkerProcessLaunch,
-    directory: PathBuf,
+    pinned: Arc<File>,
     sink: OutputSink,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
@@ -676,7 +677,7 @@ fn run(
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(context, &launch, &directory, sink, &recorded, &readiness)
+            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness)
         })) {
             Ok(result) => result,
             Err(_) => {
@@ -695,14 +696,26 @@ fn run(
 fn monitor_inner(
     context: WorkerContext,
     launch: &WorkerProcessLaunch,
-    directory: &Path,
+    pinned: &Arc<File>,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
     readiness: &watch::Sender<LaunchStatus>,
 ) -> WorkerResult<()> {
-    let started = context
-        .begin_mutation()
-        .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
+    let started = context.begin_mutation().and_then(|permit| {
+        let validated_identity = permit.validated_directory_identity()?;
+        if directory_identity(pinned)? != validated_identity
+            || launch
+                .profile
+                .working_directory
+                .as_ref()
+                .map(|directory| directory_identity(directory))
+                .transpose()?
+                .is_some_and(|profile_identity| profile_identity != validated_identity)
+        {
+            return Err(WorkerError::Lease(LeaseError::AuthorityRefused));
+        }
+        Ok((permit, spawn(&launch.profile, pinned)?))
+    });
     match started {
         Ok((permit, (child, input_pipe))) => {
             readiness.send_replace(LaunchStatus::Ready);
@@ -972,7 +985,27 @@ struct InputPipe {
     writer: File,
 }
 
-fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Child, InputPipe)> {
+fn pin_directory(directory: &Path) -> WorkerResult<Arc<File>> {
+    Ok(Arc::new(File::from(
+        open(
+            directory,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| fault(WORKER_PROCESS_DIRECTORY_OPERATION, error))?,
+    )))
+}
+
+fn directory_identity(directory: &File) -> WorkerResult<DirectoryIdentity> {
+    let metadata =
+        directory.metadata().map_err(|error| fault(WORKER_PROCESS_DIRECTORY_OPERATION, error))?;
+    Ok(DirectoryIdentity::from_metadata(&metadata))
+}
+
+fn spawn(
+    profile: &WorkerProcessProfile,
+    directory: &Arc<File>,
+) -> WorkerResult<(Child, InputPipe)> {
     let (reader, writer) = pipe().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
     fcntl_setfd(&reader, FdFlags::CLOEXEC)
         .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
@@ -991,28 +1024,16 @@ fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Chil
         .stdin(Stdio::from(child_reader))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(pinned) = &profile.working_directory {
-        let pinned = Arc::clone(pinned);
-        let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
-        unsafe {
-            command.pre_exec(move || {
-                if let Some(descriptor) = &executable_descriptor {
-                    fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
-                        .map_err(std::io::Error::from)?;
-                }
-                fchdir(pinned.as_ref()).map_err(std::io::Error::from)
-            });
-        }
-    } else if let Some(descriptor) = &profile.executable_descriptor {
-        let descriptor = Arc::clone(descriptor);
-        unsafe {
-            command.pre_exec(move || {
+    let pinned = Arc::clone(directory);
+    let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
+    unsafe {
+        command.pre_exec(move || {
+            if let Some(descriptor) = &executable_descriptor {
                 fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
-                    .map_err(std::io::Error::from)
-            });
-        }
-    } else {
-        command.current_dir(directory);
+                    .map_err(std::io::Error::from)?;
+            }
+            fchdir(pinned.as_ref()).map_err(std::io::Error::from)
+        });
     }
     let child = command.spawn().map_err(WorkerError::Spawn)?;
     Ok((child, InputPipe { reader: input_reader, writer: input_writer }))

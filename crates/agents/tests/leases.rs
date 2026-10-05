@@ -36,6 +36,13 @@ impl WorktreeAuthority for Authority {
             Err(LeaseError::AuthorityRefused)
         }
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
 }
 fn authority(path: &Path) -> Arc<Authority> {
     Arc::new(Authority { path: path.canonicalize().unwrap(), valid: AtomicBool::new(true) })
@@ -179,6 +186,13 @@ fn panicking_authority_does_not_poison_state_or_prevent_drop_cleanup() {
         fn validate(&self) -> Result<(), LeaseError> {
             assert!(!self.panic.load(Ordering::SeqCst), "injected backend panic");
             Ok(())
+        }
+        fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+            if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+                Ok(())
+            } else {
+                Err(agents::LeaseError::AuthorityRefused)
+            }
         }
     }
     let root = tempfile::tempdir().unwrap();

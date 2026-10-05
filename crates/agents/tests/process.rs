@@ -1,9 +1,9 @@
 use agents::{
-    LeaseClock, LeaseError, LeaseResult, LeaseService, MAX_WORKER_PROCESS_STOP_WINDOW,
-    MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_OUTPUT_OPERATION,
-    WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
-    start_owned_process,
+    DirectoryIdentity, LeaseClock, LeaseError, LeaseResult, LeaseService,
+    MAX_WORKER_PROCESS_STOP_WINDOW, MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock,
+    WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, WorktreeHandle, start_owned_process,
 };
 use rustix::io::Errno;
 use rustix::process::{
@@ -16,6 +16,7 @@ use shared_types::remote_workers::{
 };
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -55,6 +56,7 @@ const MONITOR_THREAD: &str = "gitvane-worker-process";
 const PANIC_TRIGGER: &str = "monitor-panic-trigger";
 const PANIC_RELEASE: &str = "monitor-panic-release";
 const PANIC_POLL_SECONDS: &str = "0.01";
+const FILE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 const UNRELATED_PROCESS_SCRIPT: &str = "exec sleep 10";
 
 struct Authority(PathBuf, Option<PathBuf>);
@@ -70,6 +72,13 @@ impl WorktreeAuthority for Authority {
     }
     fn validate(&self) -> LeaseResult<()> {
         Ok(())
+    }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
     }
 }
 
@@ -167,6 +176,13 @@ impl WorktreeAuthority for GatedAuthority {
             Gate::Refuse => Err(LeaseError::AuthorityRefused),
         }
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
 }
 
 struct PausingAuthority {
@@ -190,6 +206,129 @@ impl WorktreeAuthority for PausingAuthority {
             self.release.lock().unwrap().recv().unwrap();
         }
         Ok(())
+    }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
+}
+
+struct DescriptorAuthority(PathBuf);
+impl WorktreeAuthority for DescriptorAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.0
+    }
+    fn common_repository_path(&self) -> &Path {
+        &self.0
+    }
+    fn validate(&self) -> LeaseResult<()> {
+        if std::thread::current().name() == Some(MONITOR_THREAD) {
+            let path = fs::symlink_metadata(&self.0).unwrap();
+            let descriptors = fs::read_dir(FILE_DESCRIPTOR_DIRECTORY).unwrap();
+            let pinned = descriptors.filter_map(Result::ok).any(|descriptor| {
+                File::open(descriptor.path()).and_then(|file| file.metadata()).is_ok_and(
+                    |metadata| metadata.dev() == path.dev() && metadata.ino() == path.ino(),
+                )
+            });
+            if !pinned {
+                return Err(LeaseError::AuthorityRefused);
+            }
+        }
+        Ok(())
+    }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
+}
+
+struct SwapBackAuthority {
+    path: PathBuf,
+    expected: DirectoryIdentity,
+    armed: AtomicBool,
+    registration_armed: AtomicBool,
+    entered: mpsc::Sender<()>,
+    inspect: Mutex<mpsc::Receiver<()>>,
+    checked: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+impl WorktreeAuthority for SwapBackAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+    fn common_repository_path(&self) -> &Path {
+        &self.path
+    }
+    fn validate(&self) -> LeaseResult<()> {
+        if std::thread::current().name() == Some(MONITOR_THREAD)
+            && self.armed.swap(false, Ordering::AcqRel)
+        {
+            self.entered.send(()).unwrap();
+            self.inspect.lock().unwrap().recv().unwrap();
+            let metadata = fs::symlink_metadata(&self.path).unwrap();
+            assert!(metadata.is_dir());
+            assert!(DirectoryIdentity::from_metadata(&metadata) == self.expected);
+            self.checked.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+        }
+        Ok(())
+    }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if self.registration_armed.swap(false, Ordering::AcqRel) {
+            self.entered.send(()).unwrap();
+            self.inspect.lock().unwrap().recv().unwrap();
+            let identity = DirectoryIdentity::from_metadata(
+                &directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?,
+            );
+            self.checked.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            if identity != self.expected {
+                return Err(agents::LeaseError::AuthorityRefused);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct SwapBackGate {
+    authority: Arc<SwapBackAuthority>,
+    entered: mpsc::Receiver<()>,
+    inspect: mpsc::Sender<()>,
+    checked: mpsc::Receiver<()>,
+    release: mpsc::Sender<()>,
+}
+
+fn swap_back_gate(path: PathBuf) -> SwapBackGate {
+    swap_back_gate_with_registration(path, false)
+}
+
+fn swap_back_gate_with_registration(path: PathBuf, registration_armed: bool) -> SwapBackGate {
+    let (entered_sender, entered) = mpsc::channel();
+    let (inspect, inspect_receiver) = mpsc::channel();
+    let (checked_sender, checked) = mpsc::channel();
+    let (release, release_receiver) = mpsc::channel();
+    let expected = DirectoryIdentity::from_metadata(&fs::symlink_metadata(&path).unwrap());
+    SwapBackGate {
+        authority: Arc::new(SwapBackAuthority {
+            path,
+            expected,
+            armed: AtomicBool::new(true),
+            registration_armed: AtomicBool::new(registration_armed),
+            entered: entered_sender,
+            inspect: Mutex::new(inspect_receiver),
+            checked: checked_sender,
+            release: Mutex::new(release_receiver),
+        }),
+        entered,
+        inspect,
+        checked,
+        release,
     }
 }
 
@@ -369,6 +508,13 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
             }
             Ok(())
         }
+        fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+            if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+                Ok(())
+            } else {
+                Err(agents::LeaseError::AuthorityRefused)
+            }
+        }
     }
 
     let root = tempfile::tempdir().unwrap();
@@ -420,6 +566,13 @@ async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
                 panic!("controlled monitor panic");
             }
             Ok(())
+        }
+        fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+            if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+                Ok(())
+            } else {
+                Err(agents::LeaseError::AuthorityRefused)
+            }
         }
     }
 
@@ -493,22 +646,257 @@ fn terminal(updates: &[WorkerOutputUpdate]) -> WorkerOutcome {
 
 #[tokio::test]
 async fn pinned_working_directory_survives_same_path_replacement() {
-    let fixture = Fixture::new();
-    let worktree = fixture.root.path().join("check");
-    let moved = fixture.root.path().join("moved");
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("check");
+    let moved = root.path().join("moved");
     fs::create_dir(&worktree).unwrap();
+    let (entered_sender, entered) = mpsc::channel();
+    let (release, release_receiver) = mpsc::channel();
+    let authority = Arc::new(PausingAuthority {
+        path: worktree.canonicalize().unwrap(),
+        armed: AtomicBool::new(true),
+        entered: entered_sender,
+        release: Mutex::new(release_receiver),
+    });
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let handle = service.register_worktree(authority).unwrap();
     let pinned = Arc::new(File::open(&worktree).unwrap());
+    let profile = shell("pwd -P").with_working_directory(pinned);
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        handle,
+        "fixture-owner",
+        "same-path-replacement-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch { profile: Arc::new(profile), input: None, limits: limits() },
+    )
+    .unwrap();
+    entered.recv_timeout(WAIT).unwrap();
     fs::rename(&worktree, &moved).unwrap();
     fs::create_dir(&worktree).unwrap();
-    let profile = shell("pwd -P").with_working_directory(pinned);
-    let (process, mut output) = fixture.launch(profile, None, limits()).unwrap();
+    release.send(()).unwrap();
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
-    let updates = collect(&fixture.service, &mut output).await;
+    let updates = collect(&service, &mut output).await;
     assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
     assert_eq!(
         text(&updates, WorkerStream::Stdout).trim(),
         moved.canonicalize().unwrap().to_str().unwrap()
     );
+}
+
+#[tokio::test]
+async fn active_checkout_swapped_at_pin_and_after_validation_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("worktree");
+    let moved = root.path().join("moved");
+    let active_checkout = root.path().join("active-checkout");
+    fs::create_dir(&worktree).unwrap();
+    fs::create_dir(&active_checkout).unwrap();
+    let gate = swap_back_gate(worktree.canonicalize().unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let handle = service.register_worktree(gate.authority.clone()).unwrap();
+    fs::rename(&worktree, &moved).unwrap();
+    fs::rename(&active_checkout, &worktree).unwrap();
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        handle,
+        "fixture-owner",
+        "swap-back-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            input: None,
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    gate.entered.recv_timeout(WAIT).unwrap();
+    fs::rename(&worktree, &active_checkout).unwrap();
+    fs::rename(&moved, &worktree).unwrap();
+    gate.inspect.send(()).unwrap();
+    gate.checked.recv_timeout(WAIT).unwrap();
+    fs::rename(&worktree, &moved).unwrap();
+    fs::rename(&active_checkout, &worktree).unwrap();
+    gate.release.send(()).unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+    let updates = collect(&service, &mut output).await;
+    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert!(!worktree.join(LAUNCH_MARKER).exists());
+    assert!(!moved.join(LAUNCH_MARKER).exists());
+}
+
+#[test]
+fn registration_refuses_directory_swapped_during_fd_validation() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("worktree");
+    let moved = root.path().join("moved");
+    let active_checkout = root.path().join("active-checkout");
+    fs::create_dir(&worktree).unwrap();
+    fs::create_dir(&active_checkout).unwrap();
+    let gate = swap_back_gate_with_registration(worktree.canonicalize().unwrap(), true);
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    fs::rename(&worktree, &moved).unwrap();
+    fs::rename(&active_checkout, &worktree).unwrap();
+    let authority = gate.authority.clone();
+    let registration = std::thread::spawn(move || service.register_worktree(authority));
+    gate.entered.recv_timeout(WAIT).unwrap();
+    fs::rename(&worktree, &active_checkout).unwrap();
+    fs::rename(&moved, &worktree).unwrap();
+    gate.inspect.send(()).unwrap();
+    gate.checked.recv_timeout(WAIT).unwrap();
+    gate.release.send(()).unwrap();
+    assert!(matches!(registration.join().unwrap(), Err(LeaseError::AuthorityRefused)));
+}
+
+#[tokio::test]
+async fn registration_keeps_validated_directory_identity_after_path_swap() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("worktree");
+    let moved = root.path().join("moved");
+    let active_checkout = root.path().join("active-checkout");
+    fs::create_dir(&worktree).unwrap();
+    fs::create_dir(&active_checkout).unwrap();
+    let gate = swap_back_gate_with_registration(worktree.canonicalize().unwrap(), true);
+    gate.authority.armed.store(false, Ordering::Release);
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let registration_service = Arc::clone(&service);
+    let authority = gate.authority.clone();
+    let registration =
+        std::thread::spawn(move || registration_service.register_worktree(authority));
+    gate.entered.recv_timeout(WAIT).unwrap();
+    gate.inspect.send(()).unwrap();
+    gate.checked.recv_timeout(WAIT).unwrap();
+    fs::rename(&worktree, &moved).unwrap();
+    fs::rename(&active_checkout, &worktree).unwrap();
+    gate.release.send(()).unwrap();
+    let handle = registration.join().unwrap().unwrap();
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        handle,
+        "fixture-owner",
+        "registration-identity-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            input: None,
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+    let updates = collect(&service, &mut output).await;
+    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert!(!worktree.join(LAUNCH_MARKER).exists());
+    assert!(!moved.join(LAUNCH_MARKER).exists());
+}
+
+#[tokio::test]
+async fn profile_working_directory_must_match_leased_worktree() {
+    let fixture = Fixture::new();
+    let active_checkout = fixture.root.path().join("active-checkout");
+    fs::create_dir(&active_checkout).unwrap();
+    let profile = shell(&format!(": > {LAUNCH_MARKER}"))
+        .with_working_directory(Arc::new(File::open(&active_checkout).unwrap()));
+    let (process, mut output) = fixture.launch(profile, None, limits()).unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert!(!active_checkout.join(LAUNCH_MARKER).exists());
+    assert!(!fixture.root.path().join(LAUNCH_MARKER).exists());
+}
+
+#[tokio::test]
+async fn worktree_symlink_swap_during_launch_is_refused() {
+    swapped_worktree_launch_is_refused(Replacement::Symlink).await;
+}
+
+#[tokio::test]
+async fn worktree_directory_is_pinned_before_monitor_validation() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("worktree");
+    fs::create_dir(&worktree).unwrap();
+    let authority = Arc::new(DescriptorAuthority(worktree.canonicalize().unwrap()));
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let handle = service.register_worktree(authority).unwrap();
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        handle,
+        "fixture-owner",
+        "pinned-before-validation-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch { profile: Arc::new(shell("pwd -P")), input: None, limits: limits() },
+    )
+    .unwrap();
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    let updates = collect(&service, &mut output).await;
+    assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
+    assert_eq!(text(&updates, WorkerStream::Stdout).trim(), worktree.to_str().unwrap());
+}
+
+#[tokio::test]
+async fn worktree_directory_swap_during_launch_is_refused() {
+    swapped_worktree_launch_is_refused(Replacement::Directory).await;
+}
+
+enum Replacement {
+    Symlink,
+    Directory,
+}
+
+async fn swapped_worktree_launch_is_refused(replacement: Replacement) {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("worktree");
+    let moved = root.path().join("moved");
+    let target = root.path().join("target");
+    fs::create_dir(&worktree).unwrap();
+    fs::create_dir(&target).unwrap();
+    let (entered_sender, entered) = mpsc::channel();
+    let (release_sender, release) = mpsc::channel();
+    let authority = Arc::new(PausingAuthority {
+        path: worktree.canonicalize().unwrap(),
+        armed: AtomicBool::new(true),
+        entered: entered_sender,
+        release: Mutex::new(release),
+    });
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let handle = service.register_worktree(authority).unwrap();
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        handle,
+        "fixture-owner",
+        "symlink-swap-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            input: None,
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+    fs::rename(&worktree, &moved).unwrap();
+    match replacement {
+        Replacement::Symlink => symlink(&target, &worktree).unwrap(),
+        Replacement::Directory => fs::create_dir(&worktree).unwrap(),
+    }
+    release_sender.send(()).unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error.error,
+        WorkerError::Lease(LeaseError::AuthorityRefused)
+            | WorkerError::Operation(Error::Agent {
+                operation: agents::WORKER_PROCESS_DIRECTORY_OPERATION,
+                ..
+            })
+    ));
+    let updates = collect(&service, &mut output).await;
+    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert!(!target.join(LAUNCH_MARKER).exists());
+    assert!(!moved.join(LAUNCH_MARKER).exists());
+    assert!(!worktree.join(LAUNCH_MARKER).exists());
 }
 
 fn group_gone(group: i32) -> bool {

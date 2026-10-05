@@ -105,13 +105,13 @@ fn missing_remote_session_returns_unavailable_link() {
 }
 
 #[test]
-fn unavailable_repository_path_error_propagates() {
+fn vanished_remote_checkout_returns_unavailable_link() {
     let unavailable =
         IpcError::from(Error::RepositoryPathUnavailable { path: PathBuf::from("/repos/missing") });
 
-    let error = repository_link_read_error(unavailable)
-        .expect_err("only a missing remote session is unavailable");
-    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+    let outcome =
+        repository_link_read_error(unavailable).expect("a vanished remote checkout is unavailable");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
 }
 
 #[test]

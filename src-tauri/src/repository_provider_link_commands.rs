@@ -138,11 +138,7 @@ pub async fn resolve_repository_provider_link(
 pub fn repository_link_read_error(
     error: IpcError,
 ) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
-    if error.code == IpcErrorCode::RepositoryNotInSession {
-        Ok(unavailable_link())
-    } else {
-        Err(error)
-    }
+    if is_unavailable_repository_error(&error) { Ok(unavailable_link()) } else { Err(error) }
 }
 
 pub fn repository_link_discovery_error(

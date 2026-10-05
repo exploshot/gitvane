@@ -844,7 +844,10 @@ async fn worktree_directory_is_pinned_before_monitor_validation() {
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&service, &mut output).await;
     assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
-    assert_eq!(text(&updates, WorkerStream::Stdout).trim(), worktree.to_str().unwrap());
+    assert_eq!(
+        text(&updates, WorkerStream::Stdout).trim(),
+        worktree.canonicalize().unwrap().to_str().unwrap()
+    );
 }
 
 #[tokio::test]
@@ -899,7 +902,10 @@ async fn swapped_worktree_launch_uses_pinned_directory(replacement: Replacement)
     let updates = collect(&service, &mut output).await;
     assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
     assert_eq!(terminal(&updates), outcome);
-    assert_eq!(text(&updates, WorkerStream::Stdout).trim(), moved.to_str().unwrap());
+    assert_eq!(
+        text(&updates, WorkerStream::Stdout).trim(),
+        moved.canonicalize().unwrap().to_str().unwrap()
+    );
     let observed = fs::metadata(text(&updates, WorkerStream::Stdout).trim()).unwrap();
     assert_eq!(observed.dev(), pinned.dev());
     assert_eq!(observed.ino(), pinned.ino());

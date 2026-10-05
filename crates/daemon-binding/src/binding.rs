@@ -188,26 +188,27 @@ struct WorkerEntry {
 }
 
 struct WorkerTeardown {
-    complete: AtomicBool,
+    result: Mutex<Option<Result<()>>>,
     notified: Notify,
 }
 
 impl WorkerTeardown {
-    async fn wait(&self) {
+    async fn wait(&self) -> Result<()> {
         loop {
             let notified = self.notified.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.complete.load(Ordering::Acquire) {
-                return;
+            if let Some(result) = cleanup_lock(&self.result)?.as_ref() {
+                return result.clone();
             }
             notified.await;
         }
     }
 
-    fn complete(&self) {
-        self.complete.store(true, Ordering::Release);
+    fn complete(&self, result: Result<()>) -> Result<()> {
+        *cleanup_lock(&self.result)? = Some(result);
         self.notified.notify_waiters();
+        Ok(())
     }
 }
 
@@ -880,8 +881,16 @@ impl DaemonReadBinding {
         self.fence_history_owners(owner.key());
         grant.drain().await;
         let workers = cancel_grant_workers(&session, grant_id)?;
+        let mut teardown_error = None;
         for worker in workers {
-            worker.wait().await;
+            if let Err(error) = worker.wait().await
+                && teardown_error.is_none()
+            {
+                teardown_error = Some(error);
+            }
+        }
+        if let Some(error) = teardown_error {
+            return Err(error);
         }
         Ok(true)
     }
@@ -1154,7 +1163,7 @@ impl DaemonReadBinding {
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let process = Arc::new(process);
         let teardown =
-            Arc::new(WorkerTeardown { complete: AtomicBool::new(false), notified: Notify::new() });
+            Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
         let (activate, activation) = oneshot::channel();
         let stream = match &lease {
             Ok(lease) => Some(FrameStream {
@@ -1410,17 +1419,18 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         &scope,
         &bound,
     );
-    let failed = fence_error.is_some()
-        || (missing_terminal
-            && !matches!(&waited, Err(error) if agents::cancellation_refusal(&error.error)))
-        || worker_completion_failed(terminal.as_ref(), &waited)
-        || repository_lease_release_failed(&released);
-    if let Some(error) = fence_error {
+    let missing_terminal_failed = missing_terminal
+        && !matches!(&waited, Err(error) if agents::cancellation_refusal(&error.error));
+    let completion_failed = worker_completion_failed(terminal.as_ref(), &waited);
+    let release_failed = repository_lease_release_failed(&released);
+    let failed =
+        fence_error.is_some() || missing_terminal_failed || completion_failed || release_failed;
+    if let Some(error) = &fence_error {
         eprintln!("remote worker lease inspection: {error}");
         match cleanup_lock(&lifecycle.worker_failure_reason) {
             Ok(mut reason) => {
                 if reason.is_none() {
-                    *reason = Some(error);
+                    *reason = Some(error.clone());
                 }
             }
             Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
@@ -1429,13 +1439,31 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     if let Err(error) = &waited {
         eprintln!("remote worker completion: {error}");
     }
-    if let Err(error) = released {
+    if let Err(error) = &released {
         eprintln!("remote worker repository lease completion: {error}");
     }
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);
     }
-    teardown.complete();
+    let teardown_result = if let Some(error) = fence_error {
+        Err(error)
+    } else if completion_failed {
+        match waited {
+            Err(error) if !agents::cancellation_refusal(&error.error) => {
+                Err(worker_error(error.error))
+            }
+            _ => Err(refusal(WORKER_FAILED)),
+        }
+    } else if release_failed {
+        released
+    } else if missing_terminal_failed {
+        Err(refusal(WORKER_FAILED))
+    } else {
+        Ok(())
+    };
+    if teardown.complete(teardown_result).is_err() {
+        lifecycle.cleanup_failed.store(true, Ordering::Release);
+    }
     let receipt = slot_release(Arc::clone(&bound.session), key, grant_id.clone());
     match (stream.as_mut(), terminal) {
         (Some(active), Some(update)) => match active.frame(update) {

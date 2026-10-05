@@ -1168,6 +1168,7 @@ async fn reused_slot_acknowledgement_never_overtakes_an_unwritten_terminal() -> 
         launched.insert(daemon.launched(&grant, FAST, &format!("task-{index}"), "x").await?);
     }
     assert_eq!(launched.len(), full);
+    let initial = launched.clone();
     let fifth = daemon.agent(full)?;
     let attempts = timeout(WAIT, async {
         loop {
@@ -1193,6 +1194,9 @@ async fn reused_slot_acknowledgement_never_overtakes_an_unwritten_terminal() -> 
     while terminals.len() < launched.len() {
         let frame = daemon.frame().await?;
         if frame.update().is_terminal() {
+            if terminals.is_empty() {
+                assert!(initial.contains(frame.lease_id()));
+            }
             assert!(terminals.insert(frame.lease_id().clone()), "one terminal per lease");
         }
     }
@@ -1944,7 +1948,11 @@ async fn uncertain_stop_keeps_worktree_occupied() -> TestResult {
     stopped(&stopping).await?;
     assert!(!revocation.is_finished());
     stop_gate.notify_one();
-    assert!(timeout(WAIT, revocation).await???);
+    let expected_session = session_id()?;
+    assert!(matches!(
+        timeout(WAIT, revocation).await??,
+        Err(Error::MicroVmTeardown { session_id, .. }) if session_id == expected_session
+    ));
     let terminal = timeout(WAIT, frames.next()).await??;
     assert!(matches!(
         terminal.update(),

@@ -26,6 +26,7 @@ const SWEEP_LIMIT: u32 = 10;
 const BUS_TABLE_COUNT: i64 = 7;
 const BUS_MIGRATION_COUNT: usize = 6;
 const TOOLING_MIGRATION_VERSION: &str = "00000000000071";
+const APPROVAL_MIGRATION_VERSION: &str = "00000000000072";
 const EXPECTED_ONE: i64 = 1;
 const EXPECTED_PRINCIPALS: i64 = 3;
 const EXPECTED_RECLAIM_ATTEMPTS: u32 = 2;
@@ -178,6 +179,8 @@ fn bus_migration_can_revert_and_reapply() {
     .expect("expiry index inventory")
     .count;
     assert_eq!(expiry_index, EXPECTED_ONE);
+    let approval = connection.revert_last_migration(store::MIGRATIONS).expect("revert approvals");
+    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     let tooling = connection.revert_last_migration(store::MIGRATIONS).expect("revert tooling");
     assert_eq!(tooling.to_string(), TOOLING_MIGRATION_VERSION);
     for _ in 0..BUS_MIGRATION_COUNT {

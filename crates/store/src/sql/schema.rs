@@ -1,6 +1,23 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    mcp_approval_scope (singleton) {
+        singleton -> Integer,
+        scope -> Text,
+    }
+}
+
+diesel::table! {
+    mcp_tool_approvals (scope, run_id, repository_identity, configuration_digest, tool) {
+        scope -> Text,
+        run_id -> Text,
+        repository_identity -> Text,
+        configuration_digest -> Text,
+        tool -> Text,
+    }
+}
+
+diesel::table! {
     agent_run_provenance (run_id) {
         run_id -> Text,
         fence -> BigInt,
@@ -920,6 +937,8 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     repository_configuration_legacy_keys,
+    mcp_approval_scope,
+    mcp_tool_approvals,
     agent_runs,
     agent_run_steps,
     agent_run_provenance,

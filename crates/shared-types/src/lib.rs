@@ -21,8 +21,9 @@ pub use agent_runtime::{
 pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
     LimitSignal, McpServerActivation, ModelLane, ModelProvenance, PositiveTimestamp, ResetTime,
-    RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallInput,
-    ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
+    RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApproval, ToolApprovalScope,
+    ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource,
+    ToolGrantPreviewDecision,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,

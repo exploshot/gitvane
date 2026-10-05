@@ -23,7 +23,8 @@ use crate::sql_support::{applied_migration_versions, open_in, scratch, user_tabl
 
 const MIGRATION_VERSION: &str = "00000000000071";
 const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
-const MIGRATION_COUNT: usize = 71;
+const APPROVAL_MIGRATION_VERSION: &str = "00000000000072";
+const MIGRATION_COUNT: usize = 72;
 const ADDED_TABLES: [&str; 4] = [
     "agent_run_provenance",
     "agent_tool_calls",
@@ -392,6 +393,8 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let approval = connection.revert_last_migration(MIGRATIONS).expect("revert approval scope");
+    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     assert_eq!(reverted.to_string(), MIGRATION_VERSION);
     let key = configuration_key();
@@ -423,6 +426,8 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     assert_eq!(configuration.mcp_policy().entries.len(), EXPECTED_SINGLE_ROW as usize);
     assert!(configuration.mcp_policy().permits(SERVER, TOOL));
     assert!(configuration.mcp_servers().is_empty());
+    let approval = reopened.revert_last_migration(MIGRATIONS).expect("revert approval scope");
+    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     let reverted = reopened.revert_last_migration(MIGRATIONS).expect("revert tooling");
     assert_eq!(reverted.to_string(), MIGRATION_VERSION);
     let downgraded = stored_configuration(&mut reopened, &key);
@@ -440,6 +445,8 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
 fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let approval = connection.revert_last_migration(MIGRATIONS).expect("revert approval scope");
+    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     let key = configuration_key();
     let valid = legacy_configuration();
@@ -451,7 +458,7 @@ fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
     assert_eq!(stored_configuration(&mut connection, &key), valid);
     assert_eq!(stored_configuration(&mut connection, &invalid_key), invalid);
     let versions = applied_migration_versions(&mut connection);
-    assert!(versions.len() >= MIGRATION_COUNT - 1);
+    assert!(versions.len() >= MIGRATION_COUNT - 2);
     assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
     let tables = user_table_names(&mut connection);
     assert!(tables.len() >= ADDED_TABLES.len());

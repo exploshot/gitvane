@@ -9,7 +9,7 @@ use crate::sql_support::{
 
 const RESTORE_EDGE_VERSION: &str = "00000000000038";
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
-const MIGRATION_COUNT: usize = 71;
+const MIGRATION_COUNT: usize = 72;
 const RESTORE_EDGE_TABLE: &str = "stack_operation_restore_edge";
 const UP_SQL: &str =
     include_str!("../migrations/00000000000038_stack_operation_restore_edge/up.sql");

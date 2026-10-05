@@ -471,6 +471,94 @@ pub enum ToolApprovalScope {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolApproval {
+    scope: ToolApprovalScope,
+    run_id: Option<AgentRunId>,
+    repository_identity: Option<String>,
+    configuration_digest: String,
+    tool: GitVaneTool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireToolApproval {
+    scope: ToolApprovalScope,
+    run_id: Option<AgentRunId>,
+    repository_identity: Option<String>,
+    configuration_digest: String,
+    tool: GitVaneTool,
+}
+
+impl<'de> Deserialize<'de> for ToolApproval {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let wire = WireToolApproval::deserialize(deserializer)?;
+        Self::new(
+            wire.scope,
+            wire.run_id,
+            wire.repository_identity,
+            wire.configuration_digest,
+            wire.tool,
+        )
+        .map_err(D::Error::custom)
+    }
+}
+
+impl ToolApproval {
+    pub fn validate_lookup(repository_identity: &str, configuration_digest: &str) -> Result<()> {
+        if !valid_text(repository_identity, MAX_REPOSITORY_IDENTITY_BYTES)
+            || !valid_digest(configuration_digest)
+        {
+            return Err(invalid("tool approval lookup"));
+        }
+        Ok(())
+    }
+
+    pub fn new(
+        scope: ToolApprovalScope,
+        run_id: Option<AgentRunId>,
+        repository_identity: Option<String>,
+        configuration_digest: String,
+        tool: GitVaneTool,
+    ) -> Result<Self> {
+        let valid_scope = match scope {
+            ToolApprovalScope::Global => run_id.is_none() && repository_identity.is_none(),
+            ToolApprovalScope::PerRepository => run_id.is_none() && repository_identity.is_some(),
+            ToolApprovalScope::PerRun => run_id.is_some() && repository_identity.is_some(),
+        };
+        if !valid_scope
+            || !valid_digest(&configuration_digest)
+            || repository_identity
+                .as_deref()
+                .is_some_and(|value| !valid_text(value, MAX_REPOSITORY_IDENTITY_BYTES))
+        {
+            return Err(invalid("tool approval"));
+        }
+        Ok(Self { scope, run_id, repository_identity, configuration_digest, tool })
+    }
+
+    pub fn scope(&self) -> ToolApprovalScope {
+        self.scope
+    }
+
+    pub fn run_id(&self) -> Option<AgentRunId> {
+        self.run_id
+    }
+
+    pub fn repository_identity(&self) -> Option<&str> {
+        self.repository_identity.as_deref()
+    }
+
+    pub fn configuration_digest(&self) -> &str {
+        &self.configuration_digest
+    }
+
+    pub fn tool(&self) -> GitVaneTool {
+        self.tool
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RoleToolTemplate {
     role: AgentRole,
     tools: Vec<GitVaneTool>,

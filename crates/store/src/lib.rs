@@ -40,6 +40,10 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use sql::agent_tooling::{
+    get_tool_approval_scope, matching_tool_approvals, put_tool_approval, revoke_tool_approval,
+    set_tool_approval_scope,
+};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,

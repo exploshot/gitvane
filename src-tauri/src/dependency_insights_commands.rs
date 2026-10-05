@@ -139,6 +139,7 @@ pub async fn sync_advisory_corpus(
 pub async fn scan_dependencies_online(
     target: DependencyRepositoryTarget,
     scope: DependencyAnalysisScope,
+    visible: Vec<DependencyInsightSelector>,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
@@ -148,7 +149,8 @@ pub async fn scan_dependencies_online(
         dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
     }
     let repository = repository_access(target, &scope, store.inner(), &provider, &service).await?;
-    let result = scan_dependencies_online_impl(repository.clone(), scope.clone(), request).await?;
+    let result =
+        scan_dependencies_online_impl(repository.clone(), scope.clone(), visible, request).await?;
     revalidate_repository_access(&repository, &scope, store.inner(), &provider, &service).await?;
     Ok(result)
 }

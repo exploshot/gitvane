@@ -20,7 +20,6 @@ const DELETE_ECOSYSTEM_SQL: &str = "DELETE FROM sync_provenance WHERE ecosystem 
 const INSERT_PROVENANCE_SQL: &str =
     "INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES (?, ?, ?)";
 const PROVENANCE_SQL: &str = "SELECT revision, fetched_at FROM sync_provenance WHERE ecosystem = ?";
-const OLDEST_ECOSYSTEM_SQL: &str = "SELECT ecosystem FROM sync_provenance WHERE ecosystem <> ? ORDER BY fetched_at, ecosystem LIMIT 1";
 const INSERT_ADVISORY_SQL: &str = "INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ecosystem, identifier) DO NOTHING";
 const MATCH_METADATA_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ? AND identifier = ? AND summary = ? AND severity_json = ? AND links_json = ? AND source_licence = ? AND withdrawn = ?";
 const INSERT_PACKAGE_SQL: &str = "INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES (?, ?, ?, ?, ?)";
@@ -51,12 +50,6 @@ pub(super) struct ProvenanceRow {
     pub revision: String,
     #[diesel(sql_type = BigInt)]
     pub fetched_at: i64,
-}
-
-#[derive(QueryableByName)]
-struct EcosystemRow {
-    #[diesel(sql_type = Text)]
-    ecosystem: String,
 }
 
 #[derive(QueryableByName)]
@@ -185,23 +178,6 @@ pub(super) fn provenance(
         .get_result(connection)
         .optional()
         .map_err(database_error)
-}
-
-pub(super) fn oldest_other_ecosystem(
-    connection: &mut SqliteConnection,
-    ecosystem: Ecosystem,
-) -> Result<Option<Ecosystem>> {
-    let row = diesel::sql_query(OLDEST_ECOSYSTEM_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .get_result::<EcosystemRow>(connection)
-        .optional()
-        .map_err(database_error)?;
-    row.map(|row| match row.ecosystem.as_str() {
-        "npm" => Ok(Ecosystem::Npm),
-        "cratesIo" => Ok(Ecosystem::CratesIo),
-        _ => Err(invalid(INVALID_STATE)),
-    })
-    .transpose()
 }
 
 pub(super) fn insert_package(

@@ -184,6 +184,51 @@ fn virtual_workspace_ignores_non_member_path_package_edges() {
 }
 
 #[test]
+fn virtual_workspace_ignores_member_edges_without_workspace_inheritance() {
+    for declaration in
+        ["", "[dependencies]\nserde = '^1.0'\n", "[dependencies]\norphan = { workspace = true }\n"]
+    {
+        let member = format!("[package]\nname = 'foo'\nversion = '0.1.0'\n\n{declaration}");
+        let documents = std::collections::BTreeMap::from([
+            ("Cargo.toml".to_owned(), VIRTUAL_WORKSPACE.as_bytes().to_vec()),
+            ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+            ("crates/foo-impl/Cargo.toml".to_owned(), member.into_bytes()),
+        ]);
+        let rows = dependency_insights::revision::analyze(
+            &documents,
+            &[shared_types::dependency_insights::Ecosystem::CratesIo],
+        )
+        .expect("workspace without serde inheritance");
+        assert_eq!(rows.len(), 2);
+        let serde = rows.iter().find(|row| row.identity.name == "serde").expect("serde row");
+        assert_eq!(serde.resolution_state, ResolutionState::Unresolved);
+        assert!(serde.resolved.is_none());
+    }
+}
+
+#[test]
+fn virtual_workspace_bounds_member_pattern_count_before_glob_matching() {
+    let patterns = vec!["'crates/*'"; dependency_insights::revision::MAX_REVISION_DOCUMENTS + 1];
+    let workspace = format!(
+        "[workspace]\nmembers = [{}]\n\n[workspace.dependencies]\nserde = '^1.0'\n",
+        patterns.join(", ")
+    );
+    let documents = std::collections::BTreeMap::from([
+        ("Cargo.toml".to_owned(), workspace.into_bytes()),
+        ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+        ("crates/foo-impl/Cargo.toml".to_owned(), FOO_IMPL.as_bytes().to_vec()),
+    ]);
+    let rows = dependency_insights::revision::analyze(
+        &documents,
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .expect("bounded member patterns");
+    assert!(!rows.is_empty());
+    let serde = rows.iter().find(|row| row.identity.name == "serde").expect("serde row");
+    assert_eq!(serde.resolution_state, ResolutionState::Unresolved);
+}
+
+#[test]
 fn virtual_workspace_globs_resolve_members_and_exclude_matching_directories() {
     for pattern in ["crates/*", "crates/foo-imp?", "crates/foo-imp[l]"] {
         let workspace = format!(

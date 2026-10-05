@@ -181,7 +181,7 @@ fn command_signatures_match_the_ipc_bindings_baseline() {
         "async fn compare_dependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyComparison, IpcError>",
         "async fn get_advisory_corpus_status() -> Result<AdvisoryCorpusStatus, IpcError>",
         "async fn sync_advisory_corpus(request: SyncAdvisoryCorpusRequest) -> Result<AdvisoryCorpusStatus, IpcError>",
-        "async fn scan_dependencies_online(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsightReport, IpcError>",
+        "async fn scan_dependencies_online(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, visible: Vec<DependencyInsightSelector>, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsightReport, IpcError>",
     ];
     for text in signatures {
         let expected: syn::Signature = syn::parse_str(text).expect("frozen signature");

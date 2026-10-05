@@ -152,7 +152,21 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(2)
   })
-  it('analyzes once per background failure and pending explicit success', async () => {
+  it('Coalesces queued corpus events into one analysis per opened diff', async () => {
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    const initial = commands.analyzeDependencies.mock.calls.length
+    expect(initial).toBeGreaterThanOrEqual(1)
+    const store = useDependencyInsightsStore()
+    store.completeCorpusSync()
+    store.completeCorpusSync()
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initial + 1)
+    wrapper.unmount()
+  })
+  it('Keeps a newer background failure when an older explicit sync succeeds', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorHandler: ((event: { payload: unknown }) => void) | undefined
     tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
@@ -176,8 +190,9 @@ describe('dependency integration', () => {
     response.resolve({ status: 'ok', data: corpusStatus() })
     await pending
     await flushPromises()
-    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 2)
-    expect(store.corpus.data).toEqual(corpusStatus())
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
+    expect(store.corpus.data).toBeNull()
+    expect(store.corpus.status).toBe('failed')
     wrapper.unmount()
   })
   it('one corpus sync event refreshes status once and reruns each mounted consumer once', async () => {
@@ -212,9 +227,14 @@ describe('dependency integration', () => {
       .map(call => (call[1] as DependencyAnalysisScope).selectionId)
     expect(rerunSelectionIds.sort()).toEqual(initialSelectionIds.sort())
   })
-  it('enabling online lookup scans visible dependencies automatically', async () => {
+  it('Scans only tokens visible in the opened diff after online lookup is enabled', async () => {
     const settings = useSettingsStore()
     settings.loaded = true
+    const hidden = dependencyInsight()
+    hidden.identity.name = 'hidden-package'
+    hidden.identity.manifestPath = 'other/package.json'
+    commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope, insights: [...report().insights, hidden] } }))
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
       path: PATH, hunks: historyFile.hunks, surface: 'history' }
     const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
@@ -225,6 +245,30 @@ describe('dependency integration', () => {
     settings.settings.dependencyInsights.offlineOnly = false
     await flushPromises()
     expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    const visible = commands.scanDependenciesOnline.mock.calls[0]?.[2]
+    expect(visible).toHaveLength(1)
+    expect(visible[0].identity.name).toBe('example')
+    expect(visible.some((selector: { identity: { name: string } }) => selector.identity.name === hidden.identity.name)).toBe(false)
+    wrapper.unmount()
+  })
+  it('Does not start an old online scan after the opened diff changes during offline analysis', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    const old = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+    commands.analyzeDependencies.mockReturnValueOnce(old.promise)
+    commands.scanDependenciesOnline.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await wrapper.setProps({ context: { ...context, headRevision: 'c'.repeat(HEAD.length) } })
+    await flushPromises()
+    old.resolve({ status: 'ok', data: { ...report(), scope } })
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    expect((commands.scanDependenciesOnline.mock.calls[0]?.[1] as DependencyAnalysisScope).headRevision).toBe('c'.repeat(HEAD.length))
     wrapper.unmount()
   })
   it('reruns initial analysis online after persisted settings finish loading', async () => {

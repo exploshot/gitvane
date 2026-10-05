@@ -135,6 +135,18 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     return selected
   })
   async function analyze(online = false, preserveDetails = false): Promise<void> {
+    if (online && report.value === null) {
+      const context = contextKey.value
+      await analyze(false, preserveDetails)
+      if (report.value === null || context !== contextKey.value) return
+    }
+    const visible = new Map<string, { identity: DependencyIdentity; version: string | null }>()
+    if (online) {
+      for (const decoration of [...(mapped.value.decorations?.values() ?? [])].flat()) {
+        const selector = { identity: decoration.identity, version: decoration.version }
+        visible.set(JSON.stringify(selector), selector)
+      }
+    }
     const token = generation + DEPENDENCY_GENERATION_STEP
     generation = token
     const current = () => token === generation
@@ -174,7 +186,9 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
         target = { repoPath: path, review: null }
       }
       repository.value = target
-      const result = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(target, selectedScope)
+      const result = online
+        ? await api.scanDependenciesOnline(target, selectedScope, [...visible.values()])
+        : await api.analyzeDependencies(target, selectedScope)
       if (!current()) return
       if (result.scope.selectionId !== selectedScope.selectionId || result.scope.generation !== selectedScope.generation
         || result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
@@ -278,12 +292,11 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   watch(contextKey, () => { closeDetails(); void analyze(onlineEnabled.value) }, { immediate: true, flush: 'sync' })
   watch(() => store.corpusSyncGeneration, () => {
     if (!eligible.value) { observedCorpusSyncGeneration = store.corpusSyncGeneration; return }
+    if (observedCorpusSyncGeneration === store.corpusSyncGeneration) return
+    observedCorpusSyncGeneration = store.corpusSyncGeneration
     const online = onlineEnabled.value
-    while (observedCorpusSyncGeneration < store.corpusSyncGeneration) {
-      observedCorpusSyncGeneration += DEPENDENCY_GENERATION_STEP
-      void analyze(online, true)
-      if (detailsOpen.value && store.selection !== null) void store.analyze(online)
-    }
+    void analyze(online, true)
+    if (detailsOpen.value && store.selection !== null) void store.analyze(online)
   })
   onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
   return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }

@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ngg::dependency_insights_commands::implementation::{
@@ -56,6 +56,28 @@ struct Transport {
     requests: Mutex<Vec<(Url, HeaderMap)>>,
 }
 
+struct BlockingTransport {
+    inner: Transport,
+    started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+impl AdvisoryTransport for BlockingTransport {
+    fn get(&self, url: Url, headers: HeaderMap) -> BundleFuture<'_, AdvisoryResponse> {
+        Box::pin(async move {
+            let started = self.started.lock().expect("started").take();
+            let release = self.release.lock().expect("release").take();
+            if let Some(started) = started {
+                started.send(()).expect("start observed");
+            }
+            if let Some(release) = release {
+                release.await.expect("manual sync released");
+            }
+            self.inner.get(url, headers).await
+        })
+    }
+}
+
 impl Transport {
     fn new(responses: Vec<AdvisoryResponse>) -> Self {
         Self { responses: Mutex::new(responses.into()), requests: Mutex::new(Vec::new()) }
@@ -96,6 +118,50 @@ fn request(force: bool) -> SyncAdvisoryCorpusRequest {
 fn now() -> i64 {
     i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_millis())
         .expect("timestamp")
+}
+
+#[tokio::test]
+async fn due_sync_rechecks_after_manual_sync_releases_the_lock() {
+    let directory = TempDir::new().expect("directory");
+    let sync = Arc::new(AdvisoryCorpusSync::new().expect("sync"));
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let transport = Arc::new(BlockingTransport {
+        inner: Transport::new(vec![response(NPM_ARCHIVE, StatusCode::OK, false)]),
+        started: Mutex::new(Some(started_tx)),
+        release: Mutex::new(Some(release_rx)),
+    });
+    let request = SyncAdvisoryCorpusRequest {
+        ecosystems: vec![Ecosystem::Npm],
+        budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+        force: false,
+    };
+    let manual_sync = Arc::clone(&sync);
+    let manual_transport = Arc::clone(&transport);
+    let path = directory.path().to_owned();
+    let manual_request = request.clone();
+    let manual = tokio::spawn(async move {
+        manual_sync.sync(path, manual_request, manual_transport.as_ref()).await
+    });
+    started_rx.await.expect("manual request started");
+    let due_sync = Arc::clone(&sync);
+    let due_transport = Arc::clone(&transport);
+    let path = directory.path().to_owned();
+    let due = tokio::spawn(async move {
+        due_sync
+            .sync_if_due(
+                path,
+                request,
+                shared_types::DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
+                due_transport.as_ref(),
+            )
+            .await
+    });
+    tokio::task::yield_now().await;
+    release_tx.send(()).expect("release manual sync");
+    manual.await.expect("manual worker").expect("manual sync");
+    assert!(due.await.expect("due worker").expect("due decision").is_none());
+    assert_eq!(transport.inner.requests.lock().expect("requests").len(), 1);
 }
 
 #[tokio::test]

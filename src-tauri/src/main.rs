@@ -90,6 +90,8 @@ const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
+const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
 const HISTORY_INDEX_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const GIT_SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(35);
 const SHUTDOWN_DRAIN_TIMEOUT_TITLE: &str = "GitVane shutdown is taking longer than expected";
@@ -146,6 +148,34 @@ fn manage_once<T: Send + Sync + 'static>(
     }
     Ok(())
 }
+
+struct AdvisorySchedulerTask {
+    handle: tokio::task::JoinHandle<()>,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+async fn stop_advisory_scheduler(mut task: AdvisorySchedulerTask) {
+    if let Err(error) = task.stop.send(true) {
+        eprintln!("advisory scheduler cancellation failed: {error}");
+    }
+    match tokio::time::timeout(ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE, &mut task.handle).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => eprintln!("advisory scheduler failed: {error}"),
+        Err(error) => {
+            eprintln!("advisory scheduler shutdown timed out: {error}");
+            task.handle.abort();
+            if let Err(error) = task.handle.await {
+                if !error.is_cancelled() {
+                    eprintln!("advisory scheduler abort failed: {error}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/private/advisory_scheduler_shutdown.rs"]
+mod advisory_scheduler_shutdown_tests;
 
 fn register_oauth_deep_link(
     app: &mut tauri::App,
@@ -307,9 +337,15 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             }
         }),
     )?;
-    tauri::async_runtime::spawn(
-        ngg::dependency_insights_commands::implementation::run_advisory_corpus_scheduler(),
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let advisory_scheduler = tauri::async_runtime::spawn(
+        ngg::dependency_insights_commands::implementation::run_advisory_corpus_scheduler(stopped),
     );
+    manage_once(
+        app,
+        std::sync::Mutex::new(Some(AdvisorySchedulerTask { handle: advisory_scheduler, stop })),
+        ADVISORY_SCHEDULER_ALREADY_MANAGED,
+    )?;
     let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
     app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store))));
     let providers = Arc::new(ngg::provider_commands::ProviderService::new(
@@ -573,6 +609,18 @@ fn handle_run_event(
             release_remote_window(app.clone(), label);
         }
         tauri::RunEvent::Exit => {
+            if let Some(scheduler) =
+                app.try_state::<std::sync::Mutex<Option<AdvisorySchedulerTask>>>()
+            {
+                match scheduler.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(stop_advisory_scheduler(handle));
+                        }
+                    }
+                    Err(error) => eprintln!("advisory scheduler shutdown failed: {error}"),
+                }
+            }
             if let Err(error) =
                 app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>().shutdown()
             {

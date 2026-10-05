@@ -5,7 +5,7 @@ import type {
   DependencyInsight, DependencyInsightReport, DependencyInsightSelector, Ecosystem, EcosystemAdvisoryCount, SyncAdvisoryCorpusRequest,
   WorkspaceReview,
 } from '@/types/generated/bindings'
-import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
+import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
 
 function fields(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -134,13 +134,18 @@ function ecosystemCount(value: unknown): value is EcosystemAdvisoryCount {
 function corpus(value: unknown): value is AdvisoryCorpusStatus {
   if (!fields(value) || !fields(value.provenance) || !provenance(value.provenance) || !count(value.recordCount)
     || !count(value.occupiedBytes) || !count(value.budgetBytes) || value.occupiedBytes > value.budgetBytes
-    || !Array.isArray(value.countsByEcosystem) || value.countsByEcosystem.length !== LIMIT.ecosystems
+    || !Array.isArray(value.countsByEcosystem) || value.countsByEcosystem.length > LIMIT.ecosystems
     || !value.countsByEcosystem.every(ecosystemCount)) return false
   const counts = value.countsByEcosystem
-  return new Set(counts.map((item) => item.ecosystem)).size === LIMIT.ecosystems
+  return new Set(counts.map((item) => item.ecosystem)).size === counts.length
     && counts.reduce((total, item) => total + item.count, 0) === value.recordCount
     && (value.provenance.freshness !== 'fresh' || counts.every((item) => item.count > 0))
     && (value.recordCount !== 0 || value.provenance.freshness === 'absent')
+}
+function corpusForRequest(expected: readonly Ecosystem[]): (value: unknown) => value is AdvisoryCorpusStatus {
+  return (value): value is AdvisoryCorpusStatus => corpus(value)
+    && value.countsByEcosystem.length === expected.length
+    && value.countsByEcosystem.every(item => expected.includes(item.ecosystem))
 }
 export class DependencyInsightsApiError extends IpcApiError {}
 export interface DependencyRepositoryTarget { repoPath: string | null; review: WorkspaceReview | null }
@@ -210,9 +215,23 @@ export async function getAdvisoryCorpusStatus(): Promise<AdvisoryCorpusStatus> {
   return validated(unwrapIpc(await commands.getAdvisoryCorpusStatus(), DependencyInsightsApiError), corpus)
 }
 export async function syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest): Promise<AdvisoryCorpusStatus> {
-  return validated(unwrapIpc(await commands.syncAdvisoryCorpus(request), DependencyInsightsApiError), corpus)
+  const selected = { ...request, ecosystems: [...request.ecosystems] }
+  if (selected.ecosystems.length > LIMIT.ecosystems
+    || new Set(selected.ecosystems).size !== selected.ecosystems.length
+    || !selected.ecosystems.every(ecosystem)) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  return validated(unwrapIpc(await commands.syncAdvisoryCorpus(selected), DependencyInsightsApiError), corpusForRequest(selected.ecosystems))
 }
-export async function scanDependenciesOnline(target: DependencyRepositoryInput, analysisScope: DependencyAnalysisScope): Promise<DependencyInsightReport> {
+export async function scanDependenciesOnline(target: DependencyRepositoryInput, analysisScope: DependencyAnalysisScope, visible: readonly DependencyInsightSelector[]): Promise<DependencyInsightReport> {
   const requested = requestedScope(analysisScope)
-  return selectedReport(unwrapIpc(await commands.scanDependenciesOnline(repositoryTarget(target), requested), DependencyInsightsApiError), requested)
+  if (!list(visible, DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, (item) => fields(item) && identity(item.identity) && optionalText(item.version, LIMIT.version))) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  const selected = visible.map(item => ({ identity: { ...item.identity }, version: item.version }))
+  const keys = selected.map(item => JSON.stringify([item.identity, item.version]))
+  if (new Set(keys).size !== keys.length) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  return selectedReport(unwrapIpc(await commands.scanDependenciesOnline(repositoryTarget(target), requested, selected), DependencyInsightsApiError), requested)
 }

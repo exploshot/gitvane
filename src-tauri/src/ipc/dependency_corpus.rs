@@ -10,11 +10,12 @@ use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFreshness, DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings,
     Ecosystem, MAX_ADVISORY_BUNDLE_BYTES, SyncAdvisoryCorpusRequest,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::{GitOperationKind, IpcError, dispatch, invalid, now};
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
+const SYNC_BUSY: &str = "an advisory corpus sync is already running";
 const EMPTY_SYNC: &str = "advisory sync requires a bounded ecosystem selection";
 const INVALID_INSTALL: &str = "advisory sync has no valid revision or timestamp";
 
@@ -43,6 +44,43 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
     ) -> Result<AdvisoryCorpusStatus, IpcError> {
+        let session = Arc::clone(&self.state).try_lock_owned().map_err(|_| invalid(SYNC_BUSY))?;
+        self.sync_locked(directory, request, transport, session).await
+    }
+
+    pub async fn sync_if_due(
+        &self,
+        directory: PathBuf,
+        request: SyncAdvisoryCorpusRequest,
+        cadence_hours: u32,
+        transport: &dyn AdvisoryTransport,
+    ) -> Result<Option<AdvisoryCorpusStatus>, IpcError> {
+        let session = Arc::clone(&self.state).lock_owned().await;
+        let ecosystems = request.ecosystems.clone();
+        let budget = request.budget_bytes;
+        let root = directory.clone();
+        let provenance = dispatch::run_git_operation(GitOperationKind::Read, move || {
+            let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
+            let checked_at = now()?;
+            ecosystems
+                .into_iter()
+                .map(|ecosystem| corpus.provenance(ecosystem, checked_at))
+                .collect::<shared_errors::Result<Vec<_>>>()
+        })
+        .await?;
+        if !super::advisory_corpus_sync_due(&provenance, now()?, cadence_hours) {
+            return Ok(None);
+        }
+        self.sync_locked(directory, request, transport, session).await.map(Some)
+    }
+
+    async fn sync_locked(
+        &self,
+        directory: PathBuf,
+        request: SyncAdvisoryCorpusRequest,
+        transport: &dyn AdvisoryTransport,
+        mut session: OwnedMutexGuard<SyncState>,
+    ) -> Result<AdvisoryCorpusStatus, IpcError> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
             return Err(invalid(EMPTY_SYNC).into());
         }
@@ -53,7 +91,6 @@ impl AdvisoryCorpusSync {
         }
         .validated()?;
         let ecosystems = request.ecosystems.clone();
-        let mut session = Arc::clone(&self.state).lock_owned().await;
         let budget = request.budget_bytes;
         for ecosystem in ecosystems.iter().copied() {
             let root = directory.clone();

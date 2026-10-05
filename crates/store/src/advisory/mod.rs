@@ -79,7 +79,7 @@ impl AdvisoryStore {
         revision: &str,
         fetched_at_millis: i64,
         packages: I,
-    ) -> Result<Vec<Ecosystem>>
+    ) -> Result<()>
     where
         I: IntoIterator<Item = Result<AdvisoryPackage>>,
     {
@@ -96,7 +96,6 @@ impl AdvisoryStore {
                 queries::delete_ecosystem(connection, ecosystem)?;
                 queries::insert_provenance(connection, ecosystem, revision, fetched_at_millis)?;
                 let mut population = 0;
-                let mut evicted = Vec::new();
                 for package in packages {
                     population += 1;
                     if population > MAX_CORPUS_PACKAGES {
@@ -105,14 +104,13 @@ impl AdvisoryStore {
                     let package = package?;
                     records::validate(&package)?;
                     queries::insert_package(connection, ecosystem, &package)?;
-                    enforce_budget(connection, ecosystem, budget, &mut evicted)?;
+                    check_budget(queries::occupied_bytes(connection)?, budget)?;
                 }
                 if population == 0 {
                     return Err(invalid(records::EMPTY_CORPUS));
                 }
                 connection.batch_execute(VACUUM).map_err(database_error)?;
-                enforce_budget(connection, ecosystem, budget, &mut evicted)?;
-                Ok(evicted)
+                check_budget(queries::occupied_bytes(connection)?, budget)
             },
         )
     }
@@ -216,28 +214,6 @@ fn invalid(detail: &str) -> Error {
 
 fn database_error<E: std::fmt::Display>(error: E) -> Error {
     sql_err(OPERATION, ADVISORY_DATABASE_FILE_NAME)(error)
-}
-
-fn enforce_budget(
-    connection: &mut SqliteConnection,
-    ecosystem: Ecosystem,
-    budget: u64,
-    evicted: &mut Vec<Ecosystem>,
-) -> Result<()> {
-    while queries::occupied_bytes(connection)? > budget {
-        match queries::oldest_other_ecosystem(connection, ecosystem)? {
-            Some(oldest) => {
-                queries::delete_ecosystem(connection, oldest)?;
-                connection.batch_execute(VACUUM).map_err(database_error)?;
-                evicted.push(oldest);
-            }
-            None => {
-                connection.batch_execute(VACUUM).map_err(database_error)?;
-                check_budget(queries::occupied_bytes(connection)?, budget)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 fn read_provenance(

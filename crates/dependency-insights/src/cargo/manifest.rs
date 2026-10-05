@@ -138,10 +138,15 @@ pub(super) fn workspace_members(
     parsed: &mut BTreeMap<String, ParsedCargoManifest>,
     unreadable: &mut BTreeSet<String>,
     parser: &mut impl CargoDocumentParser,
-) -> Result<Option<BTreeMap<String, (String, String)>>> {
+) -> Result<Option<BTreeMap<String, (String, String, BTreeSet<String>)>>> {
     let Some(documents) = revision_documents else {
         return Ok(None);
     };
+    if members.len() > crate::revision::MAX_REVISION_DOCUMENTS
+        || exclude.len() > crate::revision::MAX_REVISION_DOCUMENTS
+    {
+        return Ok(None);
+    }
     let Some(patterns) =
         members.iter().map(|member| member_pattern(member)).collect::<Option<Vec<_>>>()
     else {
@@ -225,13 +230,41 @@ pub(super) fn workspace_members(
         let Some((name, Some(version))) = package_identity(member, workspace, &path)? else {
             return Ok(None);
         };
-        identities.insert(path, (name.to_owned(), version.to_owned()));
+        let mut inherited = BTreeSet::new();
+        for dependencies in
+            [&member.dependencies, &member.dev_dependencies, &member.build_dependencies]
+                .into_iter()
+                .flatten()
+        {
+            for (key, value) in dependencies {
+                if inheritance(value, &path)? {
+                    inherited.insert(key.get_ref().clone());
+                }
+            }
+        }
+        if let Some(targets) = &member.target {
+            for tables in targets.values() {
+                for dependencies in
+                    [&tables.dependencies, &tables.dev_dependencies, &tables.build_dependencies]
+                        .into_iter()
+                        .flatten()
+                {
+                    for (key, value) in dependencies {
+                        if inheritance(value, &path)? {
+                            inherited.insert(key.get_ref().clone());
+                        }
+                    }
+                }
+            }
+        }
+        identities.insert(path, (name.to_owned(), version.to_owned(), inherited));
     }
     Ok(Some(identities))
 }
 
 fn member_pattern(value: &str) -> Option<Pattern> {
     if value.is_empty()
+        || value.len() > MAX_DEPENDENCY_PATH_BYTES
         || value.split('/').any(|part| part.is_empty() || part == "." || part == "..")
         || value.contains(['\\', ':'])
         || value.chars().any(char::is_control)
@@ -247,6 +280,7 @@ struct WorkspacePackage {
 }
 
 pub(super) struct Declaration {
+    pub alias: String,
     pub name: String,
     pub alias_of: Option<String>,
     pub package_source: PackageSource,
@@ -523,7 +557,15 @@ fn dependency(alias: &str, value: &Value, path: &str, span: SourceSpan) -> Resul
         constraint_kind(&requirement)
     };
     let alias_of = if alias == name { None } else { Some(name.clone()) };
-    Ok(Declaration { name, alias_of, package_source, requirement, kind, span })
+    Ok(Declaration {
+        alias: alias.to_owned(),
+        name,
+        alias_of,
+        package_source,
+        requirement,
+        kind,
+        span,
+    })
 }
 
 fn constraint_kind(requirement: &str) -> ConstraintKind {

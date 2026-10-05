@@ -62,7 +62,7 @@ fn corpus(count: usize, large: bool) -> impl Iterator<Item = Result<AdvisoryPack
 }
 
 #[test]
-fn corpus_enforces_total_byte_budget_with_oldest_revision_eviction() {
+fn corpus_refuses_combined_budget_without_evicting_installed_ecosystem() {
     let dir = TempDir::new().expect("tempdir");
     let mut store =
         AdvisoryStore::open_with_budget(dir.path(), MIN_ADVISORY_CORPUS_BYTES).expect("open");
@@ -76,17 +76,19 @@ fn corpus_enforces_total_byte_budget_with_oldest_revision_eviction() {
         .expect("first corpus");
     let before = store.occupied_bytes().expect("bytes");
     assert!(before > MIN_ADVISORY_CORPUS_BYTES / 2);
-    let evicted = store
+    let error = store
         .replace_ecosystem(
             Ecosystem::CratesIo,
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT + 1,
             corpus(LARGE_CORPUS_RECORDS, true),
         )
-        .expect("eviction");
-    assert!(!evicted.is_empty());
-    assert_eq!(evicted, vec![Ecosystem::Npm]);
-    assert!(store.occupied_bytes().expect("bytes") <= MIN_ADVISORY_CORPUS_BYTES);
+        .expect_err("combined budget refusal");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights { reason: DependencyInsightsRejection::BundleOverBudget { .. } }
+    ));
+    assert_eq!(store.occupied_bytes().expect("bytes"), before);
     drop(store);
     let mut store =
         AdvisoryStore::open_with_budget(dir.path(), MIN_ADVISORY_CORPUS_BYTES).expect("reopen");
@@ -95,20 +97,22 @@ fn corpus_enforces_total_byte_budget_with_oldest_revision_eviction() {
         std::fs::metadata(dir.path().join(ADVISORY_DATABASE_FILE_NAME)).expect("metadata").len()
     );
     assert_eq!(
-        store.provenance(Ecosystem::Npm, FETCHED_AT + 1).expect("absent").freshness,
+        store.provenance(Ecosystem::Npm, FETCHED_AT + 1).expect("installed").freshness,
+        AdvisoryFreshness::Fresh
+    );
+    assert_eq!(
+        store.provenance(Ecosystem::CratesIo, FETCHED_AT + 1).expect("absent").freshness,
         AdvisoryFreshness::Absent
     );
-    let first = lookup(&mut store, Ecosystem::CratesIo, &package(0, true).name, FETCHED_AT + 1)
-        .expect("first record");
+    let first = lookup(&mut store, Ecosystem::Npm, &package(0, true).name, FETCHED_AT + 1)
+        .expect("installed first record");
     let last = lookup(
         &mut store,
-        Ecosystem::CratesIo,
+        Ecosystem::Npm,
         &package(LARGE_CORPUS_RECORDS - 1, true).name,
         FETCHED_AT + 1,
     )
-    .expect("last record");
-    assert!(!first.is_empty());
-    assert!(!last.is_empty());
+    .expect("installed last record");
     assert_eq!(first[0], package(0, true).finding);
     assert_eq!(last[0], package(LARGE_CORPUS_RECORDS - 1, true).finding);
     let error = store
@@ -124,14 +128,11 @@ fn corpus_enforces_total_byte_budget_with_oldest_revision_eviction() {
         Error::DependencyInsights { reason: DependencyInsightsRejection::BundleOverBudget { .. } }
     ));
     assert_eq!(
-        store
-            .provenance(Ecosystem::CratesIo, FETCHED_AT + 2)
-            .expect("rollback")
-            .bundle_revision_sha256,
-        Some(revision(SECOND_DIGEST_BYTE))
+        store.provenance(Ecosystem::Npm, FETCHED_AT + 2).expect("rollback").bundle_revision_sha256,
+        Some(revision(FIRST_DIGEST_BYTE))
     );
     assert_eq!(
-        store.provenance(Ecosystem::Npm, FETCHED_AT + 2).expect("no partial corpus").freshness,
+        store.provenance(Ecosystem::CratesIo, FETCHED_AT + 2).expect("no partial corpus").freshness,
         AdvisoryFreshness::Absent
     );
 }

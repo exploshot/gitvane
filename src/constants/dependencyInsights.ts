@@ -198,6 +198,7 @@ export const DEPENDENCY_INTEGRATION_COPY = {
 export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
 export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000
+export const DEPENDENCY_ONLINE_SCAN_ROW_LIMIT = 1024
 export const DEPENDENCY_SETTINGS_SECTION: SettingsSectionId = 'general'
 export const ADVISORY_CORPUS_STATUS_EVENT = 'advisory-corpus-status-updated'
 export const ADVISORY_CORPUS_ERROR_EVENT = 'advisory-corpus-sync-failed'

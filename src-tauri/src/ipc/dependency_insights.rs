@@ -22,6 +22,9 @@ const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
 const REQUEST_SCAN_LOCK: &str = "dependency scan registry lock is poisoned";
 const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
+const INVALID_VISIBLE_SELECTION: &str =
+    "online scan requires distinct dependencies visible in the diff";
+const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
@@ -304,18 +307,20 @@ pub(crate) async fn compare_dependencies_impl(
 pub(crate) async fn scan_dependencies_online_impl(
     repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
+    visible: Vec<DependencyInsightSelector>,
     request: RequestGeneration,
 ) -> Result<DependencyInsightReport, IpcError> {
     let configured = settings().await?;
     require_online(&configured)?;
     requests().checkpoint(&request)?;
     let (_, mut head) = analyze_pair(repository, scope.clone(), &request).await?;
+    let selected = visible_online_rows(&head, &visible)?;
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
     );
     let mut releases = BTreeMap::new();
-    for row in &mut head {
-        if row.identity.source != PackageSource::Registry {
+    for (index, row) in head.iter_mut().enumerate() {
+        if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
             continue;
         }
         requests().checkpoint(&request)?;
@@ -344,6 +349,28 @@ pub(crate) async fn scan_dependencies_online_impl(
     require_online(&settings().await?)?;
     requests().checkpoint(&request)?;
     Ok(report(scope, head)?)
+}
+
+fn visible_online_rows(
+    insights: &[DependencyInsight],
+    visible: &[DependencyInsightSelector],
+) -> shared_errors::Result<Vec<usize>> {
+    if visible.len() > MAX_ONLINE_SCAN_ROWS {
+        return Err(invalid(INVALID_VISIBLE_SELECTION));
+    }
+    let mut selected = Vec::with_capacity(visible.len());
+    for selector in visible {
+        selector.validated()?;
+        let mut matches = insights.iter().enumerate().filter(|(_, row)| selector.matches(row));
+        let Some((index, _)) = matches.next() else {
+            return Err(invalid(INVALID_VISIBLE_SELECTION));
+        };
+        if matches.next().is_some() || selected.contains(&index) {
+            return Err(invalid(INVALID_VISIBLE_SELECTION));
+        }
+        selected.push(index);
+    }
+    Ok(selected)
 }
 
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {
@@ -390,28 +417,21 @@ pub fn advisory_corpus_sync_due(
 
 async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusStatus>, IpcError> {
     let configured = settings().await?;
-    let directory = service()?.directory.clone();
-    let ecosystems = configured.enabled_ecosystems.clone();
-    let budget = configured.corpus_budget_bytes;
-    let provenance = dispatch::run_git_operation(GitOperationKind::Read, move || {
-        let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?;
-        let checked_at = now()?;
-        ecosystems
-            .into_iter()
-            .map(|ecosystem| corpus.provenance(ecosystem, checked_at))
-            .collect::<shared_errors::Result<Vec<_>>>()
-    })
-    .await?;
-    if advisory_corpus_sync_due(&provenance, now()?, configured.sync_cadence_hours) {
-        let status = sync_advisory_corpus_request(SyncAdvisoryCorpusRequest {
-            ecosystems: configured.enabled_ecosystems,
-            budget_bytes: configured.corpus_budget_bytes,
-            force: false,
-        })
-        .await?;
-        return Ok(Some(status));
-    }
-    Ok(None)
+    let service = service()?;
+    let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+    service
+        .sync
+        .sync_if_due(
+            service.directory.clone(),
+            SyncAdvisoryCorpusRequest {
+                ecosystems: configured.enabled_ecosystems,
+                budget_bytes: configured.corpus_budget_bytes,
+                force: false,
+            },
+            configured.sync_cadence_hours,
+            &transport,
+        )
+        .await
 }
 
 fn emit_scheduled_sync_result(
@@ -425,16 +445,29 @@ fn emit_scheduled_sync_result(
     }
 }
 
-pub async fn run_advisory_corpus_scheduler() {
+pub async fn run_advisory_corpus_scheduler(mut stop: tokio::sync::watch::Receiver<bool>) {
     loop {
+        if *stop.borrow() {
+            return;
+        }
         let result = sync_advisory_corpus_if_due().await;
+        if *stop.borrow() {
+            return;
+        }
         match service() {
             Ok(service) => emit_scheduled_sync_result(result, &service.events),
             Err(delivery_error) => {
                 eprintln!("advisory corpus event delivery failed: {delivery_error}")
             }
         }
-        tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL).await;
+        tokio::select! {
+            _ = tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+        }
     }
 }
 

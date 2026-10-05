@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dependencyInsightReport, fixtures } from '../../../qa/ipc-mock'
 import * as api from '@/api/dependencyInsights'
 import { dependencyComparison, dependencyInsight, dependencyScope, deferred } from './dependencyInsightsFixtures'
-import { DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
-import type { AdvisoryFreshness, DependencyInsight, DependencyInsightReport, IpcError } from '@/types/generated/bindings'
+import { DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
+import type { AdvisoryFreshness, DependencyInsight, DependencyInsightReport, IpcError, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), analyzeDependencies: vi.fn(),
@@ -57,7 +57,7 @@ describe('dependencyInsights API', () => {
     mocks.compareDependencies.mockResolvedValue({ status: 'ok', data: {} })
     mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: {} })
     mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: {} })
-    const requests = [api.analyzeDependencies('/repo', dependencyScope), api.scanDependenciesOnline('/repo', dependencyScope), api.compareDependencies('/repo', dependencyScope), api.getAdvisoryCorpusStatus(), api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })]
+    const requests = [api.analyzeDependencies('/repo', dependencyScope), api.scanDependenciesOnline('/repo', dependencyScope, []), api.compareDependencies('/repo', dependencyScope), api.getAdvisoryCorpusStatus(), api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })]
     await Promise.all(requests.map((request) => expect(request).rejects.toBeInstanceOf(api.DependencyInsightsApiError)))
     const observedCalls = Object.values(mocks).reduce((count, command) => count + command.mock.calls.length, 0)
     expect(observedCalls).toBeGreaterThanOrEqual(5)
@@ -90,11 +90,11 @@ it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or c
     countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 2 }] }
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data })
   await expect(api.getAdvisoryCorpusStatus()).resolves.toEqual(data)
-  const request = { ecosystems: ['npm' as const], budgetBytes: data.budgetBytes, force: false }
+  const request = { ecosystems: ['npm' as const, 'cratesIo' as const], budgetBytes: data.budgetBytes, force: false }
   mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data })
   await expect(api.syncAdvisoryCorpus(request)).resolves.toEqual(data)
   expect(mocks.syncAdvisoryCorpus).toHaveBeenCalledWith(request)
-  for (const countsByEcosystem of [[], [{ ecosystem: 'npm', count: 3 }],
+  for (const countsByEcosystem of [[],
     [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'npm', count: 2 }],
     [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'cratesIo', count: 0 }],
     [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }]]) {
@@ -105,6 +105,62 @@ it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or c
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, provenance: { ...data.provenance, freshness: 'absent' },
     countsByEcosystem: [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'cratesIo', count: 0 }] } })
   await expect(api.getAdvisoryCorpusStatus()).resolves.toMatchObject({ provenance: { freshness: 'absent' } })
+})
+
+it('Accepts exactly the reported enabled ecosystem subset and rejects unknown or duplicate ecosystems', async () => {
+  const provenance = dependencyInsight().provenance
+  const data = { provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
+    countsByEcosystem: [{ ecosystem: 'npm' as const, count: 3 }] }
+  mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data })
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data })
+  await expect(api.getAdvisoryCorpusStatus()).resolves.toEqual(data)
+  await expect(api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })).resolves.toEqual(data)
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: { ...data,
+    countsByEcosystem: [{ ecosystem: 'cratesIo', count: 3 }] } })
+  await expect(api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false }))
+    .rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  const disabled = { ...data, recordCount: 0, countsByEcosystem: [],
+    provenance: { ...provenance, freshness: 'absent' as const, bundleRevisionSha256: null, fetchedAtMillis: null } }
+  mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: disabled })
+  await expect(api.getAdvisoryCorpusStatus()).resolves.toEqual(disabled)
+  for (const countsByEcosystem of [
+    [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'npm', count: 2 }],
+    [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'unknown', count: 0 }],
+  ]) {
+    mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, countsByEcosystem } })
+    await expect(api.getAdvisoryCorpusStatus()).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  }
+  expect(mocks.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(4)
+})
+
+it('Snapshots the requested sync ecosystems before validating the response', async () => {
+  const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 4096,
+    budgetBytes: 1048576, countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }] }
+  const pending = deferred<{ status: 'ok'; data: typeof data }>()
+  mocks.syncAdvisoryCorpus.mockReturnValue(pending.promise)
+  const request: SyncAdvisoryCorpusRequest = { ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false }
+  const syncing = api.syncAdvisoryCorpus(request)
+  request.ecosystems.push('cratesIo')
+  pending.resolve({ status: 'ok', data })
+  await expect(syncing).resolves.toEqual(data)
+  expect(mocks.syncAdvisoryCorpus).toHaveBeenCalledWith({ ...request, ecosystems: ['npm'] })
+})
+
+it('Snapshots visible online selectors and rejects duplicate or oversized scans', async () => {
+  const report = dependencyInsightReport()
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data: report })
+  const selector = { identity: dependencyInsight().identity, version: '1.0.0' }
+  const pending = api.scanDependenciesOnline('/repo', report.scope, [selector])
+  selector.identity.name = 'changed-after-request'
+  await expect(pending).resolves.toEqual(report)
+  expect(mocks.scanDependenciesOnline).toHaveBeenCalledWith({ repoPath: '/repo', review: null }, report.scope,
+    [{ identity: dependencyInsight().identity, version: '1.0.0' }])
+  const repeated = { identity: dependencyInsight().identity, version: '1.0.0' }
+  await expect(api.scanDependenciesOnline('/repo', report.scope, [repeated, repeated])).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  await expect(api.scanDependenciesOnline('/repo', report.scope,
+    Array.from({ length: DEPENDENCY_ONLINE_SCAN_ROW_LIMIT + 1 }, () => repeated)))
+    .rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  expect(mocks.scanDependenciesOnline).toHaveBeenCalledTimes(1)
 })
 
 it('rejects the wrong exact version and selection generation', async () => {
@@ -128,7 +184,7 @@ it('refuses reports for another selection even when revisions match', async () =
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
-  await expect(api.scanDependenciesOnline('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  await expect(api.scanDependenciesOnline('/repo', dependencyScope, [])).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(1)
   expect(mocks.scanDependenciesOnline).toHaveBeenCalledTimes(1)
 })
@@ -148,7 +204,7 @@ it('preserves mixed report bundles and rejects missing duplicate contradictory o
   expect(result.provenance.length).toBeGreaterThanOrEqual(2)
   expect(result).toEqual(data)
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
-  await expect(api.scanDependenciesOnline('/repo', data.scope)).resolves.toEqual(data)
+  await expect(api.scanDependenciesOnline('/repo', data.scope, [])).resolves.toEqual(data)
   for (const provenance of [undefined, npm.provenance, [], [data.provenance[0]],
     [...data.provenance, data.provenance[0]],
     data.provenance.map(bundle => ({ ...bundle, provenance: npm.provenance })),
@@ -256,7 +312,7 @@ it('preserves per-row release results for distinct constraints and installed ver
   const data = { schemaVersion: 2, scope: dependencyScope, insights: [first, second],
     provenance: [{ ecosystem: first.identity.ecosystem, provenance: first.provenance }], truncated: false }
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
-  const result = await api.scanDependenciesOnline('/repo', dependencyScope)
+  const result = await api.scanDependenciesOnline('/repo', dependencyScope, [])
   expect(result.insights.length).toBeGreaterThanOrEqual(2)
   expect(result.insights.map(row => row.releases)).toEqual([first.releases, second.releases])
 })
@@ -282,7 +338,7 @@ it('accepts QA dependency fixtures under the current scope and provenance contra
   mocks.compareDependencies.mockResolvedValue({ status: 'ok', data: fixtures.compare_dependencies() })
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: fixtures.get_advisory_corpus_status() })
   await expect(api.analyzeDependencies('/repo', report.scope)).resolves.toEqual(report)
-  await expect(api.scanDependenciesOnline('/repo', report.scope)).resolves.toEqual(report)
+  await expect(api.scanDependenciesOnline('/repo', report.scope, [])).resolves.toEqual(report)
   await expect(api.compareDependencies('/repo', report.scope)).resolves.toMatchObject({ baseProvenance: [], headProvenance: [] })
   const corpus = await api.getAdvisoryCorpusStatus()
   expect(corpus.countsByEcosystem.length).toBeGreaterThanOrEqual(2)
@@ -298,7 +354,7 @@ it('preserves unsupported empty constraints alongside normal release rows', asyn
   const data: DependencyInsightReport = { schemaVersion: 2, scope: dependencyScope,
     insights: [unsupported, normal], provenance: [{ ecosystem: 'npm', provenance: normal.provenance }], truncated: false }
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
-  const report = await api.scanDependenciesOnline('/repo', dependencyScope)
+  const report = await api.scanDependenciesOnline('/repo', dependencyScope, [])
   expect(report.insights.length).toBeGreaterThanOrEqual(2)
   expect(report.insights.map(row => row.releases.state)).toEqual(['unsupported', 'known'])
 })
@@ -317,9 +373,9 @@ it('forwards a null-path review target through all four dependency commands', as
   await api.getDependencyInsight(target, dependencyScope, selector)
   await api.analyzeDependencies(target, dependencyScope)
   await api.compareDependencies(target, dependencyScope)
-  await api.scanDependenciesOnline(target, dependencyScope)
+  await api.scanDependenciesOnline(target, dependencyScope, [])
   expect(mocks.getDependencyInsight).toHaveBeenCalledWith(target, dependencyScope, selector)
   expect(mocks.analyzeDependencies).toHaveBeenCalledWith(target, dependencyScope)
   expect(mocks.compareDependencies).toHaveBeenCalledWith(target, dependencyScope)
-  expect(mocks.scanDependenciesOnline).toHaveBeenCalledWith(target, dependencyScope)
+  expect(mocks.scanDependenciesOnline).toHaveBeenCalledWith(target, dependencyScope, [])
 })

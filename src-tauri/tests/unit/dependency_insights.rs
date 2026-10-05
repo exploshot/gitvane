@@ -31,3 +31,29 @@ fn scheduled_sync_failure_emits_one_error_event() {
 
     assert_eq!(emissions.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn online_scan_selects_only_visible_dependencies_and_refuses_ambiguous_input() {
+    let rows = ::dependency_insights::cargo::analyze_cargo(
+        ::dependency_insights::cargo::CargoAnalysisInput {
+            manifest_path: "Cargo.toml",
+            manifest_text: "[package]\nname = 'sample'\nversion = '1.0.0'\n[dependencies]\nvisible = '1'\nhidden = '1'\n",
+            workspace_root: "",
+            workspace_manifest: None,
+            lockfile: None,
+        },
+    )
+    .expect("manifest");
+    assert_eq!(rows.len(), 2);
+    let visible = rows.iter().find(|row| row.identity.name == "visible").expect("visible row");
+    let selector = DependencyInsightSelector { identity: visible.identity.clone(), version: None };
+    let selected = visible_online_rows(&rows, std::slice::from_ref(&selector)).expect("selection");
+    assert_eq!(selected.len(), 1);
+    assert_eq!(rows[selected[0]].identity.name, "visible");
+    assert!(visible_online_rows(&rows, &[selector.clone(), selector.clone()]).is_err());
+    let oversized = vec![selector.clone(); MAX_ONLINE_SCAN_ROWS + 1];
+    assert!(visible_online_rows(&rows, &oversized).is_err());
+    let mut absent = selector;
+    absent.identity.name = "outside-diff".to_owned();
+    assert!(visible_online_rows(&rows, &[absent]).is_err());
+}

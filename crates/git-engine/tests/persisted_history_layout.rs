@@ -1,14 +1,10 @@
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
-
 use git_engine::{IncrementalGraphLayout, layout_commits};
 use shared_types::{CommitNode, Signature};
+use std::collections::HashSet;
 
 const INDEX_CHUNK: usize = 8;
 const SMALL_FANOUT: usize = 512;
 const LARGE_FANOUT: usize = 8192;
-const MAX_FANOUT_TIME_SCALE: u32 = 48;
-const FANOUT_MEASUREMENT_REPETITIONS: usize = 7;
 
 fn node(sha: usize, parents: &[usize]) -> CommitNode {
     let signature = Signature {
@@ -27,35 +23,25 @@ fn node(sha: usize, parents: &[usize]) -> CommitNode {
     }
 }
 
-fn measure_fanout_layout(parent_count: usize) -> Duration {
+fn wide_fanout_layout_lane_candidates(parent_count: usize) -> usize {
     assert!(parent_count > 0);
     let parents = (0..parent_count).map(|index| format!("{index:040x}")).collect::<Vec<_>>();
     let mut nodes = Vec::with_capacity(parent_count + 1);
     nodes.push((format!("{:040x}", parent_count), parents.clone()));
     nodes.extend(parents.into_iter().map(|sha| (sha, Vec::new())));
     let mut layout = IncrementalGraphLayout::default();
-    let start = Instant::now();
     let (rows, edges) =
         layout.push_compact_batch(0, &nodes, &|_| Ok(true)).expect("wide history layout");
-    let elapsed = start.elapsed();
     assert_eq!(rows.len(), parent_count + 1);
     assert_eq!(edges.len(), parent_count);
     assert!(rows.iter().skip(1).enumerate().all(|(index, row)| row.lane == index));
-    elapsed
-}
-
-fn min_fanout_layout_duration(parent_count: usize) -> Duration {
-    (0..FANOUT_MEASUREMENT_REPETITIONS)
-        .map(|_| measure_fanout_layout(parent_count))
-        .min()
-        .expect("at least one fanout measurement")
+    layout.lane_candidates_examined()
 }
 
 #[test]
 fn wide_history_layout_scales_without_lane_scans() {
-    let small = min_fanout_layout_duration(SMALL_FANOUT);
-    let large = min_fanout_layout_duration(LARGE_FANOUT);
-    assert!(large < small * MAX_FANOUT_TIME_SCALE, "small: {small:?}, large: {large:?}");
+    assert_eq!(wide_fanout_layout_lane_candidates(SMALL_FANOUT), SMALL_FANOUT);
+    assert_eq!(wide_fanout_layout_lane_candidates(LARGE_FANOUT), LARGE_FANOUT);
 }
 
 fn persist(db: &store::StoreHandle, nodes: &[CommitNode], pin: Option<&str>) -> Option<Vec<usize>> {

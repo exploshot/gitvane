@@ -272,6 +272,44 @@ fn quoted_and_compound_credential_flags_are_rejected_on_tool_wires() {
 }
 
 #[test]
+fn segmented_credential_flags_and_benign_prefixes_on_tool_wires() {
+    let rejected = [
+        "run --api-key-file=secret-value",
+        "run --private-key-file secret-value",
+        "run --API-Key=secret-value",
+        "run --Token secret-value",
+        "run -- --access_token_file=secret-value",
+        "run -- --private_key_file secret-value",
+        "run --session-id secret-value",
+        "run --bearer-mode=secret-value",
+    ];
+    assert!(!rejected.is_empty());
+    for text in rejected {
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_err());
+    }
+
+    let benign = [
+        "run --keyboard=layout",
+        "run --author Alice",
+        "run '--author=Alice'",
+        "run --tokenizer=model",
+        "run -- --keyboard layout",
+    ];
+    assert!(!benign.is_empty());
+    for text in benign {
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_ok());
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_ok());
+    }
+}
+
+#[test]
 fn attached_short_credential_values_are_rejected_on_tool_wires() {
     let rejected = ["run -tx", "run -Tx", "run \"-tx\"", "run '-Tx'", "run `-tx`", "run -t'x'"];
     assert!(!rejected.is_empty());

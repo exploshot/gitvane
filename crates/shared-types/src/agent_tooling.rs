@@ -20,6 +20,7 @@ pub const SHA1_OID_HEX_BYTES: usize = 40;
 pub const SHA256_OID_HEX_BYTES: usize = 64;
 pub const MAX_PROPOSAL_DRAFT_REF_BYTES: usize = 256;
 pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
+    "KEY",
     "TOKEN",
     "SECRET",
     "PASSWORD",
@@ -29,6 +30,8 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
     "CREDENTIAL",
     "AUTH",
     "COOKIE",
+    "SESSION",
+    "BEARER",
 ];
 const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
 
@@ -305,11 +308,8 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     {
         return true;
     }
-    let normalized = normalized_credential_name(flag);
-    CREDENTIAL_MARKERS.contains(&normalized.as_str())
-        || flag
-            .split(['-', '_'])
-            .any(|part| CREDENTIAL_MARKERS.iter().any(|marker| part.eq_ignore_ascii_case(marker)))
+    flag.split(['-', '_'])
+        .any(|part| CREDENTIAL_MARKERS.iter().any(|marker| part.eq_ignore_ascii_case(marker)))
 }
 
 fn contains_credential_flag(value: &str) -> bool {
@@ -327,7 +327,9 @@ pub(crate) fn contains_credential_assignment(value: &str) -> bool {
             let key = &field[start..index];
             start = index + delimiter.len();
             let key = key.trim();
-            match key.split_whitespace().last() {
+            match key.split_whitespace().last().map(|token| {
+                token.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+            }) {
                 Some(flag) if flag.starts_with('-') => is_credential_flag(flag),
                 _ => contains_credential_marker(key),
             }

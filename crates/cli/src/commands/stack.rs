@@ -1019,7 +1019,7 @@ async fn land_preview(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = identity_path(repo_path).await?;
+    let canonical = identity_path(repo_path.clone()).await?;
     let store = open_store().await?;
     let stack = stack_commands::get_stack_impl(
         &STACK_SERVICES,
@@ -1037,6 +1037,7 @@ async fn land_preview(
             &store,
             provider.as_ref(),
             &canonical,
+            Path::new(&repo_path),
             &stack_id,
         )
     })
@@ -1057,6 +1058,7 @@ async fn land(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let preview = decode_land_confirmation(&confirm, &stack_id)?;
+    let identity = identity_path(repo_path_string(local)?).await?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let receipt = local
@@ -1065,6 +1067,7 @@ async fn land(
             gitvane_core::stack_land::confirm_stack_land_impl(
                 store,
                 provider.as_ref(),
+                &identity,
                 &canonical,
                 preview,
             )
@@ -1082,6 +1085,7 @@ async fn land_recover(
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let preview = decode_land_confirmation(&confirm, &stack_id)?;
+    let identity = identity_path(repo_path_string(local)?).await?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
     let receipt = local
@@ -1090,6 +1094,7 @@ async fn land_recover(
             gitvane_core::stack_land::recover_stack_land_impl(
                 store,
                 provider.as_ref(),
+                &identity,
                 &canonical,
                 preview,
             )

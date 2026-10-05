@@ -1,8 +1,10 @@
 use gitvane_core::stack_convert::stack_to_stored;
 use gitvane_core::stack_land::{
-    StackLandProvider, StackLandState, confirm_with_provider, land_with_provider,
-    preview_with_provider, recover_with_provider, recover_with_store,
+    StackLandProvider, StackLandState, confirm_stack_land_impl, confirm_with_provider,
+    land_with_provider, preview_stack_land_impl, preview_with_provider, recover_stack_land_impl,
+    recover_with_provider, recover_with_store,
 };
+use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use providers::contract::dto::{
     BranchAnchor, ChangeRequest, ChangeRequestState, NativeStackMembership, ProviderStack,
     WriteOutcome,
@@ -16,6 +18,7 @@ use shared_types::{
     StackProviderBinding,
 };
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const TRUNK: &str = "main";
@@ -30,6 +33,8 @@ const TIMESTAMP: i64 = 1_700_000_000;
 const FIRST_REQUEST_WRITE_COUNT: usize = 2;
 const FAST_FORWARD_RECOVERY_WRITE_COUNT: usize = 7;
 const UNKNOWN_TIP_OID: &str = "ffffffffffffffffffffffffffffffffffffffff";
+const LINKED_WORKTREE: &str = "linked-land";
+const UNEXPECTED_CONNECTION: &str = "unbound stack requested a provider connection";
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -573,6 +578,140 @@ async fn stored_fixture(fixture: &Fixture) -> Arc<store::SqlStore> {
         .await
         .unwrap();
     store
+}
+
+struct UnboundProvider;
+
+impl SubmissionProvider for UnboundProvider {
+    fn accounts(
+        &self,
+    ) -> gitvane_core::provider_commands::ProviderFuture<
+        '_,
+        shared_types::provider::ProviderAccountListing,
+    > {
+        Box::pin(async {
+            Ok(shared_types::provider::ProviderAccountListing {
+                accounts: Vec::new(),
+                unavailable: Vec::new(),
+            })
+        })
+    }
+
+    fn connection<'a>(
+        &'a self,
+        _id: &'a str,
+    ) -> gitvane_core::provider_commands::ProviderFuture<'a, Arc<dyn SubmissionConnection>> {
+        Box::pin(async { Err(Error::Validation { reason: UNEXPECTED_CONNECTION.to_owned() }) })
+    }
+
+    fn report_credential_warning(&self, warning: String) {
+        panic!("unexpected credential warning: {warning}");
+    }
+}
+
+fn linked_worktree_path(fixture: &Fixture) -> PathBuf {
+    let branch = fixture.repository.find_reference("refs/heads/main").unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(&branch));
+    let path = fixture.directory.path().join(LINKED_WORKTREE);
+    fixture.repository.worktree(LINKED_WORKTREE, &path, Some(&options)).unwrap();
+    path
+}
+
+fn entry_fixture() -> Fixture {
+    let mut fixture = fixture();
+    let path = fixture.directory.path().to_str().unwrap();
+    fixture.stack.repository_identity =
+        git_engine::repository_identity(path).unwrap().to_str().unwrap().to_owned();
+    fixture
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preview_entry_uses_main_and_linked_working_directories() {
+    let mut fixture = entry_fixture();
+    for node in &mut fixture.stack.nodes {
+        node.provider_binding = None;
+    }
+    let linked = linked_worktree_path(&fixture);
+    let store = stored_fixture(&fixture).await;
+    let identity = PathBuf::from(&fixture.stack.repository_identity);
+    for working in [fixture.directory.path(), linked.as_path()] {
+        let store = Arc::clone(&store);
+        let identity = identity.clone();
+        let working = working.to_path_buf();
+        let stack_id = fixture.stack.id.as_str().to_owned();
+        let error = tokio::task::spawn_blocking(move || {
+            preview_stack_land_impl(&store, &UnboundProvider, &identity, &working, &stack_id)
+                .unwrap_err()
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            error,
+            Error::Stack { reason: StackRejection::LandBindingMissing { .. } }
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn confirm_entry_uses_main_and_linked_working_directories() {
+    let mut fixture = entry_fixture();
+    let plan = preview(&fixture, &FakeProvider::new(&fixture.stack, None));
+    for node in &mut fixture.stack.nodes {
+        node.provider_binding = None;
+    }
+    let linked = linked_worktree_path(&fixture);
+    let store = stored_fixture(&fixture).await;
+    let identity = PathBuf::from(&fixture.stack.repository_identity);
+    for working in [fixture.directory.path(), linked.as_path()] {
+        let store = Arc::clone(&store);
+        let identity = identity.clone();
+        let working = working.to_path_buf();
+        let plan = plan.clone();
+        let error = tokio::task::spawn_blocking(move || {
+            confirm_stack_land_impl(store, &UnboundProvider, &identity, &working, plan).unwrap_err()
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            error,
+            Error::Stack { reason: StackRejection::LandBindingMissing { .. } }
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn land_entries_refuse_a_foreign_working_repository_identity() {
+    let fixture = entry_fixture();
+    let foreign = tempfile::tempdir().unwrap();
+    git2::Repository::init(foreign.path()).unwrap();
+    let store = stored_fixture(&fixture).await;
+    let identity = PathBuf::from(&fixture.stack.repository_identity);
+    let plan = preview(&fixture, &FakeProvider::new(&fixture.stack, None));
+    let foreign_path = foreign.path().to_path_buf();
+    let stack_id = fixture.stack.id.as_str().to_owned();
+    let errors = tokio::task::spawn_blocking(move || {
+        let preview =
+            preview_stack_land_impl(&store, &UnboundProvider, &identity, &foreign_path, &stack_id);
+        let confirm = confirm_stack_land_impl(
+            Arc::clone(&store),
+            &UnboundProvider,
+            &identity,
+            &foreign_path,
+            plan.clone(),
+        );
+        let recover =
+            recover_stack_land_impl(store, &UnboundProvider, &identity, &foreign_path, plan);
+        [preview.err(), confirm.err(), recover.err()]
+    })
+    .await
+    .unwrap();
+    for error in errors {
+        assert!(matches!(
+            error,
+            Some(Error::Stack { reason: StackRejection::RepositoryIdentityMismatch { .. } })
+        ));
+    }
 }
 
 async fn stored_preview(

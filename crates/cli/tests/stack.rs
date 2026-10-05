@@ -29,6 +29,8 @@ const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
 const BUSY_EXIT: i32 = 6;
 const CONFIRMATION_VERSION: u32 = 1;
+const LAND_TOKEN_ENV: &str = "GV_LAND_TEST_TOKEN";
+const LAND_LINKED_WORKTREE: &str = "linked-land";
 
 struct NoCancellation;
 
@@ -1007,6 +1009,155 @@ fn land_preview_refuses_an_empty_stack_before_provider_setup() {
     assert_ne!(exit, 0, "{reply}");
     assert_failure(&reply, "stack", "refused");
     assert!(reply["message"].as_str().unwrap().contains("no nodes"));
+}
+
+fn linked_land_fixture() -> (StackedFixture, std::path::PathBuf) {
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    let stacked = stacked_fixture();
+    stacked.fixture.repo.remote("origin", "https://github.com/owner/repo.git").unwrap();
+    let tip =
+        stacked.fixture.repo.refname_to_id(&format!("refs/heads/{}", stacked.node_branch)).unwrap();
+    stacked
+        .fixture
+        .repo
+        .reference(
+            &format!("refs/remotes/origin/{}", stacked.trunk_branch),
+            tip,
+            true,
+            "fixture trunk",
+        )
+        .unwrap();
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    let sql = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    store::put_provider_profile(&sql, &profile).unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).unwrap();
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let registration = store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").unwrap(),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "1".to_owned(),
+        credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+        login: Some("tester".to_owned()),
+        remote_repository_id: "42".to_owned(),
+        display_name: "owner/repo".to_owned(),
+        full_path: "owner/repo".to_owned(),
+    };
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(sql.register_pull_request_cache(registration))
+        .unwrap();
+    drop(sql);
+    let head = stacked.fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let branch = stacked.fixture.repo.branch(LAND_LINKED_WORKTREE, &head, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked = stacked.fixture.temp.path().join(LAND_LINKED_WORKTREE);
+    stacked.fixture.repo.worktree(LAND_LINKED_WORKTREE, &linked, Some(&options)).unwrap();
+    drop(options);
+    drop(branch);
+    drop(head);
+    (stacked, linked)
+}
+
+fn json_land_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(arguments)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
+        .env(LAND_TOKEN_ENV, "fixture-token")
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+#[test]
+fn land_commands_use_main_and_linked_working_directories() {
+    let (stacked, linked) = linked_land_fixture();
+    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let tip =
+        stacked.fixture.repo.refname_to_id(&format!("refs/heads/{}", stacked.node_branch)).unwrap();
+    let preview = serde_json::json!({
+        "stackId": stacked.stack_id,
+        "repositoryIdentity": identity.to_str().unwrap(),
+        "remoteName": "origin",
+        "trunkBranch": stacked.trunk_branch,
+        "trunkTipOid": tip.to_string(),
+        "requestsBottomToTop": [],
+    });
+    let token = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(
+            &serde_json::json!({"version": CONFIRMATION_VERSION, "preview": preview}),
+        )
+        .unwrap(),
+    );
+    for working in [stacked.fixture.path.as_path(), linked.as_path()] {
+        let (exit, reply) = json_land_data(
+            stacked.data_dir.path(),
+            working,
+            &["stack", "land-preview", stacked.stack_id.as_str(), "--token-env", LAND_TOKEN_ENV],
+        );
+        assert_ne!(exit, 0, "{reply}");
+        assert_failure(&reply, "stack", "refused");
+        assert!(reply["message"].as_str().unwrap().contains("no provider pull request"));
+        let (exit, reply) = json_land_data(
+            stacked.data_dir.path(),
+            working,
+            &[
+                "stack",
+                "land",
+                stacked.stack_id.as_str(),
+                "--confirm",
+                &token,
+                "--token-env",
+                LAND_TOKEN_ENV,
+            ],
+        );
+        assert_ne!(exit, 0, "{reply}");
+        assert_failure(&reply, "stack", "refused");
+        assert!(reply["message"].as_str().unwrap().contains("no provider pull request"));
+        let (exit, reply) = json_land_data(
+            stacked.data_dir.path(),
+            working,
+            &[
+                "stack",
+                "land-recover",
+                stacked.stack_id.as_str(),
+                "--confirm",
+                &token,
+                "--token-env",
+                LAND_TOKEN_ENV,
+            ],
+        );
+        assert_ne!(exit, 0, "{reply}");
+        assert_failure(&reply, "stack", "refused");
+        assert!(reply["message"].as_str().unwrap().contains("no longer matches"));
+    }
 }
 
 #[test]

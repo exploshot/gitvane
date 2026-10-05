@@ -178,6 +178,30 @@ fn path_string(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })
 }
 
+fn validate_repository_identity(
+    stack: &Stack,
+    identity: &str,
+    repo_path: &str,
+    command: &str,
+) -> Result<()> {
+    if stack.repository_identity != identity {
+        return Err(rejection(StackRejection::RepositoryIdentityMismatch {
+            command: command.to_owned(),
+            expected: identity.to_owned(),
+            actual: stack.repository_identity.clone(),
+        }));
+    }
+    let working_identity = path_string(&git_engine::repository_identity(repo_path)?)?;
+    if working_identity != stack.repository_identity {
+        return Err(rejection(StackRejection::RepositoryIdentityMismatch {
+            command: command.to_owned(),
+            expected: stack.repository_identity.clone(),
+            actual: working_identity,
+        }));
+    }
+    Ok(())
+}
+
 fn request_matches(plan: &StackLandRequest, request: &ChangeRequest) -> bool {
     request.number == plan.binding.change_request_number
         && request.source.ref_name == plan.branch_name
@@ -710,18 +734,14 @@ pub fn preview_stack_land_impl(
     store: &store::SqlStore,
     provider: &dyn SubmissionProvider,
     canonical: &Path,
+    working_path: &Path,
     stack_id: &str,
 ) -> Result<StackLandPreview> {
-    let repo_path = path_string(canonical)?;
-    let stack = block_on(load_stack(store, &repo_path, stack_id))?;
+    let identity = path_string(canonical)?;
+    let repo_path = path_string(working_path)?;
+    let stack = block_on(load_stack(store, &identity, stack_id))?;
+    validate_repository_identity(&stack, &identity, &repo_path, PREVIEW_COMMAND)?;
     ensure_nonempty(&stack)?;
-    if stack.repository_identity != repo_path {
-        return Err(rejection(StackRejection::RepositoryIdentityMismatch {
-            command: PREVIEW_COMMAND.to_owned(),
-            expected: repo_path,
-            actual: stack.repository_identity,
-        }));
-    }
     let repositories = block_on(bound_repositories(store, provider, &stack))?;
     let remote =
         crate::stack_submission::submission_push_remote(&repo_path, &stack, &repositories)?;
@@ -731,7 +751,7 @@ pub fn preview_stack_land_impl(
         &remote,
         &ConnectedStackLandProvider::new(repositories),
     )?;
-    preview.store_revision = Some(block_on(store.stack_revision(repo_path))?);
+    preview.store_revision = Some(block_on(store.stack_revision(identity))?);
     Ok(preview)
 }
 
@@ -739,16 +759,19 @@ pub fn confirm_stack_land_impl(
     store: Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
     canonical: &Path,
+    working_path: &Path,
     preview: StackLandPreview,
 ) -> Result<StackLandReceipt> {
-    let repo_path = path_string(canonical)?;
-    let stack = block_on(load_stack(&store, &repo_path, preview.stack_id.as_str()))?;
+    let identity = path_string(canonical)?;
+    let repo_path = path_string(working_path)?;
+    let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
+    validate_repository_identity(&stack, &identity, &repo_path, CONFIRM_COMMAND)?;
     ensure_nonempty(&stack)?;
     if stack.repository_identity != preview.repository_identity {
         return Err(rejection(StackRejection::RepositoryIdentityMismatch {
             command: CONFIRM_COMMAND.to_owned(),
-            expected: repo_path,
-            actual: stack.repository_identity,
+            expected: identity,
+            actual: preview.repository_identity,
         }));
     }
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
@@ -756,7 +779,7 @@ pub fn confirm_stack_land_impl(
         crate::stack_submission::submission_push_remote(&repo_path, &stack, &repositories)?;
     let connected = ConnectedStackLandProvider::new(repositories);
     let mut current = preview_with_provider(&repo_path, &stack, &remote, &connected)?;
-    current.store_revision = Some(block_on(store.stack_revision(repo_path))?);
+    current.store_revision = Some(block_on(store.stack_revision(identity))?);
     if current != preview {
         return Err(rejection(StackRejection::LandPreviewStale {
             stack_id: preview.stack_id.as_str().to_owned(),
@@ -769,17 +792,18 @@ pub fn recover_stack_land_impl(
     store: Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
     canonical: &Path,
+    working_path: &Path,
     preview: StackLandPreview,
 ) -> Result<StackLandReceipt> {
-    let repo_path = path_string(canonical)?;
-    let stack = block_on(load_stack(&store, &repo_path, preview.stack_id.as_str()))?;
-    if stack.repository_identity != preview.repository_identity
-        || repo_path != preview.repository_identity
-    {
+    let identity = path_string(canonical)?;
+    let repo_path = path_string(working_path)?;
+    let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
+    validate_repository_identity(&stack, &identity, &repo_path, RECOVER_COMMAND)?;
+    if stack.repository_identity != preview.repository_identity {
         return Err(rejection(StackRejection::RepositoryIdentityMismatch {
             command: RECOVER_COMMAND.to_owned(),
-            expected: repo_path,
-            actual: stack.repository_identity,
+            expected: identity,
+            actual: preview.repository_identity,
         }));
     }
     let already_landed = stack.nodes.is_empty()

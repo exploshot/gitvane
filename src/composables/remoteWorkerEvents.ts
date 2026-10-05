@@ -42,6 +42,7 @@ export function isWorkerOutput(value: unknown): value is RemoteWorkerOutputEvent
     && (update.stream === 'stdout' || update.stream === 'stderr') && typeof update.text === 'string'
     && update.text.length > 0 && workerBytes(update.text) <= WORKER_LIMITS.frameBytes
   if (update.kind === 'truncated') return keys(update, ['kind', 'droppedBytes']) && integer(update.droppedBytes) && update.droppedBytes > 0
+  if (update.kind === 'frameLimitExceeded') return keys(update, ['kind'])
   if (update.kind !== 'finished' || !keys(update, ['kind', 'outcome']) || !record(update.outcome)) return false
   const outcome = update.outcome
   if (outcome.kind === 'exited') return keys(outcome, ['kind', 'code']) && integer(outcome.code) && outcome.code <= 255

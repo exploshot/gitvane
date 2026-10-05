@@ -74,6 +74,22 @@ it('acknowledgement failure retires output and closes the owned native connectio
   wrapper.unmount()
 })
 
+it('delivers frame limit evidence without retiring the subscription', async () => {
+  const workers = useRemoteWorkersStore()
+  const receive = vi.spyOn(workers, 'receive').mockReturnValue(true)
+  mocks.subscribe.mockResolvedValue({ status: 'ok', data: { id: 13, unacknowledgedLimit: 64 } })
+  const wrapper = mount(Host)
+  await flushPromises()
+  const evidence = { ...frame(1), update: { kind: 'frameLimitExceeded' } }
+  mocks.channels[0]!.onmessage(evidence)
+  await flushPromises()
+  expect(receive).toHaveBeenCalledWith(evidence)
+  expect(mocks.acknowledge).toHaveBeenLastCalledWith(13, 1)
+  expect(workers.ready).toBe(true)
+  expect(mocks.close).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
 it('bounds pre-readiness frames and does not revive a failed subscription', async () => {
   let ready!: (value: unknown) => void
   mocks.subscribe.mockImplementation(() => new Promise(resolve => { ready = resolve }))

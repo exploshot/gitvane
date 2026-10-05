@@ -385,12 +385,13 @@ async fn empty_frame_limit_evidence_reaches_run_output() {
         stream.recv().await.expect("frame limit"),
         Some(RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded))
     );
-    assert_eq!(
-        stream.recv().await.expect("exit"),
-        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-            GuestExit::Lost
-        ))))
-    );
+    assert!(matches!(
+        stream.recv().await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        })
+    ));
 }
 
 #[tokio::test]

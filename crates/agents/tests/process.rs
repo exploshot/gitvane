@@ -204,6 +204,7 @@ fn has_wait_error(error: &WorkerError) -> bool {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn has_retention_timeout(error: &WorkerError) -> bool {
     match error {
         WorkerError::ProcessGroupRetentionTimedOut => true,

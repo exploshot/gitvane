@@ -187,6 +187,8 @@ fn secret_bearing_run_text_is_rejected_on_both_wire_boundaries() {
         "client_SECRET=secret-value",
         "account_CREDENTIAL=secret-value",
         "internal_AUTH=secret-value",
+        "Cookie: session=abc",
+        "Set-Cookie: session=abc",
         "note: export GITHUB_TOKEN=secret-value",
     ];
     assert!(secrets.len() >= 5);

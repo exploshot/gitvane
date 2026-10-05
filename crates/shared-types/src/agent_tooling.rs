@@ -3,6 +3,7 @@ use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{Error, Result};
 use specta::Type;
+use std::io::{self, Write};
 
 pub const MAX_TOOL_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CLI_SESSION_ID_BYTES: usize = 256;
@@ -18,16 +19,16 @@ pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_B
 pub const SHA1_OID_HEX_BYTES: usize = 40;
 pub const SHA256_OID_HEX_BYTES: usize = 64;
 pub const MAX_PROPOSAL_DRAFT_REF_BYTES: usize = 256;
-const CREDENTIAL_MARKERS: &[&str] = &[
+pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
     "TOKEN",
     "SECRET",
     "PASSWORD",
     "PASSWD",
-    "API_KEY",
     "APIKEY",
-    "PRIVATE_KEY",
+    "PRIVATEKEY",
     "CREDENTIAL",
     "AUTH",
+    "COOKIE",
 ];
 
 fn invalid(field: &'static str) -> Error {
@@ -271,22 +272,31 @@ fn valid_tool_path(value: &str) -> bool {
         && value.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn contains_secret_assignment(value: &str) -> bool {
+fn contains_credential_marker(value: &str) -> bool {
+    let normalized: String = value
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|byte| char::from(byte.to_ascii_uppercase()))
+        .collect();
+    CREDENTIAL_MARKERS.iter().any(|marker| normalized.contains(*marker))
+}
+
+pub(crate) fn is_credential_flag(value: &str) -> bool {
+    value.starts_with('-') && !value.contains('=') && contains_credential_marker(value)
+}
+
+pub(crate) fn contains_credential_assignment(value: &str) -> bool {
     value.split([',', '\n', '{', '}']).any(|field| {
         let mut start = 0;
         field.match_indices([':', '=']).any(|(index, delimiter)| {
             let key = &field[start..index];
             start = index + delimiter.len();
-            let normalized_key: String = key
-                .bytes()
-                .filter(u8::is_ascii_alphanumeric)
-                .map(|byte| char::from(byte.to_ascii_uppercase()))
-                .collect();
-            CREDENTIAL_MARKERS.iter().any(|marker| {
-                let normalized_marker: String =
-                    marker.bytes().filter(u8::is_ascii_alphanumeric).map(char::from).collect();
-                normalized_key.contains(normalized_marker.as_str())
-            })
+            let key = key.trim();
+            if key.starts_with('-') {
+                is_credential_flag(key)
+            } else {
+                contains_credential_marker(key)
+            }
         })
     })
 }
@@ -295,7 +305,7 @@ pub(crate) fn valid_tool_text(value: &str, max_bytes: usize, allow_empty: bool) 
     (allow_empty && value.is_empty() || !value.trim().is_empty())
         && value.len() <= max_bytes
         && !value.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
-        && !contains_secret_assignment(value)
+        && !contains_credential_assignment(value)
 }
 
 pub(crate) fn valid_tool_oid(value: &str) -> bool {
@@ -660,11 +670,46 @@ pub enum ToolResult {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolCallOutput {
     pub content: ToolResult,
     pub is_error: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireToolCallOutput {
+    content: ToolResult,
+    is_error: bool,
+}
+
+struct PayloadCounter {
+    written: usize,
+}
+
+impl Write for PayloadCounter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_TOOL_PAYLOAD_BYTES - self.written {
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        self.written += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for ToolCallOutput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let wire = WireToolCallOutput::deserialize(deserializer)?;
+        let output = Self { content: wire.content, is_error: wire.is_error };
+        let mut counter = PayloadCounter { written: 0 };
+        serde_json::to_writer(&mut counter, &output).map_err(D::Error::custom)?;
+        Ok(output)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

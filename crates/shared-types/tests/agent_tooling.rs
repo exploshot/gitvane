@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
-use shared_types::agent_tooling::MAX_PROPOSAL_DRAFT_REF_BYTES;
+use shared_types::agent_tooling::{
+    MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
+};
 use shared_types::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal,
     McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
@@ -237,6 +239,36 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
 }
 
 #[test]
+fn cookie_headers_are_rejected_in_tool_wire_text() {
+    fn assert_rejected(header: &str) {
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": header}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": header}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_err());
+    }
+    assert_rejected("Cookie: session=abc");
+    assert_rejected("Set-Cookie: session=abc");
+}
+
+#[test]
+fn escaped_patch_wire_payload_is_bounded() {
+    const JSON_NEWLINE_BYTES: usize = 2;
+    let mut wire =
+        json!({"content": {"kind": "commit_diff", "data": {"patch": ""}}, "isError": false});
+    let fixed_bytes = wire.to_string().len();
+    let fitting_newlines = (MAX_TOOL_PAYLOAD_BYTES - fixed_bytes) / JSON_NEWLINE_BYTES;
+    assert!(fitting_newlines + 1 <= MAX_TOOL_PATCH_BYTES);
+    wire["content"]["data"]["patch"] = json!("\n".repeat(fitting_newlines));
+    assert!(wire.to_string().len() <= MAX_TOOL_PAYLOAD_BYTES);
+    assert!(serde_json::from_str::<ToolCallOutput>(&wire.to_string()).is_ok());
+    wire["content"]["data"]["patch"] = json!("\n".repeat(fitting_newlines + 1));
+    assert!(wire.to_string().len() > MAX_TOOL_PAYLOAD_BYTES);
+    assert!(serde_json::from_str::<ToolCallOutput>(&wire.to_string()).is_err());
+    assert!(serde_json::from_value::<ToolCallOutput>(wire).is_err());
+}
+
+#[test]
 fn proposal_and_draft_result_ids_reject_non_reference_text() {
     let valid_id = "a_Z-09";
     let valid = AgentProposalDraftRef::new(valid_id.to_owned()).unwrap();
@@ -255,7 +287,8 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
         ("commit_proposal", "proposal_id"),
         ("conflict_proposal", "proposal_id"),
     ];
-    assert!(variants.len() >= 3);
+    let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
+    assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
     for (kind, field) in variants {
         let mut wire = json!({"content": {"kind": kind, "data": {}}, "isError": false});
         wire["content"]["data"][field] = json!(valid_id);

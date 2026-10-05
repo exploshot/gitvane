@@ -19,10 +19,11 @@ use git_engine::{
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
-    RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunReplay,
+    AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    validate_agent_run_repository_path,
 };
 use shared_types::agent_tooling::{AgentRole, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::SessionDescription;
@@ -729,6 +730,7 @@ impl RunServices {
             worktree_handle,
             owner,
             task: prepared.task_ref.clone(),
+            input: AgentRunInput::new(BoundedText::new(prepared.task_ref.clone())?, Vec::new())?,
             timing: self.launch.timing(),
             launch,
             guest_mcp,

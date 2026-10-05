@@ -1,0 +1,362 @@
+use agents::microvm::protocol::{
+    FrameLimits, GuestChannel, GuestFrame, HOST_NONCE_BYTES, StdioChannel,
+};
+use agents::{
+    AgentRunFuture, AgentRunner, LeaseResult, LeaseService, MicroVmBackendHandle,
+    RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame, RunnerExitEvidence,
+    RunnerLiveness, RunnerOutputFrame, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority,
+};
+use git_engine::AgentWorktreeIdentity;
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
+};
+use shared_types::microvm::{
+    EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent, TeardownReport,
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+
+const FIRST_INPUT: &str = "review one";
+const SECOND_INPUT: &str = "review two";
+const STDOUT: &[u8] = b"output survives";
+const STDERR: &[u8] = b"diagnostic";
+const FIRST_SEQUENCE: u64 = 1;
+const SECOND_SEQUENCE: u64 = 2;
+const THIRD_SEQUENCE: u64 = 3;
+const RUN_FENCE: u64 = 1;
+const RUN_ATTEMPT: u64 = 1;
+const RUN_CAPACITY: usize = 1;
+const EVENT_CAPACITY: usize = 4;
+const OUTPUT_CAPACITY: usize = 4;
+const EXIT_CODE: i32 = 0;
+const OVERSIZE_INCREMENT: usize = 1;
+const MALFORMED_RUN_BYTE: u8 = 4;
+const DURATION: Duration = Duration::from_secs(10);
+const HEARTBEAT: Duration = Duration::from_secs(1);
+const EXECUTABLE: &str = "/bin/sh";
+const OWNER: &str = "agent";
+const TASK: &str = "task";
+
+struct Authority(PathBuf);
+
+impl WorktreeAuthority for Authority {
+    fn canonical_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn common_repository_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn validate(&self) -> LeaseResult<()> {
+        Ok(())
+    }
+
+    fn validate_directory(&self, directory: &std::fs::File) -> LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
+}
+
+fn input(text: &str) -> AgentRunInput {
+    AgentRunInput::new(BoundedText::new(text.to_owned()).expect("bounded input"), Vec::new())
+        .expect("run input")
+}
+
+fn context(path: &Path, text: &str, id: u8) -> RunContext {
+    let path = path.canonicalize().expect("canonical worktree");
+    let service = Arc::new(
+        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let worktree_handle =
+        service.register_worktree(Arc::new(Authority(path.clone()))).expect("worktree handle");
+    RunContext {
+        run_id: AgentRunId::from_bytes([id; 16]),
+        attempt: RunAttempt::new(RUN_ATTEMPT),
+        worktree: AgentWorktreeIdentity {
+            repository_id: path.to_str().expect("repository path").to_owned(),
+            worktree_id: WorktreeId::from_bytes([id; 16]),
+            canonical_path: path.clone(),
+            admin_identity: TASK.to_owned(),
+        },
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(RUN_FENCE).expect("fence"),
+        repository_path: path.to_str().expect("repository path").to_owned(),
+        worktree_handle,
+        owner: OWNER.to_owned(),
+        task: TASK.to_owned(),
+        input: input(text),
+        timing: WorkerTiming { ttl: DURATION, heartbeat_interval: HEARTBEAT },
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(EXECUTABLE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: DURATION,
+                termination_grace: HEARTBEAT,
+                drain_deadline: HEARTBEAT,
+                output_updates: OUTPUT_CAPACITY,
+            },
+        },
+    }
+}
+
+struct FakeBackend {
+    run_id: AgentRunId,
+    status: watch::Sender<RunnerLiveness>,
+    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
+}
+
+impl MicroVmBackendHandle for FakeBackend {
+    fn session_id(&self) -> MicroVmSessionId {
+        MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
+        self.events.lock().expect("events lock").take().ok_or(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    }
+
+    fn cancel(&self) {
+        self.status.send_replace(RunnerLiveness::Fenced);
+    }
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        self.status.send_replace(RunnerLiveness::Fenced);
+        let session_id = self.session_id();
+        Box::pin(async move {
+            Ok(TeardownReport {
+                session_id,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+}
+
+fn fake_handle(id: u8) -> (RunHandle, mpsc::Sender<SessionEvent>) {
+    let (handle, sender, _status) = fake_handle_with_status(id);
+    (handle, sender)
+}
+
+fn fake_handle_with_status(
+    id: u8,
+) -> (RunHandle, mpsc::Sender<SessionEvent>, watch::Sender<RunnerLiveness>) {
+    let run_id = AgentRunId::from_bytes([id; 16]);
+    let (status, _) = watch::channel(RunnerLiveness::Alive);
+    let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
+    let backend =
+        FakeBackend { run_id, status: status.clone(), events: Mutex::new(Some(receiver)) };
+    let handle = RunHandle::micro_vm(run_id, RunAttempt::new(RUN_ATTEMPT), Box::new(backend))
+        .expect("run handle");
+    (handle, sender, status)
+}
+
+struct RecordingRunner(Arc<Mutex<Vec<AgentRunInput>>>);
+
+impl AgentRunner for RecordingRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let received = Arc::clone(&self.0);
+        Box::pin(async move {
+            received.lock().expect("recording lock").push(context.input);
+            let (handle, _sender) = fake_handle(context.run_id.bytes()[0]);
+            Ok(handle)
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+#[tokio::test]
+async fn fake_runner_receives_two_distinct_bounded_inputs() {
+    let first = tempfile::tempdir().expect("first worktree");
+    let second = tempfile::tempdir().expect("second worktree");
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let runner = RecordingRunner(Arc::clone(&received));
+    let _first = runner.start(context(first.path(), FIRST_INPUT, 1)).await.expect("first run");
+    let _second = runner.start(context(second.path(), SECOND_INPUT, 2)).await.expect("second run");
+    let inputs = received.lock().expect("recording lock");
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0].instructions().as_str(), FIRST_INPUT);
+    assert_eq!(inputs[1].instructions().as_str(), SECOND_INPUT);
+}
+
+#[tokio::test]
+async fn output_survives_until_taken_and_read() {
+    let (handle, sender) = fake_handle(3);
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: FIRST_SEQUENCE,
+            bytes: EventBytes::try_from(STDOUT.to_vec()).expect("stdout"),
+        })
+        .await
+        .expect("send output");
+    let mut stream = handle.take_output().await.expect("take output");
+    assert!(handle.take_output().await.is_err());
+    assert_eq!(
+        stream.recv().await.expect("read output"),
+        Some(RunnerOutputFrame::Stdout(EventBytes::try_from(STDOUT.to_vec()).expect("stdout")))
+    );
+}
+
+#[tokio::test]
+async fn malformed_and_oversized_frames_fail() {
+    let (handle, sender) = fake_handle(MALFORMED_RUN_BYTE);
+    sender
+        .send(SessionEvent::Stderr {
+            sequence: FIRST_SEQUENCE,
+            bytes: EventBytes::try_from(STDERR.to_vec()).expect("stderr"),
+        })
+        .await
+        .expect("send stderr");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: FIRST_SEQUENCE,
+            bytes: EventBytes::try_from(STDOUT.to_vec()).expect("stdout"),
+        })
+        .await
+        .expect("send malformed sequence");
+    let mut stream = handle.take_output().await.expect("take output");
+    assert!(matches!(stream.recv().await, Ok(Some(RunnerOutputFrame::Stderr(_)))));
+    assert!(matches!(
+        stream.recv().await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        })
+    ));
+    assert!(EventBytes::try_from(vec![0; MAX_SESSION_EVENT_BYTES + OVERSIZE_INCREMENT]).is_err());
+    assert!(
+        GuestFrame::new(
+            GuestChannel::Stdio(StdioChannel::Stdout),
+            MicroVmSessionId::try_from(AgentRunId::from_bytes([MALFORMED_RUN_BYTE; 16]).to_hex())
+                .expect("session id"),
+            [0; HOST_NONCE_BYTES],
+            FIRST_SEQUENCE,
+            vec![0; MAX_SESSION_EVENT_BYTES + OVERSIZE_INCREMENT],
+            FrameLimits::default(),
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn cancellation_closes_stream_with_terminal_evidence() {
+    let (handle, _sender) = fake_handle(5);
+    let mut stream = handle.take_output().await.expect("take output");
+    drop(handle);
+    assert_eq!(
+        stream.recv().await.expect("terminal"),
+        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Fenced))
+    );
+    assert_eq!(stream.recv().await.expect("closed"), None);
+}
+
+#[tokio::test]
+async fn control_frames_and_terminal_exit_remain_observable() {
+    let (handle, sender) = fake_handle(6);
+    sender
+        .send(SessionEvent::OutputTruncated { sequence: FIRST_SEQUENCE, dropped_bytes: 1 })
+        .await
+        .expect("send control");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: SECOND_SEQUENCE,
+            bytes: EventBytes::try_from(STDOUT.to_vec()).expect("stdout"),
+        })
+        .await
+        .expect("send stdout");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: EXIT_CODE },
+        })
+        .await
+        .expect("send exit");
+    let mut stream = handle.take_output().await.expect("take output");
+    assert_eq!(
+        stream.recv().await.expect("control"),
+        Some(RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes: 1 }))
+    );
+    assert!(matches!(stream.recv().await, Ok(Some(RunnerOutputFrame::Stdout(_)))));
+    assert_eq!(
+        stream.recv().await.expect("exit"),
+        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: EXIT_CODE }
+        ))))
+    );
+    assert_eq!(stream.recv().await.expect("closed"), None);
+}
+
+#[tokio::test]
+async fn terminal_status_survives_a_full_output_queue() {
+    let (handle, sender, status) = fake_handle_with_status(7);
+    for sequence in FIRST_SEQUENCE..FIRST_SEQUENCE + EVENT_CAPACITY as u64 {
+        sender
+            .send(SessionEvent::Stdout {
+                sequence,
+                bytes: EventBytes::try_from(STDOUT.to_vec()).expect("stdout"),
+            })
+            .await
+            .expect("send output");
+    }
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: EXIT_CODE,
+    })));
+    let mut stream = handle.take_output().await.expect("take output");
+    let mut received = 0;
+    while received < EVENT_CAPACITY {
+        assert!(matches!(stream.recv().await, Ok(Some(RunnerOutputFrame::Stdout(_)))));
+        received += 1;
+    }
+    assert_eq!(received, EVENT_CAPACITY);
+    assert_eq!(
+        stream.recv().await.expect("terminal"),
+        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: EXIT_CODE }
+        ))))
+    );
+    assert_eq!(stream.recv().await.expect("closed"), None);
+}

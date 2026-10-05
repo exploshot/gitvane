@@ -2282,6 +2282,7 @@ impl AgentRunner for MicroVmRunner {
         let services = self.services.clone().for_session();
         let selected_cli_profile = self.selected_cli_profile.clone();
         Box::pin(async move {
+            context.input.validate()?;
             if context.required_isolation != IsolationClass::MicroVm {
                 return Err(refused(
                     MicroVmStage::Preflight,
@@ -2343,6 +2344,12 @@ impl AgentRunner for MicroVmRunner {
             } else {
                 None
             };
+            let input = serde_json::to_vec(&context.input)
+                .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
+            for chunk in input.chunks(FrameLimits::default().max_payload_bytes()) {
+                session.write_stdin(chunk).await?;
+            }
+            session.close_stdin().await?;
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;
             let mut events = handle.take_micro_vm_events()?;
             tokio::spawn(async move { while events.recv().await.is_some() {} });

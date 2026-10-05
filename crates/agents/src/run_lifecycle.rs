@@ -7,26 +7,166 @@ use git_engine::{
     inspect_agent_worktree, remove_clean_agent_worktree, repository_identity,
 };
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmStage, Result, WorkerError,
+    AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmRefusal, MicroVmStage, Result,
+    WorkerError,
 };
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
+    RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
-    GuestExit, MicroVmSessionId, SessionEvent, TeardownReport, TeardownResidue,
+    EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
+    TeardownReport, TeardownResidue,
 };
 use shared_types::remote_workers::WorkerOutcome;
+use shared_types::remote_workers::{WorkerOutputUpdate, WorkerStream, WorkerTaskInput};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunnerControlFrame {
+    OutputTruncated { dropped_bytes: u64 },
+    EgressDenied { host: EgressHost, reason: EgressDenyReason },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunnerOutputFrame {
+    Stdout(EventBytes),
+    Stderr(EventBytes),
+    Control(RunnerControlFrame),
+    Terminal(RunnerLiveness),
+}
+
+pub struct RunnerOutputStream {
+    source: RunnerOutputSource,
+    run_id: AgentRunId,
+    last_sequence: u64,
+    finished: bool,
+}
+
+enum RunnerOutputSource {
+    Direct(WorkerOutputReceiver),
+    MicroVm(mpsc::Receiver<SessionEvent>, watch::Receiver<RunnerLiveness>),
+}
+
+impl RunnerOutputStream {
+    pub async fn recv(&mut self) -> Result<Option<RunnerOutputFrame>> {
+        if self.finished {
+            return Ok(None);
+        }
+        let frame = match &mut self.source {
+            RunnerOutputSource::Direct(output) => {
+                let update = output.recv().await.ok_or_else(|| runner_lost(self.run_id))?;
+                match update {
+                    WorkerOutputUpdate::Chunk { stream, text } => {
+                        let bytes = EventBytes::try_from(text.as_str().as_bytes().to_vec())?;
+                        match stream {
+                            WorkerStream::Stdout => RunnerOutputFrame::Stdout(bytes),
+                            WorkerStream::Stderr => RunnerOutputFrame::Stderr(bytes),
+                        }
+                    }
+                    WorkerOutputUpdate::Truncated { dropped_bytes } => {
+                        RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated {
+                            dropped_bytes: dropped_bytes.value(),
+                        })
+                    }
+                    WorkerOutputUpdate::Finished { outcome } => {
+                        let status = match outcome {
+                            WorkerOutcome::Fenced {} => RunnerLiveness::Fenced,
+                            outcome => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+                        };
+                        RunnerOutputFrame::Terminal(status)
+                    }
+                }
+            }
+            RunnerOutputSource::MicroVm(events, status) => loop {
+                match events.try_recv() {
+                    Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
+                    Err(mpsc::error::TryRecvError::Disconnected)
+                    | Err(mpsc::error::TryRecvError::Empty) => {}
+                }
+                match observed_liveness(IsolationClass::MicroVm, *status.borrow_and_update()) {
+                    RunnerLiveness::Exited(exit) => {
+                        break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
+                    }
+                    RunnerLiveness::Fenced => {
+                        break RunnerOutputFrame::Terminal(RunnerLiveness::Fenced);
+                    }
+                    RunnerLiveness::Unknown => return Err(runner_lost(self.run_id)),
+                    RunnerLiveness::Alive => {}
+                }
+                if events.is_closed() {
+                    return Err(runner_lost(self.run_id));
+                }
+                tokio::select! {
+                    event = events.recv() => {
+                        break map_vm_output(event.ok_or_else(|| runner_lost(self.run_id))?,
+                            &mut self.last_sequence)?;
+                    }
+                    changed = status.changed() => {
+                        changed.map_err(|_| runner_lost(self.run_id))?;
+                    }
+                }
+            },
+        };
+        if matches!(frame, RunnerOutputFrame::Terminal(_)) {
+            self.finished = true;
+        }
+        Ok(Some(frame))
+    }
+}
+
+fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerOutputFrame> {
+    let sequence = match &event {
+        SessionEvent::Stdout { sequence, .. }
+        | SessionEvent::Stderr { sequence, .. }
+        | SessionEvent::OutputTruncated { sequence, .. }
+        | SessionEvent::EgressDenied { sequence, .. }
+        | SessionEvent::Exited { sequence, .. } => *sequence,
+    };
+    if sequence <= *last_sequence || sequence == UNASSIGNED_EVENT_SEQUENCE {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        });
+    }
+    if matches!(event, SessionEvent::OutputTruncated { dropped_bytes: 0, .. }) {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        });
+    }
+    *last_sequence = sequence;
+    Ok(match event {
+        SessionEvent::Stdout { bytes, .. } => RunnerOutputFrame::Stdout(bytes),
+        SessionEvent::Stderr { bytes, .. } => RunnerOutputFrame::Stderr(bytes),
+        SessionEvent::OutputTruncated { dropped_bytes, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes })
+        }
+        SessionEvent::EgressDenied { host, reason, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason })
+        }
+        SessionEvent::Exited { outcome, .. } => {
+            if outcome == GuestExit::Lost {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                });
+            }
+            RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                outcome,
+            )))
+        }
+    })
+}
 
 const INITIAL_ATTEMPT: u64 = 0;
 const ATTEMPT_INCREMENT: u64 = 1;
@@ -102,6 +242,7 @@ pub struct RunHandle {
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
     stop_proven: Option<watch::Sender<bool>>,
     settled_stop: Mutex<Option<RunnerStopReport>>,
+    direct_output: StdMutex<Option<WorkerOutputReceiver>>,
 }
 
 enum RunHandleKind {
@@ -166,11 +307,39 @@ impl RunHandle {
             checkpoint: None,
             stop_proven: None,
             settled_stop: Mutex::new(None),
+            direct_output: StdMutex::new(None),
         })
     }
 
     pub fn isolation(&self) -> IsolationClass {
         self.runner.isolation()
+    }
+
+    pub fn take_output(&self) -> AgentRunFuture<RunnerOutputStream> {
+        let source = match self.runner.as_ref() {
+            RunHandleKind::DirectProcess(_) => {
+                self.direct_output.lock().map_err(|_| runner_lost(self.run_id)).and_then(
+                    |mut output| {
+                        output
+                            .take()
+                            .map(RunnerOutputSource::Direct)
+                            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))
+                    },
+                )
+            }
+            RunHandleKind::MicroVmSession(backend) => backend
+                .take_events()
+                .map(|events| RunnerOutputSource::MicroVm(events, self.status.clone())),
+        };
+        let run_id = self.run_id;
+        Box::pin(async move {
+            Ok(RunnerOutputStream {
+                source: source?,
+                run_id,
+                last_sequence: UNASSIGNED_EVENT_SEQUENCE,
+                finished: false,
+            })
+        })
     }
 
     pub fn take_micro_vm_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
@@ -315,6 +484,7 @@ pub struct RunContext {
     pub worktree_handle: WorktreeHandle,
     pub owner: String,
     pub task: String,
+    pub input: AgentRunInput,
     pub timing: WorkerTiming,
     pub launch: WorkerProcessLaunch,
     pub guest_mcp: Option<GuestMcpAdmission>,
@@ -357,6 +527,7 @@ impl AgentRunner for DirectProcessRunner {
         let leases = Arc::clone(&self.leases);
         Box::pin(async move {
             tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
+            context.input.validate()?;
             if context.required_isolation != IsolationClass::DirectProcess {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", context.required_isolation),
@@ -369,6 +540,10 @@ impl AgentRunner for DirectProcessRunner {
             }
             let run_id = context.run_id;
             let attempt = context.attempt;
+            let mut launch = context.launch;
+            let input = serde_json::to_string(&context.input)
+                .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
+            launch.input = Some(WorkerTaskInput::try_from(input)?);
             let (process, output) = tokio::task::spawn_blocking(move || {
                 start_owned_process(
                     leases,
@@ -376,7 +551,7 @@ impl AgentRunner for DirectProcessRunner {
                     &context.owner,
                     &context.task,
                     context.timing,
-                    context.launch,
+                    launch,
                 )
             })
             .await
@@ -396,7 +571,6 @@ impl AgentRunner for DirectProcessRunner {
                 _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
-            tokio::spawn(drain_output(output));
             if process.wait_started().await.is_err() {
                 process.cancel();
                 return match process.wait().await {
@@ -433,6 +607,7 @@ impl AgentRunner for DirectProcessRunner {
                 checkpoint: None,
                 stop_proven: None,
                 settled_stop: Mutex::new(None),
+                direct_output: StdMutex::new(Some(output)),
             })
         })
     }
@@ -510,10 +685,6 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
             unconfirmed_residue: Vec::new(),
         })
     })
-}
-
-async fn drain_output(mut output: WorkerOutputReceiver) {
-    while output.recv().await.is_some() {}
 }
 
 #[derive(Debug, Clone)]

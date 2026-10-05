@@ -46,6 +46,7 @@ mod run_lifecycle;
 pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MicroVmBackendHandle,
     ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle,
-    RunLifecycle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, apply_run_transition,
+    RunLifecycle, RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, RunnerOutputStream, RunnerStopReport, RunnerStopVerdict,
+    apply_run_transition,
 };

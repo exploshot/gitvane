@@ -109,6 +109,8 @@ pub enum RunLocalChecksOutcome {
 pub enum LocalCheckRunRefusal {
     Missing,
     NotOpen,
+    VmUnavailable,
+    GuestTaskUnsupported,
     HeadMoved {
         #[serde(rename = "observedHeadOid")]
         observed_head_oid: LocalCommitOid,

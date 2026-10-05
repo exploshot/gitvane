@@ -78,12 +78,24 @@ function snapshot(selection: DependencySelection): DependencySelection {
     identity: { ...selection.identity },
   }
 }
-const corpusSubscriptions = new Map<object, () => void>()
-const corpusStatusRequests = new WeakMap<object, Promise<void>>()
-export function disposeDependencyInsightsEvents(): void {
-  for (const stop of corpusSubscriptions.values()) stop()
+function sameCorpusRevision(value: unknown, current: AdvisoryCorpusStatus | null): boolean {
+  if (current === null || typeof value !== 'object' || value === null || !('provenance' in value)) return false
+  const provenance = value.provenance
+  return typeof provenance === 'object' && provenance !== null
+    && 'fetchedAtMillis' in provenance && 'bundleRevisionSha256' in provenance
+    && provenance.fetchedAtMillis === current.provenance.fetchedAtMillis
+    && provenance.bundleRevisionSha256 === current.provenance.bundleRevisionSha256
 }
-import.meta.hot?.dispose(disposeDependencyInsightsEvents)
+const corpusEventsKey = Symbol('corpusEvents')
+const corpusStatusRequestKey = Symbol('corpusStatusRequest')
+const corpusSyncRequestKey = Symbol('corpusSyncRequest')
+const corpusDisposeKey = Symbol('corpusDispose')
+type CorpusRuntime = {
+  [corpusEventsKey]?: () => void
+  [corpusStatusRequestKey]?: Promise<void>
+  [corpusSyncRequestKey]?: { generation: number }
+  [corpusDisposeKey]?: boolean
+}
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({
     selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
@@ -94,21 +106,39 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   }),
   actions: {
     startCorpusEvents(): void {
-      if (!isTauri() || corpusSubscriptions.has(this)) return
+      const runtime = this as typeof this & CorpusRuntime
+      if (!isTauri() || runtime[corpusEventsKey] !== undefined) return
       let active = true
       const unlisteners: UnlistenFn[] = []
-      corpusSubscriptions.set(this, () => {
+      const stop = () => {
+        if (!active) return
         active = false
         for (const unlisten of unlisteners) unlisten()
-        corpusSubscriptions.delete(this)
-      })
-      void listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, () => {
-        if (active) void this.loadCorpus()
+        import.meta.hot?.off('vite:beforeUpdate', stop)
+        delete runtime[corpusEventsKey]
+      }
+      runtime[corpusEventsKey] = stop
+      if (runtime[corpusDisposeKey] !== true) {
+        const dispose = this.$dispose.bind(this)
+        this.$dispose = () => { this.stopCorpusEvents(); dispose() }
+        runtime[corpusDisposeKey] = true
+      }
+      import.meta.hot?.on('vite:beforeUpdate', stop)
+      void listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, event => {
+        if (!active) return
+        this.corpusGeneration += DEPENDENCY_GENERATION_STEP
+        runtime[corpusStatusRequestKey] = undefined
+        if (runtime[corpusSyncRequestKey] !== undefined) {
+          runtime[corpusSyncRequestKey].generation = this.corpusGeneration
+          return
+        }
+        if (sameCorpusRevision(event.payload, this.corpus.data)) return
+        void this.refreshCorpus(true)
       }).then(unlisten => {
         if (active) unlisteners.push(unlisten)
         else unlisten()
       }).catch(reason => {
-        if (active) this.failCorpusSync(reason)
+        if (active) { stop(); this.failCorpusSync(reason) }
       })
       void listen<unknown>(ADVISORY_CORPUS_ERROR_EVENT, event => {
         if (active) this.failCorpusSync(event.payload)
@@ -116,11 +146,11 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (active) unlisteners.push(unlisten)
         else unlisten()
       }).catch(reason => {
-        if (active) this.failCorpusSync(reason)
+        if (active) { stop(); this.failCorpusSync(reason) }
       })
     },
     stopCorpusEvents(): void {
-      corpusSubscriptions.get(this)?.()
+      (this as typeof this & CorpusRuntime)[corpusEventsKey]?.()
     },
     clearSelection(): void {
       this.requestGeneration += DEPENDENCY_GENERATION_STEP
@@ -206,26 +236,37 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     },
     loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {
       if (request !== null) return this.fetchCorpus(request)
-      const pending = corpusStatusRequests.get(this)
+      return this.refreshCorpus(false)
+    },
+    refreshCorpus(completedSync: boolean): Promise<void> {
+      const runtime = this as typeof this & CorpusRuntime
+      const pending = runtime[corpusStatusRequestKey]
       if (pending !== undefined) return pending
-      const refresh = this.fetchCorpus(null).finally(() => corpusStatusRequests.delete(this))
-      corpusStatusRequests.set(this, refresh)
+      const refresh = this.fetchCorpus(null, completedSync).finally(() => {
+        if (runtime[corpusStatusRequestKey] === refresh) runtime[corpusStatusRequestKey] = undefined
+      })
+      runtime[corpusStatusRequestKey] = refresh
       return refresh
     },
-    async fetchCorpus(request: SyncAdvisoryCorpusRequest | null): Promise<void> {
+    async fetchCorpus(request: SyncAdvisoryCorpusRequest | null, completedSync = false): Promise<void> {
+      const runtime = this as typeof this & CorpusRuntime
       const generation = this.corpusGeneration + DEPENDENCY_GENERATION_STEP
       this.corpusGeneration = generation
+      const syncRequest = request === null ? undefined : { generation }
+      if (syncRequest !== undefined) runtime[corpusSyncRequestKey] = syncRequest
       this.corpus = empty('loading')
       try {
         const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
-        if (generation !== this.corpusGeneration) return
+        if ((syncRequest?.generation ?? generation) !== this.corpusGeneration) return
         this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
-        this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
+        if (completedSync || syncRequest !== undefined) this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
       } catch (reason: unknown) {
-        if (generation === this.corpusGeneration) {
+        if ((syncRequest?.generation ?? generation) === this.corpusGeneration) {
           this.corpus = failed(reason)
-          this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
+          if (completedSync || syncRequest !== undefined) this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
         }
+      } finally {
+        if (runtime[corpusSyncRequestKey] === syncRequest) runtime[corpusSyncRequestKey] = undefined
       }
     },
     failCorpusSync(reason: unknown): void {

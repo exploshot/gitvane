@@ -106,12 +106,12 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     headRevision: input.value.headRevision, baseRevision: input.value.baseRevision,
     ecosystems: [...settings.settings.dependencyInsights.enabledEcosystems],
   })
-  const contextKey = computed(() => JSON.stringify([
-    input.value.repoPath, input.value.reviewTabId, scope.value, input.value.path, input.value.surface,
-    settings.settings.dependencyInsights.offlineOnly, settings.settings.dependencyInsights.onlineScanEnabled,
-  ]))
   const onlineEnabled = computed(() => settings.loaded && !settings.busy
     && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
+  const contextKey = computed(() => JSON.stringify([
+    input.value.repoPath, input.value.reviewTabId, scope.value, input.value.path, input.value.surface,
+    onlineEnabled.value,
+  ]))
   function selectedInsight(identity: DependencyIdentity, version: string | null): DependencyInsight | null {
     if (report.value === null) return null
     let selected: DependencyInsight | null = null

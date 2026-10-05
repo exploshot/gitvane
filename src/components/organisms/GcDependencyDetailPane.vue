@@ -102,7 +102,10 @@ function onKeydown(event: KeyboardEvent): void {
   event.stopPropagation()
   close()
 }
-onMounted(() => header.value?.focus({ preventScroll: true }))
+onMounted(() => {
+  header.value?.focus({ preventScroll: true })
+  if (store.corpus.status === 'absent' && store.corpus.data === null) void store.loadCorpus()
+})
 watch(onlineEnabled, (enabled, wasEnabled) => {
   if (enabled && !wasEnabled && store.selection !== null) void store.analyze(true)
 })

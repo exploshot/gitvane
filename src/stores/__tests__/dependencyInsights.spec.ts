@@ -1,8 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
-import { disposeDependencyInsightsEvents, useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { dependencyInsight, dependencySelection, dependencyComparison, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
+import { ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal } from '@/types/generated/bindings'
 
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
@@ -20,26 +21,93 @@ beforeEach(() => {
 })
 
 describe('dependencyInsights store', () => {
-  it('registers corpus listeners once after module disposal and removes old listeners', async () => {
+  it('releases_corpus_listeners_on_store_disposal_before_a_new_store_registers', async () => {
     tauri.isTauri.mockReturnValue(true)
-    const unlisten = vi.fn()
-    tauri.listen.mockResolvedValue(unlisten)
+    const handlers: Array<{ event: string; callback: (event: { payload: AdvisoryCorpusStatus }) => void; active: boolean }> = []
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+      const handler = { event, callback, active: true }
+      handlers.push(handler)
+      return Promise.resolve(() => { handler.active = false })
+    })
     const store = useDependencyInsightsStore()
-
     store.startCorpusEvents()
     store.startCorpusEvents()
     await Promise.resolve()
     expect(tauri.listen).toHaveBeenCalledTimes(2)
-
-    disposeDependencyInsightsEvents()
-    expect(unlisten).toHaveBeenCalledTimes(2)
-
+    store.$dispose()
+    expect(handlers.every(handler => !handler.active)).toBe(true)
+    const next = useDependencyInsightsStore()
+    next.startCorpusEvents()
+    await Promise.resolve()
+    expect(tauri.listen).toHaveBeenCalledTimes(4)
+    const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }] }
+    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(data)
+    for (const handler of handlers) if (handler.active && handler.event === ADVISORY_CORPUS_STATUS_EVENT) handler.callback({ payload: data })
+    await Promise.resolve()
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    expect(store.corpus.data).toBeNull()
+    next.$dispose()
+  })
+  it('retries_corpus_listener_registration_after_listen_rejects', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    tauri.listen.mockRejectedValueOnce(new Error('listener unavailable')).mockResolvedValue(vi.fn())
+    const store = useDependencyInsightsStore()
     store.startCorpusEvents()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.corpus.status).toBe('failed')
     store.startCorpusEvents()
     await Promise.resolve()
     expect(tauri.listen).toHaveBeenCalledTimes(4)
-    store.stopCorpusEvents()
-    expect(unlisten).toHaveBeenCalledTimes(4)
+    store.$dispose()
+  })
+  it('drops_a_pre_sync_status_response_and_fetches_fresh_status', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const old = deferred<AdvisoryCorpusStatus>()
+    const previous = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    const current = { ...previous, recordCount: 2, provenance: { ...previous.provenance, fetchedAtMillis: previous.provenance.fetchedAtMillis + 1 } }
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(old.promise).mockResolvedValueOnce(current)
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    const pending = store.loadCorpus()
+    if (statusEvent === undefined) throw new Error('Corpus listener required')
+    statusEvent({ payload: current })
+    await Promise.resolve()
+    old.resolve(previous)
+    await pending
+    await Promise.resolve()
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(2)
+    expect(store.corpus.data).toEqual(current)
+    store.$dispose()
+  })
+  it('counts_an_explicit_sync_event_and_command_response_once', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+      if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    vi.mocked(api.syncAdvisoryCorpus).mockImplementation(async () => {
+      if (statusEvent === undefined) throw new Error('Corpus listener required')
+      statusEvent({ payload: data })
+      return data
+    })
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    const initial = store.corpusSyncGeneration
+    await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })
+    if (statusEvent === undefined) throw new Error('Corpus listener required')
+    statusEvent({ payload: data })
+    await Promise.resolve()
+    expect(store.corpusSyncGeneration).toBe(initial + DEPENDENCY_GENERATION_STEP)
+    expect(api.getAdvisoryCorpusStatus).not.toHaveBeenCalled()
+    store.$dispose()
   })
   it('superseded_request_generation_never_writes_a_later_selection', async () => {
     const first = deferred<DependencyInsight>()

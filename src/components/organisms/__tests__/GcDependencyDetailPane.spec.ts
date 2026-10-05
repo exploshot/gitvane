@@ -7,10 +7,10 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import * as api from '@/api/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { dependencyInsight, dependencySelection, dependencyComparison, dependencyScope } from '@/api/__tests__/dependencyInsightsFixtures'
+import { dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
 import { DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
-import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
 const LOCAL_TARGET: api.DependencyRepositoryTarget = { repoPath: '/repo', review: null }
 
@@ -23,9 +23,26 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(api.getDependencyInsight).mockResolvedValue(dependencyInsight())
   vi.mocked(api.compareDependencies).mockResolvedValue(dependencyComparison())
+  vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue({ provenance: dependencyInsight().provenance,
+    recordCount: 1, occupiedBytes: 1, budgetBytes: 1048576, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] })
 })
 
 describe('GcDependencyDetailPane', () => {
+  it('loads_existing_corpus_status_once_when_panes_open', async () => {
+    const pending = deferred<AdvisoryCorpusStatus>()
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(pending.promise)
+    const first = mount(GcDependencyDetailPane)
+    const second = mount(GcDependencyDetailPane)
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    const data: AdvisoryCorpusStatus = { provenance: dependencyInsight().provenance, recordCount: 3,
+      occupiedBytes: 4096, budgetBytes: 1048576, countsByEcosystem: [{ ecosystem: 'npm', count: 3 }] }
+    pending.resolve(data)
+    await flushPromises()
+    expect(first.get('[data-definition-value="corpusFreshness"]').text()).toBe('Fresh')
+    expect(second.get('[data-definition-value="corpusFreshness"]').text()).toBe('Fresh')
+    first.unmount()
+    second.unmount()
+  })
   it('detail_pane_opens_without_losing_the_diff_scroll_position', async () => {
     const line: DiffLine = { origin: 'context', content: 'example', oldLineno: 1, newLineno: 1, rawContent: [] }
     const hunk: DiffHunk = { header: '@@ -1,80 +1,80 @@', oldStart: 1, newStart: 1, oldLines: 80, newLines: 80, selection: null,

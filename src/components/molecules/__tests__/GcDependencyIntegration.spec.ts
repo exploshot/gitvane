@@ -89,6 +89,7 @@ beforeEach(() => {
   statusHandler = undefined
   commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.getDependencyInsight.mockResolvedValue({ status: 'ok', data: report().insights[0] })
+  commands.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   const workspace = useWorkspaceStore()
@@ -101,19 +102,21 @@ describe('dependency integration', () => {
   it('only_fresh_corpus_is_configured_for_every_freshness_and_online_toggle', () => {
     const freshness: readonly (AdvisoryFreshness | null)[] = ['fresh', 'stale', 'absent', 'invalid', null]
     const toggles = [false, true] as const
-    expect(freshness.length).toBeGreaterThan(0)
-    expect(toggles.length).toBeGreaterThan(0)
-    let checked = 0
+    const checked: string[] = []
     for (const corpusFreshness of freshness) {
       for (const onlineScanEnabled of toggles) {
         const configuration = { detailStatus: 'unknown' as const, corpusFreshness, onlineScanEnabled }
         expect(advisoryConfigurationState(configuration)).toBe(corpusFreshness === 'fresh' ? 'configured' : 'notConfigured')
         expect(advisoryConfigurationState({ ...configuration, detailStatus: 'failed' })).toBe('failed')
         expect(advisoryConfigurationState({ ...configuration, detailStatus: 'invalid' })).toBe('failed')
-        checked += 1
+        checked.push(`${corpusFreshness}:${onlineScanEnabled}`)
       }
     }
-    expect(checked).toBeGreaterThanOrEqual(freshness.length * toggles.length)
+    expect(checked).toEqual([
+      'fresh:false', 'fresh:true', 'stale:false', 'stale:true',
+      'absent:false', 'absent:true', 'invalid:false', 'invalid:true',
+      'null:false', 'null:true',
+    ])
   })
   it('reruns_open_dependency_analysis_after_corpus_sync', async () => {
     const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
@@ -172,6 +175,27 @@ describe('dependency integration', () => {
       Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
     settings.settings.dependencyInsights.onlineScanEnabled = true
     settings.settings.dependencyInsights.offlineOnly = false
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+  it('reruns_initial_analysis_online_after_persisted_settings_finish_loading', async () => {
+    const settings = useSettingsStore()
+    settings.loading = true
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
+    commands.scanDependenciesOnline.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    settings.loaded = true
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
+    settings.loading = false
     await flushPromises()
     expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
     wrapper.unmount()

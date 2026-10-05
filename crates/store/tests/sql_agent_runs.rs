@@ -16,14 +16,22 @@ use crate::sql_support::{
 
 const LATEST_VERSION: &str = "00000000000074";
 const INPUT_VERSION: &str = "00000000000073";
+const PRE_INPUT_VERSION: &str = "00000000000072";
 const UNREAD_OUTPUT_VERSION: &str = LATEST_VERSION;
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
 const MIGRATION_COUNT: usize = 74;
+const EXPECTED_RUNS: usize = 2;
+const EXPECTED_STEPS: usize = 5;
+const SEEDED_RUN_ROWS: usize = 1;
+const FIRST_TRANSITION_SEQUENCE: u64 = 2;
+const SECOND_TRANSITION_SEQUENCE: u64 = 3;
+const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
+const LEGACY_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
 const UNREAD_OUTPUT_TABLE_COUNT: usize = 1;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
@@ -88,6 +96,32 @@ fn advance(
     (next, step)
 }
 
+fn encoded<T: serde::Serialize>(value: T) -> String {
+    let value = serde_json::to_value(value).expect("serialize run field");
+    value.as_str().expect("string run field").to_owned()
+}
+
+fn seed_run_before_input(connection: &mut diesel::SqliteConnection, record: &AgentRunRecord) {
+    use diesel::sql_types::{BigInt, Text};
+
+    let inserted = diesel::sql_query(LEGACY_RUN_INSERT)
+        .bind::<Text, _>(record.run.run_id.to_hex())
+        .bind::<Text, _>(record.run.run_group_id.as_str())
+        .bind::<Text, _>(&record.run.repository_id)
+        .bind::<Text, _>(encoded(record.run.kind))
+        .bind::<Text, _>(&record.task_ref)
+        .bind::<Text, _>(encoded(record.run.state))
+        .bind::<Text, _>(encoded(record.run.required_isolation))
+        .bind::<BigInt, _>(i64::try_from(record.run.attempt.value()).expect("attempt fits"))
+        .bind::<BigInt, _>(i64::try_from(record.run.revision).expect("revision fits"))
+        .bind::<Text, _>(encoded(record.run.disposition))
+        .bind::<BigInt, _>(record.run.created_at_ms)
+        .bind::<BigInt, _>(record.run.updated_at_ms)
+        .execute(connection)
+        .expect("pre-input run inserted");
+    assert_eq!(inserted, SEEDED_RUN_ROWS);
+}
+
 #[test]
 fn agent_run_migration_up_down_preserves_rows() {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
@@ -123,6 +157,75 @@ fn agent_run_migration_up_down_preserves_rows() {
     assert!(after_tables.iter().any(|table| table == "agent_runs"));
     assert!(after_tables.iter().any(|table| table == "agent_run_steps"));
 
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
+    let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    let fixtures = [&first, &second];
+    assert_eq!(fixtures.len(), EXPECTED_RUNS);
+    for fixture in fixtures {
+        AgentRunRepository::insert(&mut connection, fixture).expect("run inserted");
+    }
+    let (first_preparing, first_step) =
+        advance(&first, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        first.run.run_id,
+        first.run.revision,
+        &first_preparing,
+        &first_step,
+    )
+    .expect("first transition");
+    let (first_running, second_step) = advance(
+        &first_preparing,
+        RunState::Running,
+        RunStepKind::RunnerStart,
+        SECOND_TRANSITION_SEQUENCE,
+    );
+    AgentRunRepository::transition(
+        &mut connection,
+        first.run.run_id,
+        first_preparing.run.revision,
+        &first_running,
+        &second_step,
+    )
+    .expect("second transition");
+    let (second_preparing, third_step) =
+        advance(&second, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        second.run.run_id,
+        second.run.revision,
+        &second_preparing,
+        &third_step,
+    )
+    .expect("third transition");
+
+    let run_rows =
+        AgentRunRepository::list(&mut connection, REPOSITORY, None, MIGRATION_READ_LIMIT)
+            .expect("runs read");
+    assert_eq!(run_rows.rows().len(), EXPECTED_RUNS);
+    let first_steps =
+        AgentRunRepository::steps_since(&mut connection, first.run.run_id, 0, MIGRATION_READ_LIMIT)
+            .expect("first steps");
+    let second_steps = AgentRunRepository::steps_since(
+        &mut connection,
+        second.run.run_id,
+        0,
+        MIGRATION_READ_LIMIT,
+    )
+    .expect("second steps");
+    assert_eq!(first_steps.len() + second_steps.len(), EXPECTED_STEPS);
+    assert_eq!(first_steps[0].run_state, RunState::Queued);
+    assert_eq!(first_steps[1].kind, RunStepKind::Admission);
+    assert_eq!(first_steps[2].kind, RunStepKind::RunnerStart);
+    assert_eq!(second_steps[0].run_state, RunState::Queued);
+    assert_eq!(second_steps[1].kind, RunStepKind::Admission);
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, first.run.run_id).expect("run read"),
+        first_running
+    );
+
+    revert_after(&mut connection, AGENT_RUNS_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs again");
     assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
@@ -144,18 +247,16 @@ struct PathRow {
 fn agent_run_input_migration_preserves_existing_rows() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    revert_after(&mut connection, INPUT_VERSION);
+    revert_after(&mut connection, PRE_INPUT_VERSION);
     let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
     let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &first).expect("first run inserted");
-    AgentRunRepository::insert(&mut connection, &second).expect("second run inserted");
+    seed_run_before_input(&mut connection, &first);
+    seed_run_before_input(&mut connection, &second);
     let before_tables = user_table_names(&mut connection);
     assert!(!before_tables.is_empty());
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert input migration");
-    assert_eq!(reverted.to_string(), INPUT_VERSION);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply input migration");
+    assert_eq!(applied.to_string(), INPUT_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
-    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply input migration");
-    assert_eq!(reapplied.to_string(), INPUT_VERSION);
     assert_eq!(
         AgentRunRepository::get(&mut connection, first.run.run_id).expect("first run"),
         first
@@ -170,18 +271,18 @@ fn agent_run_input_migration_preserves_existing_rows() {
 fn agent_run_unread_output_migration_preserves_existing_rows() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, INPUT_VERSION);
     let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
     AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
     let before_tables = user_table_names(&mut connection);
-    assert!(before_tables.iter().any(|name| name == UNREAD_OUTPUT_TABLE));
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert unread output");
-    assert_eq!(reverted.to_string(), UNREAD_OUTPUT_VERSION);
+    assert!(!before_tables.iter().any(|name| name == UNREAD_OUTPUT_TABLE));
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply unread output");
+    assert_eq!(applied.to_string(), UNREAD_OUTPUT_VERSION);
     assert_eq!(
-        user_table_names(&mut connection).len() + UNREAD_OUTPUT_TABLE_COUNT,
-        before_tables.len()
+        user_table_names(&mut connection).len(),
+        before_tables.len() + UNREAD_OUTPUT_TABLE_COUNT
     );
-    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply unread output");
-    assert_eq!(reapplied.to_string(), UNREAD_OUTPUT_VERSION);
+    assert!(user_table_names(&mut connection).iter().any(|name| name == UNREAD_OUTPUT_TABLE));
     assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"), run);
 }
 

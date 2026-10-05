@@ -830,10 +830,6 @@ impl Drop for ProcessGuard {
     }
 }
 
-#[cfg(test)]
-#[path = "../tests/private/process.rs"]
-mod tests;
-
 struct Leader<'a> {
     child: &'a mut ProcessGuard,
     status: Option<ExitStatus>,

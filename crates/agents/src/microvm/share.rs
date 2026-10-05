@@ -11,12 +11,15 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+mod scan;
+
+use scan::scan_held_tree;
+
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
-const SINGLE_LINK: u64 = 1;
 #[cfg(target_os = "linux")]
 const MOUNTINFO_PATH: &str = "/proc/self/mountinfo";
 #[cfg(target_os = "linux")]
@@ -136,48 +139,7 @@ fn validate_contents(
 ) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
     #[cfg(target_os = "linux")]
     validate_mounts(root, stage)?;
-    let mut pending =
-        vec![(directory.try_clone().map_err(|_| unsafe_worktree(stage))?, root.to_path_buf())];
-    let mut directories = BTreeMap::new();
-    while let Some((parent, path)) = pending.pop() {
-        let before = parent.metadata().map_err(|_| unsafe_worktree(stage))?;
-        let path_before = fs::symlink_metadata(&path).map_err(|_| unsafe_worktree(stage))?;
-        if !before.is_dir()
-            || before.dev() != device
-            || path_before.dev() != before.dev()
-            || path_before.ino() != before.ino()
-        {
-            return Err(unsafe_worktree(stage));
-        }
-        directories.insert(path.clone(), (before.dev(), before.ino()));
-        for entry in fs::read_dir(&path).map_err(|_| unsafe_worktree(stage))? {
-            let entry = entry.map_err(|_| unsafe_worktree(stage))?;
-            let name = entry.file_name();
-            let opened = File::from(
-                openat(&parent, name.as_os_str(), FILE_FLAGS, Mode::empty())
-                    .map_err(|_| unsafe_worktree(stage))?,
-            );
-            let metadata = opened.metadata().map_err(|_| unsafe_worktree(stage))?;
-            if metadata.dev() != device {
-                return Err(unsafe_worktree(stage));
-            }
-            if metadata.is_dir() {
-                pending.push((opened, path.join(name)));
-            } else if !metadata.is_file() || metadata.nlink() != SINGLE_LINK {
-                return Err(unsafe_worktree(stage));
-            }
-        }
-        let after = parent.metadata().map_err(|_| unsafe_worktree(stage))?;
-        let path_after = fs::symlink_metadata(&path).map_err(|_| unsafe_worktree(stage))?;
-        if before.dev() != after.dev()
-            || before.ino() != after.ino()
-            || path_after.dev() != after.dev()
-            || path_after.ino() != after.ino()
-        {
-            return Err(unsafe_worktree(stage));
-        }
-    }
-    Ok(directories)
+    scan_held_tree(directory, device, stage)
 }
 
 #[cfg(target_os = "linux")]

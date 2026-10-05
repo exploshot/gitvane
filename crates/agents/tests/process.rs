@@ -16,7 +16,9 @@ use shared_types::remote_workers::{
 };
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -53,6 +55,7 @@ const MONITOR_THREAD: &str = "gitvane-worker-process";
 const PANIC_TRIGGER: &str = "monitor-panic-trigger";
 const PANIC_RELEASE: &str = "monitor-panic-release";
 const PANIC_POLL_SECONDS: &str = "0.01";
+const UNRELATED_PROCESS_SCRIPT: &str = "exec sleep 10";
 
 struct Authority(PathBuf, Option<PathBuf>);
 impl WorktreeAuthority for Authority {
@@ -536,6 +539,27 @@ async fn natural_exit_kills_leftover_members_and_finishes_after_release() {
     assert!(group_gone(ids[0]));
     assert!(process_gone(ids[1]));
     assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn completed_worker_does_not_signal_unrelated_process_group() {
+    let fixture = Fixture::new();
+    let (process, mut output) = fixture.start("exit 0", limits());
+    let mut unrelated = Command::new(SHELL)
+        .arg("-c")
+        .arg(UNRELATED_PROCESS_SCRIPT)
+        .process_group(0)
+        .spawn()
+        .expect("unrelated process launches");
+    let outcome = tokio::time::timeout(WAIT, process.wait())
+        .await
+        .expect("worker wait")
+        .expect("worker exit");
+    assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), outcome);
+    assert!(unrelated.try_wait().expect("unrelated process status").is_none());
+    unrelated.kill().expect("unrelated process stops");
+    unrelated.wait().expect("unrelated process reaped");
 }
 
 #[tokio::test]

@@ -47,6 +47,20 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['agents/process'],
         )
 
+    def test_agent_cli_driver_inventory_matches_source(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/cli_driver.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), 17)
+        self.assertIn(('agents', 'cli_driver', 17), module.ADDITIONAL_TESTS)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
+        )
+
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
@@ -58,6 +72,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('gitvane-core', 'stack_land', 22),
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 32),
+                ('agents', 'cli_driver', 17),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
@@ -100,7 +115,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 15)
+        self.assertEqual(discovered.call_count, 16)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('git-engine', 'git_engine_integration', 1954),

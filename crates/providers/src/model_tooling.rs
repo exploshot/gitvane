@@ -20,7 +20,16 @@ const RESPONSE_ROUTE: &str = "/v1/responses";
 const PROBE_TOOL: &str = "gitvane_capability_probe";
 const PROBE_INPUT: &str = "Call the capability probe tool.";
 const COMPLETED_STATUS: &str = "completed";
+const IN_PROGRESS_STATUS: &str = "in_progress";
+const INCOMPLETE_STATUS: &str = "incomplete";
 const JSON_CONTENT_TYPE: &str = "application/json";
+const FUNCTION_CALL_TYPE: &str = "function_call";
+const REASONING_TYPE: &str = "reasoning";
+const MESSAGE_TYPE: &str = "message";
+const SUMMARY_TEXT_TYPE: &str = "summary_text";
+const REASONING_TEXT_TYPE: &str = "reasoning_text";
+const OUTPUT_TEXT_TYPE: &str = "output_text";
+const REFUSAL_TYPE: &str = "refusal";
 const SPEND_CAP_CODES: [&str; 3] =
     ["insufficient_quota", "billing_hard_limit_reached", "spend_cap_reached"];
 const QUOTA_CODES: [&str; 2] = ["quota_exceeded", "resource_exhausted"];
@@ -37,6 +46,76 @@ fn refused(reason: AgentToolingRejection) -> Error {
 
 fn valid_model(model: &str) -> bool {
     !model.is_empty() && model.len() <= MAX_MODEL_BYTES && !model.chars().any(char::is_control)
+}
+
+fn nonempty_string(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_str).is_some_and(|text| !text.is_empty())
+}
+
+fn valid_optional_status(value: Option<&Value>) -> bool {
+    value.is_none_or(|status| {
+        matches!(status.as_str(), Some(COMPLETED_STATUS | IN_PROGRESS_STATUS | INCOMPLETE_STATUS))
+    })
+}
+
+fn valid_text_parts(value: Option<&Value>, part_type: &str, text_key: &str) -> bool {
+    value.and_then(Value::as_array).is_some_and(|parts| {
+        parts.iter().all(|part| {
+            part.as_object().is_some_and(|object| {
+                object.get("type").and_then(Value::as_str) == Some(part_type)
+                    && object.get(text_key).and_then(Value::as_str).is_some()
+            })
+        })
+    })
+}
+
+fn valid_output_item(item: &Value) -> Option<bool> {
+    let object = item.as_object()?;
+    match object.get("type")?.as_str()? {
+        FUNCTION_CALL_TYPE => {
+            let valid = nonempty_string(object.get("name"))
+                && nonempty_string(object.get("call_id"))
+                && object.get("id").is_none_or(|id| nonempty_string(Some(id)))
+                && valid_optional_status(object.get("status"))
+                && object.get("arguments").and_then(Value::as_str).is_some_and(|arguments| {
+                    serde_json::from_str::<Value>(arguments).is_ok_and(|value| value.is_object())
+                });
+            valid.then_some(object.get("name").and_then(Value::as_str) == Some(PROBE_TOOL))
+        }
+        REASONING_TYPE => {
+            let valid = nonempty_string(object.get("id"))
+                && valid_optional_status(object.get("status"))
+                && valid_text_parts(object.get("summary"), SUMMARY_TEXT_TYPE, "text")
+                && object.get("content").is_none_or(|content| {
+                    valid_text_parts(Some(content), REASONING_TEXT_TYPE, "text")
+                })
+                && object.get("encrypted_content").is_none_or(Value::is_string);
+            valid.then_some(false)
+        }
+        MESSAGE_TYPE => {
+            let valid = nonempty_string(object.get("id"))
+                && object.get("role").and_then(Value::as_str) == Some("assistant")
+                && valid_optional_status(object.get("status"))
+                && object.get("content").and_then(Value::as_array).is_some_and(|parts| {
+                    parts.iter().all(|part| {
+                        part.as_object().is_some_and(|part| {
+                            match part.get("type").and_then(Value::as_str) {
+                                Some(OUTPUT_TEXT_TYPE) => {
+                                    part.get("text").and_then(Value::as_str).is_some()
+                                        && part.get("annotations").is_none_or(Value::is_array)
+                                }
+                                Some(REFUSAL_TYPE) => {
+                                    part.get("refusal").and_then(Value::as_str).is_some()
+                                }
+                                _ => false,
+                            }
+                        })
+                    })
+                });
+            valid.then_some(false)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,22 +265,14 @@ pub async fn probe_local_model(
         .and_then(|object| object.get("output"))
         .and_then(Value::as_array)
         .ok_or_else(|| refused(AgentToolingRejection::ModelUnavailable))?;
-    if output.is_empty()
-        || !output.iter().all(|item| {
-            item.as_object().is_some_and(|object| {
-                object.get("type").and_then(Value::as_str) == Some("function_call")
-                    && object.get("name").and_then(Value::as_str) == Some(PROBE_TOOL)
-                    && object
-                        .get("call_id")
-                        .and_then(Value::as_str)
-                        .is_some_and(|call_id| !call_id.is_empty())
-                    && object.get("arguments").and_then(Value::as_str).is_some_and(|arguments| {
-                        serde_json::from_str::<Value>(arguments)
-                            .is_ok_and(|value| value.is_object())
-                    })
-            })
-        })
-    {
+    let mut has_probe_call = false;
+    for item in output {
+        match valid_output_item(item) {
+            Some(is_probe_call) => has_probe_call |= is_probe_call,
+            None => return Err(refused(AgentToolingRejection::ModelUnavailable)),
+        }
+    }
+    if !has_probe_call {
         return Err(refused(AgentToolingRejection::ModelUnavailable));
     }
     Ok(ModelCapability { responses: true, tool_calls: true })

@@ -11,12 +11,14 @@ use providers::model_tooling::{
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
+use shared_errors::{AgentToolingRejection, Error};
 use shared_types::{LimitKind, ResetTime};
 
 const NOW_MS: i64 = 1_700_000_000_000;
 const EXPECTED_ENDPOINT_CASES: usize = 18;
-const EXPECTED_REFUSAL_CASES: usize = 17;
+const EXPECTED_REFUSAL_CASES: usize = 18;
 const EXPECTED_LIMIT_CASES: usize = 5;
+const EXPECTED_MALFORMED_OUTPUT_CASES: usize = 5;
 const LOOPBACK_BIND: &str = "127.0.0.1:0";
 const PROBE_MODEL: &str = "local-model";
 const PROBE_TOOL_NAME: &str = "gitvane_capability_probe";
@@ -165,6 +167,86 @@ async fn capability_probe_requires_a_responses_function_call() {
 }
 
 #[tokio::test]
+async fn completed_reasoning_and_probe_call_are_accepted() {
+    let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
+    let body = json!({
+        "status": "completed",
+        "output": [
+            {"type": "reasoning", "id": "reasoning-1", "summary": [{"type": "summary_text", "text": "Checked capability"}]},
+            {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "arguments": "{}"}
+        ]
+    });
+    let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
+    let capability =
+        probe_local_model(&endpoint, PROBE_MODEL, &transport).await.expect("capability");
+    assert!(capability.responses && capability.tool_calls);
+}
+
+#[tokio::test]
+async fn completed_message_and_probe_call_are_accepted() {
+    let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
+    let body = json!({
+        "status": "completed",
+        "output": [
+            {"type": "message", "id": "message-1", "role": "assistant", "content": [{"type": "output_text", "text": "Ready", "annotations": []}]},
+            {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "arguments": "{}"}
+        ]
+    });
+    let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
+    let capability =
+        probe_local_model(&endpoint, PROBE_MODEL, &transport).await.expect("capability");
+    assert!(capability.responses && capability.tool_calls);
+}
+
+#[tokio::test]
+async fn malformed_known_output_item_is_model_unavailable() {
+    let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
+    let cases = [
+        json!({"type": "reasoning", "id": "reasoning-1", "summary": [{"type": "summary_text"}]}),
+        json!({"type": "reasoning", "id": "reasoning-1", "summary": "not an array"}),
+        json!({"type": "message", "id": "message-1", "role": "assistant", "content": [{"type": "output_text"}]}),
+        json!({"type": "message", "id": "message-1", "role": "user", "content": []}),
+        json!({"type": "message", "id": "message-1", "role": "assistant", "status": "unknown", "content": []}),
+    ];
+    assert_eq!(cases.len(), EXPECTED_MALFORMED_OUTPUT_CASES);
+    assert!(!cases.is_empty());
+    for malformed in cases {
+        let body = json!({
+            "status": "completed",
+            "output": [
+                {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "arguments": "{}"},
+                malformed
+            ]
+        });
+        let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
+        let error = probe_local_model(&endpoint, PROBE_MODEL, &transport)
+            .await
+            .expect_err("malformed output refused");
+        assert!(matches!(
+            error,
+            Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+        ));
+    }
+}
+
+#[tokio::test]
+async fn completed_output_without_probe_call_is_model_unavailable() {
+    let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
+    let body = json!({
+        "status": "completed",
+        "output": [{"type": "reasoning", "id": "reasoning-1", "summary": []}]
+    });
+    let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
+    let error = probe_local_model(&endpoint, PROBE_MODEL, &transport)
+        .await
+        .expect_err("probe call required");
+    assert!(matches!(
+        error,
+        Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+    ));
+}
+
+#[tokio::test]
 async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
     let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
     let cases = [
@@ -221,6 +303,10 @@ async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
             StatusCode::OK,
             r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"},null]}"#,
         ),
+        (
+            StatusCode::OK,
+            r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"},{"type":"unknown"}]}"#,
+        ),
     ];
     assert_eq!(cases.len(), EXPECTED_REFUSAL_CASES);
     assert!(cases.len() > 0);
@@ -228,7 +314,10 @@ async fn absent_or_invalid_responses_tool_turn_is_model_unavailable() {
         let fake = FakeTransport::new(status, body);
         let error =
             probe_local_model(&endpoint, "local-model", &fake).await.expect_err("unavailable");
-        assert_eq!(error.code(), "agent_tooling_model_unavailable");
+        assert!(matches!(
+            error,
+            Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+        ));
     }
 }
 

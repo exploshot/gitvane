@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, appendFile, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { config as wdioConfig } from '../wdio.conf.mjs'
 
 const exec = promisify(execFile)
 const repo = process.env.GITVANE_E2E_REPOSITORY_PATH
@@ -35,6 +36,7 @@ const TOP_STASH = 'refs/stash'
 const TOPIC_BRANCH = 'e2e-topic'
 const STORY = 'story.txt'
 const REBASE_PANEL = 'section[aria-label="Interactive rebase"]'
+const PREPARE_PLAN = 'Prepare plan'
 const BRANCH_MENU = '.repository-switch-menu'
 const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
 const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
@@ -310,7 +312,8 @@ async function abortableRecoveryPaths() {
 async function abortRetainedRebases() {
   if (!(await exists(await gitPath(SEQUENCER_ROOT)))) return
   await openRebaseMode()
-  await browser.$('[data-rebase-recoveries-refresh]').waitForEnabled()
+  await browser.waitUntil(async () => browser.execute((query) =>
+    document.querySelector(query)?.getAttribute('data-rebase-recovery-state') === 'ready', REBASE_PANEL))
   for (const path of await abortableRecoveryPaths()) {
     const inspect = await (await recoveryRow(path)).$('button=Inspect retained rebase')
     await inspect.waitForEnabled()
@@ -502,6 +505,31 @@ async function resolveBuffer(content, expectedState) {
   await browser.$(`${CONFLICT_PANEL} ${expectedState}`).waitForDisplayed()
 }
 
+async function prepareRebasePlan(upstream, head) {
+  await browser.waitUntil(async () => browser.execute((query, label, expectedUpstream, expectedHead) => {
+    const panel = document.querySelector(query)
+    if (panel?.getAttribute('data-rebase-recovery-state') !== 'ready') return false
+    const fieldset = panel.querySelector('fieldset')
+    const inputs = fieldset?.querySelectorAll('input')
+    const button = Array.from(fieldset?.querySelectorAll('button') ?? []).find(candidate => candidate.textContent?.trim() === label)
+    if (!fieldset || fieldset.disabled || inputs?.length !== 2 || !button) return false
+    if (inputs[0].value !== expectedUpstream) {
+      inputs[0].value = expectedUpstream
+      inputs[0].dispatchEvent(new Event('input', { bubbles: true }))
+      return false
+    }
+    if (inputs[1].value !== expectedHead) {
+      inputs[1].value = expectedHead
+      inputs[1].dispatchEvent(new Event('input', { bubbles: true }))
+      return false
+    }
+    if (button.disabled) return false
+    button.click()
+    return true
+  }, REBASE_PANEL, PREPARE_PLAN, upstream, head))
+}
+function isFailedWorkflow(test) { return test?.state === 'failed' }
+
 async function prepareConflictingRebase() {
   const base = await commitFile('rebase.txt', 'base\n', 'Rebase base')
   await commitFile('rebase.txt', 'one\n', 'First replay')
@@ -509,12 +537,7 @@ async function prepareConflictingRebase() {
   await refreshUntilHead(original)
   await openRebaseMode()
   const panel = await browser.$('section[aria-label="Interactive rebase"]')
-  const inputs = await panel.$$('fieldset input')
-  assert.equal(inputs.length, 2)
-  await inputs[0].setValue(base)
-  await inputs[1].setValue(original)
-  await panel.$('button=Prepare plan').waitForEnabled()
-  await panel.$('button=Prepare plan').click()
+  await prepareRebasePlan(base, original)
   const first = await panel.$(`[data-rebase-commit="${(await git('rev-parse', 'HEAD~1')).trim()}"]`)
   await waitForDisplayedWithin(first, REBASE_PANEL)
   await selectOption(await first.$('select'), 'drop')
@@ -535,6 +558,7 @@ async function prepareConflictingRebase() {
 describe('real binary repository workflow', () => {
   let savedRecentRepositories
   let savedUserRecentRepositories
+  let previousWorkflowFailed = false
 
   before(async () => {
     await browser.switchToWindow(await browser.getWindowHandle())
@@ -561,7 +585,12 @@ describe('real binary repository workflow', () => {
     assert.equal(await browser.execute((key) => localStorage.getItem(key), USER_RECENT_REPOSITORIES_STORAGE_KEY), savedUserRecentRepositories)
   })
 
-  beforeEach(async () => {
+  afterEach(function () {
+    if (isFailedWorkflow(this.currentTest)) previousWorkflowFailed = true
+  })
+
+  beforeEach(async function () {
+    if (previousWorkflowFailed) this.skip()
     await closeOverlays()
     await abortNativeOperations()
     await abortRetainedRebases()
@@ -573,6 +602,12 @@ describe('real binary repository workflow', () => {
     assert.equal(repo, await realpath(repo))
     assert.equal(remote, await realpath(remote))
     assert.equal(peer, await realpath(peer))
+  })
+
+  it('stops after a failed workflow before the next repository setup', () => {
+    assert.equal(wdioConfig.mochaOpts.bail, true)
+    assert.equal(isFailedWorkflow({ state: 'failed' }), true)
+    assert.equal(isFailedWorkflow({ state: 'passed' }), false)
   })
 
   it('keeps the document fixed after commit list and details reach their ends', async () => {
@@ -778,11 +813,12 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('show', 'HEAD:rebase.txt')).trim(), 'two')
     await cleanIndexAndWorktree()
     assert.ok((await git('-C', first.sequencer, 'rev-parse', '--is-inside-work-tree')).trim() === 'true')
-    await browser.$('button=Prepare another rebase').click()
+    const close = await browser.$(CLOSE_RECOVERY)
+    await close.waitForEnabled()
+    await close.click()
 
     const panel = await browser.$('section[aria-label="Interactive rebase"]')
-    await panel.$('button=Prepare plan').waitForEnabled()
-    await panel.$('button=Prepare plan').click()
+    await prepareRebasePlan(first.base, first.original)
     const firstCommit = (await git('rev-parse', 'HEAD~1')).trim()
     await waitForDisplayedWithin(await panel.$(`[data-rebase-commit="${firstCommit}"]`), REBASE_PANEL)
     const dropped = await panel.$(`[data-rebase-commit="${firstCommit}"]`)

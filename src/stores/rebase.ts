@@ -204,6 +204,7 @@ export const useRebaseStore = defineStore('rebase', {
       session.executionFailed = false
       session.error = null
       session.abortConfirmation = null
+      void this.loadRecoveries(repoPath)
     },
     async confirmAbort(repoPath: string): Promise<void> {
       const session = this.sessionFor(repoPath)

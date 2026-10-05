@@ -141,6 +141,33 @@ describe('rebase store', () => {
     expect(session.execution).toBeNull()
   })
 
+  it('rediscovers recoveries after closing an aborted pause during discovery', async () => {
+    let resolveStale!: (value: unknown) => void
+    commands.listRebaseRecoveries.mockReturnValueOnce(new Promise(done => { resolveStale = done }))
+    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: { entries: [] } })
+    const store = useRebaseStore()
+    const session = store.sessionFor(path)
+    const aborted = { plan, execution: paused, phase: 'aborted' as const, canContinue: false, canAbort: false, detail: 'Edits retained' }
+    session.recovery = aborted
+    session.plan = plan
+    session.execution = paused
+    session.upstreamOid = plan.upstreamOid
+    session.headOid = plan.headOid
+    const stale = store.loadRecoveries(path)
+    expect(session.recoveryState).toBe('loading')
+    store.closeAbortedRecovery(path)
+    expect(commands.listRebaseRecoveries).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(session.recoveryState).toBe('ready'))
+    expect(session.recovery).toBeNull()
+    expect(session.execution).toBeNull()
+    await store.buildPlan(path)
+    expect(commands.buildRebasePlan).toHaveBeenCalledWith(path, plan.upstreamOid, plan.headOid)
+    resolveStale({ status: 'ok', data: { entries: [{ kind: 'available', value: aborted }] } })
+    await stale
+    expect(session.recovery).toBeNull()
+    expect(session.recoveryState).toBe('ready')
+  })
+
   it('round trips the runtime population of all six actions through the payload', async () => {
     const { store, session } = await prepared()
     session.plan = {

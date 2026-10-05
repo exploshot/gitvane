@@ -12,12 +12,13 @@ use shared_types::repository_configuration::MAX_MCP_SERVERS;
 use crate::sql::error::{list_limit_exceeded, map_backend_error, sql_failure, write_transaction};
 use crate::sql::limits::LIST_OVERFLOW_PROBE_ROWS;
 use crate::sql::schema::{
-    agent_run_provenance, agent_runs, agent_tool_calls, mcp_approval_policy_digests,
-    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals,
+    agent_run_provenance, agent_runs, agent_tool_calls, mcp_approval_boundaries,
+    mcp_approval_policy_digests, mcp_approval_scope, mcp_server_activations, mcp_tool_approvals,
 };
 use crate::sql::tables::{
-    AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE, MCP_APPROVAL_POLICY_DIGESTS_TABLE,
-    MCP_APPROVAL_SCOPE_TABLE, MCP_SERVER_ACTIVATIONS_TABLE, MCP_TOOL_APPROVALS_TABLE,
+    AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE, MCP_APPROVAL_BOUNDARIES_TABLE,
+    MCP_APPROVAL_POLICY_DIGESTS_TABLE, MCP_APPROVAL_SCOPE_TABLE, MCP_SERVER_ACTIVATIONS_TABLE,
+    MCP_TOOL_APPROVALS_TABLE,
 };
 use crate::sql::worker::SqlStore;
 
@@ -34,6 +35,7 @@ const APPROVAL_MATCH_OPERATION: &str = "mcp_tool_approval_match";
 const APPROVAL_SCOPE_MISMATCH: &str = "tool approval scope does not match the configured scope";
 const APPROVAL_SINGLETON: i32 = 1;
 const EMPTY_SCOPE_KEY: &str = "";
+const NO_APPROVAL_BOUNDARY: i64 = 0;
 const MAX_MATCHING_APPROVAL_ROWS: i64 = MAX_ROLE_TOOLS as i64 + LIST_OVERFLOW_PROBE_ROWS;
 const INVALID_RECORD: &str = "agent tooling record is invalid";
 const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
@@ -103,6 +105,13 @@ struct NewToolApproval {
 struct NewPolicyDigest {
     repository_identity: String,
     active_digest: String,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = mcp_approval_boundaries)]
+struct NewApprovalBoundary {
+    repository_identity: String,
+    last_invalidated_approval_id: i64,
 }
 
 fn scope_name(scope: ToolApprovalScope) -> &'static str {
@@ -203,6 +212,62 @@ fn read_active_digest(
         })
 }
 
+fn invalidate_global_approvals(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    operation: &'static str,
+) -> Result<()> {
+    let latest: Option<i64> = mcp_tool_approvals::table
+        .select(diesel::dsl::max(mcp_tool_approvals::id))
+        .first(connection)
+        .map_err(|error| map_backend_error(operation, MCP_TOOL_APPROVALS_TABLE, error))?;
+    if let Some(last_invalidated_approval_id) = latest {
+        let previous: Option<i64> = mcp_approval_boundaries::table
+            .find(repository_identity)
+            .select(mcp_approval_boundaries::last_invalidated_approval_id)
+            .first(connection)
+            .optional()
+            .map_err(|error| map_backend_error(operation, MCP_APPROVAL_BOUNDARIES_TABLE, error))?;
+        let last_invalidated_approval_id = match previous {
+            Some(value) => value.max(last_invalidated_approval_id),
+            None => last_invalidated_approval_id,
+        };
+        let row = NewApprovalBoundary {
+            repository_identity: repository_identity.to_owned(),
+            last_invalidated_approval_id,
+        };
+        diesel::insert_into(mcp_approval_boundaries::table)
+            .values(&row)
+            .on_conflict(mcp_approval_boundaries::repository_identity)
+            .do_update()
+            .set(
+                mcp_approval_boundaries::last_invalidated_approval_id
+                    .eq(last_invalidated_approval_id),
+            )
+            .execute(connection)
+            .map_err(|error| map_backend_error(operation, MCP_APPROVAL_BOUNDARIES_TABLE, error))?;
+    }
+    Ok(())
+}
+
+fn read_approval_boundary(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+) -> Result<i64> {
+    let boundary: Option<i64> = mcp_approval_boundaries::table
+        .find(repository_identity)
+        .select(mcp_approval_boundaries::last_invalidated_approval_id)
+        .first(connection)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(APPROVAL_MATCH_OPERATION, MCP_APPROVAL_BOUNDARIES_TABLE, error)
+        })?;
+    match boundary {
+        Some(value) => Ok(value),
+        None => Ok(NO_APPROVAL_BOUNDARY),
+    }
+}
+
 fn set_approval_policy_digest(
     connection: &mut SqliteConnection,
     repository_identity: &str,
@@ -230,6 +295,15 @@ fn set_approval_policy_digest(
                     MCP_APPROVAL_SCOPE_TABLE,
                     MISSING_SCOPE_SINGLETON.to_owned(),
                 ));
+            }
+            if read_active_digest(connection, repository_identity)?
+                .is_some_and(|active| active != digest)
+            {
+                invalidate_global_approvals(
+                    connection,
+                    repository_identity,
+                    APPROVAL_POLICY_SET_OPERATION,
+                )?;
             }
             let row = NewPolicyDigest {
                 repository_identity: repository_identity.to_owned(),
@@ -322,14 +396,20 @@ fn put_approval(
     })
 }
 
-fn revoke_approval(connection: &mut SqliteConnection, approval: &ToolApproval) -> Result<()> {
+fn revoke_approval(
+    connection: &mut SqliteConnection,
+    origin_repository_identity: &str,
+    approval: &ToolApproval,
+) -> Result<()> {
     validated_approval(approval)?;
+    ToolApproval::validate_lookup(origin_repository_identity, approval.configuration_digest())?;
     let (run_id, repository_identity) = approval_keys(approval);
     diesel::delete(
         mcp_tool_approvals::table
             .filter(mcp_tool_approvals::scope.eq(scope_name(approval.scope())))
             .filter(mcp_tool_approvals::run_id.eq(run_id))
             .filter(mcp_tool_approvals::repository_identity.eq(repository_identity))
+            .filter(mcp_tool_approvals::origin_repository_identity.eq(origin_repository_identity))
             .filter(mcp_tool_approvals::configuration_digest.eq(approval.configuration_digest()))
             .filter(mcp_tool_approvals::tool.eq(tool_name(approval.tool()))),
     )
@@ -352,6 +432,7 @@ fn matching_approvals(
         return Ok(Vec::new());
     }
     let scope = read_approval_scope(connection)?;
+    let boundary = read_approval_boundary(connection, repository_identity)?;
     let (run_key, repository_key) = match scope {
         ToolApprovalScope::Global => (EMPTY_SCOPE_KEY.to_owned(), EMPTY_SCOPE_KEY),
         ToolApprovalScope::PerRepository => (EMPTY_SCOPE_KEY.to_owned(), repository_identity),
@@ -362,6 +443,7 @@ fn matching_approvals(
         .filter(mcp_tool_approvals::run_id.eq(&run_key))
         .filter(mcp_tool_approvals::repository_identity.eq(repository_key))
         .filter(mcp_tool_approvals::configuration_digest.eq(configuration_digest))
+        .filter(mcp_tool_approvals::id.gt(boundary))
         .select(mcp_tool_approvals::tool)
         .distinct()
         .order(mcp_tool_approvals::tool.asc())
@@ -542,10 +624,27 @@ fn set_activation(
                 .map_err(|error| {
                     map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
                 })?;
-            if prior_digest
-                .as_deref()
-                .is_some_and(|digest| digest != row.definition_digest.as_str())
-            {
+            let prior_approval = mcp_tool_approvals::table
+                .filter(mcp_tool_approvals::origin_repository_identity.eq(&row.repository_identity))
+                .select(mcp_tool_approvals::id)
+                .first::<i64>(connection)
+                .optional()
+                .map_err(|error| {
+                    map_backend_error(ACTIVATION_OPERATION, MCP_TOOL_APPROVALS_TABLE, error)
+                })?;
+            let changed_definition = match prior_digest.as_deref() {
+                Some(digest) => digest != row.definition_digest.as_str(),
+                None => {
+                    read_active_digest(connection, &row.repository_identity)?.is_some()
+                        || prior_approval.is_some()
+                }
+            };
+            if changed_definition {
+                invalidate_global_approvals(
+                    connection,
+                    &row.repository_identity,
+                    ACTIVATION_OPERATION,
+                )?;
                 diesel::delete(mcp_tool_approvals::table.filter(
                     mcp_tool_approvals::origin_repository_identity.eq(&row.repository_identity),
                 ))
@@ -681,9 +780,16 @@ pub async fn put_tool_approval(
     store.call(move |connection| put_approval(connection, &repository_identity, &approval)).await
 }
 
-pub async fn revoke_tool_approval(store: &SqlStore, approval: &ToolApproval) -> Result<()> {
+pub async fn revoke_tool_approval(
+    store: &SqlStore,
+    origin_repository_identity: &str,
+    approval: &ToolApproval,
+) -> Result<()> {
+    let origin_repository_identity = origin_repository_identity.to_owned();
     let approval = approval.clone();
-    store.call(move |connection| revoke_approval(connection, &approval)).await
+    store
+        .call(move |connection| revoke_approval(connection, &origin_repository_identity, &approval))
+        .await
 }
 
 pub async fn matching_tool_approvals(

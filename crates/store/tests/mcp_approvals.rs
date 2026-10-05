@@ -7,7 +7,8 @@ use serde_json::json;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, McpServerActivation, RunToolGrant, ToolApproval, ToolApprovalScope,
+    AgentRole, GitVaneTool, McpServerActivation, RoleToolTemplate, RunToolGrant, ToolApproval,
+    ToolApprovalScope,
 };
 use store::{
     MIGRATIONS, get_tool_approval_scope, matching_tool_approvals, open_app_sql_store,
@@ -22,6 +23,9 @@ const MIGRATION_COUNT: usize = 72;
 const APPROVAL_TABLE: &str = "mcp_tool_approvals";
 const SCOPE_TABLE: &str = "mcp_approval_scope";
 const POLICY_DIGEST_TABLE: &str = "mcp_approval_policy_digests";
+const BOUNDARY_TABLE: &str = "mcp_approval_boundaries";
+const EXPECTED_TABLE_COUNT: usize = 81;
+const APPROVAL_TABLE_COUNT: usize = 4;
 const REPOSITORY: &str = "directory:1:2";
 const OTHER_REPOSITORY: &str = "directory:3:4";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -112,19 +116,19 @@ fn migration_72_creates_and_reverts_approval_tables() {
     assert_eq!(versions.len(), MIGRATION_COUNT);
     assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
     let tables = user_table_names(&mut connection);
-    assert!(tables.len() >= 3);
+    assert_eq!(tables.len(), EXPECTED_TABLE_COUNT);
     assert!(tables.iter().any(|name| name == SCOPE_TABLE));
     assert!(tables.iter().any(|name| name == APPROVAL_TABLE));
     assert!(tables.iter().any(|name| name == POLICY_DIGEST_TABLE));
+    assert!(tables.iter().any(|name| name == BOUNDARY_TABLE));
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert approvals");
     assert_eq!(reverted.to_string(), MIGRATION_VERSION);
     let tables = user_table_names(&mut connection);
-    assert!(tables.len() >= 1);
-    assert!(
-        tables.iter().all(|name| name != SCOPE_TABLE
-            && name != APPROVAL_TABLE
-            && name != POLICY_DIGEST_TABLE)
-    );
+    assert_eq!(tables.len(), EXPECTED_TABLE_COUNT - APPROVAL_TABLE_COUNT);
+    assert!(tables.iter().all(|name| name != SCOPE_TABLE
+        && name != APPROVAL_TABLE
+        && name != POLICY_DIGEST_TABLE
+        && name != BOUNDARY_TABLE));
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply approvals");
     assert_eq!(applied.to_string(), MIGRATION_VERSION);
 }
@@ -171,23 +175,23 @@ fn stored_approval_decisions_do_not_widen_execution_grant() {
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
     activate(&runtime, &store, DIGEST);
-    let approval = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    let approval = approval(ToolApprovalScope::Global, GitVaneTool::CommitProposal);
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &approval)).expect("approval stored");
     let prompt_suppressed: Vec<GitVaneTool> = runtime
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
         .expect("prompt suppression lookup");
+    let role_policy = RoleToolTemplate::new(AgentRole::Reviewer);
     let execution_grant = RunToolGrant::new(
         run(FIRST_RUN_SEED),
         GRANT_FENCE,
         DIGEST.to_owned(),
-        prompt_suppressed.clone(),
+        role_policy.tools().to_vec(),
         GRANT_EXPIRY_MS,
     )
     .expect("separate execution grant");
-    assert_eq!(prompt_suppressed, vec![GitVaneTool::CommitDiff]);
-    assert!(!prompt_suppressed.is_empty());
-    assert_eq!(execution_grant.approved_tools(), prompt_suppressed.as_slice());
-    assert!(!execution_grant.approved_tools().contains(&GitVaneTool::ConflictProposal));
+    assert_eq!(prompt_suppressed, vec![GitVaneTool::CommitProposal]);
+    assert_eq!(execution_grant.approved_tools(), role_policy.tools());
+    assert!(!execution_grant.approved_tools().contains(&GitVaneTool::CommitProposal));
 }
 
 #[test]
@@ -306,7 +310,7 @@ fn explicit_revocation_removes_only_the_selected_tool() {
     let second = approval(ToolApprovalScope::Global, GitVaneTool::RepositoryStatus);
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &first)).expect("first approval");
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &second)).expect("second approval");
-    runtime.block_on(revoke_tool_approval(&store, &first)).expect("revoke first");
+    runtime.block_on(revoke_tool_approval(&store, REPOSITORY, &first)).expect("revoke first");
     let matching = runtime
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
         .expect("remaining approval");
@@ -473,4 +477,90 @@ fn configured_scope_and_approval_survive_reopen() {
         .block_on(matching_tool_approvals(&reopened, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
         .expect("matching after reopen");
     assert_eq!(matching, vec![GitVaneTool::ConflictProposal]);
+}
+
+#[test]
+fn first_activation_invalidates_existing_approval_and_policy_digest() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    let stored = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
+    let first = activation(REPOSITORY, CHANGED_DIGEST, UPDATED_AT_MS);
+    runtime.block_on(set_server_activation(&store, &first)).expect("first activation");
+    let before_reactivation = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("inactive policy lookup");
+    assert!(before_reactivation.is_empty());
+    assert!(matches!(
+        runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    activate(&runtime, &store, DIGEST);
+    let after_reactivation = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("restored policy lookup");
+    assert!(after_reactivation.is_empty());
+}
+
+#[test]
+fn global_approval_from_another_repository_cannot_revive_after_policy_round_trip() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    runtime
+        .block_on(set_tool_approval_policy_digest(&store, OTHER_REPOSITORY, DIGEST))
+        .expect("other policy activated");
+    let stored = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
+    let visible = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), OTHER_REPOSITORY, DIGEST))
+        .expect("initial global match");
+    assert_eq!(visible, vec![GitVaneTool::CommitDiff]);
+    runtime
+        .block_on(set_tool_approval_policy_digest(&store, OTHER_REPOSITORY, CHANGED_DIGEST))
+        .expect("other policy changed");
+    runtime
+        .block_on(set_tool_approval_policy_digest(&store, OTHER_REPOSITORY, DIGEST))
+        .expect("other policy restored");
+    let invalidated = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), OTHER_REPOSITORY, DIGEST))
+        .expect("other repository lookup");
+    assert!(invalidated.is_empty());
+    let retained = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("origin repository lookup");
+    assert_eq!(retained, vec![GitVaneTool::CommitDiff]);
+    runtime.block_on(store.close()).expect("store closed");
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("store reopened");
+    let after_reopen = runtime
+        .block_on(matching_tool_approvals(&reopened, run(FIRST_RUN_SEED), OTHER_REPOSITORY, DIGEST))
+        .expect("other repository lookup after reopen");
+    assert!(after_reopen.is_empty());
+}
+
+#[test]
+fn revoking_global_approval_preserves_another_repository_origin() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    runtime
+        .block_on(set_tool_approval_policy_digest(&store, OTHER_REPOSITORY, DIGEST))
+        .expect("other policy activated");
+    let stored = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("first approval");
+    runtime
+        .block_on(put_tool_approval(&store, OTHER_REPOSITORY, &stored))
+        .expect("second approval");
+    runtime
+        .block_on(revoke_tool_approval(&store, OTHER_REPOSITORY, &stored))
+        .expect("other approval revoked");
+    let retained = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("origin repository lookup");
+    assert_eq!(retained, vec![GitVaneTool::CommitDiff]);
 }

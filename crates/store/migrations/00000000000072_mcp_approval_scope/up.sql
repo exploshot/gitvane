@@ -12,7 +12,13 @@ CREATE TABLE mcp_approval_policy_digests (
     )
 ) STRICT;
 
+CREATE TABLE mcp_approval_boundaries (
+    repository_identity TEXT PRIMARY KEY NOT NULL CHECK (repository_identity <> ''),
+    last_invalidated_approval_id INTEGER NOT NULL CHECK (last_invalidated_approval_id >= 0)
+) STRICT;
+
 CREATE TABLE mcp_tool_approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     scope TEXT NOT NULL CHECK (scope IN ('per_run', 'per_repository', 'global')),
     run_id TEXT NOT NULL,
     repository_identity TEXT NOT NULL,
@@ -27,5 +33,5 @@ CREATE TABLE mcp_tool_approvals (
         (scope = 'per_repository' AND run_id = '' AND repository_identity <> '') OR
         (scope = 'per_run' AND run_id <> '' AND repository_identity <> '')
     ),
-    PRIMARY KEY (scope, run_id, repository_identity, origin_repository_identity, configuration_digest, tool)
+    UNIQUE (scope, run_id, repository_identity, origin_repository_identity, configuration_digest, tool)
 ) STRICT;

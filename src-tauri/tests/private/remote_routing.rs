@@ -1552,6 +1552,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("store", IpcErrorCode::Store),
         ("record_not_found", IpcErrorCode::NotFound),
         ("migration", IpcErrorCode::Migration),
+        ("peer_database_older", IpcErrorCode::Migration),
+        ("peer_database_newer", IpcErrorCode::Migration),
         ("agent", IpcErrorCode::Agent),
         ("ipc", IpcErrorCode::Ipc),
         ("checkout_refused", IpcErrorCode::Checkout),

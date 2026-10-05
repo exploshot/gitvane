@@ -1407,6 +1407,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "store" => Ok(IpcErrorCode::Store),
         "record_not_found" => Ok(IpcErrorCode::NotFound),
         "migration" => Ok(IpcErrorCode::Migration),
+        "peer_database_older" => Ok(IpcErrorCode::Migration),
+        "peer_database_newer" => Ok(IpcErrorCode::Migration),
         "agent" => Ok(IpcErrorCode::Agent),
         "ipc" => Ok(IpcErrorCode::Ipc),
         "checkout_refused" => Ok(IpcErrorCode::Checkout),

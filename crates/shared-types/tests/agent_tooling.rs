@@ -252,6 +252,26 @@ fn cookie_headers_are_rejected_in_tool_wire_text() {
 }
 
 #[test]
+fn quoted_and_compound_credential_flags_are_rejected_on_tool_wires() {
+    let cases = [
+        "run \"--access-token\" secret-value",
+        "run '--client-secret=x'",
+        "run `--api-key` secret-value",
+        "run \"--access-token\"=secret-value",
+        "run --oauth-access-token secret-value",
+        "run --client-secret-file=secret-value",
+    ];
+    assert!(!cases.is_empty());
+    for text in cases {
+        let input = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert!(serde_json::from_value::<ToolCallInput>(input).is_err());
+        let output =
+            json!({"content": {"kind": "rejected", "data": {"reason": text}}, "isError": true});
+        assert!(serde_json::from_value::<ToolCallOutput>(output).is_err());
+    }
+}
+
+#[test]
 fn escaped_patch_wire_payload_is_bounded() {
     const JSON_NEWLINE_BYTES: usize = 2;
     let mut wire =

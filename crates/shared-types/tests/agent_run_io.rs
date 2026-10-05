@@ -230,6 +230,27 @@ fn bare_and_assignment_credential_flags_are_rejected_on_run_wires() {
 }
 
 #[test]
+fn quoted_and_compound_credential_flags_are_rejected_on_run_wires() {
+    let cases = [
+        "run \"--access-token\" secret-value",
+        "run '--client-secret=x'",
+        "run `--api-key` secret-value",
+        "run \"--access-token\"=secret-value",
+        "run --oauth-access-token secret-value",
+        "run --client-secret-file=secret-value",
+    ];
+    assert!(!cases.is_empty());
+    for text in cases {
+        let mut input_wire = serde_json::to_value(input()).unwrap();
+        input_wire["instructions"] = json!(text);
+        assert!(serde_json::from_value::<AgentRunInput>(input_wire).is_err());
+        let mut output_wire = serde_json::to_value(output()).unwrap();
+        output_wire["text"] = json!(text);
+        assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_err());
+    }
+}
+
+#[test]
 fn benign_author_flags_deserialize_on_run_wires() {
     let cases = [
         "git commit --author Alice",
@@ -238,6 +259,8 @@ fn benign_author_flags_deserialize_on_run_wires() {
         "tool --authority=host",
         "tool --authority-mode=host",
         "git commit --author-name Alice",
+        "git commit \"--author\" Alice",
+        "git commit '--author=Alice'",
     ];
     assert!(!cases.is_empty());
     for text in cases {

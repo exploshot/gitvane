@@ -286,19 +286,21 @@ fn contains_credential_marker(value: &str) -> bool {
 }
 
 pub(crate) fn is_credential_flag(value: &str) -> bool {
-    let flag = if let Some(flag) = value.strip_prefix("--") {
+    let token = value.trim_matches(['\'', '"', '`']);
+    let name = token.split_once('=').map_or(token, |(name, _)| name);
+    let name = name.trim_matches(['\'', '"', '`']);
+    let flag = if let Some(flag) = name.strip_prefix("--") {
         flag
-    } else if let Some(flag) = value.strip_prefix('-') {
+    } else if let Some(flag) = name.strip_prefix('-') {
         flag
     } else {
         return false;
     };
     let normalized = normalized_credential_name(flag);
-    !flag.contains('=')
-        && (CREDENTIAL_MARKERS.contains(&normalized.as_str())
-            || flag.split(['-', '_']).any(|part| {
-                CREDENTIAL_MARKERS.iter().any(|marker| part.eq_ignore_ascii_case(marker))
-            }))
+    CREDENTIAL_MARKERS.contains(&normalized.as_str())
+        || flag
+            .split(['-', '_'])
+            .any(|part| CREDENTIAL_MARKERS.iter().any(|marker| part.eq_ignore_ascii_case(marker)))
 }
 
 fn contains_credential_flag(value: &str) -> bool {

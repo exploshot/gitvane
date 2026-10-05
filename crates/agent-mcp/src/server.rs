@@ -1,10 +1,12 @@
-use crate::relay::{RelayAuthenticator, RelayChannel, RelayReader};
+use crate::relay::{
+    RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer, RelaySender,
+};
 use agents::RepositoryLeaseFence;
 use agents::microvm::session::McpHostChannel;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
-    ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ContentBlock,
+    Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{QuitReason, RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
@@ -22,7 +24,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
+use tokio::sync::mpsc;
 use workspace_runtime::agent_tooling::{HOST_TOOL_SERVER, RunTooling, ToolingSource};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -181,18 +184,18 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         self.authenticator
             .authenticate_relay(&mut reader, grant.run_id(), fence, &vm_id, nonce)
             .await?;
-        let handler = RunHandler {
+        let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
             audit: Arc::clone(&self.audit),
             grant,
             fence,
             sequence: AtomicU64::new(0),
-        };
+        });
         let (server_stream, bridge_stream) = tokio::io::duplex(crate::relay::MAX_RELAY_LINE_BYTES);
         let (read, write) = tokio::io::split(server_stream);
-        let bridge = tokio::spawn(bridge_relay(reader, bridge_stream));
-        let result = async {
+        let mut bridge = tokio::spawn(bridge_relay(reader, bridge_stream, Arc::clone(&handler)));
+        let server = async {
             let running = rmcp::serve_server(handler, (read, write))
                 .await
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
@@ -204,53 +207,130 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
                 QuitReason::Closed => Ok(()),
                 _ => Err(rejected(AgentToolingRejection::ProtocolRejected)),
             }
+        };
+        tokio::pin!(server);
+        tokio::select! {
+            biased;
+            bridge_result = &mut bridge => {
+                bridge_result.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))??;
+                server.await
+            }
+            server_result = &mut server => {
+                if let Err(error) = server_result {
+                    bridge.abort();
+                    return Err(error);
+                }
+                bridge.await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?
+            }
         }
-        .await;
-        if let Err(error) = result {
-            bridge.abort();
-            return Err(error);
-        }
-        bridge.await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?
     }
 }
 
-async fn bridge_relay<C: RelayChannel>(
+async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: ToolAudit>(
     mut reader: RelayReader<C>,
     stream: DuplexStream,
+    handler: Arc<RunHandler<A, E, U>>,
 ) -> Result<()> {
     let (from_server, mut to_server) = tokio::io::split(stream);
-    let mut from_server = BufReader::new(from_server);
-    let mut output = Vec::new();
-    while let Some(line) = reader.line().await? {
-        let line = normalize_call_name(line)?;
-        let request: Value = serde_json::from_slice(&line)
-            .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-        let reply_expected = request.get("id").is_some();
-        to_server
-            .write_all(&line)
-            .await
-            .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-        to_server
-            .write_all(b"\n")
-            .await
-            .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-        if reply_expected {
-            let count = from_server
-                .read_until(b'\n', &mut output)
-                .await
+    let response_sender = reader.sender();
+    let request_sender = reader.sender();
+    let (response_id_sender, mut response_id_receiver) = mpsc::unbounded_channel();
+    let requests = async {
+        while let Some(line) = reader.line().await? {
+            let request: Value = serde_json::from_slice(&line)
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-            if count == 0 {
-                return Err(rejected(AgentToolingRejection::ProtocolRejected));
+            if malformed_call(&request) {
+                let result = handler.audit_malformed(&request, &line).await?;
+                if let Some(id) = request.get("id") {
+                    let response =
+                        serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
+                            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+                    request_sender.send(&response).await?;
+                }
+            } else {
+                let line = normalize_call_name(line)?;
+                let request: Value = serde_json::from_slice(&line)
+                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                let expected_id = request.get("id").cloned();
+                let response_expected = expected_id.is_some()
+                    || serde_json::from_value::<ClientJsonRpcMessage>(request).is_err();
+                to_server
+                    .write_all(&line)
+                    .await
+                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                to_server
+                    .write_all(b"\n")
+                    .await
+                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                if response_expected {
+                    loop {
+                        let reply_id = response_id_receiver
+                            .recv()
+                            .await
+                            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+                        if expected_id.as_ref() == Some(&reply_id) || reply_id.is_null() {
+                            break;
+                        }
+                    }
+                }
             }
-            if output.len() >= crate::relay::MAX_RELAY_LINE_BYTES || !output.ends_with(b"\n") {
-                return Err(rejected(AgentToolingRejection::RejectedResult));
+        }
+        to_server.shutdown().await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))
+    };
+    tokio::try_join!(
+        requests,
+        forward_responses(from_server, response_sender, response_id_sender)
+    )?;
+    Ok(())
+}
+
+async fn forward_responses<C: RelayChannel>(
+    mut from_server: ReadHalf<DuplexStream>,
+    sender: RelaySender<C>,
+    response_ids: mpsc::UnboundedSender<Value>,
+) -> Result<()> {
+    let mut output = RelayResponseBuffer::new();
+    let mut chunk = [0; crate::relay::RELAY_READ_BYTES];
+    loop {
+        let count = from_server
+            .read(&mut chunk)
+            .await
+            .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+        if count == 0 {
+            return if output.is_empty() {
+                Ok(())
+            } else {
+                Err(rejected(AgentToolingRejection::ProtocolRejected))
+            };
+        }
+        for byte in &chunk[..count] {
+            if let Some(line) = output.push(*byte)? {
+                let response: Value = serde_json::from_slice(&line)
+                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                sender.send(&line).await?;
+                if (response.get("result").is_some() || response.get("error").is_some())
+                    && let Some(id) = response.get("id")
+                {
+                    response_ids
+                        .send(id.clone())
+                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                }
             }
-            output.pop();
-            reader.send(&output).await?;
-            output.clear();
         }
     }
-    to_server.shutdown().await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))
+}
+
+fn malformed_call(request: &Value) -> bool {
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return false;
+    }
+    let Some(params) = request.get("params").and_then(Value::as_object) else {
+        return true;
+    };
+    params.get("name").is_some_and(|name| !name.is_string())
+        || params
+            .get("arguments")
+            .is_some_and(|arguments| !arguments.is_null() && !arguments.is_object())
 }
 
 fn normalize_call_name(line: Vec<u8>) -> Result<Vec<u8>> {
@@ -277,12 +357,7 @@ fn normalize_call_name(line: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
-    async fn call(
-        &self,
-        request: CallToolRequestParams,
-        request_id: &rmcp::model::RequestId,
-    ) -> Result<CallToolResult> {
-        let start = Instant::now();
+    fn next_sequence(&self) -> Result<u64> {
         let sequence = self
             .sequence
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| value.checked_add(1))
@@ -291,6 +366,69 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         if sequence > MAX_TOOL_CALLS_PER_RUN as u64 {
             return Err(rejected(AgentToolingRejection::LimitExceeded));
         }
+        Ok(sequence)
+    }
+
+    async fn audit_malformed(&self, request: &Value, raw: &[u8]) -> Result<CallToolResult> {
+        let start = Instant::now();
+        let sequence = self.next_sequence()?;
+        let name = request
+            .get("params")
+            .and_then(Value::as_object)
+            .and_then(|params| params.get("name"))
+            .and_then(Value::as_str)
+            .filter(|name| valid_tool_name(name));
+        let name = match name {
+            Some(name) => name,
+            None => UNKNOWN_TOOL,
+        };
+        let decision = match named_tool(name) {
+            Some(tool)
+                if raw.len() <= MAX_TOOL_PAYLOAD_BYTES
+                    && self.grant.approved_tools().contains(&tool) =>
+            {
+                match self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await? {
+                    ToolDecision::Allowed => {
+                        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+                    }
+                    denied => denied,
+                }
+            }
+            _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
+        };
+        let result = CallToolResult::error(vec![ContentBlock::text(
+            if matches!(decision, ToolDecision::Denied { source: ToolDecisionSource::Validation }) {
+                INVALID_ARGUMENTS
+            } else {
+                CALL_DENIED
+            },
+        )]);
+        let result_bytes = serde_json::to_vec(&result)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let record = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            name.to_owned(),
+            decision,
+            format!("{:x}", Sha256::digest(raw)),
+            Some(format!("{:x}", Sha256::digest(&result_bytes))),
+            elapsed_ms,
+        )?;
+        self.audit.append(&record).await?;
+        Ok(result)
+    }
+
+    async fn call(
+        &self,
+        request: CallToolRequestParams,
+        request_id: &rmcp::model::RequestId,
+    ) -> Result<CallToolResult> {
+        let start = Instant::now();
+        let sequence = self.next_sequence()?;
         let name = request.name.as_ref();
         let raw = serde_json::to_vec(&request)
             .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
@@ -346,16 +484,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             self.fence.get(),
             sequence,
             HOST_TOOL_SERVER.to_owned(),
-            if name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-                && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-                && name.len() <= MAX_TOOL_IDENTIFIER_BYTES
-            {
-                name.to_owned()
-            } else {
-                UNKNOWN_TOOL.to_owned()
-            },
+            if valid_tool_name(name) { name.to_owned() } else { UNKNOWN_TOOL.to_owned() },
             decision,
             digest,
             Some(format!("{:x}", Sha256::digest(&result_bytes))),
@@ -364,6 +493,12 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         self.audit.append(&record).await?;
         Ok(result)
     }
+}
+
+fn valid_tool_name(name: &str) -> bool {
+    name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && name.len() <= MAX_TOOL_IDENTIFIER_BYTES
 }
 
 fn serialized_response_len(result: &CallToolResult, id: &rmcp::model::RequestId) -> Result<usize> {

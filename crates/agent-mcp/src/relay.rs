@@ -6,6 +6,7 @@ use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
 use std::collections::HashSet;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
 
@@ -48,17 +49,55 @@ impl RelayChannel for McpHostChannel {
 }
 
 pub struct RelayReader<C> {
-    channel: C,
+    channel: Arc<C>,
     pending: Vec<u8>,
+}
+
+pub struct RelaySender<C> {
+    channel: Arc<C>,
+}
+
+#[derive(Default)]
+pub struct RelayResponseBuffer {
+    pending: Vec<u8>,
+}
+
+impl RelayResponseBuffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, byte: u8) -> Result<Option<Vec<u8>>> {
+        if byte == b'\n' {
+            return if self.pending.is_empty() {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::RejectedResult })
+            } else {
+                Ok(Some(std::mem::take(&mut self.pending)))
+            };
+        }
+        if self.pending.len() >= MAX_RELAY_LINE_BYTES - 1 {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::RejectedResult });
+        }
+        self.pending.push(byte);
+        Ok(None)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
 }
 
 impl<C: RelayChannel> RelayReader<C> {
     pub fn new(channel: C) -> Self {
-        Self { channel, pending: Vec::new() }
+        Self { channel: Arc::new(channel), pending: Vec::new() }
     }
 
     pub fn channel(&self) -> &C {
         &self.channel
+    }
+
+    pub fn sender(&self) -> RelaySender<C> {
+        RelaySender { channel: Arc::clone(&self.channel) }
     }
 
     pub async fn line(&mut self) -> Result<Option<Vec<u8>>> {
@@ -89,7 +128,9 @@ impl<C: RelayChannel> RelayReader<C> {
             self.pending.extend_from_slice(&bytes);
         }
     }
+}
 
+impl<C: RelayChannel> RelaySender<C> {
     pub async fn send(&self, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() || bytes.len() >= MAX_RELAY_LINE_BYTES {
             return Err(rejected());

@@ -1,4 +1,4 @@
-use agent_mcp::relay::{RelayAuthenticator, RelayChannel, RelayReader};
+use agent_mcp::relay::{RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer};
 use agent_mcp::server::{
     GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority, ToolExecutor,
 };
@@ -36,7 +36,9 @@ impl FakeChannel {
             run,
             vm,
             nonce: NONCE,
-            reads: Arc::new(Mutex::new(VecDeque::from([bytes]))),
+            reads: Arc::new(Mutex::new(
+                bytes.chunks(agent_mcp::relay::RELAY_READ_BYTES).map(<[u8]>::to_vec).collect(),
+            )),
             writes: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -346,6 +348,7 @@ async fn denied_call_is_audited_before_arguments_are_decoded() {
             json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","arguments":42}}),
         ]),
     );
+    let observed = channel.clone();
     server(authority.clone(), executor.clone(), audit.clone())
         .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
@@ -354,10 +357,122 @@ async fn denied_call_is_audited_before_arguments_are_decoded() {
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 1);
+    assert!(observed.replies().await.iter().any(|reply| reply["id"] == 2));
     assert_eq!(
         records[0].decision(),
         ToolDecision::Denied { source: ToolDecisionSource::RunFence }
     );
+}
+
+#[tokio::test]
+async fn malformed_call_without_name_is_audited_with_bounded_placeholder() {
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"arguments":42}}),
+        ]),
+    );
+    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+        .unwrap();
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "unknown_tool");
+    assert_eq!(
+        records[0].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
+}
+
+#[tokio::test]
+async fn malformed_notification_response_does_not_replace_next_request_reply() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","method":42,"params":{}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 3);
+    assert!(replies.iter().any(|reply| reply["id"].is_null() && reply.get("error").is_some()));
+    assert!(replies.iter().any(|reply| reply["id"] == 3 && reply["result"]["tools"].is_array()));
+}
+
+#[tokio::test]
+async fn oversized_rmcp_error_response_is_rejected_before_relay_write() {
+    let empty_id_request = json!({"jsonrpc":"2.0","id":"","method":"x"});
+    let request_overhead = serde_json::to_vec(&empty_id_request).unwrap().len();
+    let id_size = agent_mcp::relay::MAX_RELAY_LINE_BYTES - request_overhead - 1;
+    let request = json!({"jsonrpc":"2.0","id":"x".repeat(id_size),"method":"x"});
+    assert_eq!(
+        serde_json::to_vec(&request).unwrap().len(),
+        agent_mcp::relay::MAX_RELAY_LINE_BYTES - 1
+    );
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION), request]),
+    );
+    let observed = channel.clone();
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .await;
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::AgentTooling {
+            reason: shared_errors::AgentToolingRejection::RejectedResult
+        })
+    ));
+    assert!(
+        observed
+            .writes
+            .lock()
+            .await
+            .iter()
+            .all(|reply| reply.len() < agent_mcp::relay::MAX_RELAY_LINE_BYTES)
+    );
+}
+
+#[test]
+fn response_buffer_rejects_unterminated_oversized_error_line_while_reading() {
+    let mut buffer = RelayResponseBuffer::new();
+    let prefix = b"{\"jsonrpc\":\"2.0\",\"error\":";
+    for byte in prefix {
+        assert!(buffer.push(*byte).unwrap().is_none());
+    }
+    let remaining = agent_mcp::relay::MAX_RELAY_LINE_BYTES - 1 - prefix.len();
+    assert!(remaining > 0);
+    for _ in 0..remaining {
+        assert!(buffer.push(b'x').unwrap().is_none());
+    }
+    assert!(matches!(
+        buffer.push(b'x'),
+        Err(shared_errors::Error::AgentTooling {
+            reason: shared_errors::AgentToolingRejection::RejectedResult
+        })
+    ));
 }
 
 #[tokio::test]

@@ -31,6 +31,7 @@ export const BRANCH_INTEGRATION_COPY = {
   targetUnavailable: 'This branch cannot accept the drop.',
   previewFailed: 'Could not inspect branch targets.',
   recoveryFailed: 'Could not recover branch integration sessions.',
+  recoveryRemoteUnavailable: 'Branch integration sessions are not available for remote repositories.',
   resumeSession: (source: string, target: string) => `Resume ${integrationBranchName(source)} into ${integrationBranchName(target)}`,
   operationFailed: 'Could not integrate these branches.',
   continueFailed: 'Could not complete the merge.',

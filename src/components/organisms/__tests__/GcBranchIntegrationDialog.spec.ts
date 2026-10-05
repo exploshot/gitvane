@@ -23,6 +23,7 @@ enableAutoUnmount(afterEach)
 
 const base = 'a'.repeat(40)
 const feature = 'b'.repeat(40)
+const remoteEndpoint = 'remote://17-session_a_1234567-incarnation_12345/grant_12345678901'
 const main: BranchRef = { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: base, isHead: true, upstream: null, ahead: 0, behind: 0 }
 const source: BranchRef = { ...main, name: 'feature', fullName: 'refs/heads/feature', targetSha: feature, isHead: false }
 let pinia: ReturnType<typeof createPinia>
@@ -63,6 +64,38 @@ beforeEach(() => {
 })
 
 describe('branch integration recovery', () => {
+  it('marks remote recovery unavailable without calling the local session command', async () => {
+    const integration = useBranchIntegrationStore()
+    useRepositoryStore().$patch({ repoPath: remoteEndpoint })
+    await integration.recover(remoteEndpoint)
+
+    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalled()
+    expect(integration.recoveryUnavailable).toBe('remoteRepository')
+    expect(integration.recoveryError).toBeNull()
+    expect(integration.sessions).toEqual([])
+
+    useRepositoryStore().$patch({ repoPath: '/repo' })
+    await integration.recover('/repo')
+    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledWith('/repo')
+    expect(integration.recoveryUnavailable).toBeNull()
+  })
+
+  it('keeps a late local recovery result out of a remote repository', async () => {
+    let resolveRecovery!: (result: { status: 'ok'; data: [] }) => void
+    commands.listBranchIntegrationSessions.mockImplementationOnce(() => new Promise((resolve) => { resolveRecovery = resolve }))
+    const integration = useBranchIntegrationStore()
+    const pending = integration.recover('/repo')
+
+    useRepositoryStore().$patch({ repoPath: remoteEndpoint })
+    await integration.recover(remoteEndpoint)
+    resolveRecovery({ status: 'ok', data: [] })
+    await pending
+
+    expect(integration.recoveryUnavailable).toBe('remoteRepository')
+    expect(integration.sessions).toEqual([])
+    expect(integration.recoveryError).toBeNull()
+  })
+
   it('discards a pending moved commit page after switching repositories', async () => {
     let resolvePage!: (result: { status: 'ok'; data: string[] }) => void
     commands.listBranchIntegrationMovedCommits.mockImplementationOnce(() => new Promise((resolve) => { resolvePage = resolve }))

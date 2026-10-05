@@ -31,6 +31,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
+import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -83,6 +84,18 @@ function mountView(attach = false) {
 }
 
 describe('GcRepositoryView', () => {
+  it('shows remote session recovery as unavailable without an error banner', async () => {
+    const remoteEndpoint = 'remote://17-session_a_1234567-incarnation_12345/grant_12345678901'
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: remoteEndpoint, loadState: 'ready' })
+    await flushPromises()
+
+    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-integration-recovery-unavailable]').text()).toBe(BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable)
+    expect(wrapper.find('[data-integration-recovery-unavailable]').attributes('role')).toBe('status')
+    expect(wrapper.text()).not.toContain(BRANCH_INTEGRATION_COPY.recoveryFailed)
+  })
+
   it('exposes staging mutation completion independently of repository refresh', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', stagingPending: { 'hunk:sample': true } })

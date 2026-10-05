@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 
 import { errorMessage } from '@/utils/ipcError'
 import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { commands } from '@/types/generated/bindings'
@@ -22,6 +23,7 @@ interface BranchIntegrationState {
   pending: boolean
   error: string | null
   recoveryError: string | null
+  recoveryUnavailable: 'remoteRepository' | null
   generation: number
   repositoryPath: string | null
   sessions: BranchIntegrationSession[]
@@ -46,7 +48,7 @@ function defaultOperation(choice: Choice, setting: BranchIntegrationDefault): Br
 export const useBranchIntegrationStore = defineStore('branchIntegration', {
   state: (): BranchIntegrationState => ({
     dragging: null, preview: null, choice: null, showMenu: false, outcome: null,
-    pending: false, error: null, recoveryError: null, generation: 0, repositoryPath: null,
+    pending: false, error: null, recoveryError: null, recoveryUnavailable: null, generation: 0, repositoryPath: null,
     sessions: [], recoveryGeneration: 0,
     mergeRequest: null, mergeWorktreePath: null,
     rebaseRequest: null, rebaseSourceWorktreePath: null, rebasePause: null,
@@ -72,6 +74,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     async recover(repoPath: string | null): Promise<void> {
       const generation = ++this.recoveryGeneration
       this.recoveryError = null
+      this.recoveryUnavailable = null
       if (this.repositoryPath !== repoPath) {
         this.choice = null
         this.showMenu = false
@@ -89,6 +92,10 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       this.rebaseSourceWorktreePath = null
       this.rebasePause = null
       if (repoPath === null) return
+      if (isRemoteRepository(repoPath)) {
+        this.recoveryUnavailable = 'remoteRepository'
+        return
+      }
       try {
         const result = await commands.listBranchIntegrationSessions(repoPath)
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return

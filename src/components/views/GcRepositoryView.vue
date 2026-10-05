@@ -1030,6 +1030,7 @@ watch(tab, async value => {
       </button>
     </div>
     <p v-if="branchIntegration.error && !branchIntegration.showMenu" role="alert" class="px-gc-8 text-red">{{ branchIntegration.error }}</p>
+    <p v-if="branchIntegration.recoveryUnavailable === 'remoteRepository'" role="status" data-integration-recovery-unavailable class="px-gc-8 text-tx3">{{ BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable }}</p>
     <p v-if="branchIntegration.recoveryError" role="alert" class="px-gc-8 text-red">{{ branchIntegration.recoveryError }}</p>
     <GcRepositorySettings
       v-if="settingsOpen"

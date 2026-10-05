@@ -751,10 +751,10 @@ fn prepare_child(
                     return Err(io::Error::last_os_error());
                 }
             }
-            if let Some(descriptor) = directory_descriptor {
-                if libc::fchdir(descriptor) != 0 {
-                    return Err(io::Error::last_os_error());
-                }
+            if let Some(descriptor) = directory_descriptor
+                && libc::fchdir(descriptor) != 0
+            {
+                return Err(io::Error::last_os_error());
             }
             if user_namespace {
                 if libc::unshare(libc::CLONE_NEWUSER) != 0 {

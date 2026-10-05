@@ -235,6 +235,10 @@ function createTabController(
       tab.state.remoteEntriesError = unavailable
       tab.state.refreshError = unavailable
       tab.state.refreshState = 'error'
+      if (tab.state.loadState === 'loading') {
+        tab.state.error = unavailable
+        tab.state.loadState = 'error'
+      }
     }
   }
   function notificationsUnavailable(): void { settleUnavailable(REMOTE_REFRESH_COPY.unavailable) }

@@ -59,6 +59,9 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
 pub(crate) fn require_current_migrations(connection: &mut SqliteConnection) -> Result<()> {
     let embedded = embedded_migration_count()?;
     if !migration_table_present(connection)? {
+        if user_table_count(connection)? > 0 {
+            return Err(Error::Migration { version_found: 0, version_expected: embedded });
+        }
         return Err(Error::PeerDatabaseOlder { version_found: 0, version_expected: embedded });
     }
 

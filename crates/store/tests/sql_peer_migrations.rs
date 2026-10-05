@@ -233,3 +233,29 @@ fn a_peer_reports_when_the_database_is_newer_than_the_build() {
         Err(other) => panic!("peer returned the wrong error: {other:?}"),
     }
 }
+
+#[test]
+fn a_peer_reports_unversioned_populated_database_as_schema_mismatch() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = sql_database_path(directory.path());
+    let rendered = path.to_str().expect("database path is utf-8");
+    let mut connection = SqliteConnection::establish(rendered).expect("database opened");
+    diesel::sql_query("CREATE TABLE application_data (id INTEGER PRIMARY KEY)")
+        .execute(&mut connection)
+        .expect("application table created");
+    drop(connection);
+
+    match open_peer_sql_store(directory.path()) {
+        Ok(_) => panic!("peer accepted an unversioned populated database"),
+        Err(Error::Migration { version_found, version_expected }) => {
+            assert_eq!(version_found, 0);
+            assert!(version_expected > version_found);
+            assert!(
+                !Error::Migration { version_found, version_expected }
+                    .to_string()
+                    .contains("will migrate")
+            );
+        }
+        Err(other) => panic!("peer returned the wrong error: {other:?}"),
+    }
+}

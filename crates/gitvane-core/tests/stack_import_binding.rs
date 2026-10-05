@@ -25,6 +25,7 @@ use std::sync::Mutex;
 
 const BRANCH: &str = "feature/import";
 const TRUNK: &str = "main";
+const OBSERVED_BASE: &str = "release";
 const HEAD: &str = "1234567890abcdef1234567890abcdef12345678";
 const REMOTE_ID: &str = "42";
 const FORK_SOURCE_ID: &str = "99";
@@ -137,6 +138,18 @@ fn verified_provider_request_binds_imported_node() {
 }
 
 #[test]
+fn verified_request_records_a_base_different_from_the_stack_parent() {
+    let mut request = request();
+    request.target.ref_name = OBSERVED_BASE.to_owned();
+    let mut plan = plan();
+    assert_eq!(plan.imported_stacks[0].edges[0].parent_branch, TRUNK);
+    let issues = bind_import_hints(&mut plan, &[hint()], &[observation(request)]);
+    assert!(issues.is_empty());
+    let binding = plan.imported_stacks[0].nodes[0].provider_binding.as_ref().unwrap();
+    assert_eq!(binding.target_branch, OBSERVED_BASE);
+}
+
+#[test]
 fn fork_request_binds_only_when_target_repository_matches_remote() {
     let mut fork_request = request();
     fork_request.from_fork = true;
@@ -183,8 +196,6 @@ fn mismatched_requests_remain_unverified() {
     let mut wrong_source_head = request();
     wrong_source_head.source.commit_oid =
         Some("abcdef1234567890abcdef1234567890abcdef12".to_string());
-    let mut wrong_target = request();
-    wrong_target.target.ref_name = "another-base".to_string();
     let mut wrong_source = request();
     wrong_source.source.repository_id = Some(RemoteRepositoryId::new(FORK_SOURCE_ID).unwrap());
     let mut wrong_repository = request();
@@ -195,7 +206,6 @@ fn mismatched_requests_remain_unverified() {
         vec![observation(wrong_branch)],
         vec![observation(wrong_head)],
         vec![observation(wrong_source_head)],
-        vec![observation(wrong_target)],
         vec![observation(wrong_source)],
         vec![observation(wrong_repository)],
     ];

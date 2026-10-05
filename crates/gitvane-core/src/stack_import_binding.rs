@@ -228,18 +228,6 @@ pub fn bind_import_hints_to_stacks(
                 continue;
             }
             found_branches.push(node.branch_name.clone());
-            let parent = stack
-                .edges
-                .iter()
-                .find(|edge| edge.child_branch == node.branch_name && edge.primary)
-                .map(|edge| edge.parent_branch.as_str());
-            let Some(parent) = parent else {
-                issues.extend(issues_for_hints(
-                    &node_hints.into_iter().cloned().collect::<Vec<_>>(),
-                    StackImportVerificationReason::NoMatchingRequest,
-                ));
-                continue;
-            };
             let branch_name = node.branch_name.as_str();
             let tip_oid = node.tip_oid.as_str();
             let mut matches: Vec<(&StackImportBindingHint, &StackImportProviderObservation)> =
@@ -262,7 +250,6 @@ pub fn bind_import_hints_to_stacks(
                                 && request.target.repository_id.as_ref().is_some_and(|id| {
                                     id.as_str() == observation.remote_repository_id.as_str()
                                 })
-                                && request.target.ref_name.as_str() == parent
                                 && request.head_oid.as_str() == tip_oid
                                 && request
                                     .source
@@ -334,7 +321,7 @@ pub fn bind_import_hints_to_stacks(
                         .map(|source| source.as_str().to_string()),
                     change_request_number: hint.change_request_number,
                     last_seen_head_oid: node.tip_oid.clone(),
-                    target_branch: parent.to_string(),
+                    target_branch: observation.request.target.ref_name.clone(),
                     state: match observation.request.state {
                         ChangeRequestState::Open => ProviderRequestState::Open,
                         ChangeRequestState::Merged => ProviderRequestState::Merged,

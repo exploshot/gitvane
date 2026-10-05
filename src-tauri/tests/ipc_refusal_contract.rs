@@ -617,6 +617,14 @@ fn stack_submission_refusals_preserve_codes_and_serialize_only_discriminants() {
     for (reason, wire_reason) in cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }
+    assert_mapping(
+        Error::Stack {
+            reason: Reason::StackProviderBindingPreviewStale { stack_id: "private-stack".into() },
+        },
+        IpcErrorCode::Stack,
+        "stack",
+        "stackProviderBindingPreviewStale",
+    );
 }
 
 #[test]

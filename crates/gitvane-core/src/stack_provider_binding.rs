@@ -4,6 +4,7 @@ use std::sync::Arc;
 use providers::contract::dto::ChangeRequestState;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, Result, StackRejection};
+use shared_types::provider::ProviderKind;
 use shared_types::{Stack, StackId, StackImportBindingHint, StackImportVerificationReason};
 
 use crate::stack_convert::{stack_to_stored, stack_with_import_to_dto};
@@ -26,7 +27,7 @@ pub struct StackProviderBindPreview {
 
 fn stale(stack_id: &StackId) -> Error {
     Error::Stack {
-        reason: StackRejection::StackSubmissionPreviewStale {
+        reason: StackRejection::StackProviderBindingPreviewStale {
             stack_id: stack_id.as_str().to_owned(),
         },
     }
@@ -60,6 +61,13 @@ pub fn preview_stack_provider_binding_impl(
         git_engine::StackRepository::open(identity, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
     git_engine::validate_stack(&original, &repository)?;
     let repositories = block_on(bound_repositories(store, provider, &original))?;
+    if let Some(((_, key), _)) =
+        repositories.iter().find(|((_, key), _)| key.provider != ProviderKind::GitHub)
+    {
+        return Err(Error::Stack {
+            reason: StackRejection::LandProviderUnsupported { provider: key.provider.to_string() },
+        });
+    }
     let mut observations = Vec::new();
     for ((account_id, key), bound) in &repositories {
         let mut cursor = PageCursor::First;
@@ -131,6 +139,22 @@ pub fn preview_stack_provider_binding_impl(
         }
     }
     let bound = stacks.remove(0);
+    for node in &bound.nodes {
+        if let Some(binding) = &node.provider_binding {
+            if binding
+                .source_repository_id
+                .as_ref()
+                .is_some_and(|source| source != &binding.remote_repository_id)
+            {
+                return Err(Error::Stack {
+                    reason: StackRejection::LandSourceRepositoryMismatch {
+                        branch_name: node.branch_name.clone(),
+                        number: binding.change_request_number,
+                    },
+                });
+            }
+        }
+    }
     git_engine::validate_stack(&bound, &repository)?;
     let store_revision = block_on(store.stack_revision(identity.to_owned()))?;
     Ok(StackProviderBindPreview { original, bound, store_revision })

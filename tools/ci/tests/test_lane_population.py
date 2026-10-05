@@ -148,6 +148,26 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['store'],
         )
 
+    def test_gitvane_cli_inventory_matches_the_merged_modules(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/cli/tests/cli/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
+        names = []
+        for relative in modules:
+            source = (main.parent / relative).read_text()
+            for attributes, name in declarations.findall(source):
+                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    continue
+                if 'target_os = "macos"' not in attributes:
+                    names.append(name)
+        self.assertGreaterEqual(len(names), 1)
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-cli'],
+        )
+
     def test_workspace_runtime_digest_covers_renamed_cleanup_and_new_specs(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'

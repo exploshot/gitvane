@@ -36,6 +36,9 @@ const LAND_LINKED_WORKTREE: &str = "linked-land";
 const BIND_OPEN_PR_NUMBER: u64 = 17;
 const BIND_SECOND_PR_NUMBER: u64 = 18;
 const BIND_MERGED_PR_NUMBER: u64 = 21;
+const BIND_FORK_REPOSITORY_ID: u64 = 99;
+const BIND_LAND_REMOTE: &str = "origin";
+const BIND_UNEXPECTED_LAND_WRITE: &str = "unexpected land write";
 
 struct NoCancellation;
 
@@ -1694,6 +1697,57 @@ fn bind_provider_fixture(
     (store, provider, canonical)
 }
 
+struct BoundLandPreviewProvider(providers::contract::dto::ChangeRequest);
+
+impl gitvane_core::stack_land::StackLandProvider for BoundLandPreviewProvider {
+    fn request(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+    ) -> shared_errors::Result<providers::contract::dto::ChangeRequest> {
+        Ok(self.0.clone())
+    }
+
+    fn trunk_tip(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _branch: &str,
+    ) -> shared_errors::Result<String> {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+
+    fn unstack(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _stack_number: u64,
+    ) -> shared_errors::Result<
+        providers::contract::dto::WriteOutcome<providers::contract::dto::ProviderStack>,
+    > {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+
+    fn retarget(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _head_oid: &str,
+        _trunk_branch: &str,
+    ) -> shared_errors::Result<
+        providers::contract::dto::WriteOutcome<providers::contract::dto::ChangeRequest>,
+    > {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+
+    fn close(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _head_oid: &str,
+        _trunk_branch: &str,
+    ) -> shared_errors::Result<
+        providers::contract::dto::WriteOutcome<providers::contract::dto::ChangeRequest>,
+    > {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+}
+
 #[test]
 fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
     use gitvane_core::stack_provider_binding::{
@@ -1732,6 +1786,26 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
     let saved =
         confirm_stack_provider_binding_impl(&store, &provider, &canonical, preview).unwrap();
     assert_eq!(saved.nodes.len(), 1);
+    let remote_trunk = format!("refs/remotes/{BIND_LAND_REMOTE}/{}", stacked.trunk_branch);
+    stacked
+        .fixture
+        .repo
+        .reference(&remote_trunk, git2::Oid::from_str(tip).unwrap(), true, "land preview fixture")
+        .unwrap();
+    let land_request = observed_submission_request(
+        &stacked.node_branch,
+        &stacked.trunk_branch,
+        tip,
+        BIND_OPEN_PR_NUMBER,
+    );
+    let land = gitvane_core::stack_land::preview_with_provider(
+        canonical.to_str().unwrap(),
+        &saved,
+        BIND_LAND_REMOTE,
+        &BoundLandPreviewProvider(land_request),
+    )
+    .unwrap();
+    assert_eq!(land.requests_bottom_to_top.len(), saved.nodes.len());
     let (exit, shown) = json_data(
         stacked.data_dir.path(),
         &stacked.fixture.path,
@@ -1755,6 +1829,91 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
             .count()
             == 2
     );
+}
+
+#[test]
+fn bind_provider_preview_refuses_a_fork_head() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let response =
+        submission_response(&stacked.node_branch, &stacked.trunk_branch, tip, BIND_OPEN_PR_NUMBER)
+            .unwrap();
+    let mut request: Value = serde_json::from_slice(&response.body).unwrap();
+    request["head"]["repo"]["id"] = Value::from(BIND_FORK_REPOSITORY_ID);
+    let listing = Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&vec![request]).unwrap(),
+    });
+    let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
+    let (store, provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let result =
+        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    assert!(matches!(
+        result,
+        Err(Error::Stack {
+            reason: StackRejection::LandSourceRepositoryMismatch { branch_name, number }
+        }) if branch_name == stacked.node_branch && number == BIND_OPEN_PR_NUMBER
+    ));
+}
+
+#[test]
+fn bind_provider_preview_refuses_gitlab() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let transport = SubmissionTransport::new(Vec::new());
+    let (store, mut provider, canonical) = bind_provider_fixture(&stacked, transport);
+    provider.account.kind = shared_types::provider::ProviderKind::GitLab;
+    provider.repository.provider = shared_types::provider::ProviderKind::GitLab;
+    let result =
+        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id);
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { provider } })
+        if provider == shared_types::provider::ProviderKind::GitLab.to_string()
+    ));
+}
+
+#[test]
+fn bind_provider_confirmation_refuses_a_stale_preview() {
+    use gitvane_core::stack_provider_binding::{
+        confirm_stack_provider_binding_impl, preview_stack_provider_binding_impl,
+    };
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+    ]);
+    let (store, provider, canonical) = bind_provider_fixture(&stacked, transport);
+    let mut preview =
+        preview_stack_provider_binding_impl(&store, &provider, &canonical, &stacked.stack_id)
+            .unwrap();
+    preview.store_revision += 1;
+    let result = confirm_stack_provider_binding_impl(&store, &provider, &canonical, preview);
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::StackProviderBindingPreviewStale { stack_id } })
+        if stack_id == stacked.stack_id
+    ));
 }
 
 #[test]

@@ -284,6 +284,8 @@ pub enum StackRejection {
     StackSubmissionNothingToSubmit { stack_id: String },
     #[error("stack '{stack_id}' changed since the submission preview was built")]
     StackSubmissionPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since the provider binding preview was built")]
+    StackProviderBindingPreviewStale { stack_id: String },
     #[error("stack '{stack_id}' changed since sync loaded it")]
     StackSyncStale { stack_id: String },
     #[error(

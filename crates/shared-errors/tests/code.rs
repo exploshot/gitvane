@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 181;
+const EXPECTED_ERROR_CODE_COUNT: usize = 183;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -41,6 +41,16 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::MergeConflict { head_oid: "a".into() }, "merge_conflict", ErrorClass::Conflict),
         (Error::RebaseInProgress, "rebase_in_progress", ErrorClass::Refused),
+        (
+            Error::PeerDatabaseOlder { version_found: 59, version_expected: 62 },
+            "peer_database_older",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::PeerDatabaseNewer { version_found: 62, version_expected: 59 },
+            "peer_database_newer",
+            ErrorClass::Refused,
+        ),
         (
             Error::StackRestackConflict {
                 operation_id: "op".into(),

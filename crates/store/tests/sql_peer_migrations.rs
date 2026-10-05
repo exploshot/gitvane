@@ -13,6 +13,14 @@ const INTERRUPTED_STAGE_SUFFIX: &str = "-peer-migration-000000000000000000000000
 const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
 const CHILD_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
+
+diesel::table! {
+    #[sql_name = "__diesel_schema_migrations"]
+    recorded_migrations (version) {
+        version -> Text,
+    }
+}
 
 #[test]
 fn a_fresh_peer_creates_a_private_current_database() {
@@ -182,7 +190,11 @@ fn a_peer_refuses_pending_migrations_without_applying_them() {
 
     match open_peer_sql_store(directory.path()) {
         Ok(_) => panic!("peer applied a pending migration"),
-        Err(Error::Migration { version_found, version_expected }) => {
+        Err(Error::PeerDatabaseOlder { version_found, version_expected }) => {
+            let detail = Error::PeerDatabaseOlder { version_found, version_expected }.to_string();
+            assert!(detail.contains("older than this gv"));
+            assert!(detail.contains("GitVane app will migrate it on its next start"));
+            assert!(detail.contains("GITVANE_DATA_DIR"));
             assert_eq!(usize::try_from(version_found).expect("count fits usize"), reverted.len());
             assert_eq!(
                 usize::try_from(version_expected).expect("count fits usize"),
@@ -195,4 +207,29 @@ fn a_peer_refuses_pending_migrations_without_applying_them() {
     let rendered = path.to_str().expect("database path is utf-8");
     let mut unchanged = SqliteConnection::establish(rendered).expect("database reopened");
     assert_eq!(unchanged.applied_migrations().expect("applied migrations"), reverted);
+}
+
+#[test]
+fn a_peer_reports_when_the_database_is_newer_than_the_build() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = sql_database_path(directory.path());
+    let mut connection = open_migrated(&path).expect("migrated database");
+    diesel::insert_into(recorded_migrations::table)
+        .values(recorded_migrations::version.eq(FUTURE_MIGRATION_VERSION))
+        .execute(&mut connection)
+        .expect("future migration version recorded");
+    drop(connection);
+
+    match open_peer_sql_store(directory.path()) {
+        Ok(_) => panic!("peer accepted a database from a newer build"),
+        Err(Error::PeerDatabaseNewer { version_found, version_expected }) => {
+            assert!(version_found > version_expected);
+            assert!(
+                Error::PeerDatabaseNewer { version_found, version_expected }
+                    .to_string()
+                    .contains("gv is older than the database schema")
+            );
+        }
+        Err(other) => panic!("peer returned the wrong error: {other:?}"),
+    }
 }

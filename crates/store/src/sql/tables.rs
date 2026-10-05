@@ -8,6 +8,7 @@ pub const BUS_GRANTS_TABLE: &str = "bus_grants";
 pub const BUS_THREADS_TABLE: &str = "bus_threads";
 pub const BUS_MESSAGES_TABLE: &str = "bus_messages";
 pub const BUS_DELIVERIES_TABLE: &str = "bus_deliveries";
+pub const BUS_CLOCK_STATE_TABLE: &str = "bus_clock_state";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
@@ -73,7 +74,7 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 72] = [
+pub const SQL_TABLE_NAMES: [&str; 73] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_STEPS_TABLE,
     BUS_PRINCIPALS_TABLE,
@@ -82,6 +83,7 @@ pub const SQL_TABLE_NAMES: [&str; 72] = [
     BUS_THREADS_TABLE,
     BUS_MESSAGES_TABLE,
     BUS_DELIVERIES_TABLE,
+    BUS_CLOCK_STATE_TABLE,
     MICROVM_SESSIONS_TABLE,
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,

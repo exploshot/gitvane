@@ -79,6 +79,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    bus_clock_state (singleton) {
+        singleton -> Integer,
+        last_seen_ms -> BigInt,
+    }
+}
+
+diesel::table! {
     bus_principals (id) {
         id -> Text,
         kind -> Text,
@@ -143,6 +150,7 @@ diesel::table! {
     bus_deliveries (id) {
         id -> Text,
         message_id -> Text,
+        message_seq -> BigInt,
         recipient_id -> Text,
         state -> Text,
         attempts -> BigInt,

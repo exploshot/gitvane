@@ -125,6 +125,7 @@ pub enum IpcAgentBusRefusal {
     HopLimit,
     LeaseLost,
     ClaimExpired,
+    ClockRegression,
     CursorExpired,
     StorageUnavailable,
 }
@@ -146,6 +147,7 @@ impl IpcAgentBusRefusal {
             Self::HopLimit => "agent_bus_hop_limit",
             Self::LeaseLost => "agent_bus_lease_lost",
             Self::ClaimExpired => "agent_bus_claim_expired",
+            Self::ClockRegression => "agent_bus_clock_regression",
             Self::CursorExpired => "agent_bus_cursor_expired",
             Self::StorageUnavailable => "agent_bus_storage_unavailable",
         }
@@ -169,6 +171,7 @@ impl From<&shared_errors::AgentBusRejection> for IpcAgentBusRefusal {
             shared_errors::AgentBusRejection::HopLimit => Self::HopLimit,
             shared_errors::AgentBusRejection::LeaseLost => Self::LeaseLost,
             shared_errors::AgentBusRejection::ClaimExpired => Self::ClaimExpired,
+            shared_errors::AgentBusRejection::ClockRegression => Self::ClockRegression,
             shared_errors::AgentBusRejection::CursorExpired => Self::CursorExpired,
             shared_errors::AgentBusRejection::StorageUnavailable => Self::StorageUnavailable,
         }

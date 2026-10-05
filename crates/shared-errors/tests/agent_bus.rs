@@ -1,6 +1,6 @@
 use shared_errors::{AgentBusRejection, ERROR_CODES, Error, ErrorClass};
 
-const BUS_REJECTION_COUNT: usize = 16;
+const BUS_REJECTION_COUNT: usize = 17;
 
 #[test]
 fn bus_rejections_have_distinct_codes_and_classes() {
@@ -21,6 +21,7 @@ fn bus_rejections_have_distinct_codes_and_classes() {
         (Reason::HopLimit, "agent_bus_hop_limit", ErrorClass::Refused),
         (Reason::LeaseLost, "agent_bus_lease_lost", ErrorClass::Conflict),
         (Reason::ClaimExpired, "agent_bus_claim_expired", ErrorClass::Conflict),
+        (Reason::ClockRegression, "agent_bus_clock_regression", ErrorClass::Conflict),
         (Reason::CursorExpired, "agent_bus_cursor_expired", ErrorClass::Conflict),
         (Reason::StorageUnavailable, "agent_bus_storage_unavailable", ErrorClass::Internal),
     ];

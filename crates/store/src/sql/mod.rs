@@ -238,9 +238,7 @@ pub use types::{
     StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepState,
     WorktreePresence,
 };
-#[cfg(feature = "test-fixtures")]
-pub use worker::open_gui_bus_store_with_clock;
 pub use worker::{
     CONNECTION_CLOSED, GuiBusStore, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
-    open_app_sql_store, open_gui_bus_store, open_peer_sql_store,
+    open_app_sql_store, open_peer_sql_store,
 };

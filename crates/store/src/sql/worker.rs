@@ -171,6 +171,7 @@ thread_local! {
 
 pub struct SqlStore {
     sender: mpsc::Sender<Job>,
+    bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     #[cfg(feature = "test-support")]
@@ -180,20 +181,8 @@ pub struct SqlStore {
 }
 
 pub struct GuiBusStore {
-    store: SqlStore,
+    store: Arc<SqlStore>,
     clock: Arc<dyn BusClock>,
-}
-
-pub fn open_gui_bus_store(app_data_dir: &Path) -> Result<GuiBusStore> {
-    Ok(GuiBusStore { store: open_app_sql_store(app_data_dir)?, clock: Arc::new(SystemBusClock) })
-}
-
-#[cfg(feature = "test-fixtures")]
-pub fn open_gui_bus_store_with_clock(
-    app_data_dir: &Path,
-    clock: Arc<dyn BusClock>,
-) -> Result<GuiBusStore> {
-    Ok(GuiBusStore { store: open_app_sql_store(app_data_dir)?, clock })
 }
 
 struct QueueSlot {
@@ -347,6 +336,7 @@ fn start_store(
     )?;
     Ok(SqlStore {
         sender,
+        bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         #[cfg(feature = "test-support")]
@@ -399,6 +389,15 @@ impl GuiBusStore {
             .await
     }
 
+    pub async fn release_bus_delivery(&self, release: StoredBusAck) -> Result<()> {
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::release_bus_delivery(state.connection()?, release, clock.as_ref())
+            })
+            .await
+    }
+
     pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
         let clock = Arc::clone(&self.clock);
         self.store
@@ -410,6 +409,24 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
+        self.bus_with_clock(Arc::new(SystemBusClock))
+    }
+
+    fn bus_with_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
+        if !self.bus_enabled {
+            return Err(Error::AgentBus {
+                reason: shared_errors::AgentBusRejection::StorageUnavailable,
+            });
+        }
+        Ok(GuiBusStore { store: Arc::clone(self), clock })
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn bus_with_test_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
+        self.bus_with_clock(clock)
+    }
+
     pub async fn insert_dropped_entity_changes(
         &self,
         records: Vec<NewDroppedEntityChange>,

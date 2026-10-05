@@ -119,6 +119,7 @@ define_error_codes! {
     Error::AgentBus { reason: AgentBusRejection::HopLimit } => "agent_bus_hop_limit", Refused,
     Error::AgentBus { reason: AgentBusRejection::LeaseLost } => "agent_bus_lease_lost", Conflict,
     Error::AgentBus { reason: AgentBusRejection::ClaimExpired } => "agent_bus_claim_expired", Conflict,
+    Error::AgentBus { reason: AgentBusRejection::ClockRegression } => "agent_bus_clock_regression", Conflict,
     Error::AgentBus { reason: AgentBusRejection::CursorExpired } => "agent_bus_cursor_expired", Conflict,
     Error::AgentBus { reason: AgentBusRejection::StorageUnavailable } => "agent_bus_storage_unavailable", Internal,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,

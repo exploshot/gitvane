@@ -28,6 +28,8 @@ pub enum AgentBusRejection {
     LeaseLost,
     #[error("bus delivery claim expired")]
     ClaimExpired,
+    #[error("bus clock moved backwards")]
+    ClockRegression,
     #[error("bus cursor expired")]
     CursorExpired,
     #[error("bus storage is unavailable")]

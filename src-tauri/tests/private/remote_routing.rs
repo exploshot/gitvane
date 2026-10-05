@@ -1495,6 +1495,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_bus_hop_limit", IpcErrorCode::AgentBusHopLimit),
         ("agent_bus_lease_lost", IpcErrorCode::AgentBusLeaseLost),
         ("agent_bus_claim_expired", IpcErrorCode::AgentBusClaimExpired),
+        ("agent_bus_clock_regression", IpcErrorCode::AgentBusClockRegression),
         ("agent_bus_cursor_expired", IpcErrorCode::AgentBusCursorExpired),
         ("agent_bus_storage_unavailable", IpcErrorCode::AgentBusStorageUnavailable),
         ("agent_run_invalid_request", IpcErrorCode::AgentRunInvalidRequest),

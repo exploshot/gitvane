@@ -24,7 +24,7 @@ use shared_types::agent_runtime::{
     AgentWorktreeOwnershipSnapshot, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind,
     RunState, WorktreeDisposition, WorktreeId, validate_agent_run_repository_path,
 };
-use shared_types::agent_tooling::RunToolGrant;
+use shared_types::agent_tooling::{AgentRole, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerTaskInput;
 use shared_types::repository_configuration::{ResolutionContext, resolve_configuration};
@@ -575,6 +575,7 @@ impl RunServices {
     async fn guest_mcp_admission(
         &self,
         run_id: AgentRunId,
+        run_kind: RunKind,
         repository_identity: &str,
         repository_path: &str,
         fence: u64,
@@ -612,13 +613,23 @@ impl RunServices {
             });
         }
         let configuration_digest = effective_configuration_digest(&effective)?;
-        let approved_tools = matching_tool_approvals(
+        let mut approved_tools = matching_tool_approvals(
             self.store.as_ref(),
             run_id,
             repository_identity,
             &configuration_digest,
         )
         .await?;
+        let role = match run_kind {
+            RunKind::LocalTask => None,
+            RunKind::Author => Some(AgentRole::Author),
+            RunKind::Reviewer => Some(AgentRole::Reviewer),
+            RunKind::Conflict => Some(AgentRole::Conflict),
+        };
+        if let Some(role) = role {
+            let template = RoleToolTemplate::new(role);
+            approved_tools.retain(|tool| template.tools().contains(tool));
+        }
         if approved_tools.is_empty() {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }
@@ -701,6 +712,7 @@ impl RunServices {
         let guest_mcp = self
             .guest_mcp_admission(
                 run_id,
+                prepared.run.kind,
                 repository_identity.as_str(),
                 &repository_path,
                 permit.grant().record().fence().get(),

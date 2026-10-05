@@ -23,8 +23,9 @@ use shared_types::agent_tooling::{
 };
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
-    ConfigurationScope, McpPolicy, McpServerDefinition, McpServerTransport,
-    RepositoryConfiguration, ResolutionContext, SCOPE_KEY_SEPARATOR, resolve_configuration,
+    ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
+    McpServerTransport, RepositoryConfiguration, ResolutionContext, SCOPE_KEY_SEPARATOR,
+    resolve_configuration,
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -50,6 +51,9 @@ const ACTIVATION_TIMESTAMP_MS: i64 = 1;
 const EXPECTED_ADMITTED_SERVERS: usize = 1;
 const CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const ACTIVATED_SERVER_EXECUTABLE: &str = "gitvane-mcp-server";
+const GUEST_PROGRAM: &str = "codex";
+const REPOSITORY_STATUS_TOOL: &str = "repository_status";
+const COMMIT_PROPOSAL_TOOL: &str = "commit_proposal";
 const INSERT_CONFIGURATION: &str =
     "INSERT INTO durable_repository_configuration (record_key, payload) VALUES (?, ?)";
 const FIRST_EVENT_SEQUENCE: u64 = 0;
@@ -86,18 +90,23 @@ struct ProvenDeadRunner {
     attempt: shared_types::agent_runtime::RunAttempt,
 }
 
-struct AdmissionProbeRunner;
+struct AdmissionProbeRunner {
+    isolation: IsolationClass,
+    expected_tools: Vec<GitVaneTool>,
+}
 
 impl AgentRunner for AdmissionProbeRunner {
     fn isolation(&self) -> IsolationClass {
-        IsolationClass::DirectProcess
+        self.isolation
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let expected_tools = self.expected_tools.clone();
         Box::pin(async move {
             let admission = context.guest_mcp.expect("activated guest server admitted");
             assert_eq!(admission.activations.len(), EXPECTED_ADMITTED_SERVERS);
             assert_eq!(admission.activations[0].server_id(), ACTIVATED_SERVER_ID);
+            assert_eq!(admission.grant.approved_tools(), expected_tools.as_slice());
             Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
         })
     }
@@ -387,9 +396,11 @@ async fn activated_server_without_resolvable_configuration_refuses_run_start() {
     ));
 }
 
-#[tokio::test]
-async fn stored_activation_is_admitted_to_the_run_runner() {
-    let fixture = live_fixture().await;
+async fn store_guest_mcp_configuration(
+    fixture: &Fixture,
+    policy: McpPolicy,
+    approved_tools: &[GitVaneTool],
+) {
     let repository_identity =
         repository_identity_from_directory(&fixture.path).expect("repository identity");
     let definition = McpServerDefinition {
@@ -404,7 +415,7 @@ async fn stored_activation_is_admitted_to_the_run_runner() {
         ConfigurationScope::Repository,
         Vec::new(),
         Vec::new(),
-        McpPolicy::default(),
+        policy,
         vec![definition.clone()],
     )
     .expect("repository configuration");
@@ -446,19 +457,81 @@ async fn stored_activation_is_admitted_to_the_run_runner() {
     )
     .await
     .expect("policy digest");
-    let approval = ToolApproval::new(
-        ToolApprovalScope::Global,
-        None,
-        None,
-        configuration_digest,
-        GitVaneTool::RepositoryStatus,
-    )
-    .expect("approval");
-    store::put_tool_approval(fixture.store.as_ref(), repository_identity.as_str(), &approval)
-        .await
-        .expect("stored approval");
-    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner));
+    assert!(!approved_tools.is_empty());
+    for tool in approved_tools {
+        let approval = ToolApproval::new(
+            ToolApprovalScope::Global,
+            None,
+            None,
+            configuration_digest.clone(),
+            *tool,
+        )
+        .expect("approval");
+        store::put_tool_approval(fixture.store.as_ref(), repository_identity.as_str(), &approval)
+            .await
+            .expect("stored approval");
+    }
+}
+
+#[tokio::test]
+async fn stored_activation_is_admitted_to_the_run_runner() {
+    let fixture = live_fixture().await;
+    store_guest_mcp_configuration(&fixture, McpPolicy::default(), &[GitVaneTool::RepositoryStatus])
+        .await;
+    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
+        isolation: IsolationClass::DirectProcess,
+        expected_tools: vec![GitVaneTool::RepositoryStatus],
+    }));
     let result = services.submit(request(&fixture.path)).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+    ));
+}
+
+#[tokio::test]
+async fn reviewer_run_grant_excludes_stored_author_approval() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![
+            McpPolicyEntry {
+                server: ACTIVATED_SERVER_ID.to_owned(),
+                tool: REPOSITORY_STATUS_TOOL.to_owned(),
+                decision: McpDecision::Allow,
+            },
+            McpPolicyEntry {
+                server: ACTIVATED_SERVER_ID.to_owned(),
+                tool: COMMIT_PROPOSAL_TOOL.to_owned(),
+                decision: McpDecision::Allow,
+            },
+        ],
+    };
+    assert!(policy.permits(ACTIVATED_SERVER_ID, REPOSITORY_STATUS_TOOL));
+    assert!(policy.permits(ACTIVATED_SERVER_ID, COMMIT_PROPOSAL_TOOL));
+    store_guest_mcp_configuration(
+        &fixture,
+        policy,
+        &[GitVaneTool::RepositoryStatus, GitVaneTool::CommitProposal],
+    )
+    .await;
+    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
+        isolation: IsolationClass::MicroVm,
+        expected_tools: vec![GitVaneTool::RepositoryStatus],
+    }));
+    let mut reviewer_request = request(&fixture.path);
+    reviewer_request.kind = RunKind::Reviewer;
+    reviewer_request.required_isolation = IsolationClass::MicroVm;
+    let result = services.submit(reviewer_request).await;
     assert!(matches!(
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })

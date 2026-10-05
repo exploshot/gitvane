@@ -1,3 +1,5 @@
+#[path = "../agent_bus_commands.rs"]
+mod agent_bus_commands;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
 #[path = "../agent_run_subscription.rs"]

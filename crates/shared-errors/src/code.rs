@@ -1,4 +1,4 @@
-use crate::{AgentRunError, AgentToolingRejection, Error, TransportCause};
+use crate::{AgentBusRejection, AgentRunError, AgentToolingRejection, Error, TransportCause};
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
@@ -105,6 +105,22 @@ define_error_codes! {
     Error::AgentTooling { reason: AgentToolingRejection::StreamRejected } => "agent_tooling_stream_rejected", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected } => "agent_tooling_server_activation_rejected", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected } => "agent_tooling_server_launch_rejected", Refused,
+    Error::AgentBus { reason: AgentBusRejection::UnknownPrincipal } => "agent_bus_unknown_principal", NotFound,
+    Error::AgentBus { reason: AgentBusRejection::UnknownThread } => "agent_bus_unknown_thread", NotFound,
+    Error::AgentBus { reason: AgentBusRejection::GrantDenied } => "agent_bus_grant_denied", Refused,
+    Error::AgentBus { reason: AgentBusRejection::MailboxRefused } => "agent_bus_mailbox_refused", Refused,
+    Error::AgentBus { reason: AgentBusRejection::MailboxHeld } => "agent_bus_mailbox_held", Refused,
+    Error::AgentBus { reason: AgentBusRejection::QueueFull } => "agent_bus_queue_full", Busy,
+    Error::AgentBus { reason: AgentBusRejection::DuplicateKeyConflict } => "agent_bus_duplicate_key_conflict", Conflict,
+    Error::AgentBus { reason: AgentBusRejection::BodyTooLarge } => "agent_bus_body_too_large", InvalidInput,
+    Error::AgentBus { reason: AgentBusRejection::InvalidBody } => "agent_bus_invalid_body", InvalidInput,
+    Error::AgentBus { reason: AgentBusRejection::InvalidReference } => "agent_bus_invalid_reference", InvalidInput,
+    Error::AgentBus { reason: AgentBusRejection::RateLimited } => "agent_bus_rate_limited", Busy,
+    Error::AgentBus { reason: AgentBusRejection::HopLimit } => "agent_bus_hop_limit", Refused,
+    Error::AgentBus { reason: AgentBusRejection::LeaseLost } => "agent_bus_lease_lost", Conflict,
+    Error::AgentBus { reason: AgentBusRejection::ClaimExpired } => "agent_bus_claim_expired", Conflict,
+    Error::AgentBus { reason: AgentBusRejection::CursorExpired } => "agent_bus_cursor_expired", Conflict,
+    Error::AgentBus { reason: AgentBusRejection::StorageUnavailable } => "agent_bus_storage_unavailable", Internal,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

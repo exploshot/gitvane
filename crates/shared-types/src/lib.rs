@@ -6,6 +6,7 @@ pub use account_registry::{
     RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
 };
 
+pub mod agent_bus;
 pub mod agent_lease;
 pub mod agent_runtime;
 pub mod agent_tooling;

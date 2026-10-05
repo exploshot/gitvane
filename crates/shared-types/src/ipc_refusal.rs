@@ -4,6 +4,9 @@ use specta::Type;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    AgentBus {
+        reason: IpcAgentBusRefusal,
+    },
     AgentRun {
         reason: IpcAgentRunRefusal,
     },
@@ -73,6 +76,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::AgentBus { reason } => code == reason.code(),
             Self::AgentRun { reason } => code == reason.code(),
             Self::AgentTooling { reason } => code == reason.code(),
             Self::Stash { .. } => code == "stash_mutation_refused",
@@ -100,6 +104,73 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcAgentBusRefusal {
+    UnknownPrincipal,
+    UnknownThread,
+    GrantDenied,
+    MailboxRefused,
+    MailboxHeld,
+    QueueFull,
+    DuplicateKeyConflict,
+    BodyTooLarge,
+    InvalidBody,
+    InvalidReference,
+    RateLimited,
+    HopLimit,
+    LeaseLost,
+    ClaimExpired,
+    CursorExpired,
+    StorageUnavailable,
+}
+
+impl IpcAgentBusRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::UnknownPrincipal => "agent_bus_unknown_principal",
+            Self::UnknownThread => "agent_bus_unknown_thread",
+            Self::GrantDenied => "agent_bus_grant_denied",
+            Self::MailboxRefused => "agent_bus_mailbox_refused",
+            Self::MailboxHeld => "agent_bus_mailbox_held",
+            Self::QueueFull => "agent_bus_queue_full",
+            Self::DuplicateKeyConflict => "agent_bus_duplicate_key_conflict",
+            Self::BodyTooLarge => "agent_bus_body_too_large",
+            Self::InvalidBody => "agent_bus_invalid_body",
+            Self::InvalidReference => "agent_bus_invalid_reference",
+            Self::RateLimited => "agent_bus_rate_limited",
+            Self::HopLimit => "agent_bus_hop_limit",
+            Self::LeaseLost => "agent_bus_lease_lost",
+            Self::ClaimExpired => "agent_bus_claim_expired",
+            Self::CursorExpired => "agent_bus_cursor_expired",
+            Self::StorageUnavailable => "agent_bus_storage_unavailable",
+        }
+    }
+}
+
+impl From<&shared_errors::AgentBusRejection> for IpcAgentBusRefusal {
+    fn from(reason: &shared_errors::AgentBusRejection) -> Self {
+        match reason {
+            shared_errors::AgentBusRejection::UnknownPrincipal => Self::UnknownPrincipal,
+            shared_errors::AgentBusRejection::UnknownThread => Self::UnknownThread,
+            shared_errors::AgentBusRejection::GrantDenied => Self::GrantDenied,
+            shared_errors::AgentBusRejection::MailboxRefused => Self::MailboxRefused,
+            shared_errors::AgentBusRejection::MailboxHeld => Self::MailboxHeld,
+            shared_errors::AgentBusRejection::QueueFull => Self::QueueFull,
+            shared_errors::AgentBusRejection::DuplicateKeyConflict => Self::DuplicateKeyConflict,
+            shared_errors::AgentBusRejection::BodyTooLarge => Self::BodyTooLarge,
+            shared_errors::AgentBusRejection::InvalidBody => Self::InvalidBody,
+            shared_errors::AgentBusRejection::InvalidReference => Self::InvalidReference,
+            shared_errors::AgentBusRejection::RateLimited => Self::RateLimited,
+            shared_errors::AgentBusRejection::HopLimit => Self::HopLimit,
+            shared_errors::AgentBusRejection::LeaseLost => Self::LeaseLost,
+            shared_errors::AgentBusRejection::ClaimExpired => Self::ClaimExpired,
+            shared_errors::AgentBusRejection::CursorExpired => Self::CursorExpired,
+            shared_errors::AgentBusRejection::StorageUnavailable => Self::StorageUnavailable,
         }
     }
 }
@@ -1191,6 +1262,9 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
 
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::AgentBus { reason } => {
+            Some(IpcRefusal::AgentBus { reason: reason.into() })
+        }
         shared_errors::Error::AgentRun { reason } => {
             Some(IpcRefusal::AgentRun { reason: reason.into() })
         }

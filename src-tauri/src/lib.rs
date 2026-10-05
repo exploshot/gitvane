@@ -1,3 +1,4 @@
+pub mod agent_bus_commands;
 pub mod agent_run_commands;
 pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
@@ -118,6 +119,14 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            agent_bus_commands::send_bus_message,
+            agent_bus_commands::list_bus_inbox,
+            agent_bus_commands::read_bus_message,
+            agent_bus_commands::acknowledge_bus_delivery,
+            agent_bus_commands::set_bus_mailbox_mode,
+            agent_bus_commands::release_held_bus_delivery,
+            agent_bus_commands::subscribe_bus_changes,
+            agent_bus_commands::unsubscribe_bus_changes,
             agent_run_commands::start_agent_run,
             agent_run_commands::get_agent_run,
             agent_run_commands::get_agent_session_description,

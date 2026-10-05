@@ -1,3 +1,5 @@
+#[path = "agent_bus.rs"]
+mod agent_bus;
 #[path = "agent_run.rs"]
 mod agent_run;
 #[path = "agent_tooling.rs"]

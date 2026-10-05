@@ -3,6 +3,8 @@ mod branch_upstream;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
+mod agent_bus;
+pub use agent_bus::AgentBusRejection;
 mod agent_run;
 pub use agent_run::AgentRunError;
 mod agent_tooling;
@@ -125,6 +127,8 @@ pub enum Error {
     AgentRun { reason: AgentRunError },
     #[error("agent tooling refused: {reason}")]
     AgentTooling { reason: AgentToolingRejection },
+    #[error("agent bus refused: {reason}")]
+    AgentBus { reason: AgentBusRejection },
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]

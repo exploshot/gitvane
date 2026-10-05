@@ -1,17 +1,17 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_run_provenance, agent_run_steps, agent_runs, agent_tool_calls,
-    bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals,
-    bus_threads, conditional_request_validator, dependency_analysis_provenance, draft_comment,
-    dropped_entity_change, durable_account_registry, durable_app_settings,
-    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
-    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
-    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
-    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
-    pr_inbox_last_used_filter, provider_account, provider_account_team,
+    advisory_corpus_pointer, agent_run_provenance, agent_run_steps, agent_run_unread_output,
+    agent_runs, agent_tool_calls, bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes,
+    bus_messages, bus_principals, bus_threads, conditional_request_validator,
+    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
+    durable_app_settings, durable_authorized_repositories, durable_import_completion,
+    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
+    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
+    durable_worktree_view_state, local_check_definitions, local_check_runs,
+    local_pull_request_projection, mcp_approval_boundaries, mcp_approval_policy_digests,
+    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
+    microvm_sessions, pr_inbox_last_used_filter, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
@@ -78,6 +78,20 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(run_identity_rows.is_empty());
     assert!(run_state_rows.is_empty());
     assert!(run_end_rows.is_empty());
+    let run_input_rows = agent_runs::table
+        .select(agent_runs::input_json)
+        .limit(ZERO_ROWS)
+        .load::<Option<String>>(&mut connection)
+        .expect("agent run input projection");
+    assert!(run_input_rows.is_empty());
+    covered += 1;
+
+    let unread_output_rows = agent_run_unread_output::table
+        .select((agent_run_unread_output::run_id, agent_run_unread_output::state))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("agent run unread output projection");
+    assert!(unread_output_rows.is_empty());
     covered += 1;
 
     let step_identity_rows = agent_run_steps::table

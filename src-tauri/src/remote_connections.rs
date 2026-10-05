@@ -1365,6 +1365,14 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_lease_fenced" => Ok(IpcErrorCode::AgentRunLeaseFenced),
         "agent_run_worktree_changed" => Ok(IpcErrorCode::AgentRunWorktreeChanged),
         "agent_run_runner_lost" => Ok(IpcErrorCode::AgentRunRunnerLost),
+        "agent_run_input_unavailable" => Ok(IpcErrorCode::AgentRunInputUnavailable),
+        "agent_run_artifact_reference_required" => {
+            Ok(IpcErrorCode::AgentRunArtifactReferenceRequired)
+        }
+        "agent_run_output_terminal_missing" => Ok(IpcErrorCode::AgentRunOutputTerminalMissing),
+        "agent_run_output_invalid" => Ok(IpcErrorCode::AgentRunOutputInvalid),
+        "agent_run_output_unread" => Ok(IpcErrorCode::AgentRunOutputUnread),
+        "agent_run_output_retention_capacity" => Ok(IpcErrorCode::AgentRunOutputRetentionCapacity),
         "agent_run_stop_unconfirmed" => Ok(IpcErrorCode::AgentRunStopUnconfirmed),
         "agent_run_persistence" => Ok(IpcErrorCode::AgentRunPersistence),
         "agent_run_random_unavailable" => Ok(IpcErrorCode::AgentRunRandomUnavailable),

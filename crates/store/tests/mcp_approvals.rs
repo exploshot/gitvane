@@ -16,10 +16,12 @@ use store::{
     set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 
-use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    applied_migration_versions, open_in, revert_after, scratch, user_table_names,
+};
 
 const MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = 72;
+const MIGRATION_COUNT: usize = 74;
 const APPROVAL_TABLE: &str = "mcp_tool_approvals";
 const SCOPE_TABLE: &str = "mcp_approval_scope";
 const POLICY_DIGEST_TABLE: &str = "mcp_approval_policy_digests";
@@ -114,6 +116,8 @@ fn migration_72_creates_and_reverts_approval_tables() {
     let mut connection = open_in(directory.path());
     let versions = applied_migration_versions(&mut connection);
     assert_eq!(versions.len(), MIGRATION_COUNT);
+    revert_after(&mut connection, MIGRATION_VERSION);
+    let versions = applied_migration_versions(&mut connection);
     assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
     let tables = user_table_names(&mut connection);
     assert_eq!(tables.len(), EXPECTED_TABLE_COUNT);

@@ -19,12 +19,14 @@ use store::{
     put_model_provenance, set_server_activation, sql_database_path,
 };
 
-use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    applied_migration_versions, migration_number, open_in, revert_after, scratch, user_table_names,
+};
 
 const MIGRATION_VERSION: &str = "00000000000071";
 const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
 const APPROVAL_MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = 72;
+const MIGRATION_COUNT: usize = 74;
 const ADDED_TABLES: [&str; 4] = [
     "agent_run_provenance",
     "agent_tool_calls",
@@ -157,6 +159,7 @@ fn run_record() -> AgentRunRecord {
             updated_at_ms: RUN_TIMESTAMP,
         },
         task_ref: "audit".to_owned(),
+        input: None,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,
@@ -188,6 +191,7 @@ fn call_record_with_sequence(decision: Value, digest: &str, sequence: u64) -> To
 fn tooling_migration_rejects_unknown_field_in_prefix_one_payload() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     let key = configuration_key();
     let mut payload: Value =
@@ -207,6 +211,7 @@ fn tooling_migration_rejects_unknown_field_in_prefix_one_payload() {
 fn tooling_migration_rejects_allow_as_default_decision() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     let key = configuration_key();
     let mut payload: Value =
@@ -226,6 +231,7 @@ fn tooling_migration_rejects_allow_as_default_decision() {
 fn tooling_migration_rejects_unknown_policy_entry_decision() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     let key = configuration_key();
     let mut payload: Value =
@@ -246,6 +252,7 @@ fn tooling_migration_restores_encoding_one_schema_two_bytes_on_downgrade() {
     for include_server in [false, true] {
         let directory = scratch();
         let mut connection = open_in(directory.path());
+        revert_after(&mut connection, MIGRATION_VERSION);
         connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
         let key = configuration_key();
         let mut original = schema_two_configuration(include_server);
@@ -274,6 +281,7 @@ fn tooling_migration_preserves_schema_two_payload_on_downgrade() {
     for include_server in [false, true] {
         let directory = scratch();
         let mut connection = open_in(directory.path());
+        revert_after(&mut connection, MIGRATION_VERSION);
         connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
         let key = configuration_key();
         let original = schema_two_configuration(include_server);
@@ -289,6 +297,7 @@ fn tooling_migration_preserves_schema_two_payload_on_downgrade() {
 fn tooling_migration_restores_noncanonical_schema_one_bytes_on_downgrade() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     let key = configuration_key();
     let payload: Value =
@@ -309,6 +318,7 @@ fn tooling_migration_restores_noncanonical_schema_one_bytes_on_downgrade() {
 fn tooling_migration_rejects_downgrade_after_upgraded_payload_changes() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
     let key = configuration_key();
     insert_configuration(&mut connection, &key, &legacy_configuration());
@@ -393,6 +403,7 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, APPROVAL_MIGRATION_VERSION);
     let approval = connection.revert_last_migration(MIGRATIONS).expect("revert approval scope");
     assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
@@ -426,6 +437,7 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     assert_eq!(configuration.mcp_policy().entries.len(), EXPECTED_SINGLE_ROW as usize);
     assert!(configuration.mcp_policy().permits(SERVER, TOOL));
     assert!(configuration.mcp_servers().is_empty());
+    revert_after(&mut reopened, APPROVAL_MIGRATION_VERSION);
     let approval = reopened.revert_last_migration(MIGRATIONS).expect("revert approval scope");
     assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     let reverted = reopened.revert_last_migration(MIGRATIONS).expect("revert tooling");
@@ -445,6 +457,7 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
 fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, APPROVAL_MIGRATION_VERSION);
     let approval = connection.revert_last_migration(MIGRATIONS).expect("revert approval scope");
     assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
@@ -458,7 +471,7 @@ fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
     assert_eq!(stored_configuration(&mut connection, &key), valid);
     assert_eq!(stored_configuration(&mut connection, &invalid_key), invalid);
     let versions = applied_migration_versions(&mut connection);
-    assert!(versions.len() >= MIGRATION_COUNT - 2);
+    assert_eq!(versions.len(), migration_number(PREVIOUS_MIGRATION_VERSION));
     assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
     let tables = user_table_names(&mut connection);
     assert!(tables.len() >= ADDED_TABLES.len());

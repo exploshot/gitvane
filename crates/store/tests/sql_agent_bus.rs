@@ -179,6 +179,7 @@ fn bus_migration_can_revert_and_reapply() {
     .expect("expiry index inventory")
     .count;
     assert_eq!(expiry_index, EXPECTED_ONE);
+    crate::sql_support::revert_after(&mut connection, APPROVAL_MIGRATION_VERSION);
     let approval = connection.revert_last_migration(store::MIGRATIONS).expect("revert approvals");
     assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
     let tooling = connection.revert_last_migration(store::MIGRATIONS).expect("revert tooling");

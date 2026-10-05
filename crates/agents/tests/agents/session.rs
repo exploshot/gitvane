@@ -44,7 +44,9 @@ use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
     WorkerError, WorkerResult,
 };
-use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt, WorktreeId};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
+};
 use shared_types::agent_tooling::{GitVaneTool, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
@@ -2694,6 +2696,11 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         worktree_handle,
         owner: CONTAINED_OWNER.to_owned(),
         task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
+            Vec::new(),
+        )
+        .expect("task input"),
         timing: contained_timing(),
         launch: WorkerProcessLaunch {
             profile: Arc::new(

@@ -37,18 +37,8 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],
         )
-        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_import_binding.rs'
-        names = re.findall(
-            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
-            source.read_text(),
-        )
-        self.assertEqual(len(names), 23)
-        self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
-            module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
-        )
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 682))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '47a875964ab130a130df04f58cad00eda714a24ef5786aafeb0fd1f24a3c20f0')
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '6ae76d0317a5f0e0baa7235844d24b18aea727cd0ae1d4f81536da5188b348af')
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 681))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)

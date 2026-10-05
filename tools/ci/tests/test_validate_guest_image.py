@@ -15,6 +15,7 @@ validator = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(validator)
 KERNEL = b'kernel'
 ROOTFS = b'compressed-rootfs'
+EXPECTED_ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
 
 
 def digest(data):
@@ -93,6 +94,31 @@ class GuestImageValidationTests(unittest.TestCase):
                                      {architecture: len(ROOTFS) - 1}):
                     with self.assertRaisesRegex(ValueError, 'ceiling'):
                         self.validate()
+
+    def test_accepts_rootfs_at_each_architecture_ceiling(self):
+        self.assertGreater(len(validator.ROOTFS_BYTES_CEILINGS), 0)
+        self.assertEqual(set(validator.ROOTFS_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
+        for architecture, ceiling in validator.ROOTFS_BYTES_CEILINGS.items():
+            with self.subTest(architecture=architecture):
+                self.architecture = architecture
+                self.manifest['arch'] = architecture
+                self.manifest['rootfsUncompressedBytes'] = ceiling
+                self.report['arch'] = architecture
+                self.report['rootfsBytes'] = ceiling
+                self.validate()
+
+    def test_rejects_rootfs_above_each_architecture_ceiling(self):
+        self.assertGreater(len(validator.ROOTFS_BYTES_CEILINGS), 0)
+        self.assertEqual(set(validator.ROOTFS_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
+        for architecture, ceiling in validator.ROOTFS_BYTES_CEILINGS.items():
+            with self.subTest(architecture=architecture):
+                self.architecture = architecture
+                self.manifest['arch'] = architecture
+                self.manifest['rootfsUncompressedBytes'] = ceiling + 1
+                self.report['arch'] = architecture
+                self.report['rootfsBytes'] = ceiling + 1
+                with self.assertRaisesRegex(ValueError, 'rootfs size exceeds'):
+                    self.validate()
 
     def test_rejects_corrupted_artifact(self):
         (self.image / 'rootfs.img.gz').write_bytes(b'corrupted')

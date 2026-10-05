@@ -6,9 +6,15 @@ from pathlib import Path
 
 X86_64_SHIPPED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
 AARCH64_SHIPPED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
+X86_64_ROOTFS_BYTES_CEILING = 2 * 1024 * 1024 * 1024
+AARCH64_ROOTFS_BYTES_CEILING = 2 * 1024 * 1024 * 1024
 SHIPPED_BYTES_CEILINGS = {
     'x86_64-linux': X86_64_SHIPPED_BYTES_CEILING,
     'aarch64-linux': AARCH64_SHIPPED_BYTES_CEILING,
+}
+ROOTFS_BYTES_CEILINGS = {
+    'x86_64-linux': X86_64_ROOTFS_BYTES_CEILING,
+    'aarch64-linux': AARCH64_ROOTFS_BYTES_CEILING,
 }
 REPORT_SIZE_FIELDS = ('stagedBytes', 'rootfsBytes', 'shippedBytes', 'closureNarBytes')
 CONTRIBUTOR_SIZE_FIELDS = ('narBytes', 'closureBytes')
@@ -47,10 +53,13 @@ def validate(image, architecture):
         raise ValueError('rootfs size does not match manifest')
     if report['shippedBytes'] != (image / 'rootfs.img.gz').stat().st_size:
         raise ValueError('shipped size does not match artifact')
+    rootfs_ceiling = ROOTFS_BYTES_CEILINGS[architecture]
+    if report['rootfsBytes'] > rootfs_ceiling:
+        raise ValueError(f'rootfs size exceeds {architecture} ceiling of {rootfs_ceiling} bytes')
     ceiling = SHIPPED_BYTES_CEILINGS[architecture]
     if report['shippedBytes'] > ceiling:
         raise ValueError(f'shipped size exceeds {architecture} ceiling of {ceiling} bytes')
-    print(f'{architecture}: rootfs {report["rootfsBytes"]} bytes, '
+    print(f'{architecture}: rootfs {report["rootfsBytes"]} bytes (ceiling {rootfs_ceiling}), '
           f'shipped {report["shippedBytes"]} bytes (ceiling {ceiling})')
 
 

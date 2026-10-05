@@ -17,9 +17,10 @@ export async function guestImage(source: Directory, requestedArch: string): Prom
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
     .withExec(['sh', '-ec', `image=$(nix build --no-link --print-out-paths .#packages.${arch}.agent-guest-image)
       nix build --rebuild --no-link .#packages.${arch}.agent-guest-image
+      python=$(nix build --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       mkdir -p /guest-image
       cp "$image/kernel" "$image/rootfs.img.gz" "$image/manifest.json" /guest-image/
-      python3 - "$image" '${CLOSURE_TOP_COUNT}' '${EXPECTED_GUEST_PACKAGES}' <<'PY' > /guest-image/size-report.json
+      "$python/bin/python3" - "$image" '${CLOSURE_TOP_COUNT}' '${EXPECTED_GUEST_PACKAGES}' <<'PY' > /guest-image/size-report.json
 import json
 import pathlib
 import subprocess

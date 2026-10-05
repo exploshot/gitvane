@@ -287,12 +287,12 @@ impl GuestHandshake {
                 reason: MicroVmRefusal::InvalidGuestProtocol,
             })?;
         if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
-            serde_json::from_value::<Option<MountIdentity>>(root.clone()).map_err(|_| {
-                Error::MicroVmRefused {
+            serde_json::from_value::<Option<MountIdentity>>(root.clone()).map(drop).map_err(
+                |_| Error::MicroVmRefused {
                     stage: MicroVmStage::Mount,
                     reason: MicroVmRefusal::ShareMountMismatch,
-                }
-            })?;
+                },
+            )?;
         }
         serde_json::from_value(value).map_err(|_| Error::MicroVmRefused {
             stage: MicroVmStage::Handshake,

@@ -180,7 +180,6 @@ fn purge_replace_text_matches_crlf_literal_and_regex_patterns() {
         [
             "history",
             "purge",
-            CRLF_REPLACE_TEXT_FILE,
             "--replace-text",
             replace_text.to_str().expect("pattern file path is valid UTF-8"),
             "--dry-run",

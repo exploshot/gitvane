@@ -181,6 +181,10 @@ fn deep_linear_history_worker() {
     let tip = parent.unwrap();
     repo.reference("refs/heads/main", tip, true, "fixture").unwrap();
     repo.set_head("refs/heads/main").unwrap();
+    fs::write(directory.path().join("secret"), b"secret").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("secret")).unwrap();
+    index.write().unwrap();
     let request = PurgeRequest {
         paths: vec![PathMatcher::Exact { path: b"secret".to_vec() }],
         refs: RefScope::All,

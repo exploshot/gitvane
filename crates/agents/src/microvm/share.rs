@@ -158,7 +158,7 @@ fn validate_owner(
 ) -> Result<()> {
     let active = active_checkout.canonicalize().map_err(|_| unsafe_worktree(stage))?;
     let host = &identity.canonical_path;
-    if host.starts_with(&active) || active.starts_with(host) {
+    if active.starts_with(host) {
         return Err(unsafe_worktree(stage));
     }
     let repository = active.to_str().ok_or_else(|| unsafe_worktree(stage))?;

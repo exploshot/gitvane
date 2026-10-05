@@ -96,13 +96,13 @@ pub async fn resolve_repository_provider_link(
         let remotes = match run_repository_read(
             route(&window, &remote, &windows),
             repo_path,
-            ReadOperation::Remotes {},
+            ReadOperation::ResolveRepositoryProviderLink {},
             ReadServices::default(),
             None,
         )
         .await
         {
-            Ok(result) => result.into_list_remotes().map_err(IpcError::from)?,
+            Ok(result) => result.into_resolve_repository_provider_link().map_err(IpcError::from)?,
             Err(error) => return repository_link_read_error(error),
         };
         return gitvane_core::repository_provider_links::resolve_remote_forward_link(

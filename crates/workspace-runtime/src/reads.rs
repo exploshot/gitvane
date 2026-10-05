@@ -58,6 +58,7 @@ pub enum ReadOperation {
         sha: String,
     },
     Remotes {},
+    ResolveRepositoryProviderLink {},
     RemoteShow {
         name: String,
     },
@@ -175,6 +176,7 @@ pub enum ReadResult {
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
     Remotes(Vec<RemoteEntry>),
+    ResolveRepositoryProviderLink(Vec<RemoteEntry>),
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
@@ -233,6 +235,7 @@ impl ReadOperation {
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
             Self::Remotes { .. } => "list_remotes",
+            Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
@@ -282,7 +285,9 @@ impl ReadOperation {
             Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
                 GitOperationKind::IndexedRead
             }
-            Self::Remotes { .. } => GitOperationKind::Read,
+            Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
+                GitOperationKind::Read
+            }
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. } | Self::ConfiguredPullPolicy {} => {
                 GitOperationKind::Read
@@ -335,6 +340,7 @@ impl ReadResult {
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
@@ -380,6 +386,10 @@ impl ReadResult {
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
+                | (
+                    Self::ResolveRepositoryProviderLink(_),
+                    ReadOperation::ResolveRepositoryProviderLink {},
+                )
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
@@ -617,6 +627,9 @@ fn dispatch_read(
             validated(ReadResult::CommitPosition(position), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::ResolveRepositoryProviderLink {} => {
+            git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
+        }
         ReadOperation::RemoteShow { name } => {
             git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
         }

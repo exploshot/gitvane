@@ -550,7 +550,7 @@ fn merge_cleanup_preserves_checkout_when_a_tracked_file_is_immutable() {
         git2::Repository::open(checkout).unwrap().head().unwrap().name().unwrap(),
         "refs/heads/finished"
     );
-    assert!(repo.worktrees().unwrap().len() >= 1);
+    assert!(!repo.worktrees().unwrap().is_empty());
 }
 
 #[cfg(unix)]

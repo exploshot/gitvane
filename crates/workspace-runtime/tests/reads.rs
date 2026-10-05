@@ -293,6 +293,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         assert!(result.matches(&operation));
         match result {
             ReadResult::Remotes(_)
+            | ReadResult::ResolveRepositoryProviderLink(_)
             | ReadResult::BuildRebase(_)
             | ReadResult::ParseRebase(_)
             | ReadResult::MergeConflicts(_)

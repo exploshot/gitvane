@@ -131,8 +131,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 45;
-const TYPED_READ_COMMANDS: usize = 28;
+const READ_REGISTRY_COMMANDS: usize = 46;
+const TYPED_READ_COMMANDS: usize = 29;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -151,6 +151,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "ParseRebase",
     "RebaseRecoveries",
     "Remotes",
+    "ResolveRepositoryProviderLink",
     "ResolveMergeBase",
     "Stashes",
     "Status",

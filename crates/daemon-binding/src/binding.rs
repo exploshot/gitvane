@@ -1,3 +1,5 @@
+#[cfg(not(feature = "test-support"))]
+use agents::microvm::session::MicroVmWorkerBackend;
 use agents::{
     ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,
     WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
@@ -88,7 +90,6 @@ const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
 const WATCH_RETRY_HEALTHY_INTERVAL: Duration = Duration::from_secs(30);
-const WORKER_PROFILE_REFUSED: &str = "remote worker profile is not configured";
 const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
 const WORKER_FAILED: &str = "remote worker did not drain cleanly";
 const WORKER_SEQUENCE_EXHAUSTED: &str = "remote worker output sequence is exhausted";
@@ -207,12 +208,38 @@ impl WorkerHost {
             listed.push(profile);
         }
         let profiles = WorkerProfileList::try_from(listed)?;
-        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend: None })
+        #[cfg(feature = "test-support")]
+        let backend = None;
+        #[cfg(not(feature = "test-support"))]
+        let backend =
+            Some(Arc::new(MicroVmWorkerBackend::unavailable()) as Arc<dyn ContainedWorkerBackend>);
+        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend })
     }
 
     pub fn with_contained_backend(mut self, backend: Arc<dyn ContainedWorkerBackend>) -> Self {
         self.backend = Some(backend);
         self
+    }
+
+    fn supported_profiles(&self) -> Result<WorkerProfileList> {
+        let Some(backend) = &self.backend else { return Ok(self.profiles.clone()) };
+        let mut profiles = Vec::new();
+        for profile in self.profiles.profiles() {
+            let process =
+                self.processes.get(&profile.profile_id).ok_or_else(guest_profile_unavailable)?;
+            let task = GuestTask::new(WorkerProcessLaunch {
+                profile: Arc::clone(process),
+                input: None,
+                limits: self.limits,
+            })
+            .map_err(worker_error)?;
+            match backend.preflight(&task) {
+                Ok(()) => profiles.push(profile.clone()),
+                Err(WorkerError::Operation(Error::MicroVmRefused { .. })) => {}
+                Err(error) => return Err(worker_error(error)),
+            }
+        }
+        WorkerProfileList::try_from(profiles)
     }
 }
 
@@ -1002,7 +1029,7 @@ impl DaemonReadBinding {
         match operation {
             WorkerControlOperation::ListProfiles {} => {
                 let profiles = match &self.workers {
-                    Some(host) => host.profiles.clone(),
+                    Some(host) => host.supported_profiles()?,
                     None => WorkerProfileList::try_from(Vec::new())?,
                 };
                 Ok(WorkerControlResult::ProfilesListed { profiles })
@@ -1023,14 +1050,9 @@ impl DaemonReadBinding {
         input: WorkerTaskInput,
     ) -> Result<RemoteLeaseId> {
         let LaunchAuthority { bound, session_id, grant_id, key, stop } = authority;
-        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
-        let worktree = gate.admit_worktree(bound.admission())?;
-        let host = self.workers.as_ref().ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
-        let profile = host
-            .processes
-            .get(profile_id)
-            .cloned()
-            .ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
+        let host = self.workers.as_ref().ok_or_else(guest_profile_unavailable)?;
+        let profile =
+            host.processes.get(profile_id).cloned().ok_or_else(guest_profile_unavailable)?;
         let backend = host.backend.as_ref().cloned();
         if backend.is_none() && !cfg!(feature = "test-support") {
             return Err(missing_worker_vm());
@@ -1047,6 +1069,8 @@ impl DaemonReadBinding {
         } else {
             None
         };
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let worktree = gate.admit_worktree(bound.admission())?;
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
         let owner = worker_owner(&bound.session, &grant_id);
@@ -1390,7 +1414,7 @@ fn finish_worker_repository_lease(
                 Arc::clone(&admission),
                 &repository_lease.view().lease_id,
             )?;
-            return Ok(true);
+            return Err(Error::RepositoryLeaseStateUnavailable);
         }
         let broken = inspect_repository_lease(Arc::clone(scope), Arc::clone(&admission))?
             .is_some_and(|view| {
@@ -1516,6 +1540,13 @@ fn missing_worker_vm() -> Error {
     Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::InsufficientIsolation,
+    }
+}
+
+fn guest_profile_unavailable() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
     }
 }
 

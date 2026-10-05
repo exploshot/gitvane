@@ -146,8 +146,9 @@ pub mod repository_configuration;
 
 pub use repository_configuration::{
     ConfigurationRule, ConfigurationScope, EffectiveConfiguration, McpDecision, McpPolicy,
-    McpPolicyEntry, REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration,
-    ResolutionContext, SkillReference, resolve_configuration,
+    McpPolicyEntry, McpServerDefinition, McpServerTransport,
+    REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration, ResolutionContext,
+    SkillReference, resolve_configuration,
 };
 
 pub use recovery::{

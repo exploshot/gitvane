@@ -3,14 +3,15 @@ use std::io::{self, Read};
 use agents::microvm::protocol::{
     ChannelQueues, FRAME_LENGTH_PREFIX_BYTES, FRAME_METADATA_BYTES, FRAME_SEQUENCE_BYTES,
     FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
-    MANIFEST_DIGEST_HEX_BYTES, MAX_QUEUE_FRAMES_PER_CHANNEL, PROTOCOL_VERSION, QueueLimits,
-    SESSION_ID_BYTES, StdioChannel,
+    MANIFEST_DIGEST_HEX_BYTES, MAX_QUEUE_FRAMES_PER_CHANNEL, MountIdentity, PROTOCOL_VERSION,
+    QueueLimits, SESSION_ID_BYTES, StdioChannel,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 
 const CHANNEL_COUNT: usize = 6;
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
+const TEST_MOUNT_IDENTITY: MountIdentity = MountIdentity { device: 1, inode: 1 };
 const VERSION_OFFSET: usize = FRAME_LENGTH_PREFIX_BYTES;
 const CHANNEL_OFFSET: usize = FRAME_LENGTH_PREFIX_BYTES + 1;
 
@@ -42,6 +43,7 @@ fn handshake() -> GuestHandshake {
         session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
         nonce: vec![0x5a; HOST_NONCE_BYTES],
         manifest_digest: "a".repeat(MANIFEST_DIGEST_HEX_BYTES),
+        mount_root: None,
     }
 }
 
@@ -172,6 +174,32 @@ fn malformed_handshake_identity_bytes_are_refused() {
     assert_handshake_refusal(&proof, &proof.session_id, short_nonce, &proof.manifest_digest);
     let uppercase_manifest = "A".repeat(MANIFEST_DIGEST_HEX_BYTES);
     assert_handshake_refusal(&proof, &proof.session_id, &proof.nonce, &uppercase_manifest);
+}
+
+#[test]
+fn malformed_mount_root_report_is_mount_mismatch() {
+    let mut proof = serde_json::to_value(handshake()).expect("handshake value");
+    proof["mount_root"] =
+        serde_json::json!({ "device": "invalid", "inode": TEST_MOUNT_IDENTITY.inode });
+    let payload = serde_json::to_vec(&proof).expect("handshake payload");
+    assert!(matches!(
+        GuestHandshake::decode(&payload),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::ShareMountMismatch,
+        })
+    ));
+    let mut missing = serde_json::to_value(handshake()).expect("handshake value");
+    assert!(missing.as_object_mut().expect("handshake object").remove("mount_root").is_some());
+    let missing = GuestHandshake::decode(&serde_json::to_vec(&missing).expect("missing root"))
+        .expect("handshake without root");
+    assert!(matches!(
+        missing.verify_mount_root(TEST_MOUNT_IDENTITY),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::ShareMountMismatch,
+        })
+    ));
 }
 
 #[test]

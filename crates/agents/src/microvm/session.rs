@@ -2253,8 +2253,7 @@ impl GuestTransport for NativeGuestTransport {
         {
             return Err(refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol));
         }
-        let handshake: GuestHandshake = serde_json::from_slice(reply.payload())
-            .map_err(|_| refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))?;
+        let handshake = GuestHandshake::decode(reply.payload())?;
         *self
             .control
             .lock()

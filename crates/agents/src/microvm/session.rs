@@ -108,6 +108,10 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol))
         })
     }
+
+    fn stop_start(&self) -> ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[derive(Clone, Copy)]

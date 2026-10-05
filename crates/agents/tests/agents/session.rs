@@ -63,6 +63,7 @@ const UNCONSUMED_EVENT_COUNT: usize = 40;
 const NO_REPLY_DELAY: Duration = Duration::from_secs(3);
 const CONTAINED_OUTPUT_CAPACITY: usize = 8;
 const CONTAINED_WAIT: Duration = Duration::from_secs(2);
+const CONTAINED_TIMEOUT_WAIT: Duration = Duration::from_millis(200);
 const CONTAINED_HEARTBEAT: Duration = Duration::from_millis(10);
 const CONTAINED_RUNTIME: Duration = Duration::from_secs(60);
 const CONTAINED_PROFILE: &str = "/bin/sh";
@@ -113,6 +114,7 @@ struct FakeContainedSession {
     stop_gate: Option<Arc<Notify>>,
     report: TeardownReport,
     panic_on_event: bool,
+    hang_ack: bool,
 }
 
 impl ContainedWorkerSession for FakeContainedSession {
@@ -120,9 +122,15 @@ impl ContainedWorkerSession for FakeContainedSession {
         self.report.session_id.clone()
     }
 
-    fn acknowledge(&mut self, _task: &GuestTask) -> WorkerResult<()> {
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
         self.acknowledged.store(true, Ordering::Release);
-        Ok(())
+        let hang_ack = self.hang_ack;
+        Box::pin(async move {
+            if hang_ack {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
@@ -174,9 +182,17 @@ impl ContainedWorkerBackend for FakeContainedBackend {
             Ok(Box::new(session) as Box<dyn ContainedWorkerSession>)
         })
     }
+
+    fn stop_start(&self) -> ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 fn contained_task() -> GuestTask {
+    contained_task_with_runtime(CONTAINED_RUNTIME)
+}
+
+fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
     let profile =
         WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
             .expect("profile");
@@ -184,7 +200,7 @@ fn contained_task() -> GuestTask {
         profile: Arc::new(profile),
         input: None,
         limits: WorkerProcessLimits {
-            max_runtime: CONTAINED_RUNTIME,
+            max_runtime,
             termination_grace: CONTAINED_WAIT,
             drain_deadline: CONTAINED_WAIT,
             output_updates: CONTAINED_OUTPUT_CAPACITY,
@@ -213,6 +229,7 @@ fn contained_backend(
             stop_gate,
             report,
             panic_on_event,
+            hang_ack: false,
         })),
     });
     (backend, started, acknowledged, stopping)
@@ -242,6 +259,108 @@ fn contained_service(fixture: &Fixture) -> (Arc<LeaseService>, agents::WorktreeH
 
 fn contained_timing() -> WorkerTiming {
     WorkerTiming { ttl: CONTAINED_RUNTIME, heartbeat_interval: CONTAINED_HEARTBEAT }
+}
+
+struct HangingStartBackend {
+    cleanup: Arc<AtomicBool>,
+}
+
+impl ContainedWorkerBackend for HangingStartBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn stop_start(&self) -> ContainedFuture<'_, ()> {
+        self.cleanup.store(true, Ordering::Release);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn vm_start_timeout_stops_start_and_quarantines() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let cleanup = Arc::new(AtomicBool::new(false));
+    let backend = Arc::new(HangingStartBackend { cleanup: Arc::clone(&cleanup) });
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        backend,
+    )
+    .expect("start");
+    let error = tokio::time::timeout(CONTAINED_WAIT, worker.wait())
+        .await
+        .expect("bounded wait")
+        .expect_err("start timeout refused");
+    assert!(matches!(
+        error.error,
+        WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Boot,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        })
+    ));
+    assert!(cleanup.load(Ordering::Acquire));
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Quarantined);
+}
+
+#[tokio::test]
+async fn vm_acknowledgement_timeout_stops_and_quarantines() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    let started = Arc::new(AtomicBool::new(false));
+    let acknowledged = Arc::new(AtomicBool::new(false));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend = Arc::new(FakeContainedBackend {
+        available: true,
+        started: Arc::clone(&started),
+        session: Mutex::new(Some(FakeContainedSession {
+            events,
+            acknowledged: Arc::clone(&acknowledged),
+            stopping: Arc::clone(&stopping),
+            stop_gate: None,
+            report: clean_contained_report(),
+            panic_on_event: false,
+            hang_ack: true,
+        })),
+    });
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        backend,
+    )
+    .expect("start");
+    let error = tokio::time::timeout(CONTAINED_WAIT, worker.wait())
+        .await
+        .expect("bounded wait")
+        .expect_err("acknowledgement timeout refused");
+    assert!(matches!(
+        error.error,
+        WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+    assert!(started.load(Ordering::Acquire));
+    assert!(acknowledged.load(Ordering::Acquire));
+    assert!(stopping.load(Ordering::Acquire));
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Quarantined);
 }
 
 #[tokio::test]

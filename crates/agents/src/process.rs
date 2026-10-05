@@ -59,6 +59,8 @@ const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
 const RETAIN_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const CLEANUP_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const PANIC_CLEANUP_DEADLINE: Duration = Duration::from_millis(500);
+const CONTAINED_VM_START_DEADLINE: Duration = Duration::from_secs(30);
+const CONTAINED_ACK_DEADLINE: Duration = Duration::from_secs(10);
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
 const INVALID_PROFILE: &str = "worker process profile is invalid";
@@ -105,7 +107,7 @@ impl GuestTask {
 
 pub trait ContainedWorkerSession: Send {
     fn session_id(&self) -> MicroVmSessionId;
-    fn acknowledge(&mut self, task: &GuestTask) -> WorkerResult<()>;
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()>;
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>>;
     fn stop(&mut self) -> ContainedFuture<'_, TeardownReport>;
 }
@@ -113,6 +115,7 @@ pub trait ContainedWorkerSession: Send {
 pub trait ContainedWorkerBackend: Send + Sync {
     fn preflight(&self, task: &GuestTask) -> WorkerResult<()>;
     fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>>;
+    fn stop_start(&self) -> ContainedFuture<'_, ()>;
 }
 
 pub struct OwnedContainedWorker {
@@ -227,12 +230,48 @@ fn contained_run_inner(
         _permit: context.begin_mutation()?,
         teardown_verified: false,
     };
-    let mut session = match runtime.block_on(backend.start()) {
-        Ok(session) => session,
-        Err(error) => return Err(WorkerError::Operation(error)),
+    let start = runtime.block_on(async {
+        tokio::time::timeout(
+            task.limits().max_runtime.min(CONTAINED_VM_START_DEADLINE),
+            backend.start(),
+        )
+        .await
+    });
+    let mut session = match start {
+        Ok(Ok(session)) => session,
+        Ok(Err(error)) => return Err(WorkerError::Operation(error)),
+        Err(_) => {
+            let _cleanup = runtime.block_on(async {
+                tokio::time::timeout(task.limits().drain_deadline, backend.stop_start()).await
+            });
+            return Err(WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            }));
+        }
     };
     let id = session.session_id();
-    let mut result = context.checkpoint().and_then(|()| session.acknowledge(&task));
+    let mut acknowledgement_timed_out = false;
+    let mut result = context.checkpoint();
+    if result.is_ok() {
+        result = match runtime.block_on(async {
+            tokio::time::timeout(
+                task.limits().max_runtime.min(CONTAINED_ACK_DEADLINE),
+                session.acknowledge(&task),
+            )
+            .await
+        }) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(WorkerError::Operation(error)),
+            Err(_) => {
+                acknowledgement_timed_out = true;
+                Err(WorkerError::Operation(Error::MicroVmRefused {
+                    stage: MicroVmStage::Handshake,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                }))
+            }
+        };
+    }
     let mut observed = None;
     if result.is_ok() {
         result = contained_events(context, &task, &runtime, &sender, &mut *session)
@@ -271,7 +310,7 @@ fn contained_run_inner(
             false
         }
     };
-    permit.teardown_verified = clean;
+    permit.teardown_verified = clean && !acknowledgement_timed_out;
     drop(permit);
     if clean && let Some(outcome_value) = observed {
         outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;

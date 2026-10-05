@@ -3,7 +3,9 @@ use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
 use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::fs::File;
 use std::io::Read;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStringExt;
@@ -69,6 +71,7 @@ impl WorktreeShare {
         )?;
         let directories = validate_contents(
             &directory,
+            #[cfg(target_os = "linux")]
             &identity.canonical_path,
             metadata.dev(),
             MicroVmStage::Preflight,
@@ -111,6 +114,7 @@ impl WorktreeShare {
         validate_owner(&self.identity, &self.active_checkout, MicroVmStage::Mount)?;
         validate_contents(
             &self.directory,
+            #[cfg(target_os = "linux")]
             &self.identity.canonical_path,
             self.device,
             MicroVmStage::Mount,
@@ -133,7 +137,7 @@ impl WorktreeShare {
 
 fn validate_contents(
     directory: &File,
-    root: &Path,
+    #[cfg(target_os = "linux")] root: &Path,
     device: u64,
     stage: MicroVmStage,
 ) -> Result<BTreeMap<PathBuf, (u64, u64)>> {

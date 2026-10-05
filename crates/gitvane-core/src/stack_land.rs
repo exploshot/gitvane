@@ -19,6 +19,7 @@ const RECOVER_COMMAND: &str = "recover_stack_land";
 const REQUEST_CHANGED: &str = "stack land pull request changed since its binding was recorded";
 const REQUEST_NOT_OPEN: &str = "stack land pull request is neither open nor merged";
 const NON_UTF8_PATH: &str = "stack land repository path is not UTF-8";
+const CHECK_REPOSITORY_PATH: &str = "check_stack_land_repository_path";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -178,6 +179,19 @@ fn path_string(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })
 }
 
+fn missing_worktree_error(repo_path: &str, error: Error) -> Error {
+    let path = Path::new(repo_path);
+    match path.try_exists() {
+        Ok(false) => Error::RepositoryPathUnavailable { path: path.to_path_buf() },
+        Ok(true) => error,
+        Err(source) => Error::Repo {
+            operation: CHECK_REPOSITORY_PATH,
+            path: Some(path.to_path_buf()),
+            detail: source.to_string(),
+        },
+    }
+}
+
 fn validate_repository_identity(
     stack: &Stack,
     identity: &str,
@@ -191,7 +205,10 @@ fn validate_repository_identity(
             actual: stack.repository_identity.clone(),
         }));
     }
-    let working_identity = path_string(&git_engine::repository_identity(repo_path)?)?;
+    let working_identity = path_string(
+        &git_engine::repository_identity(repo_path)
+            .map_err(|error| missing_worktree_error(repo_path, error))?,
+    )?;
     if working_identity != stack.repository_identity {
         return Err(rejection(StackRejection::RepositoryIdentityMismatch {
             command: command.to_owned(),
@@ -269,7 +286,8 @@ pub fn preview_with_provider(
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandPreview> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+            .map_err(|error| missing_worktree_error(repo_path, error))?;
     let trunk_tip_oid = repository.land_containment(stack, remote_name)?;
     let ordered = git_engine::validate_stack(stack, &repository)?;
     let mut requests_bottom_to_top = Vec::with_capacity(stack.nodes.len());
@@ -372,7 +390,8 @@ fn local_containment(
     live_trunk_tip_oid: &str,
 ) -> Result<String> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+            .map_err(|error| missing_worktree_error(repo_path, error))?;
     let heads: Vec<_> = preview
         .requests_bottom_to_top
         .iter()
@@ -502,6 +521,7 @@ fn run_land(
                 recoverable |= completed.state == StackLandState::NotMerged;
                 results_bottom_to_top.push(completed);
             }
+            Err(error @ Error::RepositoryPathUnavailable { .. }) => return Err(error),
             Err(error) => {
                 results_bottom_to_top.push(completed);
                 recoverable = true;

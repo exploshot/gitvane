@@ -171,6 +171,7 @@ struct FakeProvider {
     live_trunk_tip: String,
     trunk_tip_after_writes: Option<(usize, String)>,
     store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
+    remove_worktree_on_unstack: Option<PathBuf>,
 }
 
 impl FakeProvider {
@@ -188,6 +189,7 @@ impl FakeProvider {
             live_trunk_tip: stack.nodes.get(1).unwrap().tip_oid.clone(),
             trunk_tip_after_writes: None,
             store_after_write: None,
+            remove_worktree_on_unstack: None,
         }
     }
 
@@ -220,6 +222,9 @@ impl StackLandProvider for FakeProvider {
         _stack_number: u64,
     ) -> shared_errors::Result<WriteOutcome<ProviderStack>> {
         self.writes.lock().unwrap().push(format!("unstack:{}", binding.change_request_number));
+        if let Some(path) = &self.remove_worktree_on_unstack {
+            std::fs::remove_dir_all(path).unwrap();
+        }
         self.requests
             .lock()
             .unwrap()
@@ -541,6 +546,7 @@ fn empty_stack_is_refused() {
         live_trunk_tip: String::new(),
         trunk_tip_after_writes: None,
         store_after_write: None,
+        remove_worktree_on_unstack: None,
     };
     let error = preview_with_provider(
         fixture.directory.path().to_str().unwrap(),
@@ -743,6 +749,46 @@ async fn bound_linked_worktree_previews_confirms_and_recovers_land() {
     let fixture = entry_fixture();
     let working = linked_worktree_path(&fixture);
     bound_preview_confirm_and_recover(fixture, working).await;
+}
+
+#[test]
+fn removed_bound_worktree_refuses_land_and_recovery_after_preview() {
+    let fixture = entry_fixture();
+    let working = linked_worktree_path(&fixture);
+    let repo_path = working.to_str().unwrap();
+    let provider = FakeProvider::new(&fixture.stack, None);
+    let plan = preview_with_provider(repo_path, &fixture.stack, REMOTE, &provider).unwrap();
+    let metadata = git_engine::repository_metadata(repo_path).unwrap();
+    std::fs::remove_dir_all(&working).unwrap();
+    let land = git_engine::with_repository_binding(&working, &metadata, || {
+        land_with_provider(repo_path, &plan, &provider)
+    })
+    .unwrap_err();
+    let recovery = git_engine::with_repository_binding(&working, &metadata, || {
+        recover_with_provider(repo_path, &plan, &provider)
+    })
+    .unwrap_err();
+    for error in [land, recovery] {
+        assert!(matches!(error, Error::RepositoryPathUnavailable { path } if path == working));
+    }
+    assert!(provider.writes().is_empty());
+}
+
+#[test]
+fn removed_bound_worktree_during_land_keeps_typed_error_out_of_receipt() {
+    let fixture = entry_fixture();
+    let working = linked_worktree_path(&fixture);
+    let repo_path = working.to_str().unwrap();
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    let plan = preview_with_provider(repo_path, &fixture.stack, REMOTE, &provider).unwrap();
+    let metadata = git_engine::repository_metadata(repo_path).unwrap();
+    provider.remove_worktree_on_unstack = Some(working.clone());
+    let error = git_engine::with_repository_binding(&working, &metadata, || {
+        land_with_provider(repo_path, &plan, &provider)
+    })
+    .unwrap_err();
+    assert!(matches!(error, Error::RepositoryPathUnavailable { path } if path == working));
+    assert_eq!(provider.writes(), vec![format!("unstack:{FIRST_NUMBER}")]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

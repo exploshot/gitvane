@@ -82,7 +82,11 @@ pub struct ToolingContext {
 pub trait ToolingSource: Send + Sync {
     fn context(&self, run_id: AgentRunId) -> impl Future<Output = Result<ToolingContext>> + Send;
     fn approval_scope(&self) -> impl Future<Output = Result<ToolApprovalScope>> + Send;
-    fn put_approval(&self, approval: &ToolApproval) -> impl Future<Output = Result<()>> + Send;
+    fn put_approval(
+        &self,
+        repository_identity: &str,
+        approval: &ToolApproval,
+    ) -> impl Future<Output = Result<()>> + Send;
     fn matching_approvals(
         &self,
         run_id: AgentRunId,
@@ -166,8 +170,8 @@ impl ToolingSource for WorkspaceToolingSource {
         get_tool_approval_scope(&self.store).await
     }
 
-    async fn put_approval(&self, approval: &ToolApproval) -> Result<()> {
-        put_tool_approval(&self.store, approval).await
+    async fn put_approval(&self, repository_identity: &str, approval: &ToolApproval) -> Result<()> {
+        put_tool_approval(&self.store, repository_identity, approval).await
     }
 
     async fn matching_approvals(
@@ -270,7 +274,7 @@ impl<S: ToolingSource> RunTooling<S> {
                 configuration_digest.clone(),
                 *tool,
             )?;
-            self.source.put_approval(&approval).await?;
+            self.source.put_approval(&context.repository_identity, &approval).await?;
         }
         let issued_at_ms = now_ms()?;
         let expires_at_ms = issued_at_ms

@@ -559,10 +559,10 @@ impl AgentRunRepository {
             failure: None,
         })?;
         write_transaction(connection, INSERT_OPERATION, AGENT_RUNS_TABLE, |connection| {
-            if let Some(capacity) = capacity {
-                if Self::reserved_output_count(connection)? >= capacity {
-                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
-                }
+            if let Some(capacity) = capacity
+                && Self::reserved_output_count(connection)? >= capacity
+            {
+                return Err(run_error(AgentRunError::OutputRetentionCapacity));
             }
             diesel::insert_into(agent_runs::table)
                 .values(&row)

@@ -44,8 +44,7 @@ fn guest_manifest_refuses_invalid_digest_syntax_before_exposing_bytes() {
         "a".repeat(SHA256_HEX_BYTES - 1),
     ];
     let fields = ["kernelSha256", "rootfsSha256", "rootfsUncompressedSha256"];
-    assert!(!invalid.is_empty());
-    assert!(!fields.is_empty());
+    let mut checked = 0;
     for field in fields {
         for digest in &invalid {
             let mut value = fixture();
@@ -54,6 +53,8 @@ fn guest_manifest_refuses_invalid_digest_syntax_before_exposing_bytes() {
                 decode_guest_manifest(&serde_json::to_vec(&value).expect("encode fixture")),
                 Err(MicroVmRefusal::InvalidGuestDigest)
             ));
+            checked += 1;
         }
     }
+    assert_eq!(checked, fields.len() * invalid.len());
 }

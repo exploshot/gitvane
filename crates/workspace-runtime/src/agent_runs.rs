@@ -32,7 +32,7 @@ use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
-use shared_types::remote_workers::{WorkerOutcome, WorkerTaskInput};
+use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{ResolutionContext, resolve_configuration};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;

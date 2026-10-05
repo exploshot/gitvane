@@ -151,14 +151,14 @@ async fn supervise_prepared(
             .await;
         }
     };
-    if let Some(bundle) = bundle {
-        if let Err(primary) = staged.stage_resources(bundle, stop.clone()).await {
-            let primary = match staged.discard_prepared(receipt.runtime_directory()).await {
-                Ok(()) => primary,
-                Err(cleanup) => combine(primary, cleanup),
-            };
-            return fail_staging(staged, primary).await;
-        }
+    if let Some(bundle) = bundle
+        && let Err(primary) = staged.stage_resources(bundle, stop.clone()).await
+    {
+        let primary = match staged.discard_prepared(receipt.runtime_directory()).await {
+            Ok(()) => primary,
+            Err(cleanup) => combine(primary, cleanup),
+        };
+        return fail_staging(staged, primary).await;
     }
     if stop.requested() {
         return cancel_prepared_runtime(staged, receipt.runtime_directory()).await;

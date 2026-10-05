@@ -178,8 +178,8 @@ impl ToolingSource for LeaseBreakingSource {
         self.inner.approval_scope().await
     }
 
-    async fn put_approval(&self, approval: &ToolApproval) -> Result<()> {
-        self.inner.put_approval(approval).await
+    async fn put_approval(&self, repository_identity: &str, approval: &ToolApproval) -> Result<()> {
+        self.inner.put_approval(repository_identity, approval).await
     }
 
     async fn matching_approvals(
@@ -229,7 +229,11 @@ impl ToolingSource for FakeSource {
         Ok(self.0.lock().expect("state").scope)
     }
 
-    async fn put_approval(&self, approval: &ToolApproval) -> Result<()> {
+    async fn put_approval(
+        &self,
+        _repository_identity: &str,
+        approval: &ToolApproval,
+    ) -> Result<()> {
         let mut state = self.0.lock().expect("state");
         if approval.scope() != state.scope {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });

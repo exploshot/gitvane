@@ -74,6 +74,38 @@ struct ProvenDeadRunner {
     direct: DirectProcessRunner,
 }
 
+struct RunnerLostRecoveryRunner {
+    direct: DirectProcessRunner,
+}
+
+impl AgentRunner for RunnerLostRecoveryRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.direct.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        _attempt: RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async move {
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
+        })
+    }
+}
+
 impl AgentRunner for ProvenDeadRunner {
     fn isolation(&self) -> IsolationClass {
         self.direct.isolation()
@@ -586,6 +618,58 @@ async fn cancelled_resume_after_transition_recovers_queued_reservation() {
     .await
     .expect("dispatch deadline");
     restarted.cancel(run.run_id, running.revision).await.expect("cancel");
+}
+
+#[tokio::test]
+async fn cancelled_resume_requeues_when_runner_has_no_recovery_record() {
+    const OUTPUT_CAPACITY: usize = 1;
+    let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    let run_id = run.run_id;
+    let started = fixture.services.submit(run.clone()).await.expect("start");
+    let paused = fixture.services.pause(run_id, started.revision).await.expect("pause");
+    fixture.services.read_validated_output(run_id).await.expect("consume output");
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services =
+        fixture.services.clone().with_resume_gates_for_test(None, Some(Arc::clone(&gate)));
+    let resume = tokio::spawn(async move { services.resume(run_id, paused.revision).await });
+    gate.reached.notified().await;
+    let queued = fixture.store.get_agent_run(run_id).await.expect("queued row");
+    assert_eq!(queued.run.state, RunState::Queued);
+    assert!(queued.owner_instance_id.is_some());
+    assert!(matches!(
+        fixture.store.reserve_agent_run_pending_output(run_id, OUTPUT_CAPACITY).await,
+        Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
+    ));
+    drop(fixture.services);
+    resume.abort();
+    assert!(resume.await.expect_err("cancelled resume").is_cancelled());
+    let restarted = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::clone(&fixture.leases),
+        DEFAULT_RUN_CAPACITY,
+        fixture.launch.clone(),
+    )
+    .expect("restart")
+    .with_runner_for_test(Arc::new(RunnerLostRecoveryRunner {
+        direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+    }));
+    restarted.reconcile().await.expect("reconcile");
+    let running = tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+        loop {
+            let current = restarted.get(run_id).await.expect("run state");
+            if current.state == RunState::Running {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dispatch deadline");
+    assert_eq!(running.attempt, queued.run.attempt);
+    restarted.cancel(run_id, running.revision).await.expect("cancel");
 }
 
 struct FakeBackend {

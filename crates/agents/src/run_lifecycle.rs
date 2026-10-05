@@ -757,7 +757,7 @@ pub fn apply_run_transition(
         (RecoveryBlocked, RunTransition::RecoveryBlocked(_)) => {
             (RecoveryBlocked, RunStepKind::Reconcile)
         }
-        (RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
+        (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
         (Completed | Failed | Cancelled, RunTransition::Cleanup(_)) => {
             (from, RunStepKind::WorktreeCleanup)
         }
@@ -832,7 +832,9 @@ pub fn apply_run_transition(
             next.run.failure = None;
         }
         RunTransition::Requeued => {
-            next.run.attempt = increment_attempt(next.run.attempt)?;
+            if from == RecoveryBlocked {
+                next.run.attempt = increment_attempt(next.run.attempt)?;
+            }
             next.lease_id = None;
             next.lease_fence = None;
             next.owner_instance_id = None;

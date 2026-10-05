@@ -480,23 +480,6 @@ impl RunServices {
             return Ok(record.run);
         }
         if record.owner_instance_id.is_some() {
-            let verdict = match self.runner.recover_lost(run.run_id, record.run.attempt).await {
-                Ok(verdict) => verdict,
-                Err(Error::AgentRun {
-                    reason: AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
-                }) => RunnerStopVerdict::Unknown,
-                Err(error) => return Err(error),
-            };
-            let blocked = transition_record_async(
-                self.store.as_ref(),
-                &record,
-                RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
-            )
-            .await?;
-            if matches!(verdict, RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed) {
-                return Ok(blocked);
-            }
-            record = self.store.get_agent_run(run.run_id).await?;
             transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
             record = self.store.get_agent_run(run.run_id).await?;
         }

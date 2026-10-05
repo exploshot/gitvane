@@ -341,6 +341,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('unconfirmed_start_retains_output_capacity_until_stop_is_proven', names)
         self.assertIn('cancelled_resume_before_transition_leaves_paused_capacity_free', names)
         self.assertIn('cancelled_resume_after_transition_recovers_queued_reservation', names)
+        self.assertIn('cancelled_resume_requeues_when_runner_has_no_recovery_record', names)
         self.assertIn('cancelled_submit_after_insert_keeps_queue_worker_alive', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])

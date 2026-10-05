@@ -134,6 +134,34 @@ describe('dependency integration', () => {
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     wrapper.unmount()
   })
+  it('analyzes_once_per_background_failure_and_pending_explicit_success', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorHandler: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      if (eventName === ADVISORY_CORPUS_ERROR_EVENT) errorHandler = handler
+      return Promise.resolve(vi.fn())
+    })
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    const initialAnalyses = commands.analyzeDependencies.mock.calls.length
+    expect(initialAnalyses).toBeGreaterThanOrEqual(1)
+    const response = deferred<{ status: 'ok'; data: AdvisoryCorpusStatus }>()
+    commands.syncAdvisoryCorpus.mockReturnValue(response.promise)
+    const store = useDependencyInsightsStore()
+    const pending = store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    if (errorHandler === undefined) throw new Error('Corpus error listener required')
+    errorHandler({ payload: new Error('background sync failed') })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
+    response.resolve({ status: 'ok', data: corpusStatus() })
+    await pending
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 2)
+    expect(store.corpus.data).toEqual(corpusStatus())
+    wrapper.unmount()
+  })
   it('one_corpus_sync_event_refreshes_status_once_and_reruns_each_mounted_consumer_once', async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {

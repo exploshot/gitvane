@@ -90,6 +90,7 @@ pub(crate) fn analyze_cargo_cached(
         .map(|document| &document.0);
     let package_identity =
         manifest::package_identity(&manifest.0, workspace_manifest, input.manifest_path)?;
+    let workspace_member_names = manifest::workspace_member_names(workspace_manifest);
     let locked = input
         .lockfile
         .map(|lock| match cache.lockfiles.entry(lock.path.to_owned()) {
@@ -131,8 +132,13 @@ pub(crate) fn analyze_cargo_cached(
             push(&mut insights, insight, input.manifest_path)?;
             continue;
         };
-        let matches =
-            lockfile::resolve(&declaration, &packages.0, package_identity, input.manifest_path)?;
+        let matches = lockfile::resolve(
+            &declaration,
+            &packages.0,
+            package_identity,
+            &workspace_member_names,
+            input.manifest_path,
+        )?;
         if matches.is_empty() {
             push(&mut insights, base, input.manifest_path)?;
         } else {

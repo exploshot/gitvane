@@ -210,7 +210,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('counts_an_explicit_failure_and_its_error_event_once', async () => {
+  it('counts_a_background_error_and_pending_explicit_failure_separately', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorEvent: ((event: { payload: unknown }) => void) | undefined
     tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {
@@ -224,10 +224,36 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: new Error('sync failed') })
-    response.reject(new Error('sync failed'))
+    errorEvent({ payload: new Error('background sync failed') })
+    response.reject(new Error('explicit sync failed'))
     await pending
+    expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
+    expect(store.corpus.message).toContain('explicit sync failed')
+    store.$dispose()
+  })
+  it('publishes_pending_explicit_success_after_a_background_failure', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorEvent: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: unknown }) => void) => {
+      if (event === ADVISORY_CORPUS_ERROR_EVENT) errorEvent = callback
+      return Promise.resolve(vi.fn())
+    })
+    const response = deferred<AdvisoryCorpusStatus>()
+    const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
+    vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await Promise.resolve()
+    const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })
+    if (errorEvent === undefined) throw new Error('Corpus error listener required')
+    errorEvent({ payload: new Error('background sync failed') })
+    expect(store.corpus.status).toBe('failed')
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
+    response.resolve(data)
+    await pending
+    expect(store.corpus.data).toEqual(data)
+    expect(store.corpus.message).toBeNull()
+    expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
   it('superseded_request_generation_never_writes_a_later_selection', async () => {

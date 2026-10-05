@@ -3,3 +3,4 @@ members = ["crates/member"]
 
 [workspace.dependencies]
 serde = "^1.0"
+orphan = "^2.0"

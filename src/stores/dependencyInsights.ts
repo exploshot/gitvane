@@ -81,12 +81,10 @@ function snapshot(selection: DependencySelection): DependencySelection {
 const corpusEventsKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusEvents') as never
 const corpusStatusRequestKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusStatusRequest') as never
 const corpusDisposeWrappedKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusDisposeWrapped') as never
-const corpusExplicitSyncKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusExplicitSync') as never
 type CorpusRuntime = {
   [corpusEventsKey]?: () => void
   [corpusStatusRequestKey]?: Promise<void>
   [corpusDisposeWrappedKey]?: boolean
-  [corpusExplicitSyncKey]?: { completed: boolean }
 }
 type CorpusEventStore = { startCorpusEvents(): void; stopCorpusEvents(): void }
 const liveCorpusStores: Set<CorpusEventStore> = import.meta.hot?.data.corpusStores ?? new Set<CorpusEventStore>()
@@ -257,53 +255,30 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       return refresh
     },
     async fetchCorpus(request: SyncAdvisoryCorpusRequest | null): Promise<void> {
-      const runtime = this as typeof this & CorpusRuntime
-      const sync = request === null ? undefined : { completed: false }
-      if (sync !== undefined) runtime[corpusExplicitSyncKey] = sync
       const generation = this.corpusGeneration + DEPENDENCY_GENERATION_STEP
       this.corpusGeneration = generation
       this.corpus = empty('loading')
       try {
         const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
-        if (request === null) {
-          if (generation !== this.corpusGeneration) return
-        } else {
-          const alreadyCompleted = sync?.completed === true
-          this.completeCorpusSync(sync)
-          runtime[corpusStatusRequestKey] = undefined
-          if (!alreadyCompleted) {
-            this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
-          }
-        }
-        if (request === null) {
-          this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
-        }
+        if (request === null && generation !== this.corpusGeneration) return
+        if (request !== null) this.completeCorpusSync()
+        this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
       } catch (reason: unknown) {
         if (request === null && generation === this.corpusGeneration) {
           this.corpus = failed(reason)
         } else if (request !== null) {
-          const alreadyCompleted = sync?.completed === true
-          this.completeCorpusSync(sync)
-          runtime[corpusStatusRequestKey] = undefined
-          if (!alreadyCompleted) this.corpus = failed(reason)
-        }
-      } finally {
-        if (sync !== undefined) {
-          this.completeCorpusSync(sync)
-          if (runtime[corpusExplicitSyncKey] === sync) runtime[corpusExplicitSyncKey] = undefined
+          this.completeCorpusSync()
+          this.corpus = failed(reason)
         }
       }
     },
     failCorpusSync(reason: unknown): void {
       const runtime = this as typeof this & CorpusRuntime
-      this.completeCorpusSync(runtime[corpusExplicitSyncKey])
+      this.completeCorpusSync()
       runtime[corpusStatusRequestKey] = undefined
-      this.corpusGeneration += DEPENDENCY_GENERATION_STEP
       this.corpus = failed(reason)
     },
-    completeCorpusSync(sync?: { completed: boolean }): void {
-      if (sync?.completed === true) return
-      if (sync !== undefined) sync.completed = true
+    completeCorpusSync(): void {
       this.corpusGeneration += DEPENDENCY_GENERATION_STEP
       this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
     },

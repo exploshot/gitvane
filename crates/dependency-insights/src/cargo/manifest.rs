@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
@@ -116,6 +116,17 @@ struct Tables {
 struct Workspace {
     package: Option<WorkspacePackage>,
     dependencies: Option<Dependencies>,
+    members: Option<Vec<String>>,
+}
+
+pub(super) fn workspace_member_names(manifest: Option<&Manifest>) -> BTreeSet<&str> {
+    manifest
+        .and_then(|manifest| manifest.workspace.as_ref())
+        .and_then(|workspace| workspace.members.as_ref())
+        .into_iter()
+        .flatten()
+        .filter_map(|member| member.rsplit('/').next())
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]

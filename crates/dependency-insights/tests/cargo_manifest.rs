@@ -157,7 +157,7 @@ fn inherited_workspace_package_version_selects_the_matching_lockfile_root() {
 }
 
 #[test]
-fn virtual_workspace_dependencies_resolve_only_member_lock_edges() {
+fn virtual_workspace_ignores_non_member_path_package_edges() {
     let insights = analyze_cargo(CargoAnalysisInput {
         manifest_path: "Cargo.toml",
         manifest_text: VIRTUAL_WORKSPACE,
@@ -167,9 +167,13 @@ fn virtual_workspace_dependencies_resolve_only_member_lock_edges() {
     })
     .expect("virtual workspace dependency resolution");
     assert!(!insights.is_empty());
-    assert_eq!(insights.len(), 1);
-    assert!(insights.iter().all(|insight| insight.resolution_state == ResolutionState::Resolved));
-    assert_eq!(insights[0].resolved.as_ref().expect("member lock edge").version, "1.0.219");
+    assert_eq!(insights.len(), 2);
+    let serde = insights.iter().find(|insight| insight.identity.name == "serde").expect("serde");
+    assert_eq!(serde.resolution_state, ResolutionState::Resolved);
+    assert_eq!(serde.resolved.as_ref().expect("member lock edge").version, "1.0.219");
+    let orphan = insights.iter().find(|insight| insight.identity.name == "orphan").expect("orphan");
+    assert_eq!(orphan.resolution_state, ResolutionState::Unresolved);
+    assert!(orphan.resolved.is_none());
 }
 
 #[test]
@@ -185,9 +189,9 @@ fn virtual_workspace_dependency_without_member_lock_edge_is_unresolved() {
     })
     .expect("virtual workspace without a dependency edge");
     assert!(!insights.is_empty());
-    assert_eq!(insights.len(), 1);
-    assert_eq!(insights[0].resolution_state, ResolutionState::Unresolved);
-    assert!(insights[0].resolved.is_none());
+    assert_eq!(insights.len(), 2);
+    assert!(insights.iter().all(|insight| insight.resolution_state == ResolutionState::Unresolved));
+    assert!(insights.iter().all(|insight| insight.resolved.is_none()));
 }
 
 #[test]

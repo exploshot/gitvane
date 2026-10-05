@@ -24,7 +24,7 @@ const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
-const MAX_ONLINE_SCAN_ROWS: usize = 1024;
+pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
@@ -72,11 +72,9 @@ impl AdvisorySchedulerStatus {
             .checked_add(SCHEDULER_GENERATION_STEP)
             .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
         let snapshot = match result {
-            Ok(status) => ScheduledCorpusSnapshot {
-                generation,
-                status: Some(status.clone()),
-                error: None,
-            },
+            Ok(status) => {
+                ScheduledCorpusSnapshot { generation, status: Some(status.clone()), error: None }
+            }
             Err(error) => ScheduledCorpusSnapshot {
                 generation,
                 status: None,
@@ -411,7 +409,7 @@ pub(crate) async fn scan_dependencies_online_impl(
     Ok(report(scope, head)?)
 }
 
-fn visible_online_rows(
+pub fn visible_online_rows(
     insights: &[DependencyInsight],
     visible: &[DependencyInsightSelector],
 ) -> shared_errors::Result<Vec<usize>> {
@@ -494,7 +492,7 @@ async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusStatus>, I
         .await
 }
 
-fn emit_scheduled_sync_result(
+pub fn emit_scheduled_sync_result(
     result: Result<Option<AdvisoryCorpusStatus>, IpcError>,
     status: &AdvisorySchedulerStatus,
     events: &CorpusEventSink,
@@ -529,7 +527,15 @@ pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
         if *stop.borrow() {
             return;
         }
-        let result = sync().await;
+        let result = tokio::select! {
+            result = sync() => result,
+            changed = stop.changed() => {
+                if let Err(error) = changed {
+                    eprintln!("advisory scheduler cancellation failed: {error}");
+                }
+                return;
+            }
+        };
         if *stop.borrow() {
             return;
         }
@@ -550,17 +556,13 @@ pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
     }
 }
 
-fn with_configured_corpus_budget(
+pub fn with_configured_corpus_budget(
     mut request: SyncAdvisoryCorpusRequest,
     configured: &DependencyInsightSettings,
 ) -> SyncAdvisoryCorpusRequest {
     request.budget_bytes = configured.corpus_budget_bytes;
     request
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/dependency_insights.rs"]
-mod tests;
 
 pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
     (

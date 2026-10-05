@@ -90,6 +90,7 @@ const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
+const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
 const ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED: &str =
     "advisory scheduler status is already managed";
@@ -155,12 +156,17 @@ struct AdvisorySchedulerTask {
     stop: tokio::sync::watch::Sender<bool>,
 }
 
-async fn stop_advisory_scheduler(task: AdvisorySchedulerTask) {
+async fn stop_advisory_scheduler(mut task: AdvisorySchedulerTask) {
     if let Err(error) = task.stop.send(true) {
         eprintln!("advisory scheduler cancellation failed: {error}");
     }
-    if let Err(error) = task.handle.await {
-        eprintln!("advisory scheduler failed: {error}");
+    match tokio::time::timeout(ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE, &mut task.handle).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => eprintln!("advisory scheduler failed: {error}"),
+        Err(error) => {
+            eprintln!("advisory scheduler shutdown timed out: {error}");
+            task.handle.abort();
+        }
     }
 }
 
@@ -328,11 +334,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let advisory_status = Arc::new(
         ngg::dependency_insights_commands::implementation::AdvisorySchedulerStatus::default(),
     );
-    manage_once(
-        app,
-        Arc::clone(&advisory_status),
-        ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED,
-    )?;
+    manage_once(app, Arc::clone(&advisory_status), ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED)?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let advisory_scheduler = tauri::async_runtime::spawn(
         ngg::dependency_insights_commands::implementation::run_advisory_corpus_scheduler(

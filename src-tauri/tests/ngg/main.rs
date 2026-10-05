@@ -36,6 +36,8 @@ mod dependency_corpus_scheduler;
 mod dependency_corpus_sync;
 #[path = "../dependency_insights_ipc.rs"]
 mod dependency_insights_ipc;
+#[path = "../dependency_insights_unit.rs"]
+mod dependency_insights_unit;
 #[path = "../desktop_git_config_credentials.rs"]
 mod desktop_git_config_credentials;
 #[path = "../desktop_transport.rs"]

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use ngg::dependency_insights_commands::implementation::{
@@ -9,6 +10,7 @@ const NOW_MILLIS: i64 = 86_400_000;
 const MILLIS_PER_HOUR: i64 = 3_600_000;
 const CADENCE_HOURS: u32 = 24;
 const STARTUP_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
+const CANCELLATION_TIMEOUT: Duration = Duration::from_secs(1);
 
 fn provenance(freshness: AdvisoryFreshness, fetched_at_millis: Option<i64>) -> AdvisoryProvenance {
     AdvisoryProvenance {
@@ -66,16 +68,52 @@ async fn advisory_corpus_scheduler_attempts_a_sync_on_start() {
     let mut attempts = 0;
     tokio::time::timeout(
         STARTUP_SYNC_TIMEOUT,
-        run_advisory_corpus_scheduler_with(stopped, || {
-            attempts += 1;
-            let signal = stop.clone();
-            async move {
-                signal.send(true).expect("stop scheduler");
-                Ok(None)
-            }
-        }),
+        run_advisory_corpus_scheduler_with(
+            stopped,
+            Arc::new(AdvisorySchedulerStatus::default()),
+            || {
+                attempts += 1;
+                let signal = stop.clone();
+                async move {
+                    signal.send(true).expect("stop scheduler");
+                    Ok(None)
+                }
+            },
+        ),
     )
     .await
     .expect("startup sync attempted");
     assert_eq!(attempts, 1);
+}
+
+#[tokio::test]
+async fn advisory_scheduler_shutdown_cancels_a_pending_download() {
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let (started, pending) = tokio::sync::oneshot::channel();
+    let mut started = Some(started);
+    let scheduler = tokio::spawn(run_advisory_corpus_scheduler_with(
+        stopped,
+        Arc::new(AdvisorySchedulerStatus::default()),
+        move || {
+            let started = started.take();
+            async move {
+                if let Some(started) = started {
+                    let _ = started.send(());
+                }
+                std::future::pending::<
+                    Result<Option<shared_types::AdvisoryCorpusStatus>, ngg::error::IpcError>,
+                >()
+                .await
+            }
+        },
+    ));
+    tokio::time::timeout(CANCELLATION_TIMEOUT, pending)
+        .await
+        .expect("download started")
+        .expect("start signal");
+    stop.send(true).expect("send shutdown signal");
+    tokio::time::timeout(CANCELLATION_TIMEOUT, scheduler)
+        .await
+        .expect("scheduler stopped promptly")
+        .expect("scheduler joined");
 }

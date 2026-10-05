@@ -4,9 +4,17 @@ import * as api from '@/api/dependencyInsights'
 import { bindCorpusHotLifecycle, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { dependencyInsight, dependencySelection, dependencyComparison, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
-import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
 
 const STATUS_TIMESTAMP_STEP_MILLIS = 1
+const FIRST_SCHEDULER_GENERATION = 1
+const NEXT_SCHEDULER_GENERATION = 2
+function statusSnapshot(status: AdvisoryCorpusStatus, generation = FIRST_SCHEDULER_GENERATION): ScheduledCorpusSnapshot {
+  return { generation, status, error: null }
+}
+function errorSnapshot(message: string, generation = FIRST_SCHEDULER_GENERATION): ScheduledCorpusSnapshot {
+  return { generation, status: null, error: { code: 'provider', message, refusal: null } }
+}
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
 vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
 vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: tauri.listen }))
@@ -20,6 +28,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   tauri.isTauri.mockReturnValue(false)
+  vi.mocked(api.getScheduledAdvisoryCorpusStatus).mockResolvedValue(null)
 })
 
 describe('dependencyInsights store', () => {
@@ -49,8 +58,8 @@ describe('dependencyInsights store', () => {
   })
   it('releases corpus listeners on store disposal before a new store registers', async () => {
     tauri.isTauri.mockReturnValue(true)
-    const handlers: Array<{ event: string; callback: (event: { payload: AdvisoryCorpusStatus }) => void; active: boolean }> = []
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+    const handlers: Array<{ event: string; callback: (event: { payload: ScheduledCorpusSnapshot }) => void; active: boolean }> = []
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
       const handler = { event, callback, active: true }
       handlers.push(handler)
       return Promise.resolve(() => { handler.active = false })
@@ -67,11 +76,11 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     expect(tauri.listen).toHaveBeenCalledTimes(4)
     const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }] }
-    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(data)
-    for (const handler of handlers) if (handler.active && handler.event === ADVISORY_CORPUS_STATUS_EVENT) handler.callback({ payload: data })
+    for (const handler of handlers) if (handler.active && handler.event === ADVISORY_CORPUS_STATUS_EVENT) handler.callback({ payload: statusSnapshot(data) })
     await Promise.resolve()
-    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    expect(api.getAdvisoryCorpusStatus).not.toHaveBeenCalled()
     expect(store.corpus.data).toBeNull()
+    expect(next.corpus.data).toEqual(data)
     next.$dispose()
   })
   it('Drops a pending corpus response after the store is disposed', async () => {
@@ -98,7 +107,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.status).toBe('failed')
     store.startCorpusEvents()
     await Promise.resolve()
-    expect(tauri.listen).toHaveBeenCalledTimes(4)
+    expect(tauri.listen).toHaveBeenCalledTimes(3)
     store.$dispose()
   })
   it('pulls a scheduled failure emitted before listeners registered', async () => {
@@ -118,10 +127,10 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.status).toBe('failed')
     store.$dispose()
   })
-  it('drops a pre sync status response and fetches fresh status', async () => {
+  it('drops a pre sync status response when a newer scheduled snapshot arrives', async () => {
     tauri.isTauri.mockReturnValue(true)
-    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+    let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
@@ -130,17 +139,17 @@ describe('dependencyInsights store', () => {
     const fetchedAtMillis = previous.provenance.fetchedAtMillis
     if (fetchedAtMillis === null) throw new Error('Timestamp required')
     const current = { ...previous, recordCount: 2, provenance: { ...previous.provenance, fetchedAtMillis: fetchedAtMillis + STATUS_TIMESTAMP_STEP_MILLIS } }
-    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(old.promise).mockResolvedValueOnce(current)
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(old.promise)
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     const pending = store.loadCorpus()
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: current })
+    statusEvent({ payload: statusSnapshot(current) })
     await Promise.resolve()
     old.resolve(previous)
     await pending
     await Promise.resolve()
-    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(2)
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
     expect(store.corpus.data).toEqual(current)
     store.$dispose()
   })
@@ -169,8 +178,8 @@ describe('dependencyInsights store', () => {
   })
   it('Counts a background sync and drops the older explicit response', async () => {
     tauri.isTauri.mockReturnValue(true)
-    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+    let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
@@ -188,7 +197,7 @@ describe('dependencyInsights store', () => {
     const initial = store.corpusSyncGeneration
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: base.budgetBytes, force: false })
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: background })
+    statusEvent({ payload: statusSnapshot(background) })
     response.resolve(explicit)
     await pending
     expect(store.corpusSyncGeneration).toBe(initial + DEPENDENCY_GENERATION_STEP)
@@ -196,8 +205,8 @@ describe('dependencyInsights store', () => {
   })
   it('drops an explicit sync response after a newer background status refresh', async () => {
     tauri.isTauri.mockReturnValue(true)
-    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+    let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
@@ -211,7 +220,7 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: stale.budgetBytes, force: false })
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: current })
+    statusEvent({ payload: statusSnapshot(current) })
     await store.loadCorpus()
     expect(store.corpus.data).toEqual(current)
     response.resolve(stale)
@@ -221,8 +230,8 @@ describe('dependencyInsights store', () => {
   })
   it('counts a revalidation even when aggregate status identity is unchanged', async () => {
     tauri.isTauri.mockReturnValue(true)
-    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+    let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
@@ -232,33 +241,31 @@ describe('dependencyInsights store', () => {
     store.startCorpusEvents()
     await store.loadCorpus()
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: status })
+    statusEvent({ payload: statusSnapshot(status) })
     await Promise.resolve()
-    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(2)
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
-  it('each background completion supersedes every older status read', async () => {
+  it('newer scheduled snapshots supersede older reads and event generations', async () => {
     tauri.isTauri.mockReturnValue(true)
-    let statusEvent: ((event: { payload: AdvisoryCorpusStatus }) => void) | undefined
-    tauri.listen.mockImplementation((event: string, callback: (event: { payload: AdvisoryCorpusStatus }) => void) => {
+    let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
+    tauri.listen.mockImplementation((event: string, callback: (event: { payload: ScheduledCorpusSnapshot }) => void) => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
-    const reads = [deferred<AdvisoryCorpusStatus>(), deferred<AdvisoryCorpusStatus>(), deferred<AdvisoryCorpusStatus>()]
-    for (const read of reads) vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(read.promise)
+    const read = deferred<AdvisoryCorpusStatus>()
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValueOnce(read.promise)
     const status = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [] }
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
     const initial = store.loadCorpus()
     if (statusEvent === undefined) throw new Error('Corpus listener required')
-    statusEvent({ payload: status })
-    statusEvent({ payload: status })
-    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(reads.length)
-    reads[2]?.resolve({ ...status, recordCount: 3 })
-    await Promise.resolve()
-    reads[1]?.resolve({ ...status, recordCount: 2 })
-    reads[0]?.resolve(status)
+    statusEvent({ payload: statusSnapshot(status) })
+    statusEvent({ payload: statusSnapshot({ ...status, recordCount: 3 }, NEXT_SCHEDULER_GENERATION) })
+    statusEvent({ payload: statusSnapshot({ ...status, recordCount: 2 }) })
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    read.resolve(status)
     await initial
     await Promise.resolve()
     expect(store.corpus.data?.recordCount).toBe(3)
@@ -278,7 +285,7 @@ describe('dependencyInsights store', () => {
     await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: new Error('background sync failed') })
+    errorEvent({ payload: errorSnapshot('background sync failed') })
     expect(store.corpusSyncGeneration).toBe(2 * DEPENDENCY_GENERATION_STEP)
     store.$dispose()
   })
@@ -296,7 +303,7 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: new Error('background sync failed') })
+    errorEvent({ payload: errorSnapshot('background sync failed') })
     response.reject(new Error('explicit sync failed'))
     await pending
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
@@ -318,7 +325,7 @@ describe('dependencyInsights store', () => {
     await Promise.resolve()
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })
     if (errorEvent === undefined) throw new Error('Corpus error listener required')
-    errorEvent({ payload: new Error('background sync failed') })
+    errorEvent({ payload: errorSnapshot('background sync failed') })
     expect(store.corpus.status).toBe('failed')
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
     response.resolve(data)

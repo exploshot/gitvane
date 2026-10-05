@@ -1,5 +1,14 @@
-use super::*;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ngg::dependency_insights_commands::implementation::{
+    AdvisorySchedulerStatus, CorpusEventSink, MAX_ONLINE_SCAN_ROWS, emit_scheduled_sync_result,
+    visible_online_rows, with_configured_corpus_budget,
+};
+use shared_types::{
+    DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DependencyInsightSelector, DependencyInsightSettings,
+    Ecosystem, SyncAdvisoryCorpusRequest,
+};
 
 #[test]
 fn advisory_sync_uses_the_saved_corpus_budget() {
@@ -22,20 +31,27 @@ fn advisory_sync_uses_the_saved_corpus_budget() {
 fn scheduled_sync_failure_emits_one_error_event() {
     let emissions = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&emissions);
-    let events: CorpusEventSink = Arc::new(move |result| {
-        assert!(result.is_err());
+    let events: CorpusEventSink = Arc::new(move |snapshot| {
+        assert!(snapshot.status.is_none());
+        assert!(snapshot.error.is_some());
         observed.fetch_add(1, Ordering::SeqCst);
     });
+    let status = AdvisorySchedulerStatus::default();
 
-    emit_scheduled_sync_result(Err(invalid("failed sync").into()), &events);
+    emit_scheduled_sync_result(
+        Err(ngg::error::IpcError::not_found("failed sync")),
+        &status,
+        &events,
+    );
 
     assert_eq!(emissions.load(Ordering::SeqCst), 1);
+    assert_eq!(status.latest().expect("scheduler status").expect("snapshot").generation, 1);
 }
 
 #[test]
 fn online_scan_selects_only_visible_dependencies_and_refuses_ambiguous_input() {
-    let rows = ::dependency_insights::cargo::analyze_cargo(
-        ::dependency_insights::cargo::CargoAnalysisInput {
+    let rows = dependency_insights::cargo::analyze_cargo(
+        dependency_insights::cargo::CargoAnalysisInput {
             manifest_path: "Cargo.toml",
             manifest_text: "[package]\nname = 'sample'\nversion = '1.0.0'\n[dependencies]\nvisible = '1'\nhidden = '1'\n",
             workspace_root: "",

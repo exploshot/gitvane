@@ -17,7 +17,10 @@ const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previe
 const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT]
 
 vi.mock('@/types/generated/bindings', () => ({
-  commands: { getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }) },
+  commands: {
+    getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }),
+    getScheduledAdvisoryCorpusStatus: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+  },
   PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
   ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 },
 }))

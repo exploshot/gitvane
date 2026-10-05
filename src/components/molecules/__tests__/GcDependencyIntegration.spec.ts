@@ -28,7 +28,7 @@ import type { AdvisoryCorpusStatus, AdvisoryFreshness, DependencyAnalysisScope, 
 
 const commands = vi.hoisted(() => ({
   analyzeDependencies: vi.fn(), getDependencyInsight: vi.fn(), scanDependenciesOnline: vi.fn(),
-  getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
+  getAdvisoryCorpusStatus: vi.fn(), getScheduledAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
   resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(),
 }))
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
@@ -44,6 +44,7 @@ const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
 const TAB = 'review-dependencies'
 const CORPUS_BUDGET_BYTES = 1_073_741_824
+const SCHEDULER_GENERATION = 1
 const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
 const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
 let statusHandler: ((event: { payload: unknown }) => void) | undefined
@@ -90,6 +91,7 @@ beforeEach(() => {
   commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.getDependencyInsight.mockResolvedValue({ status: 'ok', data: report().insights[0] })
   commands.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+  commands.getScheduledAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: null })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   const workspace = useWorkspaceStore()
@@ -193,7 +195,7 @@ describe('dependency integration', () => {
     store.startCorpusEvents()
     await flushPromises()
     if (errorHandler === undefined) throw new Error('Corpus error listener required')
-    errorHandler({ payload: new Error('startup sync failed') })
+    errorHandler({ payload: { generation: SCHEDULER_GENERATION, status: null, error: { code: 'provider', message: 'startup sync failed', refusal: null } } })
     const wrapper = history()
     await flushPromises()
     expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
@@ -251,7 +253,7 @@ describe('dependency integration', () => {
     const store = useDependencyInsightsStore()
     const pending = store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
     if (errorHandler === undefined) throw new Error('Corpus error listener required')
-    errorHandler({ payload: new Error('background sync failed') })
+    errorHandler({ payload: { generation: SCHEDULER_GENERATION, status: null, error: { code: 'provider', message: 'background sync failed', refusal: null } } })
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     response.resolve({ status: 'ok', data: corpusStatus() })
@@ -262,7 +264,7 @@ describe('dependency integration', () => {
     expect(store.corpus.status).toBe('failed')
     wrapper.unmount()
   })
-  it('one corpus sync event refreshes status once and reruns each mounted consumer once', async () => {
+  it('one corpus snapshot reruns each mounted consumer once', async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
       if (eventName === ADVISORY_CORPUS_STATUS_EVENT) statusHandler = handler
@@ -280,15 +282,11 @@ describe('dependency integration', () => {
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(consumers.length)
     const initialSelectionIds = commands.analyzeDependencies.mock.calls.map(call => (call[1] as DependencyAnalysisScope).selectionId)
     expect(new Set(initialSelectionIds).size).toBe(consumers.length)
-    const statusRequest = deferred<{ status: 'ok'; data: AdvisoryCorpusStatus }>()
-    commands.getAdvisoryCorpusStatus.mockReturnValue(statusRequest.promise)
+    const initialStatusReads = commands.getAdvisoryCorpusStatus.mock.calls.length
     if (statusHandler === undefined) throw new Error('Corpus status listener required')
-    statusHandler({ payload: corpusStatus() })
-    const sharedRefresh = useDependencyInsightsStore().loadCorpus()
-    expect(commands.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
-    statusRequest.resolve({ status: 'ok', data: corpusStatus() })
-    await sharedRefresh
+    statusHandler({ payload: { generation: SCHEDULER_GENERATION, status: corpusStatus(), error: null } })
     await flushPromises()
+    expect(commands.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(initialStatusReads)
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialSelectionIds.length + consumers.length)
     const rerunSelectionIds = commands.analyzeDependencies.mock.calls.slice(initialSelectionIds.length)
       .map(call => (call[1] as DependencyAnalysisScope).selectionId)

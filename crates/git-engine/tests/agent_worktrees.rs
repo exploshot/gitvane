@@ -21,6 +21,7 @@ const ADMIN_MARKER_FILE: &str = "gitvane-agent-run";
 const GIT_DIRECTORY: &str = ".git";
 const CHECKOUT_DIRECTORY: &str = "checkout";
 const INITIAL_COMMIT_MESSAGE: &str = "initial";
+const ADD_OPERATION: &str = "add";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const OVERSIZED_PATH_BYTES: usize = 4097;
@@ -44,10 +45,21 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        let fixture = Self::new_unborn();
+        fixture.commit_initial();
+        fixture
+    }
+
+    fn new_unborn() -> Self {
         let root = tempfile::tempdir().expect("temporary root must exist");
         let repo_path = root.path().join("repo");
-        let repo = Repository::init(&repo_path).expect("repository must initialize");
-        std::fs::write(repo_path.join(INITIAL_FILE), INITIAL_CONTENT)
+        Repository::init(&repo_path).expect("repository must initialize");
+        Self { _root: root, repo_path }
+    }
+
+    fn commit_initial(&self) {
+        let repo = Repository::open(&self.repo_path).expect("repository must open");
+        std::fs::write(self.repo_path.join(INITIAL_FILE), INITIAL_CONTENT)
             .expect("initial file must be written");
         let mut index = repo.index().expect("index must open");
         index.add_path(std::path::Path::new(INITIAL_FILE)).expect("file must stage");
@@ -57,7 +69,6 @@ impl Fixture {
         let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature must construct");
         repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT_MESSAGE, &tree, &[])
             .expect("initial commit must be created");
-        Self { _root: root, repo_path }
     }
 
     fn repo(&self) -> &str {
@@ -67,6 +78,23 @@ impl Fixture {
     fn agent_root(&self) -> PathBuf {
         self.repo_path.join(GIT_DIRECTORY).join(git_engine::AGENT_WORKTREE_DIRECTORY)
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_create_without_head_removes_run_directory_for_retry() {
+    let fixture = Fixture::new_unborn();
+    let run_path =
+        git_engine::agent_worktree_path(fixture.repo(), run_id()).expect("derived run directory");
+    assert!(matches!(
+        git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id()),
+        Err(Error::Git { operation: ADD_OPERATION, .. })
+    ));
+    assert!(!run_path.exists());
+    fixture.commit_initial();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("create must succeed after the first commit");
+    assert_eq!(identity.canonical_path, run_path.join(CHECKOUT_DIRECTORY));
 }
 
 fn run_id() -> AgentRunId {

@@ -1075,7 +1075,6 @@ fn linked_land_fixture() -> (StackedFixture, std::path::PathBuf) {
     options.reference(Some(branch.get()));
     let linked = stacked.fixture.temp.path().join(LAND_LINKED_WORKTREE);
     stacked.fixture.repo.worktree(LAND_LINKED_WORKTREE, &linked, Some(&options)).unwrap();
-    drop(options);
     drop(branch);
     drop(head);
     (stacked, linked)

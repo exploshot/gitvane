@@ -161,7 +161,6 @@ fn external_gitdir_is_refused_before_loading_its_invalid_configuration() {
 #[cfg(unix)]
 #[test]
 fn fifo_child_config_is_refused_before_libgit2_can_block_on_open() {
-    use rustix::fs::{CWD, Mode, mkfifoat};
     let directory = tempfile::tempdir().unwrap();
     let parent = directory.path().join("parent");
     Repository::init(&parent).unwrap();
@@ -169,7 +168,7 @@ fn fifo_child_config_is_refused_before_libgit2_can_block_on_open() {
     let config = child.path().join("config");
     drop(child);
     std::fs::remove_file(&config).unwrap();
-    mkfifoat(CWD, &config, Mode::RUSR | Mode::WUSR).unwrap();
+    make_fifo(&config);
     configured(&parent, "child", "child");
     let inspected =
         git_engine::inspect_submodule(parent.to_str().unwrap(), "child", || Ok(())).unwrap();
@@ -182,7 +181,6 @@ fn fifo_child_config_is_refused_before_libgit2_can_block_on_open() {
 #[cfg(unix)]
 #[test]
 fn fifo_ignore_input_is_incomplete_without_hiding_confirmed_tracked_changes() {
-    use rustix::fs::{CWD, Mode, mkfifoat};
     let directory = tempfile::tempdir().unwrap();
     let parent = directory.path().join("parent");
     Repository::init(&parent).unwrap();
@@ -199,7 +197,7 @@ fn fifo_ignore_input_is_incomplete_without_hiding_confirmed_tracked_changes() {
     drop(index);
     drop(child);
     configured(&parent, "child", "child");
-    mkfifoat(CWD, child_path.join(".gitignore"), Mode::RUSR | Mode::WUSR).unwrap();
+    make_fifo(&child_path.join(".gitignore"));
     std::fs::write(child_path.join("untracked"), b"untracked\n").unwrap();
     std::fs::write(child_path.join("tracked"), b"changed tracked content\n").unwrap();
     let inspected =
@@ -218,4 +216,14 @@ fn fifo_ignore_input_is_incomplete_without_hiding_confirmed_tracked_changes() {
         dirty,
         SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::UnsupportedIgnoreRules }
     );
+}
+
+#[cfg(unix)]
+const FIFO_PERMISSIONS: libc::mode_t = 0o600;
+
+#[cfg(unix)]
+fn make_fifo(path: &std::path::Path) {
+    let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+        .expect("fifo path");
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
 }

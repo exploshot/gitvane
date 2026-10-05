@@ -495,8 +495,7 @@ mod supported {
                 "symlink" => symlink(&backup, executable).unwrap(),
                 "hardlink" => fs::hard_link(&backup, executable).unwrap(),
                 "directory" => fs::create_dir(executable).unwrap(),
-                "fifo" => rustix::fs::mkfifoat(rustix::fs::CWD, executable, rustix::fs::Mode::RWXU)
-                    .unwrap(),
+                "fifo" => make_fifo(executable),
                 "mode" => {
                     fs::copy(&backup, executable).unwrap();
                     fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
@@ -648,5 +647,13 @@ mod supported {
         assert!(output.stderr.is_empty());
         let receipt = decode_bootstrap_receipt(&output.stdout, &fixture.request()).unwrap();
         assert_eq!(fs::read(receipt.executable_path()).unwrap(), fixture.image);
+    }
+
+    const FIFO_PERMISSIONS: libc::mode_t = 0o700;
+
+    fn make_fifo(path: &std::path::Path) {
+        let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+            .expect("fifo path");
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
     }
 }

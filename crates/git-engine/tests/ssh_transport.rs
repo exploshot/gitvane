@@ -2577,9 +2577,10 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         child_command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }
@@ -2735,9 +2736,10 @@ fn interactive_ssh_grandchild_stopped_before_handoff_completes() {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }
@@ -2841,9 +2843,10 @@ fn background_tty_group_does_not_claim_the_foreground() {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         child_command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }
@@ -3107,9 +3110,10 @@ fn job_control_pty(name: &str, background_prompt: bool) {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }

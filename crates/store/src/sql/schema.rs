@@ -149,6 +149,7 @@ diesel::table! {
         claim_generation -> BigInt,
         lease_owner -> Nullable<Text>,
         lease_fence -> Nullable<BigInt>,
+        claimed_at_ms -> Nullable<BigInt>,
         leased_until_ms -> Nullable<BigInt>,
         acked_at_ms -> Nullable<BigInt>,
         refusal_reason -> Nullable<Text>,

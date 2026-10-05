@@ -7,11 +7,12 @@ CREATE TABLE bus_deliveries (
     claim_generation INTEGER NOT NULL DEFAULT 0 CHECK (claim_generation >= 0),
     lease_owner TEXT,
     lease_fence INTEGER,
+    claimed_at_ms BIGINT,
     leased_until_ms BIGINT,
     acked_at_ms BIGINT,
     refusal_reason TEXT,
     UNIQUE (message_id, recipient_id),
-    CHECK ((state = 'leased') = (lease_owner IS NOT NULL AND lease_fence IS NOT NULL AND leased_until_ms IS NOT NULL))
+    CHECK ((state = 'leased') = (lease_owner IS NOT NULL AND lease_fence IS NOT NULL AND claimed_at_ms IS NOT NULL AND leased_until_ms IS NOT NULL))
 );
 
 CREATE INDEX bus_deliveries_claim ON bus_deliveries(recipient_id, state, leased_until_ms, message_id);

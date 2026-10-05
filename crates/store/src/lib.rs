@@ -130,6 +130,9 @@ pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage, AgentRunRepository,
 };
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
+pub use sql::network_mount::{is_local_linux_filesystem, is_local_macos_filesystem};
+#[cfg(feature = "test-fixtures")]
+pub use sql::open_gui_bus_store_with_clock;
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,
@@ -174,8 +177,8 @@ pub use sql::{
     DIESEL_MIGRATION_TABLE, DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE,
     DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed, DiffSide, DraftCommentRecord,
     FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
-    GET_LAST_USED_INBOX_FILTER_OPERATION, HeadReconciliation, LAST_USED_INBOX_FILTER_SLOT,
-    LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
+    GET_LAST_USED_INBOX_FILTER_OPERATION, GuiBusStore, HeadReconciliation,
+    LAST_USED_INBOX_FILTER_SLOT, LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
     LOAD_SAVED_INBOX_FILTERS_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, LONG_OID_LENGTH,
     LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,
     MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
@@ -258,13 +261,13 @@ pub use sql::{
     list_review_drafts_for_pull_request, list_worktrees, load_conditional_validators,
     load_review_node_expansions, load_saved_pr_inbox_filters, load_saved_pr_views,
     load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
-    next_conflict_retry_after, open_app_sql_store, open_migrated, open_peer_sql_store,
-    parse_persisted_filter, persist_repository_provider_link, preset_id, publish_review_analysis,
-    publish_review_analysis_stack, put_local_check_definition, read_pull_request_cache,
-    read_pull_request_cache_filtered, rebind_pull_request_cache_account, record_local_check_run,
-    register_provider_account, register_pull_request_cache, relink_repository_provider_link,
-    relink_repository_provider_link_if_current, relocate_draft_comment,
-    relocate_draft_comment_if_current, remove_local_check_definition,
+    next_conflict_retry_after, open_app_sql_store, open_gui_bus_store, open_migrated,
+    open_peer_sql_store, parse_persisted_filter, persist_repository_provider_link, preset_id,
+    publish_review_analysis, publish_review_analysis_stack, put_local_check_definition,
+    read_pull_request_cache, read_pull_request_cache_filtered, rebind_pull_request_cache_account,
+    record_local_check_run, register_provider_account, register_pull_request_cache,
+    relink_repository_provider_link, relink_repository_provider_link_if_current,
+    relocate_draft_comment, relocate_draft_comment_if_current, remove_local_check_definition,
     remove_repository_provider_link, reopen_unconfirmed_review_draft, reorder_saved_pr_views,
     replace_configured_review_teammates, replace_current_review_comparison,
     replace_provider_account_teams, replace_provider_account_teams_if_newer, review_density,
@@ -279,8 +282,8 @@ pub use sql::{
     validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{
-    BUS_DELIVERY_MAX_ATTEMPTS, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusRecipient,
-    StoredBusSend, StoredBusSendOutcome,
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BusClock, StoredBusAck, StoredBusClaim,
+    StoredBusDelivery, StoredBusRecipient, StoredBusSend, StoredBusSendOutcome,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,

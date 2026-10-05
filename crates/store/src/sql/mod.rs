@@ -1,6 +1,6 @@
 pub mod agent_runs;
 mod backup;
-pub mod bus;
+mod bus;
 pub mod conditional_validators;
 mod connection;
 mod db_models;
@@ -12,7 +12,7 @@ mod limits;
 mod local_checks;
 pub mod microvm;
 mod migrate;
-mod network_mount;
+pub mod network_mount;
 mod open;
 mod presets;
 pub mod provider_account_teams;
@@ -40,8 +40,8 @@ mod worker;
 mod sql_error_tests;
 
 pub use bus::{
-    BUS_DELIVERY_MAX_ATTEMPTS, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusRecipient,
-    StoredBusSend, StoredBusSendOutcome,
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BusClock, StoredBusAck, StoredBusClaim,
+    StoredBusDelivery, StoredBusRecipient, StoredBusSend, StoredBusSendOutcome,
 };
 pub use conditional_validators::{
     DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
@@ -238,7 +238,9 @@ pub use types::{
     StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepState,
     WorktreePresence,
 };
+#[cfg(feature = "test-fixtures")]
+pub use worker::open_gui_bus_store_with_clock;
 pub use worker::{
-    CONNECTION_CLOSED, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic, open_app_sql_store,
-    open_peer_sql_store,
+    CONNECTION_CLOSED, GuiBusStore, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
+    open_app_sql_store, open_gui_bus_store, open_peer_sql_store,
 };

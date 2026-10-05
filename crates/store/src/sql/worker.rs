@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
-use shared_errors::{AgentBusRejection, Error, Result};
+use shared_errors::{Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
@@ -25,7 +25,8 @@ use crate::secure_fs::{
 };
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
-    self, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusSend, StoredBusSendOutcome,
+    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusSend,
+    StoredBusSendOutcome, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -176,6 +177,23 @@ pub struct SqlStore {
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
     review_analysis_loads: AtomicU64,
+}
+
+pub struct GuiBusStore {
+    store: SqlStore,
+    clock: Arc<dyn BusClock>,
+}
+
+pub fn open_gui_bus_store(app_data_dir: &Path) -> Result<GuiBusStore> {
+    Ok(GuiBusStore { store: open_app_sql_store(app_data_dir)?, clock: Arc::new(SystemBusClock) })
+}
+
+#[cfg(feature = "test-fixtures")]
+pub fn open_gui_bus_store_with_clock(
+    app_data_dir: &Path,
+    clock: Arc<dyn BusClock>,
+) -> Result<GuiBusStore> {
+    Ok(GuiBusStore { store: open_app_sql_store(app_data_dir)?, clock })
 }
 
 struct QueueSlot {
@@ -351,42 +369,47 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
         .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
 }
 
-impl SqlStore {
+impl GuiBusStore {
+    pub async fn close(&self) -> Result<()> {
+        self.store.close().await
+    }
+
     pub async fn insert_bus_outbox(&self, send: StoredBusSend) -> Result<StoredBusSendOutcome> {
-        self.with_state(move |state| {
-            require_gui_bus_worker(state)?;
-            bus::insert_bus_outbox(state.connection()?, send)
-        })
-        .await
+        self.store.with_state(move |state| bus::insert_bus_outbox(state.connection()?, send)).await
     }
 
     pub async fn claim_bus_delivery(
         &self,
         claim: StoredBusClaim,
     ) -> Result<Option<StoredBusDelivery>> {
-        self.with_state(move |state| {
-            require_gui_bus_worker(state)?;
-            bus::claim_bus_delivery(state.connection()?, claim)
-        })
-        .await
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::claim_bus_delivery(state.connection()?, claim, clock.as_ref())
+            })
+            .await
     }
 
     pub async fn ack_bus_delivery(&self, ack: StoredBusAck) -> Result<()> {
-        self.with_state(move |state| {
-            require_gui_bus_worker(state)?;
-            bus::ack_bus_delivery(state.connection()?, ack)
-        })
-        .await
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::ack_bus_delivery(state.connection()?, ack, clock.as_ref())
+            })
+            .await
     }
 
-    pub async fn expire_bus_leases(&self, now_ms: i64, batch_limit: u32) -> Result<u32> {
-        self.with_state(move |state| {
-            require_gui_bus_worker(state)?;
-            bus::expire_bus_leases(state.connection()?, now_ms, batch_limit)
-        })
-        .await
+    pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::expire_bus_leases(state.connection()?, batch_limit, clock.as_ref())
+            })
+            .await
     }
+}
 
+impl SqlStore {
     pub async fn insert_dropped_entity_changes(
         &self,
         records: Vec<NewDroppedEntityChange>,
@@ -2202,15 +2225,6 @@ impl SqlStore {
                     )),
                 }
             }
-        }
-    }
-}
-
-fn require_gui_bus_worker(state: &WorkerState) -> Result<()> {
-    match state.schema_policy {
-        SchemaPolicy::Migrate => Ok(()),
-        SchemaPolicy::RequireCurrent => {
-            Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
         }
     }
 }

@@ -2,22 +2,50 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    BUS_DELIVERY_MAX_ATTEMPTS, StoredBusAck, StoredBusClaim, StoredBusRecipient, StoredBusSend,
-    open_app_sql_store, open_migrated, sql_database_path,
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck,
+    StoredBusClaim, StoredBusRecipient, StoredBusSend, open_gui_bus_store_with_clock,
+    open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 
 const SENDER_ID: &str = "sender";
 const RECIPIENT_ID: &str = "recipient";
-const RECIPIENT_TWO_ID: &str = "recipient-two";
+const MISSING_RECIPIENT_ID: &str = "zz-missing-recipient";
 const THREAD_ID: &str = "thread";
 const MESSAGE_ID: &str = "message";
 const OWNER_A: &str = "owner-a";
 const OWNER_B: &str = "owner-b";
 const BASE_TIME: i64 = 1_700_000_000_000;
 const LEASE_MILLIS: u64 = 10;
-const ATTEMPT_CAP: u32 = BUS_DELIVERY_MAX_ATTEMPTS;
+const AFTER_LEASE: i64 = BASE_TIME + LEASE_MILLIS as i64;
+const SWEEP_LIMIT: u32 = 10;
+const BUS_TABLE_COUNT: i64 = 6;
+const BUS_MIGRATION_COUNT: usize = 6;
+const EXPECTED_ONE: i64 = 1;
+const EXPECTED_PRINCIPALS: i64 = 3;
+const EXPECTED_RECLAIM_ATTEMPTS: u32 = 2;
+const STALE_FENCE: u64 = 2;
+
+struct TestClock(AtomicI64);
+
+impl TestClock {
+    fn new(now_ms: i64) -> Self {
+        Self(AtomicI64::new(now_ms))
+    }
+
+    fn set(&self, now_ms: i64) {
+        self.0.store(now_ms, Ordering::SeqCst);
+    }
+}
+
+impl BusClock for TestClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
 
 fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
@@ -25,6 +53,14 @@ fn scratch() -> TempDir {
 
 fn open(directory: &TempDir) -> diesel::SqliteConnection {
     open_migrated(&sql_database_path(directory.path())).expect("open migrated database")
+}
+
+fn worker(directory: &TempDir, clock: &Arc<TestClock>) -> GuiBusStore {
+    open_gui_bus_store_with_clock(directory.path(), clock.clone()).expect("GUI bus store")
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().build().expect("runtime")
 }
 
 fn seed(connection: &mut diesel::SqliteConnection) {
@@ -58,21 +94,29 @@ fn send(recipients: Vec<&str>, id: &str) -> StoredBusSend {
     }
 }
 
-fn claim(recipient_id: &str, owner: &str, now_ms: i64, max_attempts: u32) -> StoredBusClaim {
+fn claim(recipient_id: &str, owner: &str) -> StoredBusClaim {
     StoredBusClaim {
         recipient_id: recipient_id.to_owned(),
         delivery_id: None,
         owner_instance: owner.to_owned(),
         fence: 1,
-        now_ms,
         lease_ms: LEASE_MILLIS,
-        max_attempts,
+    }
+}
+
+fn ack(delivery_id: String, generation: u64, fence: u64) -> StoredBusAck {
+    StoredBusAck {
+        delivery_id,
+        recipient_id: RECIPIENT_ID.to_owned(),
+        owner_instance: OWNER_A.to_owned(),
+        fence,
+        claim_generation: generation,
     }
 }
 
 fn table_count(connection: &mut diesel::SqliteConnection, table: &str) -> i64 {
     diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"))
-        .get_result::<Count>(connection)
+        .get_result::<CountRow>(connection)
         .expect("table population")
         .count
 }
@@ -88,8 +132,8 @@ fn bus_migration_can_revert_and_reapply() {
     .get_result::<CountRow>(&mut connection)
     .expect("bus table inventory")
     .count;
-    assert!(initial_bus_tables >= 6);
-    for _ in 0..6 {
+    assert_eq!(initial_bus_tables, BUS_TABLE_COUNT);
+    for _ in 0..BUS_MIGRATION_COUNT {
         connection.revert_last_migration(store::MIGRATIONS).expect("revert bus migration");
     }
     let reverted_bus_tables: i64 = diesel::sql_query(
@@ -106,75 +150,104 @@ fn bus_migration_can_revert_and_reapply() {
 #[test]
 fn outbox_is_atomic_and_idempotent() {
     let directory = scratch();
-    let mut connection = open(&directory);
-    seed(&mut connection);
-    let first =
-        store::sql::bus::insert_bus_outbox(&mut connection, send(vec![RECIPIENT_ID], MESSAGE_ID))
-            .expect("insert outbox");
-    let duplicate = store::sql::bus::insert_bus_outbox(
-        &mut connection,
-        send(vec![RECIPIENT_ID], "different-id"),
-    )
-    .expect("return duplicate");
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let first = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("insert outbox");
+    let duplicate = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], "different-id")))
+        .expect("return duplicate");
     assert!(!first.duplicate);
     assert!(duplicate.duplicate);
     assert_eq!(duplicate.message_id, first.message_id);
-    assert_eq!(table_count(&mut connection, "bus_messages"), 1);
-    assert_eq!(table_count(&mut connection, "bus_deliveries"), 1);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+}
+
+#[test]
+fn delivery_insert_failure_rolls_back_message_and_deliveries() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let result = runtime.block_on(
+        worker.insert_bus_outbox(send(vec![RECIPIENT_ID, MISSING_RECIPIENT_ID], MESSAGE_ID)),
+    );
+    assert!(result.is_err());
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_PRINCIPALS);
+    assert_eq!(table_count(&mut connection, "bus_messages"), 0);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), 0);
+}
+
+#[test]
+fn oversized_body_is_refused_before_insertion() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let mut outbound = send(vec![RECIPIENT_ID], MESSAGE_ID);
+    outbound.body = "x".repeat(BUS_MESSAGE_MAX_BODY_BYTES + 1);
+    let result = runtime.block_on(worker.insert_bus_outbox(outbound));
+    assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::BodyTooLarge })));
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_PRINCIPALS);
+    assert_eq!(table_count(&mut connection, "bus_messages"), 0);
 }
 
 #[test]
 fn unread_delivery_survives_reopen() {
     let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let runtime = runtime();
     {
-        let mut connection = open(&directory);
-        seed(&mut connection);
-        store::sql::bus::insert_bus_outbox(&mut connection, send(vec![RECIPIENT_ID], MESSAGE_ID))
+        let worker = worker(&directory, &clock);
+        runtime
+            .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
             .expect("insert outbox");
+        runtime.block_on(worker.close()).expect("close SQL worker");
     }
-    let mut reopened = open(&directory);
-    assert_eq!(table_count(&mut reopened, "bus_deliveries"), 1);
-    let row = store::sql::bus::claim_bus_delivery(
-        &mut reopened,
-        claim(RECIPIENT_ID, OWNER_A, BASE_TIME, ATTEMPT_CAP),
-    )
-    .expect("claim unread delivery");
-    assert!(row.is_some());
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+    drop(connection);
+    let reopened = worker(&directory, &clock);
+    let row = runtime.block_on(reopened.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)));
+    assert!(row.expect("claim unread delivery").is_some());
+    runtime.block_on(reopened.close()).expect("close SQL worker");
 }
 
 #[test]
 fn concurrent_claimers_never_double_claim() {
     let directory = scratch();
-    let mut seed_connection = open(&directory);
-    seed(&mut seed_connection);
-    let outcome = store::sql::bus::insert_bus_outbox(
-        &mut seed_connection,
-        send(vec![RECIPIENT_ID, RECIPIENT_TWO_ID], MESSAGE_ID),
-    )
-    .expect("insert outbox");
-    drop(seed_connection);
-    let delivery_count = {
-        let mut connection = open(&directory);
-        table_count(&mut connection, "bus_deliveries")
-    };
-    assert!(delivery_count > 0);
-    let worker = open_app_sql_store(directory.path()).expect("start single SQL writer");
-    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let outcome = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("insert outbox");
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+    drop(connection);
     let (first, second) = runtime.block_on(async {
         tokio::join!(
-            worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A, BASE_TIME, ATTEMPT_CAP)),
-            worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_B, BASE_TIME, ATTEMPT_CAP)),
+            worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)),
+            worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_B)),
         )
     });
-    let claimed: Vec<String> = [first.expect("first claim"), second.expect("second claim")]
-        .into_iter()
-        .flatten()
-        .map(|delivery| delivery.delivery_id)
-        .collect();
-    assert!(!claimed.is_empty());
-    assert_eq!(claimed.len(), 2);
-    let unique: std::collections::HashSet<&String> = claimed.iter().collect();
-    assert_eq!(unique.len(), claimed.len());
+    let claims = [first.expect("first claim"), second.expect("second claim")];
+    assert_eq!(claims.iter().filter(|claim| claim.is_some()).count(), 1);
+    assert_eq!(claims.iter().filter(|claim| claim.is_none()).count(), 1);
     assert_eq!(outcome.seq, 1);
     runtime.block_on(worker.close()).expect("close SQL worker");
 }
@@ -182,81 +255,138 @@ fn concurrent_claimers_never_double_claim() {
 #[test]
 fn stale_fence_ack_is_refused() {
     let directory = scratch();
-    let mut connection = open(&directory);
-    seed(&mut connection);
-    store::sql::bus::insert_bus_outbox(&mut connection, send(vec![RECIPIENT_ID], MESSAGE_ID))
-        .expect("insert outbox");
-    let delivery = store::sql::bus::claim_bus_delivery(
-        &mut connection,
-        claim(RECIPIENT_ID, OWNER_A, BASE_TIME, ATTEMPT_CAP),
-    )
-    .expect("claim delivery")
-    .expect("claimed delivery");
-    let outcome = store::sql::bus::ack_bus_delivery(
-        &mut connection,
-        StoredBusAck {
-            delivery_id: delivery.delivery_id,
-            recipient_id: RECIPIENT_ID.to_owned(),
-            owner_instance: OWNER_A.to_owned(),
-            fence: 2,
-            claim_generation: delivery.claim_generation,
-            now_ms: BASE_TIME + 1,
-        },
-    );
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    let delivery = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+        .expect("claim delivery")
+        .expect("claimed delivery");
+    let outcome = runtime.block_on(worker.ack_bus_delivery(ack(
+        delivery.delivery_id,
+        delivery.claim_generation,
+        STALE_FENCE,
+    )));
     assert!(matches!(outcome, Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost })));
+    runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn expired_and_backward_clock_acks_are_refused() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    let delivery = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+        .expect("claim delivery")
+        .expect("claimed delivery");
+    let receipt = ack(delivery.delivery_id, delivery.claim_generation, 1);
+    clock.set(BASE_TIME - 1);
+    let backward = runtime.block_on(worker.ack_bus_delivery(receipt.clone()));
+    assert!(matches!(backward, Err(Error::AgentBus { reason: AgentBusRejection::ClaimExpired })));
+    clock.set(AFTER_LEASE);
+    let expired = runtime.block_on(worker.ack_bus_delivery(receipt));
+    assert!(matches!(expired, Err(Error::AgentBus { reason: AgentBusRejection::ClaimExpired })));
+    runtime.block_on(worker.close()).expect("close SQL worker");
 }
 
 #[test]
 fn expired_lease_is_reclaimed_with_new_generation() {
     let directory = scratch();
-    let mut connection = open(&directory);
-    seed(&mut connection);
-    store::sql::bus::insert_bus_outbox(&mut connection, send(vec![RECIPIENT_ID], MESSAGE_ID))
-        .expect("insert outbox");
-    let first = store::sql::bus::claim_bus_delivery(
-        &mut connection,
-        claim(RECIPIENT_ID, OWNER_A, BASE_TIME, ATTEMPT_CAP),
-    )
-    .expect("first claim")
-    .expect("claimed row");
-    let second = store::sql::bus::claim_bus_delivery(
-        &mut connection,
-        claim(RECIPIENT_ID, OWNER_B, BASE_TIME + 11, ATTEMPT_CAP),
-    )
-    .expect("reclaim")
-    .expect("reclaimed row");
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    let first = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+        .expect("first claim")
+        .expect("claimed row");
+    clock.set(AFTER_LEASE);
+    let second = runtime
+        .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_B)))
+        .expect("reclaim")
+        .expect("reclaimed row");
     assert!(second.claim_generation > first.claim_generation);
-    assert_eq!(second.attempts, 2);
+    assert_eq!(second.attempts, EXPECTED_RECLAIM_ATTEMPTS);
+    runtime.block_on(worker.close()).expect("close SQL worker");
 }
 
 #[test]
 fn attempt_cap_transitions_delivery_to_dead() {
     let directory = scratch();
-    let mut connection = open(&directory);
-    seed(&mut connection);
-    store::sql::bus::insert_bus_outbox(&mut connection, send(vec![RECIPIENT_ID], MESSAGE_ID))
-        .expect("insert outbox");
-    for attempt in 0..ATTEMPT_CAP {
-        let now = BASE_TIME + i64::from(attempt) * 11;
-        store::sql::bus::claim_bus_delivery(
-            &mut connection,
-            claim(RECIPIENT_ID, OWNER_A, now, ATTEMPT_CAP),
-        )
-        .expect("claim delivery")
-        .expect("claimed delivery");
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
+    for attempt in 0..BUS_DELIVERY_MAX_ATTEMPTS {
+        clock
+            .set(BASE_TIME + i64::from(attempt) * i64::try_from(LEASE_MILLIS).expect("lease fits"));
+        runtime
+            .block_on(worker.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)))
+            .expect("claim delivery")
+            .expect("claimed delivery");
     }
-    store::sql::bus::expire_bus_leases(
-        &mut connection,
-        BASE_TIME + i64::from(ATTEMPT_CAP) * 11,
-        10,
-    )
-    .expect("expire capped lease");
+    clock.set(
+        BASE_TIME
+            + i64::from(BUS_DELIVERY_MAX_ATTEMPTS)
+                * i64::try_from(LEASE_MILLIS).expect("lease fits"),
+    );
+    runtime.block_on(worker.expire_bus_leases(SWEEP_LIMIT)).expect("expire capped lease");
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
     let dead: i64 =
         diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'dead'")
             .get_result::<CountRow>(&mut connection)
             .expect("dead population")
             .count;
-    assert_eq!(dead, 1);
+    assert_eq!(dead, EXPECTED_ONE);
+}
+
+#[test]
+fn filesystem_classifier_fails_closed() {
+    const LINUX_FIXTURES: &[(u64, bool)] = &[
+        (0xef53, true),
+        (0x58465342, true),
+        (0x9123683e, true),
+        (0x01021994, true),
+        (0xf2f52010, true),
+        (0x2fc12fc1, true),
+        (0x794c7630, true),
+        (0xca451a4e, true),
+        (0x6969, false),
+        (0xff534d42, false),
+        (0xfe534d42, false),
+        (0x65735546, false),
+        (0x9fa0, false),
+        (0x01021997, false),
+    ];
+    const MACOS_FIXTURES: &[(&str, bool, bool)] = &[
+        ("apfs", true, true),
+        ("hfs", true, true),
+        ("tmpfs", true, true),
+        ("apfs", false, false),
+        ("fuse.sshfs", true, false),
+        ("nfs", true, false),
+        ("smbfs", true, false),
+        ("afpfs", true, false),
+        ("webdav", true, false),
+    ];
+    assert!(!LINUX_FIXTURES.is_empty());
+    assert!(!MACOS_FIXTURES.is_empty());
+    for (kind, expected) in LINUX_FIXTURES {
+        assert_eq!(store::is_local_linux_filesystem(*kind), *expected);
+    }
+    for (kind, local_flag, expected) in MACOS_FIXTURES {
+        assert_eq!(store::is_local_macos_filesystem(kind, *local_flag), *expected);
+    }
 }
 
 #[derive(QueryableByName)]

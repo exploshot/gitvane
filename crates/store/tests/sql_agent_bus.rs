@@ -322,7 +322,7 @@ fn unread_delivery_survives_reopen() {
     let mut connection = open(&directory);
     assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
     drop(connection);
-    let reopened = worker(&directory, &clock);
+    let reopened = self::worker(&directory, &clock);
     let row = runtime.block_on(reopened.claim_bus_delivery(claim(RECIPIENT_ID, OWNER_A)));
     assert!(row.expect("claim unread delivery").is_some());
     runtime.block_on(reopened.close()).expect("close SQL worker");
@@ -568,7 +568,7 @@ fn clock_regression_fails_closed_for_every_lease_operation_and_after_reopen() {
         Err(Error::AgentBus { reason: AgentBusRejection::ClockRegression })
     ));
     runtime.block_on(worker.close()).expect("close SQL worker");
-    let reopened = worker(&directory, &clock);
+    let reopened = self::worker(&directory, &clock);
     let reopened_result = runtime.block_on(reopened.expire_bus_leases(SWEEP_LIMIT));
     assert!(matches!(
         reopened_result,

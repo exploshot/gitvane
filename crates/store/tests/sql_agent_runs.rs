@@ -161,7 +161,7 @@ fn agent_run_migration_up_down_preserves_rows() {
 
     let run_rows =
         AgentRunRepository::list(&mut connection, REPOSITORY, None, 10).expect("runs read");
-    assert_eq!(run_rows.rows.len(), EXPECTED_RUNS);
+    assert_eq!(run_rows.rows().len(), EXPECTED_RUNS);
     let first_steps = AgentRunRepository::steps_since(&mut connection, first.run.run_id, 0, 10)
         .expect("first steps");
     let second_steps = AgentRunRepository::steps_since(&mut connection, second.run.run_id, 0, 10)

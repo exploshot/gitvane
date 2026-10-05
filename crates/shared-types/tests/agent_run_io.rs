@@ -210,6 +210,10 @@ fn bare_and_assignment_credential_flags_are_rejected_on_run_wires() {
         ("--token secret-value", "--token=secret-value"),
         ("note: -private-key secret-value", "note: -private-key=secret-value"),
         ("run --password secret-value", "run --password=secret-value"),
+        ("run --auth secret-value", "run --auth=secret-value"),
+        ("run --api-key secret-value", "run --api-key=secret-value"),
+        ("run --access-token secret-value", "run --access-token=secret-value"),
+        ("run --client-secret secret-value", "run --client-secret=secret-value"),
         ("--token", "--token=secret-value"),
     ];
     assert!(!cases.is_empty());
@@ -222,6 +226,29 @@ fn bare_and_assignment_credential_flags_are_rejected_on_run_wires() {
             output_wire["text"] = json!(text);
             assert!(serde_json::from_value::<AgentRunOutput>(output_wire).is_err());
         }
+    }
+}
+
+#[test]
+fn benign_author_flags_deserialize_on_run_wires() {
+    let cases = [
+        "git commit --author Alice",
+        "git commit --author=Alice",
+        "tool --authority host",
+        "tool --authority=host",
+        "tool --authority-mode=host",
+        "git commit --author-name Alice",
+    ];
+    assert!(!cases.is_empty());
+    for text in cases {
+        let mut input_wire = serde_json::to_value(input()).unwrap();
+        input_wire["instructions"] = json!(text);
+        let parsed_input: AgentRunInput = serde_json::from_value(input_wire).unwrap();
+        assert_eq!(parsed_input.instructions.as_str(), text);
+        let mut output_wire = serde_json::to_value(output()).unwrap();
+        output_wire["text"] = json!(text);
+        let parsed_output: AgentRunOutput = serde_json::from_value(output_wire).unwrap();
+        assert_eq!(parsed_output.text.as_str(), text);
     }
 }
 

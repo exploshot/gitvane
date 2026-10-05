@@ -272,17 +272,33 @@ fn valid_tool_path(value: &str) -> bool {
         && value.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn contains_credential_marker(value: &str) -> bool {
-    let normalized: String = value
+fn normalized_credential_name(value: &str) -> String {
+    value
         .bytes()
         .filter(u8::is_ascii_alphanumeric)
         .map(|byte| char::from(byte.to_ascii_uppercase()))
-        .collect();
+        .collect()
+}
+
+fn contains_credential_marker(value: &str) -> bool {
+    let normalized = normalized_credential_name(value);
     CREDENTIAL_MARKERS.iter().any(|marker| normalized.contains(*marker))
 }
 
 pub(crate) fn is_credential_flag(value: &str) -> bool {
-    value.starts_with('-') && !value.contains('=') && contains_credential_marker(value)
+    let flag = if let Some(flag) = value.strip_prefix("--") {
+        flag
+    } else if let Some(flag) = value.strip_prefix('-') {
+        flag
+    } else {
+        return false;
+    };
+    let normalized = normalized_credential_name(flag);
+    !flag.contains('=')
+        && (CREDENTIAL_MARKERS.contains(&normalized.as_str())
+            || flag.split(['-', '_']).any(|part| {
+                CREDENTIAL_MARKERS.iter().any(|marker| part.eq_ignore_ascii_case(marker))
+            }))
 }
 
 fn contains_credential_flag(value: &str) -> bool {
@@ -300,10 +316,9 @@ pub(crate) fn contains_credential_assignment(value: &str) -> bool {
             let key = &field[start..index];
             start = index + delimiter.len();
             let key = key.trim();
-            if key.starts_with('-') {
-                is_credential_flag(key)
-            } else {
-                contains_credential_marker(key)
+            match key.split_whitespace().last() {
+                Some(flag) if flag.starts_with('-') => is_credential_flag(flag),
+                _ => contains_credential_marker(key),
             }
         })
     })

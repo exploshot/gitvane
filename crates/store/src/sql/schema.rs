@@ -4,15 +4,22 @@ diesel::table! {
     mcp_approval_scope (singleton) {
         singleton -> Integer,
         scope -> Text,
-        active_digest -> Nullable<Text>,
     }
 }
 
 diesel::table! {
-    mcp_tool_approvals (scope, run_id, repository_identity, configuration_digest, tool) {
+    mcp_approval_policy_digests (repository_identity) {
+        repository_identity -> Text,
+        active_digest -> Text,
+    }
+}
+
+diesel::table! {
+    mcp_tool_approvals (scope, run_id, repository_identity, origin_repository_identity, configuration_digest, tool) {
         scope -> Text,
         run_id -> Text,
         repository_identity -> Text,
+        origin_repository_identity -> Text,
         configuration_digest -> Text,
         tool -> Text,
     }
@@ -939,6 +946,7 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     repository_configuration_legacy_keys,
     mcp_approval_scope,
+    mcp_approval_policy_digests,
     mcp_tool_approvals,
     agent_runs,
     agent_run_steps,

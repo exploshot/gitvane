@@ -4,19 +4,19 @@ use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, ModelProvenance, TOOL_DIGEST_HEX_BYTES,
-    ToolApproval, ToolApprovalScope, ToolCallRecord,
+    GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, ModelProvenance, ToolApproval,
+    ToolApprovalScope, ToolCallRecord,
 };
 
 use crate::sql::error::{list_limit_exceeded, map_backend_error, sql_failure, write_transaction};
 use crate::sql::limits::LIST_OVERFLOW_PROBE_ROWS;
 use crate::sql::schema::{
-    agent_run_provenance, agent_runs, agent_tool_calls, mcp_approval_scope, mcp_server_activations,
-    mcp_tool_approvals,
+    agent_run_provenance, agent_runs, agent_tool_calls, mcp_approval_policy_digests,
+    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals,
 };
 use crate::sql::tables::{
-    AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE, MCP_APPROVAL_SCOPE_TABLE,
-    MCP_SERVER_ACTIVATIONS_TABLE, MCP_TOOL_APPROVALS_TABLE,
+    AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE, MCP_APPROVAL_POLICY_DIGESTS_TABLE,
+    MCP_APPROVAL_SCOPE_TABLE, MCP_SERVER_ACTIVATIONS_TABLE, MCP_TOOL_APPROVALS_TABLE,
 };
 use crate::sql::worker::SqlStore;
 
@@ -31,12 +31,13 @@ const APPROVAL_PUT_OPERATION: &str = "mcp_tool_approval_put";
 const APPROVAL_REVOKE_OPERATION: &str = "mcp_tool_approval_revoke";
 const APPROVAL_MATCH_OPERATION: &str = "mcp_tool_approval_match";
 const APPROVAL_SCOPE_MISMATCH: &str = "tool approval scope does not match the configured scope";
-const INVALID_POLICY_DIGEST: &str = "tool approval policy digest is invalid";
 const APPROVAL_SINGLETON: i32 = 1;
 const EMPTY_SCOPE_KEY: &str = "";
 const MAX_MATCHING_APPROVAL_ROWS: i64 = MAX_ROLE_TOOLS as i64 + LIST_OVERFLOW_PROBE_ROWS;
 const INVALID_RECORD: &str = "agent tooling record is invalid";
 const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
+const MISSING_SCOPE_SINGLETON: &str = "tool approval scope singleton is missing";
+const EXPECTED_SINGLE_ROW: usize = 1;
 pub const MAX_TOOL_CALLS_PER_RUN: i64 = 10_000;
 
 #[derive(Insertable)]
@@ -91,8 +92,16 @@ struct NewToolApproval {
     scope: &'static str,
     run_id: String,
     repository_identity: String,
+    origin_repository_identity: String,
     configuration_digest: String,
     tool: &'static str,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = mcp_approval_policy_digests)]
+struct NewPolicyDigest {
+    repository_identity: String,
+    active_digest: String,
 }
 
 fn scope_name(scope: ToolApprovalScope) -> &'static str {
@@ -175,29 +184,37 @@ fn read_approval_scope(connection: &mut SqliteConnection) -> Result<ToolApproval
     parse_scope(&value)
 }
 
-fn read_active_digest(connection: &mut SqliteConnection) -> Result<Option<String>> {
-    mcp_approval_scope::table
-        .find(APPROVAL_SINGLETON)
-        .select(mcp_approval_scope::active_digest)
+fn read_active_digest(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+) -> Result<Option<String>> {
+    mcp_approval_policy_digests::table
+        .find(repository_identity)
+        .select(mcp_approval_policy_digests::active_digest)
         .first(connection)
+        .optional()
         .map_err(|error| {
-            map_backend_error(APPROVAL_SCOPE_GET_OPERATION, MCP_APPROVAL_SCOPE_TABLE, error)
+            map_backend_error(
+                APPROVAL_SCOPE_GET_OPERATION,
+                MCP_APPROVAL_POLICY_DIGESTS_TABLE,
+                error,
+            )
         })
 }
 
-fn set_approval_policy_digest(connection: &mut SqliteConnection, digest: &str) -> Result<()> {
-    if digest.len() != TOOL_DIGEST_HEX_BYTES
-        || !digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(Error::Validation { reason: INVALID_POLICY_DIGEST.to_owned() });
-    }
+fn set_approval_policy_digest(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    digest: &str,
+) -> Result<()> {
+    ToolApproval::validate_lookup(repository_identity, digest)?;
     write_transaction(
         connection,
         APPROVAL_POLICY_SET_OPERATION,
         MCP_APPROVAL_SCOPE_TABLE,
         |connection| {
-            diesel::update(mcp_approval_scope::table.find(APPROVAL_SINGLETON))
-                .set(mcp_approval_scope::active_digest.eq(digest))
+            let changed = diesel::update(mcp_approval_scope::table.find(APPROVAL_SINGLETON))
+                .set(mcp_approval_scope::scope.eq(mcp_approval_scope::scope))
                 .execute(connection)
                 .map_err(|error| {
                     map_backend_error(
@@ -206,8 +223,33 @@ fn set_approval_policy_digest(connection: &mut SqliteConnection, digest: &str) -
                         error,
                     )
                 })?;
+            if changed != EXPECTED_SINGLE_ROW {
+                return Err(sql_failure(
+                    APPROVAL_POLICY_SET_OPERATION,
+                    MCP_APPROVAL_SCOPE_TABLE,
+                    MISSING_SCOPE_SINGLETON.to_owned(),
+                ));
+            }
+            let row = NewPolicyDigest {
+                repository_identity: repository_identity.to_owned(),
+                active_digest: digest.to_owned(),
+            };
+            diesel::insert_into(mcp_approval_policy_digests::table)
+                .values(&row)
+                .on_conflict(mcp_approval_policy_digests::repository_identity)
+                .do_update()
+                .set(mcp_approval_policy_digests::active_digest.eq(digest))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(
+                        APPROVAL_POLICY_SET_OPERATION,
+                        MCP_APPROVAL_POLICY_DIGESTS_TABLE,
+                        error,
+                    )
+                })?;
             diesel::delete(
                 mcp_tool_approvals::table
+                    .filter(mcp_tool_approvals::origin_repository_identity.eq(repository_identity))
                     .filter(mcp_tool_approvals::configuration_digest.ne(digest)),
             )
             .execute(connection)
@@ -242,20 +284,29 @@ fn set_approval_scope(connection: &mut SqliteConnection, scope: ToolApprovalScop
     )
 }
 
-fn put_approval(connection: &mut SqliteConnection, approval: &ToolApproval) -> Result<()> {
+fn put_approval(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+    approval: &ToolApproval,
+) -> Result<()> {
     validated_approval(approval)?;
+    ToolApproval::validate_lookup(repository_identity, approval.configuration_digest())?;
     write_transaction(connection, APPROVAL_PUT_OPERATION, MCP_TOOL_APPROVALS_TABLE, |connection| {
         if read_approval_scope(connection)? != approval.scope() {
             return Err(Error::Validation { reason: APPROVAL_SCOPE_MISMATCH.to_owned() });
         }
-        if read_active_digest(connection)?.as_deref() != Some(approval.configuration_digest()) {
+        if approval.repository_identity().is_some_and(|identity| identity != repository_identity)
+            || read_active_digest(connection, repository_identity)?.as_deref()
+                != Some(approval.configuration_digest())
+        {
             return Err(stale());
         }
-        let (run_id, repository_identity) = approval_keys(approval);
+        let (run_id, scope_repository_identity) = approval_keys(approval);
         let row = NewToolApproval {
             scope: scope_name(approval.scope()),
             run_id,
-            repository_identity,
+            repository_identity: scope_repository_identity,
+            origin_repository_identity: repository_identity.to_owned(),
             configuration_digest: approval.configuration_digest().to_owned(),
             tool: tool_name(approval.tool()),
         };
@@ -295,7 +346,8 @@ fn matching_approvals(
     configuration_digest: &str,
 ) -> Result<Vec<GitVaneTool>> {
     ToolApproval::validate_lookup(repository_identity, configuration_digest)?;
-    if read_active_digest(connection)?.as_deref() != Some(configuration_digest) {
+    if read_active_digest(connection, repository_identity)?.as_deref() != Some(configuration_digest)
+    {
         return Ok(Vec::new());
     }
     let scope = read_approval_scope(connection)?;
@@ -310,6 +362,7 @@ fn matching_approvals(
         .filter(mcp_tool_approvals::repository_identity.eq(repository_key))
         .filter(mcp_tool_approvals::configuration_digest.eq(configuration_digest))
         .select(mcp_tool_approvals::tool)
+        .distinct()
         .order(mcp_tool_approvals::tool.asc())
         .limit(MAX_MATCHING_APPROVAL_ROWS)
         .load(connection)
@@ -475,23 +528,59 @@ fn set_activation(
         active: activation.active(),
         updated_at_ms: activation.updated_at_ms(),
     };
-    diesel::insert_into(mcp_server_activations::table)
-        .values(&row)
-        .on_conflict((
-            mcp_server_activations::repository_identity,
-            mcp_server_activations::server_id,
-        ))
-        .do_update()
-        .set((
-            mcp_server_activations::definition_digest.eq(&row.definition_digest),
-            mcp_server_activations::active.eq(row.active),
-            mcp_server_activations::updated_at_ms.eq(row.updated_at_ms),
-        ))
-        .execute(connection)
-        .map_err(|error| {
-            map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
-        })?;
-    Ok(())
+    write_transaction(
+        connection,
+        ACTIVATION_OPERATION,
+        MCP_SERVER_ACTIVATIONS_TABLE,
+        |connection| {
+            let prior_digest: Option<String> = mcp_server_activations::table
+                .find((&row.repository_identity, &row.server_id))
+                .select(mcp_server_activations::definition_digest)
+                .first(connection)
+                .optional()
+                .map_err(|error| {
+                    map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
+                })?;
+            if prior_digest
+                .as_deref()
+                .is_some_and(|digest| digest != row.definition_digest.as_str())
+            {
+                diesel::delete(mcp_tool_approvals::table.filter(
+                    mcp_tool_approvals::origin_repository_identity.eq(&row.repository_identity),
+                ))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(ACTIVATION_OPERATION, MCP_TOOL_APPROVALS_TABLE, error)
+                })?;
+                diesel::delete(mcp_approval_policy_digests::table.find(&row.repository_identity))
+                    .execute(connection)
+                    .map_err(|error| {
+                        map_backend_error(
+                            ACTIVATION_OPERATION,
+                            MCP_APPROVAL_POLICY_DIGESTS_TABLE,
+                            error,
+                        )
+                    })?;
+            }
+            diesel::insert_into(mcp_server_activations::table)
+                .values(&row)
+                .on_conflict((
+                    mcp_server_activations::repository_identity,
+                    mcp_server_activations::server_id,
+                ))
+                .do_update()
+                .set((
+                    mcp_server_activations::definition_digest.eq(&row.definition_digest),
+                    mcp_server_activations::active.eq(row.active),
+                    mcp_server_activations::updated_at_ms.eq(row.updated_at_ms),
+                ))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
+                })?;
+            Ok(())
+        },
+    )
 }
 
 pub async fn append_tool_call(store: &SqlStore, record: &ToolCallRecord) -> Result<()> {
@@ -525,14 +614,28 @@ pub async fn set_tool_approval_scope(store: &SqlStore, scope: ToolApprovalScope)
     store.call(move |connection| set_approval_scope(connection, scope)).await
 }
 
-pub async fn set_tool_approval_policy_digest(store: &SqlStore, digest: &str) -> Result<()> {
+pub async fn set_tool_approval_policy_digest(
+    store: &SqlStore,
+    repository_identity: &str,
+    digest: &str,
+) -> Result<()> {
+    let repository_identity = repository_identity.to_owned();
     let digest = digest.to_owned();
-    store.call(move |connection| set_approval_policy_digest(connection, &digest)).await
+    store
+        .call(move |connection| {
+            set_approval_policy_digest(connection, &repository_identity, &digest)
+        })
+        .await
 }
 
-pub async fn put_tool_approval(store: &SqlStore, approval: &ToolApproval) -> Result<()> {
+pub async fn put_tool_approval(
+    store: &SqlStore,
+    repository_identity: &str,
+    approval: &ToolApproval,
+) -> Result<()> {
+    let repository_identity = repository_identity.to_owned();
     let approval = approval.clone();
-    store.call(move |connection| put_approval(connection, &approval)).await
+    store.call(move |connection| put_approval(connection, &repository_identity, &approval)).await
 }
 
 pub async fn revoke_tool_approval(store: &SqlStore, approval: &ToolApproval) -> Result<()> {

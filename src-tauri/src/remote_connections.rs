@@ -1375,6 +1375,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_tooling_rejected_result" => Ok(IpcErrorCode::AgentToolingRejectedResult),
         "agent_tooling_path_rejected" => Ok(IpcErrorCode::AgentToolingPathRejected),
         "agent_tooling_model_rejected" => Ok(IpcErrorCode::AgentToolingModelRejected),
+        "agent_tooling_model_unavailable" => Ok(IpcErrorCode::AgentToolingModelUnavailable),
         "agent_tooling_limit_exceeded" => Ok(IpcErrorCode::AgentToolingLimitExceeded),
         "agent_tooling_protocol_rejected" => Ok(IpcErrorCode::AgentToolingProtocolRejected),
         "agent_tooling_stream_rejected" => Ok(IpcErrorCode::AgentToolingStreamRejected),

@@ -100,6 +100,7 @@ define_error_codes! {
     Error::AgentTooling { reason: AgentToolingRejection::RejectedResult } => "agent_tooling_rejected_result", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::PathRejected } => "agent_tooling_path_rejected", InvalidInput,
     Error::AgentTooling { reason: AgentToolingRejection::ModelRejected } => "agent_tooling_model_rejected", InvalidInput,
+    Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable } => "agent_tooling_model_unavailable", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded } => "agent_tooling_limit_exceeded", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected } => "agent_tooling_protocol_rejected", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::StreamRejected } => "agent_tooling_stream_rejected", Refused,

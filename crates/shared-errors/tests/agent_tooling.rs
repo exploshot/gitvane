@@ -1,6 +1,6 @@
 use shared_errors::{AgentToolingRejection, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_TOOLING_REJECTIONS: usize = 12;
+const EXPECTED_TOOLING_REJECTIONS: usize = 13;
 const SENSITIVE_VALUES: [&str; 3] = ["token=secret", "cli-event-secret", "mcp-payload-secret"];
 
 fn expected(reason: AgentToolingRejection) -> (&'static str, ErrorClass) {
@@ -17,6 +17,9 @@ fn expected(reason: AgentToolingRejection) -> (&'static str, ErrorClass) {
         }
         AgentToolingRejection::ModelRejected => {
             ("agent_tooling_model_rejected", ErrorClass::InvalidInput)
+        }
+        AgentToolingRejection::ModelUnavailable => {
+            ("agent_tooling_model_unavailable", ErrorClass::Refused)
         }
         AgentToolingRejection::LimitExceeded => {
             ("agent_tooling_limit_exceeded", ErrorClass::Refused)
@@ -46,6 +49,7 @@ fn every_agent_tooling_rejection_has_a_distinct_code_and_class() {
         AgentToolingRejection::RejectedResult,
         AgentToolingRejection::PathRejected,
         AgentToolingRejection::ModelRejected,
+        AgentToolingRejection::ModelUnavailable,
         AgentToolingRejection::LimitExceeded,
         AgentToolingRejection::ProtocolRejected,
         AgentToolingRejection::StreamRejected,
@@ -77,6 +81,7 @@ fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
         AgentToolingRejection::RejectedResult,
         AgentToolingRejection::PathRejected,
         AgentToolingRejection::ModelRejected,
+        AgentToolingRejection::ModelUnavailable,
         AgentToolingRejection::LimitExceeded,
         AgentToolingRejection::ProtocolRejected,
         AgentToolingRejection::StreamRejected,

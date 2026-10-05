@@ -14,6 +14,8 @@ pub enum AgentToolingRejection {
     PathRejected,
     #[error("agent tool model was rejected")]
     ModelRejected,
+    #[error("agent tool model is unavailable")]
+    ModelUnavailable,
     #[error("agent tool limit was exceeded")]
     LimitExceeded,
     #[error("agent tool protocol was rejected")]

@@ -72,6 +72,7 @@ fn agent_tooling_errors_keep_distinct_ipc_codes_and_refusals() {
         (AgentToolingRejection::RejectedResult, IpcErrorCode::AgentToolingRejectedResult),
         (AgentToolingRejection::PathRejected, IpcErrorCode::AgentToolingPathRejected),
         (AgentToolingRejection::ModelRejected, IpcErrorCode::AgentToolingModelRejected),
+        (AgentToolingRejection::ModelUnavailable, IpcErrorCode::AgentToolingModelUnavailable),
         (AgentToolingRejection::LimitExceeded, IpcErrorCode::AgentToolingLimitExceeded),
         (AgentToolingRejection::ProtocolRejected, IpcErrorCode::AgentToolingProtocolRejected),
         (AgentToolingRejection::StreamRejected, IpcErrorCode::AgentToolingStreamRejected),

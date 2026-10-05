@@ -11,7 +11,9 @@ use agents::{
     RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
     apply_run_transition,
 };
-use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, list_worktrees};
+use git_engine::{
+    AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree, list_worktrees,
+};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
@@ -40,7 +42,6 @@ const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
-pub const RUN_WORKTREE_DIRECTORY: &str = "agent-runs";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
@@ -68,17 +69,14 @@ struct RunGrant {
     permit: Arc<RepositoryLocalLeasePermit>,
     admission: Arc<RepositoryAdmission>,
     repository_path: String,
-    root: PathBuf,
     owner: String,
 }
 
 struct RunWorktreeAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
-    run_id: AgentRunId,
     identity: AgentWorktreeIdentity,
     repository_path: String,
-    root: PathBuf,
 }
 
 struct UnavailableRunner;
@@ -122,11 +120,7 @@ impl WorktreeAuthority for RunWorktreeAuthority {
         self.scope
             .validate_repository_admission(&self.admission)
             .map_err(|_| LeaseError::AuthorityRefused)?;
-        let lease_path = self.root.join(self.run_id.to_hex());
-        if self.identity.canonical_path != lease_path {
-            return Err(LeaseError::AuthorityRefused);
-        }
-        inspect_agent_worktree(&self.repository_path, &lease_path, &self.identity)
+        inspect_agent_worktree(&self.repository_path, &self.identity)
             .map_err(|_| LeaseError::AuthorityRefused)?;
         Ok(())
     }
@@ -146,7 +140,6 @@ pub struct RunServices {
     queue_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
     launch: RunLaunchConfig,
-    root: PathBuf,
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
@@ -161,10 +154,9 @@ impl RunServices {
         scheduler: GitScheduler,
         leases: Arc<LeaseService>,
         capacity: usize,
-        root: PathBuf,
         launch: RunLaunchConfig,
     ) -> Result<Self> {
-        let mut services = Self::new(scope, store, scheduler, leases, capacity, root, launch)?;
+        let mut services = Self::new(scope, store, scheduler, leases, capacity, launch)?;
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
         services.lifecycle =
             Arc::new(RunLifecycle::new(Arc::clone(&services.store), Arc::clone(&runner)));
@@ -179,7 +171,6 @@ impl RunServices {
         scheduler: GitScheduler,
         leases: Arc<LeaseService>,
         capacity: usize,
-        root: PathBuf,
         launch: RunLaunchConfig,
     ) -> Result<Self> {
         #[cfg(not(feature = "test-support"))]
@@ -187,7 +178,7 @@ impl RunServices {
         #[cfg(feature = "test-support")]
         let runner: Arc<dyn AgentRunner> =
             Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases)));
-        if capacity == 0 || !root.is_absolute() {
+        if capacity == 0 {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
@@ -204,7 +195,6 @@ impl RunServices {
             queue_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
             launch,
-            root,
             lifecycle,
             runner,
             runner_configured: cfg!(feature = "test-support"),
@@ -428,8 +418,7 @@ impl RunServices {
         if record.run.revision != run.revision || record.run.state != RunState::Queued {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
-        let root = self.run_root()?;
-        let worktree_path = root.join(run_id.to_hex());
+        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         let permit = Arc::new(
             gate.acquire_run_lease(
@@ -440,7 +429,7 @@ impl RunServices {
             )
             .map_err(map_lease_conflict)?,
         );
-        let grant = RunGrant { permit, admission, repository_path, root, owner };
+        let grant = RunGrant { permit, admission, repository_path, owner };
         self.dispatch_with_permit(run, launch, grant).await
     }
 
@@ -566,7 +555,7 @@ impl RunServices {
         grant: RunGrant,
         mut launch: agents::WorkerProcessLaunch,
     ) -> Result<(AgentRunRecord, RunHandle)> {
-        let RunGrant { permit, admission, repository_path, root, owner } = grant;
+        let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
         let prepared = if prepared.run.worktree_id.is_some() {
             if self.worktree_changed(&prepared) {
@@ -600,10 +589,8 @@ impl RunServices {
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
             admission,
-            run_id,
             identity: identity.clone(),
             repository_path: repository_path.clone(),
-            root: root.clone(),
         });
         let worktree_handle = self
             .leases
@@ -616,7 +603,6 @@ impl RunServices {
             required_isolation: prepared.run.required_isolation,
             lease_fence: permit.grant().record().fence(),
             repository_path,
-            leased_root: root,
             worktree_handle,
             owner,
             task: prepared.task_ref.clone(),
@@ -720,7 +706,6 @@ impl RunServices {
         }
         let mut rows = Vec::with_capacity(worktrees.len());
         let mut listed_paths = HashSet::with_capacity(worktrees.len());
-        let trusted_root = self.run_root()?;
         for worktree in worktrees {
             listed_paths.insert(worktree.path.clone());
             let mut availability = if worktree.prunable
@@ -745,11 +730,7 @@ impl RunServices {
                         canonical_path: PathBuf::from(&worktree.path),
                         admin_identity: admin_identity.clone(),
                     };
-                    match inspect_agent_worktree(
-                        &repository_path,
-                        &trusted_root.join(record.run.run_id.to_hex()),
-                        &identity,
-                    ) {
+                    match inspect_agent_worktree(&repository_path, &identity) {
                         Ok(_) => {
                             if owner.is_some() {
                                 return Err(persistence());
@@ -849,14 +830,14 @@ impl RunServices {
         let admission = Arc::new(self.scope.admit(&path)?);
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
-        let root = self.run_root()?;
+        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         let permit = Arc::new(
             gate.acquire_run_lease(
                 Arc::clone(&admission),
                 &owner,
                 &record.task_ref,
-                &root.join(run_id.to_hex()),
+                &worktree_path,
             )
             .map_err(map_lease_conflict)?,
         );
@@ -870,7 +851,7 @@ impl RunServices {
             )
             .await?;
         self.paused_proofs.lock().await.remove(&run_id);
-        let grant = RunGrant { permit, admission, repository_path, root, owner };
+        let grant = RunGrant { permit, admission, repository_path, owner };
         self.dispatch_with_permit(queued.run, launch, grant).await
     }
 
@@ -1135,16 +1116,12 @@ impl RunServices {
         Ok(())
     }
 
-    fn run_root(&self) -> Result<PathBuf> {
-        std::fs::create_dir_all(&self.root).map_err(|_| persistence())?;
-        self.root.canonicalize().map_err(|_| persistence())
-    }
-
     async fn recover_orphan(&self, record: &AgentRunRecord) -> Result<Option<AgentRunRecord>> {
-        let root = self.run_root().map_err(|_| {
-            run_error(AgentRunError::WorktreeChanged { run_id: record.run.run_id.to_hex() })
-        })?;
-        let path = root.join(record.run.run_id.to_hex());
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let repository_path = repository.to_str().ok_or_else(persistence)?.to_owned();
+        let path = agent_worktree_path(&repository_path, record.run.run_id)?;
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
             Ok(_) => {
@@ -1159,11 +1136,7 @@ impl RunServices {
                 }));
             }
         }
-        let repository = self
-            .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
         let admission = Arc::new(self.scope.admit(&repository)?);
-        let repository_path = repository.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{}", record.run.run_id);
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         let permit = Arc::new(
@@ -1210,9 +1183,6 @@ impl RunServices {
             return record.run.worktree_id.is_some();
         };
         let worktree = Path::new(path);
-        let Ok(root) = self.run_root() else {
-            return true;
-        };
         let Ok(repository_path) =
             self.scope.admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
         else {
@@ -1227,8 +1197,7 @@ impl RunServices {
             canonical_path: worktree.to_path_buf(),
             admin_identity: admin.to_owned(),
         };
-        inspect_agent_worktree(repository_path, &root.join(record.run.run_id.to_hex()), &identity)
-            .is_err()
+        inspect_agent_worktree(repository_path, &identity).is_err()
     }
 
     fn owner_live(&self, record: &AgentRunRecord) -> Result<bool> {
@@ -1400,17 +1369,12 @@ impl RunServices {
             .admitted_worktree_for_common_directory(Path::new(&current.run.repository_id))?;
         let admission = Arc::new(self.scope.admit(&path)?);
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
-        let root = self.run_root()?;
+        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         let permit = Arc::new(
-            gate.acquire_run_lease(
-                admission,
-                &owner,
-                &current.task_ref,
-                &root.join(run_id.to_hex()),
-            )
-            .map_err(map_lease_conflict)?,
+            gate.acquire_run_lease(admission, &owner, &current.task_ref, &worktree_path)
+                .map_err(map_lease_conflict)?,
         );
         let proof = self.paused_proofs.lock().await.get(&run_id).cloned();
         let Some(proof) = proof else {

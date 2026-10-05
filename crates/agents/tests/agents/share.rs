@@ -31,8 +31,6 @@ impl Fixture {
         let root = tempfile::tempdir().expect("temporary root");
         let root_path = root.path().canonicalize().expect("canonical root");
         let checkout = root_path.join("checkout");
-        let leased = root_path.join("leased");
-        fs::create_dir(&leased).expect("leased root");
         let repo = Repository::init(&checkout).expect("repository");
         fs::write(checkout.join(INITIAL_FILE), b"initial\n").expect("initial file");
         let mut index = repo.index().expect("index");
@@ -44,7 +42,6 @@ impl Fixture {
         repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT, &tree, &[]).expect("commit");
         let identity = git_engine::create_agent_worktree(
             checkout.to_str().expect("checkout path"),
-            &leased.join(AgentRunId::from_bytes(RUN_BYTES).to_hex()),
             AgentRunId::from_bytes(RUN_BYTES),
             WorktreeId::from_bytes(WORKTREE_BYTES),
         )

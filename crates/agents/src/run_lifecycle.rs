@@ -308,7 +308,6 @@ pub struct RunContext {
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,
     pub repository_path: String,
-    pub leased_root: PathBuf,
     pub worktree_handle: WorktreeHandle,
     pub owner: String,
     pub task: String,
@@ -868,10 +867,9 @@ impl RunLifecycle {
             return Err(fenced(&current.run));
         }
         let repository_path = scope.repository_path.to_owned();
-        let lease_worktree_path = scope.permit.grant().record().worktree_path().to_path_buf();
         let identity = self
             .with_publication(&current, scope.permit, move || {
-                create_agent_worktree(&repository_path, &lease_worktree_path, run_id, worktree_id)
+                create_agent_worktree(&repository_path, run_id, worktree_id)
             })
             .await?;
         self.transition(run_id, revision, RunTransition::WorktreeCreated(identity), now_ms).await
@@ -895,10 +893,9 @@ impl RunLifecycle {
         }
         self.check_reconcile_permit(&current, scope.permit.as_ref())?;
         let repository_path = scope.repository_path.to_owned();
-        let lease_worktree_path = scope.permit.grant().record().worktree_path().to_path_buf();
         let identity = self
             .with_publication(&current, scope.permit, move || {
-                identify_agent_worktree(&repository_path, &lease_worktree_path, run_id)
+                identify_agent_worktree(&repository_path, run_id)
             })
             .await?;
         if identity.repository_id != current.run.repository_id
@@ -1378,14 +1375,11 @@ impl RunLifecycle {
         let inspection = self
             .with_publication(&current, scope.permit, {
                 let repository_path = scope.repository_path.to_owned();
-                let lease_worktree_path =
-                    scope.permit.grant().record().worktree_path().to_path_buf();
                 let identity = identity.clone();
                 move || {
-                    inspect_agent_worktree(&repository_path, &lease_worktree_path, &identity)
-                        .map_err(|_| {
-                            run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
-                        })
+                    inspect_agent_worktree(&repository_path, &identity).map_err(|_| {
+                        run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+                    })
                 }
             })
             .await;
@@ -1418,10 +1412,8 @@ impl RunLifecycle {
                     )
                     .await?;
                 let repository_path = scope.repository_path.to_owned();
-                let lease_worktree_path =
-                    scope.permit.grant().record().worktree_path().to_path_buf();
                 self.with_publication(&pending, scope.permit, move || {
-                    remove_clean_agent_worktree(&repository_path, &lease_worktree_path, &identity)
+                    remove_clean_agent_worktree(&repository_path, &identity)
                 })
                 .await?;
                 self.transition(
@@ -1984,13 +1976,12 @@ impl RunLifecycle {
     ) -> Result<()> {
         let identity = self.worktree_identity(record)?;
         let repository_path = scope.repository_path.to_owned();
-        let lease_worktree_path = scope.permit.grant().record().worktree_path().to_path_buf();
         let run_id = record.run.run_id;
         let inspection = self
             .with_publication(record, scope.permit, move || {
-                inspect_agent_worktree(&repository_path, &lease_worktree_path, &identity).map_err(
-                    |_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }),
-                )
+                inspect_agent_worktree(&repository_path, &identity).map_err(|_| {
+                    run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+                })
             })
             .await?;
         if !inspection.identity_matches {

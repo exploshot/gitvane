@@ -15,7 +15,7 @@ use tauri::{AppHandle, State};
 use tauri_specta::Event;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
@@ -40,7 +40,6 @@ pub fn initialize(
         dispatch::scheduler().runtime_clone(),
         desktop_workers::current()?.leases(),
         DEFAULT_RUN_CAPACITY,
-        app_data_dir.join(RUN_WORKTREE_DIRECTORY),
         RunLaunchConfig::from_host_environment(),
     )?;
     if let Some(resource_dir) = resource_dir {

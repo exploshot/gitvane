@@ -5,7 +5,10 @@ use agents::{
     RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
     RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
 };
-use git_engine::{AgentWorktreeIdentity, create_agent_worktree, remove_clean_agent_worktree};
+use git_engine::{
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
+    remove_clean_agent_worktree,
+};
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwnershipSnapshot,
@@ -20,8 +23,8 @@ use std::time::Duration;
 use store::open_app_sql_store;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunProvenance,
-    RunServices, classify_run_replay, require_isolation,
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunProvenance, RunServices,
+    classify_run_replay, require_isolation,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
@@ -166,7 +169,6 @@ async fn fixture_with_launch(launch: RunLaunchConfig) -> Fixture {
         scheduler.clone(),
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         launch,
     )
     .expect("run services");
@@ -191,6 +193,15 @@ fn add_repository(fixture: &Fixture, name: &str) -> PathBuf {
         )
         .expect("repository grant");
     path
+}
+
+fn agent_root(repository_path: &std::path::Path) -> PathBuf {
+    git2::Repository::open(repository_path)
+        .expect("repository")
+        .commondir()
+        .canonicalize()
+        .expect("common directory")
+        .join(AGENT_WORKTREE_DIRECTORY)
 }
 
 async fn wait_for_state(
@@ -288,7 +299,6 @@ fn restart_with_proof(
         scheduler,
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services")
@@ -353,7 +363,7 @@ async fn spoofed_local_task_with_third_party_provenance_is_refused_before_persis
         fixture.store.get_agent_run(run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
-    assert!(!fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY).join(run_id.to_hex()).exists());
+    assert!(!agent_root(&fixture.path).join(run_id.to_hex()).exists());
 }
 
 #[tokio::test]
@@ -383,14 +393,7 @@ async fn pr_review_and_conflict_direct_process_requests_are_refused_before_admis
                 fixture.store.get_agent_run(run_id).await,
                 Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
             ));
-            assert!(
-                !fixture
-                    ._scratch
-                    .path()
-                    .join(RUN_WORKTREE_DIRECTORY)
-                    .join(run_id.to_hex())
-                    .exists()
-            );
+            assert!(!agent_root(&fixture.path).join(run_id.to_hex()).exists());
             refused += 1;
         }
     }
@@ -877,7 +880,6 @@ async fn concurrency_cap_queues_the_next_repository() {
                 .expect("lease service"),
         ),
         TEST_RUN_CAPACITY,
-        fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(PROCESS_ARGUMENT),
     )
     .expect("bounded services");
@@ -918,7 +920,6 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services");
@@ -955,7 +956,6 @@ async fn unavailable_queued_task_does_not_block_later_run() {
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services");
@@ -992,7 +992,6 @@ async fn missing_launch_profile_fails_persisted_queue() {
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         launch,
     )
     .expect("restarted services");
@@ -1044,8 +1043,7 @@ async fn startup_reconciliation_retains_vanished_worktree_as_typed_unavailable()
         .await
         .expect("persist prepare");
     let worktree_id = WorktreeId::generate().expect("worktree ID");
-    let vanished =
-        fixture.path.parent().expect("repository parent").join("runs").join(run.run_id.to_hex());
+    let vanished = agent_root(&fixture.path).join(run.run_id.to_hex());
     let (created, step) = apply_run_transition(
         &prepared,
         &RunTransition::WorktreeCreated(AgentWorktreeIdentity {
@@ -1096,7 +1094,6 @@ async fn killed_runner_host_settles_after_restart() {
             GitScheduler::default(),
             leases,
             DEFAULT_RUN_CAPACITY,
-            scratch.join(RUN_WORKTREE_DIRECTORY),
             process_config(CRASH_PROCESS_ARGUMENT),
         )
         .expect("child services");
@@ -1178,11 +1175,8 @@ async fn missing_repository_blocks_recovery_with_typed_unavailable_state() {
 async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let identity = create_agent_worktree(
         fixture.path.to_str().expect("repository path"),
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1203,48 +1197,12 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
 }
 
 #[tokio::test]
-async fn ambiguous_orphan_administrative_identity_is_refused() {
-    let fixture = fixture().await;
-    let prepared = prepare_for_restart(&fixture).await;
-    let first_root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    let second_root = fixture._scratch.path().join("other-agent-runs");
-    std::fs::create_dir_all(&first_root).expect("first root");
-    std::fs::create_dir_all(&second_root).expect("second root");
-    let repository_path = fixture.path.to_str().expect("repository path");
-    create_agent_worktree(
-        repository_path,
-        &first_root.join(prepared.run.run_id.to_hex()),
-        prepared.run.run_id,
-        WorktreeId::generate().expect("first worktree ID"),
-    )
-    .expect("first orphan");
-    create_agent_worktree(
-        repository_path,
-        &second_root.join(prepared.run.run_id.to_hex()),
-        prepared.run.run_id,
-        WorktreeId::generate().expect("second worktree ID"),
-    )
-    .expect("second orphan");
-    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &prepared);
-    let report = restarted.reconcile().await.expect("refuse ambiguous orphan");
-    assert_eq!(report.examined, 1);
-    assert_eq!(report.blocked, 1);
-    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
-    assert!(blocked.run.worktree_id.is_none());
-}
-
-#[tokio::test]
 async fn reused_worktree_path_never_reattaches_old_run() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let old = create_agent_worktree(
         repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("old worktree ID"),
     )
@@ -1260,11 +1218,9 @@ async fn reused_worktree_path_never_reattaches_old_run() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
         .await
         .expect("persist old identity");
-    remove_clean_agent_worktree(repository_path, &root.join(prepared.run.run_id.to_hex()), &old)
-        .expect("remove old worktree");
+    remove_clean_agent_worktree(repository_path, &old).expect("remove old worktree");
     let replacement = create_agent_worktree(
         repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("replacement worktree ID"),
     )
@@ -1286,12 +1242,9 @@ async fn reused_worktree_path_never_reattaches_old_run() {
 async fn restored_exact_worktree_settles_previously_blocked_attempt() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let identity = create_agent_worktree(
         repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1307,7 +1260,7 @@ async fn restored_exact_worktree_settles_previously_blocked_attempt() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
         .await
         .expect("persist identity");
-    let displaced = root.join("temporarily-displaced");
+    let displaced = agent_root(&fixture.path).join("temporarily-displaced");
     std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
     let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &recorded);
     let first = restarted.reconcile().await.expect("blocked reconciliation");
@@ -1331,7 +1284,7 @@ async fn restored_exact_worktree_settles_previously_blocked_attempt() {
 async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    let root = agent_root(&fixture.path);
     let orphan_path = root.join(prepared.run.run_id.to_hex());
     std::fs::create_dir_all(&orphan_path).expect("unmatched orphan directory");
     let (_scratch, path, restarted, store) = restart_with_proof(fixture, &prepared);
@@ -1345,7 +1298,6 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     std::fs::remove_dir(&orphan_path).expect("remove unmatched directory");
     let identity = create_agent_worktree(
         path.to_str().expect("repository path"),
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1368,12 +1320,9 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
 async fn ownership_lists_verified_run_and_unowned_repository_worktree() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let identity = create_agent_worktree(
         repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1416,12 +1365,9 @@ async fn ownership_lists_verified_run_and_unowned_repository_worktree() {
 async fn ownership_rejects_reused_path_with_old_run_record() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let old = create_agent_worktree(
         repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("old worktree ID"),
     )
@@ -1437,11 +1383,9 @@ async fn ownership_rejects_reused_path_with_old_run_record() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
         .await
         .expect("persist old identity");
-    remove_clean_agent_worktree(repository_path, &root.join(prepared.run.run_id.to_hex()), &old)
-        .expect("remove old worktree");
+    remove_clean_agent_worktree(repository_path, &old).expect("remove old worktree");
     let replacement = create_agent_worktree(
         repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("replacement worktree ID"),
     )
@@ -1469,12 +1413,9 @@ async fn ownership_rejects_reused_path_with_old_run_record() {
 async fn ownership_reports_vanished_worktree_and_repository() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path").to_owned();
     let identity = create_agent_worktree(
         &repository_path,
-        &root.join(prepared.run.run_id.to_hex()),
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1490,7 +1431,7 @@ async fn ownership_reports_vanished_worktree_and_repository() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
         .await
         .expect("persist identity");
-    let displaced = root.join("displaced");
+    let displaced = agent_root(&fixture.path).join("displaced");
     std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
     let snapshot = fixture
         .services

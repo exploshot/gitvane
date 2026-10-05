@@ -74,11 +74,10 @@ pub use agent_snapshot::{
     harvest_microvm_ref,
 };
 pub use agent_worktrees::{
-    AgentWorktreeIdentity, AgentWorktreeInspection, create_agent_worktree, identify_agent_worktree,
-    inspect_agent_worktree, remove_clean_agent_worktree,
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, agent_worktree_path,
+    create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
+    remove_clean_agent_worktree,
 };
-#[cfg(feature = "test-support")]
-pub use agent_worktrees::{create_agent_worktree_with_hook, remove_clean_agent_worktree_with_hook};
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,

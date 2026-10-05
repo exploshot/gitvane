@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::open_app_sql_store;
 use tauri::ipc::Channel;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -45,7 +45,6 @@ async fn subscription_delivers_typed_gap_and_exits_at_its_lifetime() {
             GitScheduler::default(),
             leases,
             DEFAULT_RUN_CAPACITY,
-            scratch.path().join(RUN_WORKTREE_DIRECTORY),
             workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
         )
         .expect("run services"),
@@ -115,7 +114,6 @@ async fn ownership_command_reports_vanished_repository_as_unavailable() {
         GitScheduler::default(),
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
     )
     .expect("run services");

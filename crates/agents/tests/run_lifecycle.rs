@@ -331,8 +331,7 @@ async fn another_runs_lease_cannot_create_worktree() {
     let repository_path = scratch.path().join("repository");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
-    let root = scratch.path().join("runs");
-    std::fs::create_dir(&root).expect("run root");
+    let root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
     let other_run_id = AgentRunId::from_bytes(OTHER_RUN_ID_BYTES);
     let other_path = root.join(other_run_id.to_hex());
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
@@ -368,10 +367,9 @@ async fn another_runs_lease_cannot_create_worktree() {
 async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
     let scratch = tempfile::tempdir().expect("scratch");
     let repository_path = scratch.path().join("repository");
-    let runs_root = scratch.path().join("runs");
-    std::fs::create_dir(&runs_root).expect("runs root");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let runs_root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
     let repository_id_text = repository_id.to_str().expect("UTF-8 repository path");
     let worktree_path = runs_root.join(run_id().to_hex());
     let worktree_path_text = worktree_path.to_str().expect("UTF-8 worktree path");
@@ -539,10 +537,10 @@ fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identit
 async fn orphan_recovery_refuses_an_unmatched_worktree() {
     let scratch = tempfile::tempdir().expect("scratch");
     let repository_path = scratch.path().join("repository");
-    let runs_root = scratch.path().join("runs");
-    std::fs::create_dir(&runs_root).expect("runs root");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let runs_root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    std::fs::create_dir(&runs_root).expect("agent root");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     store
         .insert_agent_run(record(RunState::Queued, repository_id.to_str().expect("UTF-8"), None))

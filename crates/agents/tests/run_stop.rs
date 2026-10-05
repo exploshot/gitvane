@@ -15,7 +15,7 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::{
     GuestExit, MicroVmSessionId, ResidueKind, TeardownReport, TeardownResidue,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use store::{AgentRunRecord, SqlStore, open_app_sql_store};
@@ -206,11 +206,7 @@ impl AgentRunner for ProviderRunner {
 }
 
 fn scope(permit: &Arc<TestPermit>) -> RepositoryLeaseScope<'_, TestPermit> {
-    RepositoryLeaseScope {
-        repository_path: REPOSITORY,
-        leased_root: Path::new("/repository/runs"),
-        permit,
-    }
+    RepositoryLeaseScope { repository_path: REPOSITORY, permit }
 }
 
 #[tokio::test]

@@ -163,7 +163,7 @@ fn validate_owner(
     }
     let repository = active.to_str().ok_or_else(|| unsafe_worktree(stage))?;
     let inspected =
-        inspect_agent_worktree(repository, host, identity).map_err(|_| unsafe_worktree(stage))?;
+        inspect_agent_worktree(repository, identity).map_err(|_| unsafe_worktree(stage))?;
     if !inspected.identity_matches {
         return Err(unsafe_worktree(stage));
     }

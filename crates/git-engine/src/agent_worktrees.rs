@@ -7,11 +7,12 @@ use git2::Repository;
 use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
-use crate::repository::{open_repository, open_repository_directory, repository_identity};
+use crate::repository::{open_repository, repository_identity};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{add_detached_agent_worktree, get_worktree_state, remove_worktree};
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
+pub const AGENT_WORKTREE_DIRECTORY: &str = "gitvane-agent-worktrees";
 const ADMIN_WORKTREES_DIRECTORY: &str = "worktrees";
 const ADMIN_MARKER_FILE: &str = "gitvane-agent-run";
 const MARKER_VERSION: &str = "1";
@@ -22,6 +23,17 @@ const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_ROOT_PATH_BYTES: usize = 4096;
 const CLEAN_REMOVAL_FORCE: u8 = 0;
 const VALIDATE_OPERATION: &str = "validate_agent_worktree_root";
+#[cfg(unix)]
+const ROOT_NOT_DIRECTORY: &str = "not a real directory";
+#[cfg(unix)]
+const ROOT_WRONG_OWNER: &str = "not owned by the effective user";
+#[cfg(unix)]
+const ROOT_WRITABLE_BY_OTHERS: &str = "writable by group or others";
+#[cfg(unix)]
+const ROOT_CHANGED: &str = "directory identity changed";
+const IDENTITY_PATH_MISMATCH: &str = "identity path does not match run directory";
+#[cfg(unix)]
+const OTHER_WRITE_BITS: u32 = (libc::S_IWGRP | libc::S_IWOTH) as u32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorktreeIdentity {
@@ -40,54 +52,35 @@ pub struct AgentWorktreeInspection {
 
 pub fn create_agent_worktree(
     repo_path: &str,
-    lease_worktree_path: &Path,
     run_id: AgentRunId,
     worktree_id: WorktreeId,
-) -> Result<AgentWorktreeIdentity, Error> {
-    create_agent_worktree_inner(repo_path, lease_worktree_path, run_id, worktree_id, || {})
-}
-
-#[cfg(feature = "test-support")]
-pub fn create_agent_worktree_with_hook(
-    repo_path: &str,
-    lease_worktree_path: &Path,
-    run_id: AgentRunId,
-    worktree_id: WorktreeId,
-    before_mutation: impl FnOnce(),
-) -> Result<AgentWorktreeIdentity, Error> {
-    create_agent_worktree_inner(
-        repo_path,
-        lease_worktree_path,
-        run_id,
-        worktree_id,
-        before_mutation,
-    )
-}
-
-fn create_agent_worktree_inner(
-    repo_path: &str,
-    lease_worktree_path: &Path,
-    run_id: AgentRunId,
-    worktree_id: WorktreeId,
-    before_mutation: impl FnOnce(),
 ) -> Result<AgentWorktreeIdentity, Error> {
     validate_repo_path(repo_path)?;
     let repo = open_repository(repo_path)?;
-    let root = RootPin::open(&repo, lease_worktree_path, run_id)?;
+    let root = RootPin::open(&repo, run_id, true)?;
     let name = worktree_name(run_id, worktree_id);
-    let path = root.path.join(run_id.to_hex());
+    let path = root.run_path(run_id);
     match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => return Err(invalid_request()),
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(root_refused(&path, ROOT_NOT_DIRECTORY));
+        }
         Ok(_) => {
-            let existing = identify_agent_worktree(repo_path, lease_worktree_path, run_id)?;
+            let existing = identify_agent_worktree(repo_path, run_id)?;
             if existing.worktree_id == worktree_id {
                 return Ok(existing);
             }
             return Err(changed(run_id));
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(_) => return Err(changed(run_id)),
+        Err(_) => return Err(root_refused(&path, ROOT_CHANGED)),
     }
+    #[cfg(unix)]
+    root.create_run(run_id)?;
+    root.check_run(run_id)?;
+    #[cfg(unix)]
+    let run_handle = root.pin_run(run_id)?;
+    #[cfg(unix)]
+    root.check_run_pin(run_id, &run_handle)?;
     let path_text = path.to_str().ok_or_else(invalid_request)?;
     let repository_id = repository_id(repo_path)?;
     let identity = AgentWorktreeIdentity {
@@ -97,23 +90,26 @@ fn create_agent_worktree_inner(
         admin_identity: name.clone(),
     };
     let marker = marker_bytes(&identity, run_id)?;
-    before_mutation();
     root.check(run_id)?;
     add_detached_agent_worktree(repo_path, &name, path_text)?;
     root.check(run_id)?;
+    #[cfg(unix)]
+    root.check_run_pin(run_id, &run_handle)?;
     write_marker(&repo, &identity, run_id, &marker)?;
-    inspect_agent_worktree(repo_path, lease_worktree_path, &identity)?;
+    root.check(run_id)?;
+    #[cfg(unix)]
+    root.check_run_pin(run_id, &run_handle)?;
+    inspect_agent_worktree(repo_path, &identity)?;
     Ok(identity)
 }
 
 pub fn identify_agent_worktree(
     repo_path: &str,
-    lease_worktree_path: &Path,
     run_id: AgentRunId,
 ) -> Result<AgentWorktreeIdentity, Error> {
     validate_repo_path(repo_path)?;
     let repo = open_repository(repo_path)?;
-    let root = RootPin::open(&repo, lease_worktree_path, run_id)?;
+    let root = RootPin::open(&repo, run_id, false)?;
     let prefix = format!("{WORKTREE_NAME_PREFIX}{run_id}-");
     let names = repo.worktrees().map_err(|_| changed(run_id))?;
     let mut found = None;
@@ -130,28 +126,29 @@ pub fn identify_agent_worktree(
         found = Some(AgentWorktreeIdentity {
             repository_id: repository_id(repo_path)?,
             worktree_id,
-            canonical_path: root.path.join(run_id.to_hex()),
+            canonical_path: root.run_path(run_id),
             admin_identity: name.to_owned(),
         });
     }
     let identity = found.ok_or_else(|| changed(run_id))?;
     root.check(run_id)?;
-    inspect_agent_worktree(repo_path, lease_worktree_path, &identity)?;
+    inspect_agent_worktree(repo_path, &identity)?;
     Ok(identity)
 }
 
 pub fn inspect_agent_worktree(
     repo_path: &str,
-    lease_worktree_path: &Path,
     identity: &AgentWorktreeIdentity,
 ) -> Result<AgentWorktreeInspection, Error> {
     validate_repo_path(repo_path)?;
     let run_id = identity_run_id(identity)?;
     let repo = open_repository(repo_path)?;
-    let root = RootPin::open(&repo, lease_worktree_path, run_id)?;
-    let path = root.path.join(run_id.to_hex());
-    if identity.canonical_path != path
-        || identity.admin_identity != worktree_name(run_id, identity.worktree_id)
+    let root = RootPin::open(&repo, run_id, false)?;
+    let path = root.run_path(run_id);
+    if identity.canonical_path != path {
+        return Err(root_refused(&identity.canonical_path, IDENTITY_PATH_MISMATCH));
+    }
+    if identity.admin_identity != worktree_name(run_id, identity.worktree_id)
         || identity.repository_id != repository_id(repo_path)?
     {
         return Err(changed(run_id));
@@ -161,10 +158,9 @@ pub fn inspect_agent_worktree(
     if checkout == path {
         return Err(invalid_request());
     }
-    let metadata = fs::symlink_metadata(&path).map_err(|_| changed(run_id))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(changed(run_id));
-    }
+    root.check_run(run_id)?;
+    #[cfg(unix)]
+    let run_handle = root.pin_run(run_id)?;
     let canonical = path.canonicalize().map_err(|_| changed(run_id))?;
     if canonical != path {
         return Err(changed(run_id));
@@ -197,37 +193,22 @@ pub fn inspect_agent_worktree(
     let ignored = worktree_ignored_path_count(&linked).map_err(|_| changed(run_id))?;
     let dirty = !state.status.entries.is_empty() || ignored > 0;
     root.check(run_id)?;
+    #[cfg(unix)]
+    root.check_run_pin(run_id, &run_handle)?;
     Ok(AgentWorktreeInspection { identity_matches: true, dirty, locked: state.worktree.locked })
 }
 
 pub fn remove_clean_agent_worktree(
     repo_path: &str,
-    lease_worktree_path: &Path,
     identity: &AgentWorktreeIdentity,
 ) -> Result<(), Error> {
-    remove_clean_agent_worktree_inner(repo_path, lease_worktree_path, identity, || {})
-}
-
-#[cfg(feature = "test-support")]
-pub fn remove_clean_agent_worktree_with_hook(
-    repo_path: &str,
-    lease_worktree_path: &Path,
-    identity: &AgentWorktreeIdentity,
-    before_mutation: impl FnOnce(),
-) -> Result<(), Error> {
-    remove_clean_agent_worktree_inner(repo_path, lease_worktree_path, identity, before_mutation)
-}
-
-fn remove_clean_agent_worktree_inner(
-    repo_path: &str,
-    lease_worktree_path: &Path,
-    identity: &AgentWorktreeIdentity,
-    before_mutation: impl FnOnce(),
-) -> Result<(), Error> {
+    validate_repo_path(repo_path)?;
     let run_id = identity_run_id(identity)?;
     let repo = open_repository(repo_path)?;
-    let root = RootPin::open(&repo, lease_worktree_path, run_id)?;
-    let inspection = inspect_agent_worktree(repo_path, lease_worktree_path, identity)?;
+    let root = RootPin::open(&repo, run_id, false)?;
+    #[cfg(unix)]
+    let run_handle = root.pin_run(run_id)?;
+    let inspection = inspect_agent_worktree(repo_path, identity)?;
     let path_text = identity.canonical_path.to_str().ok_or_else(invalid_request)?;
     if inspection.locked {
         return Err(Error::WorktreeRemoveLocked { worktree_path: path_text.to_owned() });
@@ -235,10 +216,11 @@ fn remove_clean_agent_worktree_inner(
     if inspection.dirty {
         return Err(Error::WorktreeRemoveDirty { worktree_path: path_text.to_owned() });
     }
-    before_mutation();
     root.check(run_id)?;
+    root.check_run(run_id)?;
+    #[cfg(unix)]
+    root.check_run_pin(run_id, &run_handle)?;
     let result = remove_worktree(repo_path, path_text, CLEAN_REMOVAL_FORCE);
-    root.check(run_id)?;
     result.map_err(|error| match error {
         Error::WorktreeRemoveDirty { .. }
         | Error::WorktreeRemoveIgnored { .. }
@@ -248,64 +230,201 @@ fn remove_clean_agent_worktree_inner(
         | Error::WorktreeRollbackFailed { .. } => error,
         _ => changed(run_id),
     })?;
+    root.check(run_id)?;
+    #[cfg(unix)]
+    root.check_removed_run_pin(run_id, &run_handle)?;
     Ok(())
 }
 
+pub fn agent_worktree_path(repo_path: &str, run_id: AgentRunId) -> Result<PathBuf, Error> {
+    validate_repo_path(repo_path)?;
+    let repo = open_repository(repo_path)?;
+    let common = repo.commondir().canonicalize().map_err(|_| changed(run_id))?;
+    Ok(common.join(AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex()))
+}
+
 struct RootPin {
+    common: PathBuf,
     path: PathBuf,
+    #[cfg(unix)]
+    common_handle: File,
     #[cfg(unix)]
     handle: File,
 }
 
 impl RootPin {
-    fn open(repo: &Repository, lease_path: &Path, run_id: AgentRunId) -> Result<Self, Error> {
-        if lease_path.file_name().and_then(|name| name.to_str()) != Some(run_id.to_hex().as_str()) {
-            return Err(changed(run_id));
-        }
-        let root = lease_path.parent().ok_or_else(invalid_request)?;
+    fn open(repo: &Repository, run_id: AgentRunId, create: bool) -> Result<Self, Error> {
+        let common = repo.commondir().canonicalize().map_err(|_| changed(run_id))?;
+        let path = common.join(AGENT_WORKTREE_DIRECTORY);
+        validate_root_path(&path)?;
         #[cfg(unix)]
         {
-            use rustix::fs::{Mode, OFlags, open};
+            use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
+            use rustix::io::Errno;
 
+            check_directory(&common, false)?;
             let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let handle =
-                File::from(open(root, flags, Mode::empty()).map_err(|_| invalid_request())?);
-            let path = validated_root(repo, root, run_id)?;
-            let pin = Self { path, handle };
+            let common_handle = File::from(
+                open(&common, flags, Mode::empty())
+                    .map_err(|_| root_refused(&common, ROOT_CHANGED))?,
+            );
+            check_pinned_directory(&common, &common_handle)?;
+            if create {
+                match mkdirat(
+                    &common_handle,
+                    AGENT_WORKTREE_DIRECTORY,
+                    Mode::from_raw_mode(PRIVATE_ROOT_MODE),
+                ) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(_) => return Err(root_refused(&path, ROOT_CHANGED)),
+                }
+            }
+            check_pinned_directory(&common, &common_handle)?;
+            check_directory(&path, true)?;
+            let handle = File::from(
+                openat(&common_handle, AGENT_WORKTREE_DIRECTORY, flags, Mode::empty())
+                    .map_err(|_| root_refused(&path, ROOT_CHANGED))?,
+            );
+            let pin = Self { common, path, common_handle, handle };
             pin.check(run_id)?;
             Ok(pin)
         }
         #[cfg(not(unix))]
         {
-            let _ = (repo, root);
+            let _ = (common, path, repo, create);
             Err(changed(run_id))
         }
     }
 
-    fn check(&self, run_id: AgentRunId) -> Result<(), Error> {
+    fn run_path(&self, run_id: AgentRunId) -> PathBuf {
+        self.path.join(run_id.to_hex())
+    }
+
+    #[cfg(unix)]
+    fn create_run(&self, run_id: AgentRunId) -> Result<(), Error> {
+        use rustix::fs::{Mode, mkdirat};
+
+        let path = self.run_path(run_id);
+        mkdirat(&self.handle, run_id.to_hex().as_str(), Mode::from_raw_mode(PRIVATE_ROOT_MODE))
+            .map_err(|_| root_refused(&path, ROOT_CHANGED))?;
+        self.check_run(run_id)
+    }
+
+    fn check(&self, _run_id: AgentRunId) -> Result<(), Error> {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
+            check_directory(&self.common, false)?;
+            check_directory(&self.path, true)?;
+            check_pinned_directory(&self.common, &self.common_handle)?;
+            check_pinned_directory(&self.path, &self.handle)
+        }
+        #[cfg(not(unix))]
+        {
+            Err(changed(_run_id))
+        }
+    }
 
-            let held = self.handle.metadata().map_err(|_| changed(run_id))?;
-            let current = fs::symlink_metadata(&self.path).map_err(|_| changed(run_id))?;
-            if !current.is_dir()
-                || current.file_type().is_symlink()
-                || held.dev() != current.dev()
-                || held.ino() != current.ino()
-            {
-                return Err(changed(run_id));
-            }
-            Ok(())
+    fn check_run(&self, run_id: AgentRunId) -> Result<(), Error> {
+        #[cfg(unix)]
+        {
+            self.check(run_id)?;
+            check_directory(&self.run_path(run_id), true)
         }
         #[cfg(not(unix))]
         {
             Err(changed(run_id))
         }
     }
+
+    #[cfg(unix)]
+    fn pin_run(&self, run_id: AgentRunId) -> Result<File, Error> {
+        use rustix::fs::{Mode, OFlags, openat};
+
+        let path = self.run_path(run_id);
+        self.check_run(run_id)?;
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let name = run_id.to_hex();
+        let handle = File::from(
+            openat(&self.handle, name.as_str(), flags, Mode::empty())
+                .map_err(|_| root_refused(&path, ROOT_CHANGED))?,
+        );
+        self.check_run_pin(run_id, &handle)?;
+        Ok(handle)
+    }
+
+    #[cfg(unix)]
+    fn check_run_pin(&self, run_id: AgentRunId, handle: &File) -> Result<(), Error> {
+        let path = self.run_path(run_id);
+        self.check_run(run_id)?;
+        check_pinned_directory(&path, handle)
+    }
+
+    #[cfg(unix)]
+    fn check_removed_run_pin(&self, run_id: AgentRunId, handle: &File) -> Result<(), Error> {
+        let path = self.run_path(run_id);
+        self.check(run_id)?;
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Ok(_) => {
+                check_pinned_directory(&path, handle)?;
+                Err(root_refused(&path, ROOT_CHANGED))
+            }
+            Err(_) => Err(root_refused(&path, ROOT_CHANGED)),
+        }
+    }
 }
 
-fn validated_root(repo: &Repository, root: &Path, run_id: AgentRunId) -> Result<PathBuf, Error> {
+#[cfg(unix)]
+const PRIVATE_ROOT_MODE: u32 = 0o700;
+
+#[cfg(unix)]
+fn root_refused(path: &Path, reason: &'static str) -> Error {
+    Error::Repo {
+        operation: VALIDATE_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: format!("{}: {reason}", path.display()),
+    }
+}
+
+#[cfg(not(unix))]
+const ROOT_NOT_DIRECTORY: &str = "not a real directory";
+
+#[cfg(not(unix))]
+fn root_refused(_path: &Path, _reason: &'static str) -> Error {
+    invalid_request()
+}
+
+#[cfg(unix)]
+fn check_directory(path: &Path, private: bool) -> Result<(), Error> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata =
+        fs::symlink_metadata(path).map_err(|_| root_refused(path, ROOT_NOT_DIRECTORY))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(root_refused(path, ROOT_NOT_DIRECTORY));
+    }
+    if metadata.uid() != rustix::process::geteuid().as_raw() {
+        return Err(root_refused(path, ROOT_WRONG_OWNER));
+    }
+    if private && metadata.mode() & OTHER_WRITE_BITS != 0 {
+        return Err(root_refused(path, ROOT_WRITABLE_BY_OTHERS));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn check_pinned_directory(path: &Path, handle: &File) -> Result<(), Error> {
+    use std::os::unix::fs::MetadataExt;
+
+    let held = handle.metadata().map_err(|_| root_refused(path, ROOT_CHANGED))?;
+    let current = fs::symlink_metadata(path).map_err(|_| root_refused(path, ROOT_CHANGED))?;
+    if held.dev() != current.dev() || held.ino() != current.ino() {
+        return Err(root_refused(path, ROOT_CHANGED));
+    }
+    Ok(())
+}
+
+fn validate_root_path(root: &Path) -> Result<(), Error> {
     let root_text = root.to_str().ok_or_else(invalid_request)?;
     if !root.is_absolute()
         || root_text.len() > MAX_ROOT_PATH_BYTES
@@ -314,43 +433,7 @@ fn validated_root(repo: &Repository, root: &Path, run_id: AgentRunId) -> Result<
     {
         return Err(invalid_request());
     }
-    let metadata = fs::symlink_metadata(root).map_err(|_| invalid_request())?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(invalid_request());
-    }
-    let canonical = root.canonicalize().map_err(|_| invalid_request())?;
-    let checkout = repo
-        .workdir()
-        .ok_or_else(invalid_request)?
-        .canonicalize()
-        .map_err(|_| invalid_request())?;
-    let common = repo.commondir().canonicalize().map_err(|_| invalid_request())?;
-    let main = open_repository_directory(&common, VALIDATE_OPERATION)?;
-    if let Some(main_workdir) = main.workdir() {
-        let main_checkout = main_workdir.canonicalize().map_err(|_| invalid_request())?;
-        if canonical.starts_with(&main_checkout) || main_checkout.starts_with(&canonical) {
-            return Err(invalid_request());
-        }
-    }
-    if canonical.starts_with(&checkout)
-        || checkout.starts_with(&canonical)
-        || canonical.starts_with(&common)
-        || common.starts_with(&canonical)
-    {
-        return Err(invalid_request());
-    }
-    let names = repo.worktrees().map_err(|_| changed(run_id))?;
-    for name in names.iter() {
-        let name = name.map_err(|_| changed(run_id))?.ok_or_else(|| changed(run_id))?;
-        let worktree = repo.find_worktree(name).map_err(|_| changed(run_id))?;
-        match worktree.path().canonicalize() {
-            Ok(linked) if canonical.starts_with(&linked) => return Err(invalid_request()),
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(_) => return Err(changed(run_id)),
-        }
-    }
-    Ok(canonical)
+    Ok(())
 }
 
 fn validate_repo_path(repo_path: &str) -> Result<(), Error> {

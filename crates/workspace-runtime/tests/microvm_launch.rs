@@ -226,7 +226,6 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         GitScheduler::default(),
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join("runs"),
         launch,
     )
     .expect("run services");
@@ -297,7 +296,6 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         GitScheduler::default(),
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join("runs"),
         launch,
     )
     .expect("run services")

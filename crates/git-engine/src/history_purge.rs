@@ -377,12 +377,6 @@ pub fn finalize_history_purge(
 ) -> Result<(), Error> {
     let repo = opened(path)?;
     let manifest = read_manifest(&repo, id)?;
-    for change in &manifest.refs {
-        let current = observed_ref_target(&repo, &change.ref_name)?;
-        if current.to_string() != change.new_oid {
-            return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
-        }
-    }
     let purged_blobs = purged_path_blobs(&repo, &manifest)?;
     ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
     let marker = finalizing_path(&repo, id)?;
@@ -539,11 +533,26 @@ fn ensure_no_remaining_purge_references(
     purged_blobs: &HashSet<Oid>,
 ) -> Result<(), Error> {
     let regexes = compiled_regexes(&manifest.request)?;
-    let own_backups = format!("{BACKUP_PREFIX}/{}/", manifest.purge_id);
+    let mut pending_backups = HashMap::new();
+    for pending in list_history_purges(repo.commondir())? {
+        for change in pending.refs {
+            if change.backup_ref
+                == format!(
+                    "{BACKUP_PREFIX}/{}/{ref_name}",
+                    pending.purge_id,
+                    ref_name = change.ref_name
+                )
+            {
+                pending_backups.insert(change.backup_ref, change.old_oid);
+            }
+        }
+    }
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        if name.starts_with(&own_backups) {
+        if pending_backups.get(name).is_some_and(|old_oid| {
+            reference.target().is_some_and(|oid| oid.to_string() == old_oid.as_str())
+        }) {
             continue;
         }
         if let Some(oid) = reference.target()

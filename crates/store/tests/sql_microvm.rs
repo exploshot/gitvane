@@ -13,7 +13,7 @@ use store::{
     open_migrated, sql_database_path, sql_schema,
 };
 
-use crate::sql_support::{open_in, scratch, user_table_names};
+use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
 
 const GUEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SIDECAR_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -114,6 +114,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
             .count(),
         MICROVM_TABLES.len()
     );
+    revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let reverted_oauth =
         connection.revert_last_migration(MIGRATIONS).expect("revert oauth migration");
     assert_eq!(reverted_oauth.to_string(), OAUTH_MIGRATION_VERSION);
@@ -137,6 +138,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
     let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
     assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
+    connection.run_pending_migrations(MIGRATIONS).expect("restore later migrations");
     assert_eq!(user_table_names(&mut connection), before_tables);
     assert!(
         MicroVmRepository::list_unsettled_microvms(&mut connection)

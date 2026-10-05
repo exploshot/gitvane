@@ -2533,7 +2533,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
     assert_eq!(recovered.steps[0].state, StackStepState::Applied);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
-    let verify_store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let verify_store = store::open_peer_sql_store(stacked.data_dir.path()).unwrap();
     let stored = runtime
         .block_on(verify_store.load_stack_with_import(
             stack.id.as_str().to_owned(),

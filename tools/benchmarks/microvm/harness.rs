@@ -7,7 +7,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agents::microvm::backend::{BackendDriver, BackendHandle, GuestExitFuture, VmStream};
+use agents::microvm::backend::{
+    BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
+};
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES};
 use agents::microvm::session::{
@@ -328,6 +330,10 @@ struct MeasuredDriver {
 }
 
 impl BackendDriver for MeasuredDriver {
+    fn share_binding(&self) -> ShareBinding {
+        self.inner.share_binding()
+    }
+
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         let result = self.inner.stop(grace);
         mark(Milestone::BackendStopped, &self.marks, self.clock.as_ref())?;

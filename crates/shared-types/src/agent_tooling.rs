@@ -36,6 +36,7 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
 const CREDENTIAL_FLAG_MARKERS: &[&str] =
     &["AUTHORIZATION", "PASSPHRASE", "PAT", "JWT", "CERT", "PEM"];
 const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
+const AUTHORITY_KEY: &str = "AUTHORITY";
 
 fn invalid(field: &'static str) -> Error {
     Error::Validation { reason: format!("invalid agent tooling {field}") }
@@ -293,6 +294,9 @@ fn normalized_credential_name(value: &str) -> String {
 
 fn contains_credential_marker(value: &str) -> bool {
     let normalized = normalized_credential_name(value);
+    if normalized == AUTHORITY_KEY {
+        return false;
+    }
     CREDENTIAL_MARKERS.iter().any(|marker| normalized.contains(*marker))
 }
 

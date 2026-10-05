@@ -387,7 +387,7 @@ pub fn classify_limit(
             return Err(refused(AgentToolingRejection::ProtocolRejected));
         }
     }
-    let reset = if kind == LimitKind::SpendCap {
+    let reset = if kind != LimitKind::Rate {
         ResetTime::Absent
     } else if let Some(raw) = headers.get(reset_header) {
         let value = raw.to_str().map_err(|_| refused(AgentToolingRejection::ProtocolRejected))?;

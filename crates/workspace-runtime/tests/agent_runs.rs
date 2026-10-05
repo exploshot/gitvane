@@ -1088,7 +1088,7 @@ async fn killed_runner_host_settles_after_restart() {
                 GrantSource::UserDialog,
             )
             .expect("repository grant");
-        let store = Arc::new(open_app_sql_store(scratch).expect("child SQL store"));
+        let store = Arc::new(store::open_peer_sql_store(scratch).expect("child SQL store"));
         let leases = Arc::new(
             LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
                 .expect("child lease service"),

@@ -72,6 +72,7 @@ fn agent_tooling_refusals_preserve_distinct_stable_codes_and_safe_wire_shape() {
         AgentToolingRejection::Cancelled,
         AgentToolingRejection::RejectedResult,
         AgentToolingRejection::PathRejected,
+        AgentToolingRejection::ModelUnavailable,
         AgentToolingRejection::ModelRejected,
         AgentToolingRejection::LimitExceeded,
         AgentToolingRejection::ProtocolRejected,

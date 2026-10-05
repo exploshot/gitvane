@@ -442,9 +442,9 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
     ];
     assert!(invalid_ids.len() >= 4);
     let variants = [
-        ("review_suggestion_draft", "draft_id"),
-        ("commit_proposal", "proposal_id"),
-        ("conflict_proposal", "proposal_id"),
+        ("review_suggestion_draft", "draftId"),
+        ("commit_proposal", "proposalId"),
+        ("conflict_proposal", "proposalId"),
     ];
     let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());

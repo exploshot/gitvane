@@ -23,14 +23,14 @@ fn stack_recorded_resolution_precedes_the_latest_gap_free_migration_and_drops_on
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 28], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 34], RECORDED_RESOLUTION_VERSION);
     assert_eq!(created_table_names(UP_SQL), [RECORDED_RESOLUTION_TABLE]);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, RECORDED_RESOLUTION_VERSION);
     let applied = applied_migration_versions(&mut connection);
-    assert_eq!(applied.len(), MIGRATION_COUNT - 27);
+    assert_eq!(applied.len(), MIGRATION_COUNT - 33);
     assert_eq!(applied.last().map(String::as_str), Some(RECORDED_RESOLUTION_VERSION));
     let before = user_table_names(&mut connection);
     assert!(before.len() > 1);

@@ -8,6 +8,7 @@ import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -45,6 +46,25 @@ describe('GcStatusBar', () => {
     expect(wrapper.getComponent(GcAheadBehind).text()).toBe(SHELL_COPY.clean)
     expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
     expect(wrapper.get('footer').element.children).toHaveLength(6)
+  })
+
+  it('shows an unavailable branch label when the session is lost with cached detached status', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    useShellStore(pinia).activeView = 'repository'
+    repository.$patch({
+      loadState: 'ready',
+      status: { head: null, headSha: null, detached: true, entries: [] },
+    })
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    expect(wrapper.text()).toContain(SHELL_COPY.detached)
+
+    repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
+    await nextTick()
+
+    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(SHELL_COPY.detached)
   })
 
   it('opens the keyboard shortcuts modal from the footer button', async () => {

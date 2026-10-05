@@ -212,7 +212,7 @@ fn stage_linked_worktree(path: &str, branch_name: &str) -> Result<std::path::Pat
 #[cfg(target_os = "macos")]
 fn path_is_immutable(metadata: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
-    metadata.st_flags() & (libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) as u32 != 0
+    metadata.st_flags() & (libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) != 0
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -83,7 +83,7 @@ pub struct TrackerSubtaskProgress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerLatestComment {
-    pub author: TrackerAssignee,
+    pub author: Option<TrackerAssignee>,
     pub created_at_millis: i64,
 }
 

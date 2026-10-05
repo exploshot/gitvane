@@ -39,7 +39,7 @@ fn hovercard_preview_contract_round_trips_additive_fields_and_nullable_values() 
     let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(preview.linked_issues.len(), 1);
     assert_eq!(preview.subtask_progress.as_ref().unwrap().resolved, 1);
-    assert_eq!(preview.latest_comment.as_ref().unwrap().author.login, "reviewer");
+    assert_eq!(preview.latest_comment.as_ref().unwrap().author.as_ref().unwrap().login, "reviewer");
     assert_eq!(serde_json::to_value(preview).unwrap(), wire);
     let mut absent = issue_wire();
     for field in [
@@ -58,6 +58,15 @@ fn hovercard_preview_contract_round_trips_additive_fields_and_nullable_values() 
     absent["linkedIssues"] = json!([]);
     let preview: TrackerIssuePreview = serde_json::from_value(absent.clone()).unwrap();
     assert_eq!(serde_json::to_value(preview).unwrap(), absent);
+}
+
+#[test]
+fn latest_comment_contract_accepts_null_author() {
+    let mut wire = issue_wire();
+    wire["latestComment"]["author"] = Value::Null;
+    let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(preview.latest_comment.as_ref().unwrap().author, None);
+    assert_eq!(serde_json::to_value(preview).unwrap(), wire);
 }
 
 #[test]

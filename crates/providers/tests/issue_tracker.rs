@@ -28,7 +28,7 @@ fn issue() -> Value {
         "resolved": null,
         "project": {"shortName": "PROJECT_KEY", "name": "Project", "iconUrl": "https://evil.example/icon.svg"},
         "tags": [{"name": "triage"}],
-        "links": [{"direction": "OUTWARD", "linkType": {"name": "Depend"}, "issues": [{"idReadable": "PROJECT_KEY-240", "summary": "Dependency", "resolved": null, "customFields": [{"name": "State", "value": {"name": "Open"}}]}]}],
+        "links": [{"direction": "OUTWARD", "linkType": {"name": "Depend", "sourceToTarget": "is required for", "targetToSource": "depends on", "directed": true}, "issues": [{"idReadable": "PROJECT_KEY-240", "summary": "Dependency", "resolved": null, "customFields": [{"name": "State", "value": {"name": "Open"}}]}]}],
         "subtasks": {"issues": [{"idReadable": "PROJECT_KEY-241", "resolved": 1_800_000_000_000_i64}, {"idReadable": "PROJECT_KEY-242", "resolved": null}]},
         "commentsCount": 2,
         "comments": [{"created": 1_800_000_000_000_i64, "author": {"login": "alice"}}, {"created": 1_800_000_123_456_i64, "author": {"login": "bob", "fullName": "Bob"}}],
@@ -73,13 +73,17 @@ fn hovercard_description_reporter_and_epoch_millis_are_bounded() {
 fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
     assert_eq!(preview.linked_issues.len(), 1);
+    assert_eq!(preview.linked_issues[0].link_type, "is required for");
     assert_eq!(preview.linked_issues[0].state.as_ref().unwrap().name, "Open");
     assert_eq!(preview.subtask_progress.as_ref().unwrap().resolved, 1);
     assert_eq!(preview.subtask_progress.as_ref().unwrap().total, 2);
     assert_eq!(preview.estimate_minutes, Some(150));
     assert_eq!(preview.spent_minutes, Some(90));
     assert_eq!(preview.comment_count, Some(2));
-    assert_eq!(preview.latest_comment.as_ref().unwrap().author.name.as_deref(), Some("Bob"));
+    assert_eq!(
+        preview.latest_comment.as_ref().unwrap().author.as_ref().unwrap().name.as_deref(),
+        Some("Bob")
+    );
     let mut reversed = issue();
     reversed["comments"].as_array_mut().unwrap().reverse();
     assert_eq!(
@@ -88,9 +92,53 @@ fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
             .latest_comment
             .unwrap()
             .author
+            .unwrap()
             .login,
         "bob"
     );
+}
+
+#[test]
+fn hovercard_link_names_follow_outward_inward_and_undirected_directions() {
+    let cases = [
+        ("OUTWARD", true, "is required for"),
+        ("INWARD", true, "depends on"),
+        ("BOTH", false, "Depend"),
+        ("OUTWARD", false, "Depend"),
+    ];
+    for (direction, directed, expected) in cases {
+        let mut value = issue();
+        value["links"][0]["direction"] = json!(direction);
+        value["links"][0]["linkType"]["directed"] = json!(directed);
+        let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+        assert_eq!(preview.linked_issues[0].link_type, expected);
+    }
+}
+
+#[test]
+fn hovercard_latest_comment_uses_maximum_created_even_when_not_last() {
+    let mut value = issue();
+    value["comments"].as_array_mut().unwrap().reverse();
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.latest_comment.unwrap().author.unwrap().login, "bob");
+}
+
+#[test]
+fn hovercard_latest_comment_accepts_null_author() {
+    let mut value = issue();
+    value["comments"][1]["author"] = Value::Null;
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.latest_comment.unwrap().author, None);
+}
+
+#[test]
+fn hovercard_incomplete_comment_collection_omits_latest_comment() {
+    let mut value = issue();
+    let count = value["commentsCount"].as_u64().unwrap();
+    value["comments"].as_array_mut().unwrap().remove(1);
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.comment_count, Some(count));
+    assert_eq!(preview.latest_comment, None);
 }
 
 #[test]

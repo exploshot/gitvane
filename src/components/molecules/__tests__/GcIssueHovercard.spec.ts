@@ -82,6 +82,15 @@ it('omits absent hovercard fields without placeholders', async () => {
     expect(text).not.toContain(label)
   }
 })
+it('shows latest comment age without an absent author', async () => {
+  fixture({ kind: 'found', issue: { ...found.issue, latestComment: { author: null, createdAtMillis: 1_800_000_123_456 } } })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
+  const latest = Array.from(panel.querySelectorAll('dt')).find(item => item.textContent === ISSUE_HOVER_COPY.latestComment)?.nextElementSibling
+  expect(latest?.textContent).not.toContain('Bob')
+  expect(latest?.textContent).not.toContain('·')
+  expect(latest?.textContent).toBeTruthy()
+})
 it.each([
   [null, true, ISSUE_HOVER_COPY.loading],
   [{ kind: 'notFound', ...reference }, false, ISSUE_HOVER_COPY.notFound],

@@ -110,7 +110,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           <div v-if="issue.estimateMinutes !== null"><dt class="text-tx3">{{ copy.estimate }}</dt><dd>{{ copy.minutes(issue.estimateMinutes) }}</dd></div>
           <div v-if="issue.spentMinutes !== null"><dt class="text-tx3">{{ copy.spent }}</dt><dd>{{ copy.minutes(issue.spentMinutes) }}</dd></div>
           <div v-if="issue.commentCount !== null"><dt class="text-tx3">{{ copy.comments }}</dt><dd>{{ issue.commentCount }}</dd></div>
-          <div v-if="issue.latestComment"><dt class="text-tx3">{{ copy.latestComment }}</dt><dd>{{ issue.latestComment.author.name ?? issue.latestComment.author.login }} · {{ age(issue.latestComment.createdAtMillis) }}</dd></div>
+          <div v-if="issue.latestComment"><dt class="text-tx3">{{ copy.latestComment }}</dt><dd><template v-if="issue.latestComment.author">{{ issue.latestComment.author.name ?? issue.latestComment.author.login }} · </template>{{ age(issue.latestComment.createdAtMillis) }}</dd></div>
         </dl>
         <button type="button" data-ui="issue-hover.open" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
       </div>

@@ -55,4 +55,9 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
     assert!(issue.contains("spentMinutes: number | null"));
     assert!(issue.contains("commentCount: number | null"));
     assert!(issue.contains("latestComment: TrackerLatestComment | null"));
+    let latest_comment = declarations
+        .iter()
+        .find(|line| line.starts_with("export type TrackerLatestComment ="))
+        .unwrap();
+    assert!(latest_comment.contains("author: TrackerAssignee | null"));
 }

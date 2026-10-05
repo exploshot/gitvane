@@ -49,6 +49,7 @@ pub fn parse_issue_preview(
     if !issue_id.starts_with(&format!("{key}-")) {
         return Err(wire::rejected("project.shortName"));
     }
+    let comment_count = comment_count(value)?;
     let mut result = TrackerIssuePreview {
         connection_id: connection.connection().connection_id.clone(),
         issue_id,
@@ -77,8 +78,8 @@ pub fn parse_issue_preview(
         subtask_progress: subtask_progress(value)?,
         estimate_minutes: None,
         spent_minutes: None,
-        comment_count: comment_count(value)?,
-        latest_comment: latest_comment(value)?,
+        comment_count,
+        latest_comment: latest_comment(value, comment_count)?,
     };
     let mut seen = HashSet::new();
     for (index, field) in optional_list(value, "customFields")?.iter().enumerate() {
@@ -177,10 +178,22 @@ fn linked_issues(value: &Value) -> Result<Vec<TrackerLinkedIssue>> {
         let path = format!("links[{group_index}]");
         let link_type = at(wire::object(group, "linkType"), &format!("{path}.linkType"))?;
         let name = at(wire::text(link_type, "name"), &format!("{path}.linkType.name"))?;
+        let directed = at(wire::flag(link_type, "directed"), &format!("{path}.linkType.directed"))?;
         let direction = at(wire::text(group, "direction"), &format!("{path}.direction"))?;
         if !matches!(direction.as_str(), "OUTWARD" | "INWARD" | "BOTH") {
             return Err(wire::rejected(&format!("{path}.direction")));
         }
+        let name = match (directed, direction.as_str()) {
+            (true, "OUTWARD") => at(
+                wire::text(link_type, "sourceToTarget"),
+                &format!("{path}.linkType.sourceToTarget"),
+            )?,
+            (true, "INWARD") => at(
+                wire::text(link_type, "targetToSource"),
+                &format!("{path}.linkType.targetToSource"),
+            )?,
+            _ => name,
+        };
         let members = bounded_optional_list(group, "issues", MAX_LINKED_ISSUES)?;
         for (index, member) in members.iter().enumerate() {
             if issues.len() >= MAX_LINKED_ISSUES {
@@ -247,17 +260,19 @@ fn subtask_progress(value: &Value) -> Result<Option<TrackerSubtaskProgress>> {
     Ok(Some(TrackerSubtaskProgress { resolved, total: members.len() as u32 }))
 }
 
-fn latest_comment(value: &Value) -> Result<Option<TrackerLatestComment>> {
-    let comments = bounded_optional_list(value, "comments", MAX_COMMENTS)?;
+fn latest_comment(value: &Value, count: Option<u64>) -> Result<Option<TrackerLatestComment>> {
+    let comments = optional_list(value, "comments")?;
+    if comments.len() > MAX_COMMENTS || count != Some(comments.len() as u64) {
+        return Ok(None);
+    }
     let mut latest = None;
     for (index, comment) in comments.iter().enumerate() {
         let path = format!("comments[{index}]");
-        let author = at(wire::object(comment, "author"), &format!("{path}.author"))?;
         let created_at_millis =
             at(timestamp(optional_value(comment, "created")), &format!("{path}.created"))?
                 .ok_or_else(|| wire::rejected(&format!("{path}.created")))?;
         let entry = TrackerLatestComment {
-            author: user(author, &format!("{path}.author"))?,
+            author: optional_user(comment, "author", &format!("{path}.author"))?,
             created_at_millis,
         };
         if latest.as_ref().is_none_or(|current: &TrackerLatestComment| {

@@ -3,9 +3,9 @@ use shared_types::agent_tooling::{
     MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
 };
 use shared_types::{
-    AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitSignal,
-    McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
+    AgentProposalDraftRef, AgentRole, AgentRunInput, AgentStreamEvent, CliSessionId, GitVaneTool,
+    LimitSignal, McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant,
+    RunToolGrantPreview, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord,
     agent_tooling::MAX_ROLE_TOOLS,
 };
 
@@ -249,6 +249,58 @@ fn cookie_headers_are_rejected_in_tool_wire_text() {
     }
     assert_rejected("Cookie: session=abc");
     assert_rejected("Set-Cookie: session=abc");
+}
+
+#[test]
+fn credential_flag_spellings_are_classified_on_run_and_tool_wires() {
+    const AUDITED_CREDENTIAL_NAMES: usize = 11;
+    const QUOTE_STYLES: usize = 3;
+    const VALUE_FORMS: usize = 3;
+    const BENIGN_PREFIXES: usize = 4;
+    let cases = [
+        ("run --authorization=secret-value", false),
+        ("run --AUTHORIZATION secret-value", false),
+        ("run --apikey secret-value", false),
+        ("run --api_key=secret-value", false),
+        ("run --access_token secret-value", false),
+        ("run --client_secret=secret-value", false),
+        ("run --private_key secret-value", false),
+        ("run --passphrase=secret-value", false),
+        ("run --pat secret-value", false),
+        ("run --jwt=secret-value", false),
+        ("run --cert secret-value", false),
+        ("run --pem=secret-value", false),
+        ("run --api.key secret-value", false),
+        ("run --client/secret=secret-value", false),
+        ("run '--api-key' secret-value", false),
+        ("run '--api-key=secret-value'", false),
+        ("run '--api-key'=secret-value", false),
+        ("run \"--api-key\" secret-value", false),
+        ("run \"--api-key=secret-value\"", false),
+        ("run \"--api-key\"=secret-value", false),
+        ("run `--api-key` secret-value", false),
+        ("run `--api-key=secret-value`", false),
+        ("run `--api-key`=secret-value", false),
+        ("run --author Alice", true),
+        ("run --author=Alice", true),
+        ("run '--author' Alice", true),
+        ("run \"--author=Alice\"", true),
+        ("run `--author` Alice", true),
+        ("run --authority-mode=host", true),
+        ("run --keyboard=layout", true),
+        ("run --tokenizer=model", true),
+        ("run --path=src/lib.rs", true),
+        ("run path=src/lib.rs", true),
+        ("run --pattern=main", true),
+        ("run --jwtcodec=plain", true),
+    ];
+    assert!(cases.len() >= AUDITED_CREDENTIAL_NAMES + QUOTE_STYLES * VALUE_FORMS + BENIGN_PREFIXES);
+    for (text, accepted) in cases {
+        let run = json!({"instructions": text, "contextRefs": []});
+        assert_eq!(serde_json::from_value::<AgentRunInput>(run).is_ok(), accepted, "{text}");
+        let tool = json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": text}});
+        assert_eq!(serde_json::from_value::<ToolCallInput>(tool).is_ok(), accepted, "{text}");
+    }
 }
 
 #[test]

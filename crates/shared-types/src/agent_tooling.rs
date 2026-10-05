@@ -33,6 +33,8 @@ pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
     "SESSION",
     "BEARER",
 ];
+const CREDENTIAL_FLAG_MARKERS: &[&str] =
+    &["AUTHORIZATION", "PASSPHRASE", "PAT", "JWT", "CERT", "PEM"];
 const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
 
 fn invalid(field: &'static str) -> Error {
@@ -308,8 +310,12 @@ pub(crate) fn is_credential_flag(value: &str) -> bool {
     {
         return true;
     }
-    flag.split(['-', '_'])
-        .any(|part| CREDENTIAL_MARKERS.iter().any(|marker| part.eq_ignore_ascii_case(marker)))
+    flag.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|part| {
+        CREDENTIAL_MARKERS
+            .iter()
+            .chain(CREDENTIAL_FLAG_MARKERS.iter())
+            .any(|marker| part.eq_ignore_ascii_case(marker))
+    })
 }
 
 fn contains_credential_flag(value: &str) -> bool {

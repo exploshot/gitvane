@@ -25,6 +25,8 @@ const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
 const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
 const FIXTURE_CLONE_URL: &str = "https://127.0.0.1:1/repo.git";
 const FIXTURE_CLONE_DESTINATION: &str = "/srv/gitvane/fixture-repo";
+const WIDE_GENERATION: u64 = 9_007_199_254_740_993;
+const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 
 #[tokio::test]
@@ -734,7 +736,7 @@ async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect
     assert_eq!(reason, "remote endpoint belongs to another window");
     assert_eq!(handler_a.0.effects.load(Ordering::SeqCst), 0);
     *handler_b.0.sha.lock().unwrap() = "b".repeat(40);
-    handler_a.0.publish(9_007_199_254_740_993, InvalidationKind::ResyncRequired);
+    handler_a.0.publish(WIDE_GENERATION, InvalidationKind::ResyncRequired);
     handler_b.0.publish(u64::MAX, InvalidationKind::ResyncRequired);
     tokio::time::timeout(WAIT, async {
         while events_a.lock().unwrap().len() != 1 || events_b.lock().unwrap().len() != 1 {
@@ -751,8 +753,14 @@ async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect
         assert_eq!(observed[0]["event"]["type"], "invalidated");
         assert_eq!(observed[0]["event"]["kind"], "resyncRequired");
     }
-    assert_eq!(events_a.lock().unwrap()[0]["event"]["sequence"], "9007199254740993");
-    assert_eq!(events_b.lock().unwrap()[0]["event"]["sequence"], u64::MAX.to_string());
+    assert_eq!(events_a.lock().unwrap()[0]["event"]["sequence"], FIRST_INVALIDATION_SEQUENCE);
+    assert_eq!(events_b.lock().unwrap()[0]["event"]["sequence"], FIRST_INVALIDATION_SEQUENCE);
+    assert_eq!(events_a.lock().unwrap()[0]["event"]["generation"], WIDE_GENERATION.to_string());
+    assert_eq!(events_b.lock().unwrap()[0]["event"]["generation"], u64::MAX.to_string());
+    assert_eq!(events_a.lock().unwrap()[0]["sessionId"], a.session_id().as_str());
+    assert_eq!(events_b.lock().unwrap()[0]["sessionId"], b.session_id().as_str());
+    assert_eq!(events_a.lock().unwrap()[0]["incarnation"], a.incarnation().as_str());
+    assert_eq!(events_b.lock().unwrap()[0]["incarnation"], b.incarnation().as_str());
     registry.close_window(&owner_a).await.unwrap();
     let after_close = registry
         .request(

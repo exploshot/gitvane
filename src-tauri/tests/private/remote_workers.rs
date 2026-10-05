@@ -70,8 +70,7 @@ const ACKNOWLEDGEMENT_OUT_OF_RANGE: &str = "remote worker output acknowledgement
 const CHANNEL_REFUSED: &str = "fixture channel refused the output";
 const ABRUPT_PEER_CLOSE: &str = "unsupported or failed WebSocket frame";
 const PEER_CLOSED_DURING_WRITE: &str = "socket closed during write";
-const INVALIDATION_DISCONTINUITY: &str =
-    "invalidation connection ended; resynchronization required";
+const INVALIDATION_CONNECTION_ENDED: &str = "invalidation connection ended";
 const SYNTHETIC_ENDPOINT: &str = "ngg-remote://fixture/synthetic";
 const SYNTHETIC_SESSION: &str = "synthetic-session";
 const SYNTHETIC_INCARNATION: &str = "synthetic-incarnation";
@@ -520,11 +519,11 @@ fn assert_channel_refusal(error: &RemoteConnectError) {
             RemoteConnectError::Protocol(Error::RemoteTransport { reason: CHANNEL_REFUSED })
         )
     }
-    fn is_invalidation_discontinuity(err: &RemoteConnectError) -> bool {
+    fn is_invalidation_connection_end(err: &RemoteConnectError) -> bool {
         matches!(
             err,
             RemoteConnectError::Protocol(Error::RemoteTransport {
-                reason: INVALIDATION_DISCONTINUITY,
+                reason: INVALIDATION_CONNECTION_ENDED,
             })
         )
     }
@@ -540,7 +539,7 @@ fn assert_channel_refusal(error: &RemoteConnectError) {
             );
             let other = if primary_refused { cleanup } else { primary };
             assert!(
-                is_invalidation_discontinuity(other),
+                is_invalidation_connection_end(other),
                 "unrelated failure during cleanup: {other:?}"
             );
         }
@@ -556,11 +555,11 @@ fn assert_unregistered_output_refusal(error: &RemoteConnectError) {
                 if reason == WORKER_OUTPUT_UNREGISTERED_LEASE
         )
     }
-    fn is_invalidation_discontinuity(err: &RemoteConnectError) -> bool {
+    fn is_invalidation_connection_end(err: &RemoteConnectError) -> bool {
         matches!(
             err,
             RemoteConnectError::Protocol(Error::RemoteTransport {
-                reason: INVALIDATION_DISCONTINUITY,
+                reason: INVALIDATION_CONNECTION_ENDED,
             })
         )
     }
@@ -576,7 +575,7 @@ fn assert_unregistered_output_refusal(error: &RemoteConnectError) {
             );
             let other = if primary_refused { cleanup } else { primary };
             assert!(
-                is_invalidation_discontinuity(other),
+                is_invalidation_connection_end(other),
                 "unrelated failure during cleanup: {other:?}"
             );
         }

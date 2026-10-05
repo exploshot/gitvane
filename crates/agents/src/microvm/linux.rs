@@ -58,6 +58,7 @@ const PIDFD_FLAGS: libc::c_uint = 0;
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
+const HELD_SHARE_PATH: &str = ".";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
 const POWER_BUTTON_REQUEST: &[u8] =
@@ -356,12 +357,12 @@ impl LinuxDriver {
         let mut virtio = verified_command(&sidecars.virtiofsd);
         virtio
             .arg("--shared-dir")
-            .arg(format!("{PROC_FD_PATH_PREFIX}{}", share.as_raw_fd()))
+            .arg(HELD_SHARE_PATH)
             .arg("--socket-path")
             .arg(&self.paths.virtiofs)
             .arg("--sandbox")
             .arg("namespace");
-        prepare_child(&mut virtio, &[&sidecars.virtiofsd, share], namespace);
+        prepare_child(&mut virtio, &[&sidecars.virtiofsd], namespace, Some(share));
         let child = virtio.spawn().map_err(|_| failed(MicroVmStage::Mount, &self.session_id))?;
         self.lock()?.virtiofsd = Some(child);
         self.await_socket(&self.paths.virtiofs, false)?;
@@ -370,7 +371,7 @@ impl LinuxDriver {
         let (kernel, base, scratch) = plan.artifact_files();
         build_vm_args(&mut vm, plan, &self.paths, [kernel, base, scratch], &self.session_id)?;
         vm.stdout(Stdio::piped()).stderr(Stdio::null());
-        prepare_child(&mut vm, &[&sidecars.cloud, kernel, base, scratch], false);
+        prepare_child(&mut vm, &[&sidecars.cloud, kernel, base, scratch], false, None);
         let mut child = vm.spawn().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
         if let Some(mut output) = child.stdout.take() {
             std::thread::spawn(move || {
@@ -718,9 +719,15 @@ fn build_vm_args(
     Ok(())
 }
 
-fn prepare_child(command: &mut Command, files: &[&File], user_namespace: bool) {
+fn prepare_child(
+    command: &mut Command,
+    files: &[&File],
+    user_namespace: bool,
+    working_directory: Option<&File>,
+) {
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
+    let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };
     let uid_map = format!("0 {uid} 1\n").into_bytes();
@@ -741,6 +748,11 @@ fn prepare_child(command: &mut Command, files: &[&File], user_namespace: bool) {
             }
             for descriptor in &descriptors {
                 if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            if let Some(descriptor) = directory_descriptor {
+                if libc::fchdir(descriptor) != 0 {
                     return Err(io::Error::last_os_error());
                 }
             }

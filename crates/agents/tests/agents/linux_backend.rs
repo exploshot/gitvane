@@ -26,6 +26,8 @@ const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] = b"scratch image fixture";
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
+const HELD_SHARE_DIR: &str = "held-share";
+const SHARE_ARG: &str = ".";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
 import os, select, socket, sys
@@ -38,8 +40,8 @@ def option(name):
 Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
 if '--shared-dir' in sys.argv:
     shared = option('--shared-dir')
-    descriptor = int(shared.rsplit('/', 1)[1])
-    actual = os.fstat(descriptor)
+    assert shared == '.'
+    actual = os.stat(shared)
     expected = tuple(map(int, Path('@EXPECTED_SHARE_IDENTITY@').read_text().split()))
     assert (actual.st_dev, actual.st_ino) == expected
     Path('@VIRTIO_SHARE_IDENTITY@').write_text(f'{actual.st_dev} {actual.st_ino}')
@@ -301,14 +303,11 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let virtio_args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
     let virtio_lines: Vec<_> = virtio_args.lines().collect();
     assert!(virtio_lines.windows(2).any(|pair| pair == ["--sandbox", "namespace"]));
-    assert!(
-        virtio_lines
-            .windows(2)
-            .any(|pair| { pair[0] == "--shared-dir" && pair[1].starts_with("/proc/self/fd/") })
-    );
+    assert_eq!(virtio_lines.iter().filter(|line| **line == "--shared-dir").count(), 1);
+    assert!(virtio_lines.windows(2).any(|pair| pair == ["--shared-dir", SHARE_ARG]));
     assert_eq!(
         fs::read_to_string(fixture.root.path().join(VIRTIO_SHARE_IDENTITY_FILE))
-            .expect("inherited share identity"),
+            .expect("bound share identity"),
         fs::read_to_string(fixture.root.path().join(SHARE_IDENTITY_FILE))
             .expect("held share identity")
     );
@@ -317,6 +316,29 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
             & 0o777,
         0o700
     );
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn share_launch_uses_held_directory_after_visible_path_swap() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let visible = fixture.root.path().join("share");
+    fs::rename(&visible, fixture.root.path().join(HELD_SHARE_DIR)).expect("move held share");
+    fs::create_dir(&visible).expect("replacement share");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start from held share");
+    assert_eq!(
+        fs::read_to_string(fixture.root.path().join(VIRTIO_SHARE_IDENTITY_FILE))
+            .expect("virtio share identity"),
+        fs::read_to_string(fixture.root.path().join(SHARE_IDENTITY_FILE))
+            .expect("held share identity")
+    );
+    let replacement = fs::metadata(&visible).expect("replacement metadata");
+    let held = plan.share_file().metadata().expect("held metadata");
+    assert_ne!((replacement.dev(), replacement.ino()), (held.dev(), held.ino()));
     handle.stop(Duration::from_secs(1)).expect("stop");
 }
 

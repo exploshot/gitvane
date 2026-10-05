@@ -650,6 +650,7 @@ async fn pinned_working_directory_survives_same_path_replacement() {
     let worktree = root.path().join("check");
     let moved = root.path().join("moved");
     fs::create_dir(&worktree).unwrap();
+    let original = fs::metadata(&worktree).unwrap();
     let (entered_sender, entered) = mpsc::channel();
     let (release, release_receiver) = mpsc::channel();
     let authority = Arc::new(PausingAuthority {
@@ -661,7 +662,7 @@ async fn pinned_working_directory_survives_same_path_replacement() {
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let handle = service.register_worktree(authority).unwrap();
     let pinned = Arc::new(File::open(&worktree).unwrap());
-    let profile = shell("pwd -P").with_working_directory(pinned);
+    let profile = shell(&format!("pwd -P; : > {LAUNCH_MARKER}")).with_working_directory(pinned);
     let (process, mut output) = start_owned_process(
         service.clone(),
         handle,
@@ -678,20 +679,23 @@ async fn pinned_working_directory_survives_same_path_replacement() {
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&service, &mut output).await;
     assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
-    assert_eq!(
-        text(&updates, WorkerStream::Stdout).trim(),
-        moved.canonicalize().unwrap().to_str().unwrap()
-    );
+    assert_eq!(terminal(&updates), outcome);
+    let observed = fs::metadata(text(&updates, WorkerStream::Stdout).trim()).unwrap();
+    assert_eq!(observed.dev(), original.dev());
+    assert_eq!(observed.ino(), original.ino());
+    assert!(moved.join(LAUNCH_MARKER).exists());
+    assert!(!worktree.join(LAUNCH_MARKER).exists());
 }
 
 #[tokio::test]
-async fn active_checkout_swapped_at_pin_and_after_validation_is_refused() {
+async fn active_checkout_swapped_at_pin_and_after_validation_uses_pinned_directory() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("worktree");
     let moved = root.path().join("moved");
     let active_checkout = root.path().join("active-checkout");
     fs::create_dir(&worktree).unwrap();
     fs::create_dir(&active_checkout).unwrap();
+    let pinned = fs::metadata(&worktree).unwrap();
     let gate = swap_back_gate(worktree.canonicalize().unwrap());
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let handle = service.register_worktree(gate.authority.clone()).unwrap();
@@ -704,7 +708,7 @@ async fn active_checkout_swapped_at_pin_and_after_validation_is_refused() {
         "swap-back-task",
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         WorkerProcessLaunch {
-            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            profile: Arc::new(shell(&format!("pwd -P; : > {LAUNCH_MARKER}"))),
             input: None,
             limits: limits(),
         },
@@ -718,12 +722,15 @@ async fn active_checkout_swapped_at_pin_and_after_validation_is_refused() {
     fs::rename(&worktree, &moved).unwrap();
     fs::rename(&active_checkout, &worktree).unwrap();
     gate.release.send(()).unwrap();
-    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
-    assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&service, &mut output).await;
-    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
+    assert_eq!(terminal(&updates), outcome);
+    let observed = fs::metadata(text(&updates, WorkerStream::Stdout).trim()).unwrap();
+    assert_eq!(observed.dev(), pinned.dev());
+    assert_eq!(observed.ino(), pinned.ino());
     assert!(!worktree.join(LAUNCH_MARKER).exists());
-    assert!(!moved.join(LAUNCH_MARKER).exists());
+    assert!(moved.join(LAUNCH_MARKER).exists());
 }
 
 #[test]
@@ -757,6 +764,7 @@ async fn registration_keeps_validated_directory_identity_after_path_swap() {
     let active_checkout = root.path().join("active-checkout");
     fs::create_dir(&worktree).unwrap();
     fs::create_dir(&active_checkout).unwrap();
+    let pinned = fs::metadata(&worktree).unwrap();
     let gate = swap_back_gate_with_registration(worktree.canonicalize().unwrap(), true);
     gate.authority.armed.store(false, Ordering::Release);
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
@@ -778,18 +786,21 @@ async fn registration_keeps_validated_directory_identity_after_path_swap() {
         "registration-identity-task",
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         WorkerProcessLaunch {
-            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            profile: Arc::new(shell(&format!("pwd -P; : > {LAUNCH_MARKER}"))),
             input: None,
             limits: limits(),
         },
     )
     .unwrap();
-    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
-    assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&service, &mut output).await;
-    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
+    assert_eq!(terminal(&updates), outcome);
+    let observed = fs::metadata(text(&updates, WorkerStream::Stdout).trim()).unwrap();
+    assert_eq!(observed.dev(), pinned.dev());
+    assert_eq!(observed.ino(), pinned.ino());
     assert!(!worktree.join(LAUNCH_MARKER).exists());
-    assert!(!moved.join(LAUNCH_MARKER).exists());
+    assert!(moved.join(LAUNCH_MARKER).exists());
 }
 
 #[tokio::test]
@@ -889,7 +900,7 @@ async fn swapped_worktree_launch_uses_pinned_directory(replacement: Replacement)
     assert_eq!(outcome, WorkerOutcome::Exited { code: SUCCESS_EXIT });
     assert_eq!(terminal(&updates), outcome);
     assert_eq!(text(&updates, WorkerStream::Stdout).trim(), moved.to_str().unwrap());
-    let observed = fs::metadata(&moved).unwrap();
+    let observed = fs::metadata(text(&updates, WorkerStream::Stdout).trim()).unwrap();
     assert_eq!(observed.dev(), pinned.dev());
     assert_eq!(observed.ino(), pinned.ino());
     assert!(!target.join(LAUNCH_MARKER).exists());

@@ -2659,10 +2659,10 @@ impl MicroVmBackendHandle for RunnerVmHandle {
         let guest_mcp = self.guest_mcp.clone();
         Box::pin(async move {
             let report = stop_inner(&inner, DEFAULT_STOP_GRACE).await;
-            if lock(&inner.report, &inner.description.session_id)?.is_some() {
-                if let Some(run) = guest_mcp {
-                    run.clear_after_teardown()?;
-                }
+            if lock(&inner.report, &inner.description.session_id)?.is_some()
+                && let Some(run) = guest_mcp
+            {
+                run.clear_after_teardown()?;
             }
             report
         })
@@ -2981,8 +2981,11 @@ impl GuestTransport for NativeGuestTransport {
         let descriptor = guest_stream_descriptor(stream.as_ref())
             .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
         let timeval = libc::timeval {
-            tv_sec: timeout.as_secs() as libc::time_t,
-            tv_usec: timeout.subsec_micros() as libc::suseconds_t,
+            tv_sec: timeout.as_secs().try_into().map_err(|_| failed(MicroVmStage::Stream, &id))?,
+            tv_usec: timeout
+                .subsec_micros()
+                .try_into()
+                .map_err(|_| failed(MicroVmStage::Stream, &id))?,
         };
         for option in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
             let result = unsafe {

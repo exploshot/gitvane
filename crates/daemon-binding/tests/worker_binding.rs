@@ -116,8 +116,9 @@ impl ContainedWorkerSession for DelayedVmSession {
     }
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let written = write_request(&mut self.request, task);
         Box::pin(async move {
-            write_request(&mut self.request, task)?;
+            written?;
             self.protocol.acknowledge(&mut self.channel)
         })
     }

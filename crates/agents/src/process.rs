@@ -235,15 +235,17 @@ pub fn start_owned_contained_worker(
         move |context| {
             contained_run(
                 context,
-                task,
-                backend,
-                runtime,
-                sender,
-                recorded,
-                launch_path,
-                launch_common,
-                launch_directory,
-                started_sender,
+                ContainedRun {
+                    task,
+                    backend,
+                    runtime,
+                    sender,
+                    outcome: recorded,
+                    launch_path,
+                    launch_common,
+                    launch_directory,
+                    started_sender,
+                },
             )
         },
         move || {
@@ -258,8 +260,7 @@ pub fn start_owned_contained_worker(
     ))
 }
 
-fn contained_run(
-    context: WorkerContext,
+struct ContainedRun {
     task: GuestTask,
     backend: Arc<dyn ContainedWorkerBackend>,
     runtime: tokio::runtime::Handle,
@@ -269,21 +270,10 @@ fn contained_run(
     launch_common: PathBuf,
     launch_directory: Arc<File>,
     started_sender: std::sync::mpsc::SyncSender<()>,
-) -> WorkerResult<()> {
-    match catch_unwind(AssertUnwindSafe(|| {
-        contained_run_inner(
-            &context,
-            task,
-            backend,
-            runtime,
-            sender,
-            outcome,
-            launch_path,
-            launch_common,
-            launch_directory,
-            started_sender,
-        )
-    })) {
+}
+
+fn contained_run(context: WorkerContext, run: ContainedRun) -> WorkerResult<()> {
+    match catch_unwind(AssertUnwindSafe(|| contained_run_inner(&context, run))) {
         Ok(result) => result,
         Err(_) => {
             context.quarantine()?;
@@ -308,18 +298,18 @@ impl Drop for ContainedMutationGuard<'_> {
     }
 }
 
-fn contained_run_inner(
-    context: &WorkerContext,
-    task: GuestTask,
-    backend: Arc<dyn ContainedWorkerBackend>,
-    runtime: tokio::runtime::Handle,
-    sender: Sender<WorkerOutputUpdate>,
-    outcome: Arc<OnceLock<WorkerOutcome>>,
-    launch_path: PathBuf,
-    launch_common: PathBuf,
-    launch_directory: Arc<File>,
-    started_sender: std::sync::mpsc::SyncSender<()>,
-) -> WorkerResult<()> {
+fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResult<()> {
+    let ContainedRun {
+        task,
+        backend,
+        runtime,
+        sender,
+        outcome,
+        launch_path,
+        launch_common,
+        launch_directory,
+        started_sender,
+    } = run;
     let mut permit = ContainedMutationGuard {
         context,
         _permit: context.begin_mutation()?,
@@ -391,10 +381,8 @@ fn contained_run_inner(
         };
     }
     let mut observed = None;
-    if result.is_ok() {
-        if started_sender.send(()).is_err() {
-            result = Err(WorkerError::Cancelled);
-        }
+    if result.is_ok() && started_sender.send(()).is_err() {
+        result = Err(WorkerError::Cancelled);
     }
     if result.is_ok() {
         result = contained_events(context, &task, &runtime, &sender, &mut *session)

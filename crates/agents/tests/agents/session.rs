@@ -394,8 +394,9 @@ impl ContainedWorkerSession for ProtocolContainedSession {
     }
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let written = write_request(&mut self.request, task);
         Box::pin(async move {
-            write_request(&mut self.request, task)?;
+            written?;
             self.acknowledging.store(true, Ordering::Release);
             if let Some(gate) = &self.ack_gate {
                 gate.notified().await;

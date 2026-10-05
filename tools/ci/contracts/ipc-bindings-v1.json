@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "9092d8950963d879a50ba94a60d8b79b61f776ce",
+  "baselineCommit": "87e0e19fed2e558d21c6538c35c89573b15f1971",
   "commandCount": 268,
   "commands": [
     "start_agent_run",
@@ -272,6 +272,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 192241,
-  "sha256": "05b199f1eceda493a99d7bc93cbfb8054eb36b07c14c429fb75d7638ce0cfab9"
+  "byteLength": 192909,
+  "sha256": "bba56850919ebd7281604cbcb7933fdc30b5e4d152cf692f05732bcdab9b975d"
 }

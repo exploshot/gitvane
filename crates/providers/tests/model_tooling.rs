@@ -22,6 +22,9 @@ const EXPECTED_MALFORMED_OUTPUT_CASES: usize = 5;
 const LOOPBACK_BIND: &str = "127.0.0.1:0";
 const PROBE_MODEL: &str = "local-model";
 const PROBE_TOOL_NAME: &str = "gitvane_capability_probe";
+const OTHER_TOOL_NAME: &str = "other_tool";
+const COMPLETED_STATUS: &str = "completed";
+const PARTIAL_STATUSES: [&str; 2] = ["in_progress", "incomplete"];
 const VALID_RESPONSE: &str = r#"{"status":"completed","output":[{"type":"function_call","call_id":"probe-call","name":"gitvane_capability_probe","arguments":"{}"}]}"#;
 const MAX_PROBE_RESPONSE_BYTES: usize = 65_536;
 const HTTP_READ_BUFFER_BYTES: usize = 4_096;
@@ -170,10 +173,11 @@ async fn capability_probe_requires_a_responses_function_call() {
 async fn completed_reasoning_and_probe_call_are_accepted() {
     let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
     let body = json!({
-        "status": "completed",
+        "status": COMPLETED_STATUS,
         "output": [
-            {"type": "reasoning", "id": "reasoning-1", "summary": [{"type": "summary_text", "text": "Checked capability"}]},
-            {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "arguments": "{}"}
+            {"type": "reasoning", "id": "reasoning-1", "status": COMPLETED_STATUS, "summary": [{"type": "summary_text", "text": "Checked capability"}]},
+            {"type": "function_call", "call_id": "other-call", "name": OTHER_TOOL_NAME, "status": COMPLETED_STATUS, "arguments": "{}"},
+            {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "status": COMPLETED_STATUS, "arguments": "{}"}
         ]
     });
     let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
@@ -186,16 +190,48 @@ async fn completed_reasoning_and_probe_call_are_accepted() {
 async fn completed_message_and_probe_call_are_accepted() {
     let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
     let body = json!({
-        "status": "completed",
+        "status": COMPLETED_STATUS,
         "output": [
-            {"type": "message", "id": "message-1", "role": "assistant", "content": [{"type": "output_text", "text": "Ready", "annotations": []}]},
-            {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "arguments": "{}"}
+            {"type": "message", "id": "message-1", "role": "assistant", "status": COMPLETED_STATUS, "content": [{"type": "output_text", "text": "Ready", "annotations": []}]},
+            {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "status": COMPLETED_STATUS, "arguments": "{}"}
         ]
     });
     let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
     let capability =
         probe_local_model(&endpoint, PROBE_MODEL, &transport).await.expect("capability");
     assert!(capability.responses && capability.tool_calls);
+}
+
+#[tokio::test]
+async fn partial_output_item_status_is_model_unavailable() {
+    let endpoint = LocalModelEndpoint::parse("http://127.0.0.1:11434").expect("endpoint");
+    assert!(!PARTIAL_STATUSES.is_empty());
+    for status in PARTIAL_STATUSES {
+        let items = [
+            json!({"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "status": status, "arguments": "{}"}),
+            json!({"type": "function_call", "call_id": "other-call", "name": OTHER_TOOL_NAME, "status": status, "arguments": "{}"}),
+            json!({"type": "reasoning", "id": "reasoning-1", "status": status, "summary": []}),
+            json!({"type": "message", "id": "message-1", "role": "assistant", "status": status, "content": []}),
+        ];
+        assert!(!items.is_empty());
+        for item in items {
+            let body = json!({
+                "status": COMPLETED_STATUS,
+                "output": [
+                    {"type": "function_call", "call_id": "probe-call", "name": PROBE_TOOL_NAME, "arguments": "{}"},
+                    item
+                ]
+            });
+            let transport = FakeTransport::new(StatusCode::OK, &body.to_string());
+            let error = probe_local_model(&endpoint, PROBE_MODEL, &transport)
+                .await
+                .expect_err("partial output item refused");
+            assert!(matches!(
+                error,
+                Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+            ));
+        }
+    }
 }
 
 #[tokio::test]

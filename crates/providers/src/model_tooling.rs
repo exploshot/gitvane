@@ -20,8 +20,6 @@ const RESPONSE_ROUTE: &str = "/v1/responses";
 const PROBE_TOOL: &str = "gitvane_capability_probe";
 const PROBE_INPUT: &str = "Call the capability probe tool.";
 const COMPLETED_STATUS: &str = "completed";
-const IN_PROGRESS_STATUS: &str = "in_progress";
-const INCOMPLETE_STATUS: &str = "incomplete";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const FUNCTION_CALL_TYPE: &str = "function_call";
 const REASONING_TYPE: &str = "reasoning";
@@ -52,10 +50,8 @@ fn nonempty_string(value: Option<&Value>) -> bool {
     value.and_then(Value::as_str).is_some_and(|text| !text.is_empty())
 }
 
-fn valid_optional_status(value: Option<&Value>) -> bool {
-    value.is_none_or(|status| {
-        matches!(status.as_str(), Some(COMPLETED_STATUS | IN_PROGRESS_STATUS | INCOMPLETE_STATUS))
-    })
+fn valid_optional_completed_status(value: Option<&Value>) -> bool {
+    value.is_none_or(|status| status.as_str() == Some(COMPLETED_STATUS))
 }
 
 fn valid_text_parts(value: Option<&Value>, part_type: &str, text_key: &str) -> bool {
@@ -76,7 +72,7 @@ fn valid_output_item(item: &Value) -> Option<bool> {
             let valid = nonempty_string(object.get("name"))
                 && nonempty_string(object.get("call_id"))
                 && object.get("id").is_none_or(|id| nonempty_string(Some(id)))
-                && valid_optional_status(object.get("status"))
+                && valid_optional_completed_status(object.get("status"))
                 && object.get("arguments").and_then(Value::as_str).is_some_and(|arguments| {
                     serde_json::from_str::<Value>(arguments).is_ok_and(|value| value.is_object())
                 });
@@ -84,7 +80,7 @@ fn valid_output_item(item: &Value) -> Option<bool> {
         }
         REASONING_TYPE => {
             let valid = nonempty_string(object.get("id"))
-                && valid_optional_status(object.get("status"))
+                && valid_optional_completed_status(object.get("status"))
                 && valid_text_parts(object.get("summary"), SUMMARY_TEXT_TYPE, "text")
                 && object.get("content").is_none_or(|content| {
                     valid_text_parts(Some(content), REASONING_TEXT_TYPE, "text")
@@ -95,7 +91,7 @@ fn valid_output_item(item: &Value) -> Option<bool> {
         MESSAGE_TYPE => {
             let valid = nonempty_string(object.get("id"))
                 && object.get("role").and_then(Value::as_str) == Some("assistant")
-                && valid_optional_status(object.get("status"))
+                && valid_optional_completed_status(object.get("status"))
                 && object.get("content").and_then(Value::as_array).is_some_and(|parts| {
                     parts.iter().all(|part| {
                         part.as_object().is_some_and(|part| {

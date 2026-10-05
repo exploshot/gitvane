@@ -1351,6 +1351,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_bus_clock_regression" => Ok(IpcErrorCode::AgentBusClockRegression),
         "agent_bus_cursor_expired" => Ok(IpcErrorCode::AgentBusCursorExpired),
         "agent_bus_storage_unavailable" => Ok(IpcErrorCode::AgentBusStorageUnavailable),
+        "agent_bus_network_mount_refused" => Ok(IpcErrorCode::AgentBusNetworkMountRefused),
         "agent_bus_gui_owner_busy" => Ok(IpcErrorCode::AgentBusGuiOwnerBusy),
         "agent_run_invalid_request" => Ok(IpcErrorCode::AgentRunInvalidRequest),
         "agent_run_not_found" => Ok(IpcErrorCode::AgentRunNotFound),

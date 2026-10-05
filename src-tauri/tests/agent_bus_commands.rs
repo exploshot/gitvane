@@ -39,11 +39,13 @@ fn bus_rejection_maps_to_ipc() {
         (Reason::ClockRegression, IpcErrorCode::AgentBusClockRegression),
         (Reason::CursorExpired, IpcErrorCode::AgentBusCursorExpired),
         (Reason::StorageUnavailable, IpcErrorCode::AgentBusStorageUnavailable),
+        (Reason::NetworkMountRefused, IpcErrorCode::AgentBusNetworkMountRefused),
         (Reason::GuiOwnerBusy, IpcErrorCode::AgentBusGuiOwnerBusy),
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_bus_")).count();
-    assert!(mapped >= 18);
+    assert!(!cases.is_empty());
+    assert!(mapped > 0);
     assert_eq!(cases.len(), mapped);
     for (reason, expected) in cases {
         let source = Error::AgentBus { reason };

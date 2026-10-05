@@ -169,7 +169,6 @@ diesel::joinable!(bus_grants -> bus_principals (sender_id));
 diesel::joinable!(bus_principals -> agent_runs (run_id));
 diesel::joinable!(bus_messages -> bus_principals (sender_id));
 diesel::joinable!(bus_messages -> bus_threads (thread_id));
-diesel::joinable!(bus_deliveries -> bus_messages (message_id));
 diesel::joinable!(bus_deliveries -> bus_principals (recipient_id));
 
 diesel::table! {

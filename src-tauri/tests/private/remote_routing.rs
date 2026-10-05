@@ -1498,6 +1498,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_bus_clock_regression", IpcErrorCode::AgentBusClockRegression),
         ("agent_bus_cursor_expired", IpcErrorCode::AgentBusCursorExpired),
         ("agent_bus_storage_unavailable", IpcErrorCode::AgentBusStorageUnavailable),
+        ("agent_bus_network_mount_refused", IpcErrorCode::AgentBusNetworkMountRefused),
+        ("agent_bus_gui_owner_busy", IpcErrorCode::AgentBusGuiOwnerBusy),
         ("agent_run_invalid_request", IpcErrorCode::AgentRunInvalidRequest),
         ("agent_run_not_found", IpcErrorCode::AgentRunNotFound),
         ("agent_run_invalid_transition", IpcErrorCode::AgentRunInvalidTransition),

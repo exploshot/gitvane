@@ -175,4 +175,15 @@ fn bus_rejection_maps_to_ipc() {
         serde_json::to_value(mapped).expect("serialize refusal"),
         json!({"kind": "agentBus", "reason": "storageUnavailable"})
     );
+    let network_error = Error::AgentBus { reason: AgentBusRejection::NetworkMountRefused };
+    let network_refusal = refusal(&network_error).expect("network mount refusal");
+    assert_eq!(
+        network_refusal,
+        IpcRefusal::AgentBus { reason: IpcAgentBusRefusal::NetworkMountRefused }
+    );
+    assert!(network_refusal.matches_code(network_error.code()));
+    assert_eq!(
+        serde_json::to_value(network_refusal).expect("serialize network mount refusal"),
+        json!({"kind": "agentBus", "reason": "networkMountRefused"})
+    );
 }

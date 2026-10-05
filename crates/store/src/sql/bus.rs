@@ -444,28 +444,22 @@ fn expire_in_transaction(
     batch_limit: u32,
 ) -> core::result::Result<u32, SqlTransactionError> {
     advance_clock(connection, now_ms)?;
-    let limit = i64::from(batch_limit);
-    let cap = i64::from(BUS_CLAIM_EXPIRY_BATCH_SIZE);
-    let mut total = 0u32;
-    loop {
-        let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'dead', lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND attempts >= ? AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
-            .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
-            .bind::<BigInt, _>(now_ms)
-            .bind::<BigInt, _>(cap)
-            .execute(connection)?;
-        let page = u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-        total = total.checked_add(page).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
-        if page < BUS_CLAIM_EXPIRY_BATCH_SIZE {
-            break;
-        }
-    }
-    let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'pending', lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND attempts < ? AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
+    let limit = i64::from(batch_limit.min(BUS_CLAIM_EXPIRY_BATCH_SIZE));
+    let dead = diesel::sql_query("UPDATE bus_deliveries SET state = 'dead', lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND attempts >= ? AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
         .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
         .bind::<BigInt, _>(now_ms)
         .bind::<BigInt, _>(limit)
         .execute(connection)?;
-    let page = u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-    total.checked_add(page).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP).into())
+    let remaining = limit
+        .checked_sub(i64::try_from(dead).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?)
+        .ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'pending', lease_owner = NULL, lease_fence = NULL, leased_until_ms = NULL WHERE id IN (SELECT id FROM bus_deliveries WHERE state = 'leased' AND attempts < ? AND leased_until_ms <= ? ORDER BY leased_until_ms LIMIT ?)")
+        .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
+        .bind::<BigInt, _>(now_ms)
+        .bind::<BigInt, _>(remaining)
+        .execute(connection)?;
+    let total = dead.checked_add(changed).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
+    u32::try_from(total).map_err(|_| bus_storage_error(INVALID_TIMESTAMP).into())
 }
 
 fn digest(send: &StoredBusSend) -> String {

@@ -604,6 +604,13 @@ fn claim_reclaims_requested_lease_past_global_expiry_batch() {
     assert_eq!(reclaimed.attempts, EXPECTED_RECLAIM_ATTEMPTS);
     assert!(reclaimed.claim_generation > first.claim_generation);
     runtime.block_on(worker.close()).expect("close SQL worker");
+    let mut connection = open(&directory);
+    let remaining: i64 =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = 'leased'")
+            .get_result::<CountRow>(&mut connection)
+            .expect("remaining leased population")
+            .count;
+    assert!(remaining >= EXPIRED_BACKLOG_COUNT - CLAIM_EXPIRY_BATCH_SIZE);
 }
 
 #[test]
@@ -651,9 +658,16 @@ fn capped_expiry_sweep_drains_multiple_pages() {
     let clock = Arc::new(TestClock::new(AFTER_LEASE));
     let worker = worker(&directory, &clock);
     let runtime = runtime();
-    let expired =
-        runtime.block_on(worker.expire_bus_leases(SWEEP_LIMIT)).expect("expire capped backlog");
-    assert_eq!(i64::from(expired), capped);
+    let mut expired = 0i64;
+    while expired < capped {
+        let page = runtime
+            .block_on(worker.expire_bus_leases(u32::MAX))
+            .expect("expire capped backlog page");
+        assert!(page > 0);
+        assert!(i64::from(page) <= CLAIM_EXPIRY_BATCH_SIZE);
+        expired += i64::from(page);
+    }
+    assert_eq!(expired, capped);
     runtime.block_on(worker.close()).expect("close SQL worker");
     let mut connection = open(&directory);
     let leased: i64 =
@@ -740,7 +754,7 @@ fn filesystem_classifier_fails_closed() {
     assert!(MACOS_FIXTURES.iter().any(|(_, _, expected)| !*expected));
     for (kind, expected) in LINUX_FIXTURES {
         assert_eq!(store::is_local_linux_filesystem(*kind), *expected);
-        let result = store::sql::network_mount::require_local_linux_filesystem(*kind);
+        let result = store::require_local_linux_filesystem(*kind);
         assert_eq!(result.is_ok(), *expected);
         if !expected {
             assert!(matches!(
@@ -751,7 +765,7 @@ fn filesystem_classifier_fails_closed() {
     }
     for (kind, local_flag, expected) in MACOS_FIXTURES {
         assert_eq!(store::is_local_macos_filesystem(kind, *local_flag), *expected);
-        let result = store::sql::network_mount::require_local_macos_filesystem(kind, *local_flag);
+        let result = store::require_local_macos_filesystem(kind, *local_flag);
         assert_eq!(result.is_ok(), *expected);
         if !expected {
             assert!(matches!(

@@ -53,10 +53,35 @@ const SQL_TYPE_STORAGE: [(&str, &str); 8] = [
 const NOT_NULL_FLAG: i32 = 1;
 const NO_KEY_POSITION: i32 = 0;
 const SINGLE_COLUMN_FOREIGN_KEY: usize = 1;
-const NON_JOINABLE_FOREIGN_KEYS: [(&str, &str, &str); 2] = [
-    ("bus_grants", "bus_principals", "recipient_id"),
-    ("bus_messages", "bus_messages", "parent_message_id"),
+const NON_JOINABLE_FOREIGN_KEYS: [NonJoinableForeignKey; 3] = [
+    NonJoinableForeignKey::SecondGrantPrincipal,
+    NonJoinableForeignKey::ParentMessageSelfReference,
+    NonJoinableForeignKey::MessageIdIsNotPrimaryKey,
 ];
+
+#[derive(Clone, Copy)]
+enum NonJoinableForeignKey {
+    SecondGrantPrincipal,
+    ParentMessageSelfReference,
+    MessageIdIsNotPrimaryKey,
+}
+
+impl NonJoinableForeignKey {
+    fn shape(self) -> JoinShape {
+        let (child_table, parent_table, child_column) = match self {
+            Self::SecondGrantPrincipal => ("bus_grants", "bus_principals", "recipient_id"),
+            Self::ParentMessageSelfReference => {
+                ("bus_messages", "bus_messages", "parent_message_id")
+            }
+            Self::MessageIdIsNotPrimaryKey => ("bus_deliveries", "bus_messages", "message_id"),
+        };
+        JoinShape {
+            child_table: child_table.to_owned(),
+            parent_table: parent_table.to_owned(),
+            child_column: child_column.to_owned(),
+        }
+    }
+}
 
 const UNSUPPORTED_COLUMN_ATTRIBUTE: &str =
     "column attributes such as #[sql_name] rename the SQL column; teach this parser first";
@@ -401,14 +426,8 @@ fn every_declared_join_and_migrated_foreign_key_agree() {
         catalogued.iter().flat_map(|table| introspected_joins(&mut connection, table)).collect();
     assert!(!migrated.is_empty(), "the applied migrations created no foreign key");
 
-    let non_joinable: BTreeSet<JoinShape> = NON_JOINABLE_FOREIGN_KEYS
-        .into_iter()
-        .map(|(child_table, parent_table, child_column)| JoinShape {
-            child_table: child_table.to_owned(),
-            parent_table: parent_table.to_owned(),
-            child_column: child_column.to_owned(),
-        })
-        .collect();
+    let non_joinable: BTreeSet<JoinShape> =
+        NON_JOINABLE_FOREIGN_KEYS.into_iter().map(NonJoinableForeignKey::shape).collect();
     assert_eq!(non_joinable.len(), NON_JOINABLE_FOREIGN_KEYS.len());
     assert!(migrated.len() > non_joinable.len());
     for key in &non_joinable {

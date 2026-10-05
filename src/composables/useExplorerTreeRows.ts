@@ -107,8 +107,9 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     const count = unavailable || loading ? null : sources.branches().length
     return {
       id: 'local', count, defaultExpanded: unavailable || count !== 0,
+      alwaysVisible: key => unavailable ? [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)] : [],
       body: key => {
-        if (unavailable) return [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)]
+        if (unavailable) return []
         if (loading) return [note(key, 'loading', 'status', EXPLORER_COPY.branchesLoading)]
         const rows = refTreeRows(sources.branches(), { scope: 'local', parentKey: key, depth: 0, strip: '', expansion: sources.expansion(), forceExpanded: hasQuery.value })
         return rows.length > 0 ? rows : [note(key, 'empty', 'muted', noMatchesOr(REPOSITORY_COPY.noBranches))]

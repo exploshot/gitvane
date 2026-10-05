@@ -69,13 +69,26 @@ describe('remote invalidation settles the connection pill', () => {
   it('settles pending branch and remote reads when the session disconnects', async () => {
     const { store } = setup()
     await flushPromises()
+    const generation = store.loadGeneration
     expect(store.branchesLoaded).toBe(false)
     expect(store.remoteEntriesLoaded).toBe(false)
     callback({ payload: disconnectedEvent() })
     await flushPromises()
+    expect(store.loadGeneration).toBeGreaterThan(generation)
     expect(store.loadState).toBe('ready')
     expect(store.branchLoadError?.code).toBe('repository_not_in_session')
     expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+  })
+
+  it('settles pending branch and remote reads when the event listener is unavailable', async () => {
+    mocks.listen.mockRejectedValueOnce(new Error('listener unavailable'))
+    const { store } = setup()
+    const generation = store.loadGeneration
+    await flushPromises()
+    expect(store.loadGeneration).toBeGreaterThan(generation)
+    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
+    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+    expect(store.refreshError?.code).toBe('repository_not_in_session')
   })
 
   it('shows syncing while the triggered refresh is in flight, then settles to connected once it resolves', async () => {

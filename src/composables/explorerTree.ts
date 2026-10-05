@@ -38,6 +38,7 @@ export interface ExplorerTreeSection {
   id: ExplorerSectionId
   count: number | null
   defaultExpanded: boolean
+  alwaysVisible?: (sectionKey: string) => ExplorerTreeRow[]
   body: (sectionKey: string) => ExplorerTreeRow[]
 }
 
@@ -133,7 +134,8 @@ export function assembleExplorerTree(sections: readonly ExplorerTreeSection[], e
     const key = explorerSectionKey(section.id)
     const expanded = expansion[key] ?? section.defaultExpanded
     const header: ExplorerTreeRow = { kind: 'section', key, parentKey: null, depth: 0, section: section.id, count: section.count, expanded }
-    return expanded ? [header, ...section.body(key)] : [header]
+    const alwaysVisible = section.alwaysVisible?.(key) ?? []
+    return expanded ? [header, ...alwaysVisible, ...section.body(key)] : [header, ...alwaysVisible]
   })
 }
 

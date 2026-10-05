@@ -345,6 +345,24 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
   })
 
+  it('keeps the Local unavailable note visible with a saved collapsed section', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const tabId = workspace.openRepositoryTab(REPO_PATH)
+    workspace.setExplorerExpansion(tabId, 'section:local', false)
+    const store = useRepositoryStore(pinia)
+    const tab = store.resolveTab(tabId)
+    expect(tab).not.toBeNull()
+    tab!.state.repoPath = REPO_PATH
+    tab!.state.loadState = 'ready'
+    tab!.state.branchesLoaded = false
+    tab!.state.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
+    const wrapper = mount(GcWorkspaceSidebar, { props: { now: NOW }, global: { plugins: [pinia] } })
+    await nextTick()
+    expect(wrapper.get(ui('explorer-local.toggle')).attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-tree-key="section:local/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
+  })
+
   it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', async () => {
     const { wrapper } = mountSidebar()
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRepositoryOpen)

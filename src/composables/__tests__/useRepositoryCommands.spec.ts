@@ -185,6 +185,19 @@ describe('repository commands', () => {
     expect(actions.remotes.value).toHaveLength(0)
     expect(actions.remotesLoading.value).toBe(false)
   })
+  it('settles remote loading and ignores its result after the repository read generation changes', async () => {
+    const { actions, repository } = setup()
+    let resolve!: (value: unknown) => void
+    mocks.listRemotes.mockImplementation(() => new Promise(done => { resolve = done }))
+    const pending = actions.loadRemotes()
+    repository.loadGeneration += 1
+    await nextTick()
+    expect(actions.remotesLoading.value).toBe(false)
+    resolve({ status: 'ok', data: [{ name: 'old-remote', sanitizedUrl: 'https://forge.example/old' }] })
+    await pending
+    expect(actions.remotes.value).toHaveLength(0)
+    expect(actions.remotesLoaded.value).toBe(false)
+  })
 })
 
 it('does not release a newer command lock when an old refresh settles after returning to a tab', async () => {

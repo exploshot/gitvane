@@ -54,9 +54,7 @@ interface TabController {
   notificationsUnavailable: () => void
 }
 
-// NGG-240: one controller per open tab, independent of which tab is active —
-// switching the active tab starts and stops nothing, and a background tab's
-// watch survives it becoming inactive.
+// see NGG-240
 function createTabController(
   store: RepositoryStore, tabId: TabId, listenerFailed: () => boolean,
   remoteConnections: RemoteConnectionsStore,
@@ -219,21 +217,27 @@ function createTabController(
           void poll('focus')
         } else {
           schedule()
-          // see NGG-244: settle syncing->connected once no immediate retry
-          // follows - success, failure or a deferred retry all settle it.
-          // settleSync only clears 'invalidated' - a later disconnect wins.
+          // see NGG-244
           if (remote && alive && path === repoPath.value) remoteConnections.settleSync(path)
         }
       }
     }
   }
-  function notificationsUnavailable(): void {
+  function settleUnavailable(message: string): void {
     const tab = store.resolveTab(tabId)
     if (tab !== null && isRemoteRepository(tab.state.repoPath)) {
-      tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable }
+      const unavailable: IpcError = { code: 'repository_not_in_session', message }
+      if (tab.state.branchLoadError?.code !== unavailable.code) {
+        tab.handles.loadGeneration += 1
+        tab.handles.remoteEntriesGeneration += 1
+      }
+      tab.state.branchLoadError = unavailable
+      tab.state.remoteEntriesError = unavailable
+      tab.state.refreshError = unavailable
       tab.state.refreshState = 'error'
     }
   }
+  function notificationsUnavailable(): void { settleUnavailable(REMOTE_REFRESH_COPY.unavailable) }
   function remoteEvent(value: RemoteRepositoryEvent): void {
     const path = repoPath.value
     if (!alive || path !== value.endpoint) return
@@ -252,14 +256,7 @@ function createTabController(
       pendingInvalidation = false
       generation += 1
       store.cancelRepositoryRefresh(tabId)
-      const tab = store.resolveTab(tabId)
-      if (tab !== null) {
-        const unavailable: IpcError = { code: 'repository_not_in_session', message: REMOTE_REFRESH_COPY.disconnected }
-        tab.state.branchLoadError = unavailable
-        tab.state.remoteEntriesError = unavailable
-        tab.state.refreshError = unavailable
-        tab.state.refreshState = 'error'
-      }
+      settleUnavailable(REMOTE_REFRESH_COPY.disconnected)
       return
     }
     if (closedEndpoint === path) return

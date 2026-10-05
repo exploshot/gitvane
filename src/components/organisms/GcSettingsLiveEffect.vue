@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY } from '@/constants/settings'
+import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
 import type { SettingsSection } from '@/constants/settings'
@@ -14,7 +15,12 @@ const { density, restoreSessionOnLaunch, savedWorkspaceTabCount, store, applicat
 const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
-const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
+const branchLabel = computed(() => repositoryBranchLabel(
+  repository.loadState === 'error' || repository.branchLoadError !== null,
+  repository.branchesLoaded,
+  repository.currentBranch?.name ?? null,
+  { unavailable: SETTINGS_ENGINE_COPY.repositoryUnavailable, loading: SETTINGS_ENGINE_COPY.branchLoading, detached: SETTINGS_ENGINE_COPY.detached },
+))
 const sessionEffect = computed(() => {
   if (!restoreSessionOnLaunch.value) return SETTINGS_DETAIL_COPY.sessionOffEffect
   if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffectUnavailable

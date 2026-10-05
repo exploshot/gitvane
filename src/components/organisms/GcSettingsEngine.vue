@@ -6,6 +6,7 @@ import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
+import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_OPTIONS, ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
@@ -22,8 +23,12 @@ const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
 const downloadTags = ref<boolean>(ENGINE_FETCH_DEFAULTS.downloadTags)
 
 const branchName = computed(() => repository.currentBranch?.name ?? null)
-const branchLabel = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null ? copy.repositoryUnavailable
-  : !repository.branchesLoaded ? copy.branchLoading : branchName.value ?? copy.detached)
+const branchLabel = computed(() => repositoryBranchLabel(
+  repository.loadState === 'error' || repository.branchLoadError !== null,
+  repository.branchesLoaded,
+  branchName.value,
+  { unavailable: copy.repositoryUnavailable, loading: copy.branchLoading, detached: copy.detached },
+))
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null || repository.remoteEntriesError !== null)
 const options = computed(() => [
   { value: '', label: copy.chooseRemote, disabled: true },

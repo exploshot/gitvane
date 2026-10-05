@@ -268,6 +268,10 @@ fn register_remote_transport(
     // own OpenSSH store; the app never wrote its own known_hosts.
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
+        resource_dir: app
+            .path()
+            .resource_dir()
+            .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
         artifacts: daemon_artifacts,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),

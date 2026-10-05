@@ -1,4 +1,5 @@
 use crate::remote_consent::DeploymentConsentToken;
+use crate::resource_bundle::VerifiedResourceBundle;
 use crate::ssh_capture;
 use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
@@ -37,11 +38,15 @@ const DISCOVER: &str = include_str!("staging_discover.sh");
 const UPLOAD: &str = include_str!("staging_upload.sh");
 const CLEANUP: &str = include_str!("staging_cleanup.sh");
 const PREPARE: &str = include_str!("staging_prepare.sh");
+const RESOURCE: &str = include_str!("staging_resource.sh");
+const DISCARD_PREPARED: &str = include_str!("staging_discard_prepared.sh");
+const RESOURCE_LIMIT: Duration = Duration::from_secs(600);
 const OWNER_GRACE: Duration = Duration::from_secs(5);
 const HOST_HEADER: &str = "GITVANE_HOST_V2";
 const HOST_FIELDS: usize = 7;
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
+const POLICY_REFUSAL_EXIT: i32 = 125;
 #[derive(Clone)]
 pub struct SshStagingConfig {
     pub ssh_binary: PathBuf,
@@ -109,6 +114,66 @@ impl StagedDaemon {
     }
     pub fn artifact(&self) -> Result<&VerifiedDaemonArtifact> {
         Ok(&self.lease.as_ref().ok_or(Error::SupervisorStopped)?.artifact)
+    }
+    pub(crate) async fn stage_resources(
+        &self,
+        bundle: VerifiedResourceBundle,
+        stop: Cancellation,
+    ) -> Result<()> {
+        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
+        for resource in bundle.into_files() {
+            let mut random = [0_u8; 16];
+            getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
+            let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+            let mut arguments = lease.capabilities.arguments();
+            arguments.extend([
+                lease.artifact.manifest().sha256().to_owned(),
+                resource.name.to_owned(),
+                resource.length.to_string(),
+                resource.digest,
+                nonce,
+            ]);
+            let capture = execute(
+                &lease.capabilities.trust,
+                RESOURCE,
+                &arguments,
+                Input::File(resource.file),
+                stop.clone(),
+                Phase::Upload,
+            )
+            .await?;
+            match capture.status {
+                Err(Error::Exited { code: Some(POLICY_REFUSAL_EXIT), .. }) => {
+                    return Err(Error::ResourceBundleUnavailable);
+                }
+                Err(error) => return Err(error),
+                Ok(()) if !capture.stdout.is_empty() => {
+                    return Err(Error::ResourceBundleUnavailable);
+                }
+                Ok(()) => {}
+            }
+        }
+        Ok(())
+    }
+    pub(crate) async fn discard_prepared(&self, runtime_directory: &str) -> Result<()> {
+        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
+        path(runtime_directory)?;
+        let mut arguments = lease.capabilities.arguments();
+        arguments.push(runtime_directory.to_owned());
+        let capture = execute(
+            &lease.capabilities.trust,
+            DISCARD_PREPARED,
+            &arguments,
+            Input::Empty,
+            Cancellation::default(),
+            Phase::Shutdown,
+        )
+        .await?;
+        capture.status?;
+        if !capture.stdout.is_empty() {
+            return Err(uncertain("unexpected_prepared_cleanup_output"));
+        }
+        Ok(())
     }
     pub async fn cleanup(mut self) -> Result<()> {
         let lease = self.lease.take().ok_or(Error::SupervisorStopped)?;
@@ -414,6 +479,13 @@ async fn execute(
     stop: Cancellation,
     phase: Phase,
 ) -> Result<Capture> {
+    let limit = if matches!(&payload, Input::File(_)) {
+        RESOURCE_LIMIT
+    } else if phase == Phase::Preparation {
+        PREPARATION_LIMIT
+    } else {
+        OPERATION_LIMIT
+    };
     let mut command = command(trust, script, arguments)?;
     let mut child = crate::ssh_spawn::spawn_with_retry_async(|| command.spawn())
         .await
@@ -435,11 +507,14 @@ async fn execute(
             Input::Empty => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
             Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
+            Input::File(file) => {
+                let mut file = tokio::fs::File::from_std(file.try_clone()?);
+                tokio::io::copy(&mut file, &mut input).await?;
+            }
         }
         input.shutdown().await
     });
     let mut writer_done = false;
-    let limit = if phase == Phase::Preparation { PREPARATION_LIMIT } else { OPERATION_LIMIT };
     let deadline = tokio::time::sleep(limit);
     tokio::pin!(deadline);
     let mut child_observed = false;
@@ -671,6 +746,7 @@ pub(crate) enum Input {
     Empty,
     Artifact(Arc<VerifiedDaemonArtifact>),
     Bootstrap(DaemonBootstrapFrame),
+    File(std::fs::File),
 }
 impl StagedDaemon {
     pub(crate) fn bootstrap_request(

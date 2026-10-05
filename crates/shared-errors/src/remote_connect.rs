@@ -23,6 +23,8 @@ pub enum RemoteConnectError {
     ConsentArtifactUnapproved,
     #[error("recorded deployment consent could not be read")]
     ConsentUnreadable,
+    #[error("remote guest resource bundle is unavailable or failed digest verification")]
+    ResourceBundleUnavailable,
     #[error("SSH configuration reported an invalid destination port: {source}")]
     InvalidSshPort {
         #[source]

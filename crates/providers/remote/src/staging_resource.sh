@@ -1,0 +1,61 @@
+digest_hex_bytes=64
+nonce_hex_bytes=32
+private_file_mode=384
+private_executable_mode=448
+[ "$#" = 9 ] || fail
+[ "$1" = "$arch" ] && [ "$2" = "$uid" ] && [ "$3" = "$home" ] && [ "$4" = "$runtime" ] || fail
+[ "${#5}" = "$digest_hex_bytes" ] || fail
+case "$5" in *[!0-9a-f]*|'') fail ;; esac
+case "$6" in
+    guest-image/kernel|guest-image/rootfs.img.gz|guest-image/manifest.json|sidecars/cloud-hypervisor|sidecars/virtiofsd|sidecars/manifest.json) ;;
+    *) fail ;;
+esac
+case "$7" in ''|*[!0-9]*) fail ;; esac
+[ "${#8}" = "$digest_hex_bytes" ] || fail
+case "$8" in *[!0-9a-f]*|'') fail ;; esac
+[ "${#9}" = "$nonce_hex_bytes" ] || fail
+case "$9" in *[!0-9a-f]*|'') fail ;; esac
+installed="$home/.gitvane/bin/$5"
+safe_path "$installed"
+private_directory "$home/.gitvane"
+private_directory "$home/.gitvane/bin"
+private_directory "$installed"
+case "$6" in guest-image/*) kind=guest-image ;; sidecars/*) kind=sidecars ;; esac
+directory="$installed/$kind"
+if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
+    if mkdir -m 700 -- "$directory"; then :; else private_directory "$directory"; fi
+fi
+private_directory "$directory"
+temporary="$installed/.resource-$9"
+(set -C; : > "$temporary") || fail
+trap 'rm -f -- "$temporary"' EXIT
+cat > "$temporary" || fail
+size=$(wc -c < "$temporary")
+[ "$size" -eq "$7" ] || fail
+case "$os" in
+    linux) checksum=$(sha256sum < "$temporary") ;;
+    macos) checksum=$(shasum -a 256 < "$temporary") ;;
+esac
+[ "$checksum" = "$8  -" ] || fail
+case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) chmod 700 -- "$temporary" || fail ;; esac
+destination="$installed/$6"
+if [ -e "$destination" ] || [ -L "$destination" ]; then
+    [ -f "$destination" ] || fail
+    metadata "$destination"
+    [ "$owner" = "$uid" ] && [ "$links" = 1 ] || fail
+    case "$6" in
+        sidecars/cloud-hypervisor|sidecars/virtiofsd) [ "$mode" -eq "$private_executable_mode" ] || fail ;;
+        *) [ "$mode" -eq "$private_file_mode" ] || fail ;;
+    esac
+    size=$(wc -c < "$destination")
+    [ "$size" -eq "$7" ] || fail
+    case "$os" in
+        linux) checksum=$(sha256sum < "$destination") ;;
+        macos) checksum=$(shasum -a 256 < "$destination") ;;
+    esac
+    [ "$checksum" = "$8  -" ] || fail
+else
+    ln -- "$temporary" "$destination" || fail
+fi
+rm -- "$temporary" || fail
+trap - EXIT

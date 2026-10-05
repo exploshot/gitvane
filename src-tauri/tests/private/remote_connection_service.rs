@@ -229,6 +229,7 @@ impl DaemonDeploymentConsent for GrantingDeploymentConsent {
 fn unpackaged_transport_config() -> RemoteTransportConfig {
     RemoteTransportConfig {
         known_hosts: PathBuf::from("/nonexistent/gitvane/remote_known_hosts"),
+        resource_dir: PathBuf::from("/nonexistent/gitvane/resources"),
         artifacts: Vec::new(),
         client_version: ProtocolText::try_from("0.1.0".to_owned()).unwrap(),
         limits: TransportLimits::default(),

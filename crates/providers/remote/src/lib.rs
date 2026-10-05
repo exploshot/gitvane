@@ -28,10 +28,12 @@ mod ssh_probe;
 pub use ssh_probe::{DaemonProbeState, SshProbeConfig, SshProbeResult, probe_daemon};
 
 mod daemon_artifact;
+mod resource_bundle;
 pub use daemon_artifact::{
     DAEMON_ARTIFACT_TARGETS, VerifiedDaemonArtifact, load_daemon_artifact_catalog,
     verify_daemon_artifact_bundle,
 };
+pub use resource_bundle::VerifiedResourceBundle;
 
 mod ssh_launcher;
 pub use ssh_launcher::{SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, SshLauncherOutput};
@@ -43,7 +45,9 @@ pub use ssh_staging::{
 };
 
 mod ssh_bootstrap;
-pub use ssh_bootstrap::{OwnedRemoteDaemon, deliver_owned, prepare_and_launch};
+pub use ssh_bootstrap::{
+    OwnedRemoteDaemon, deliver_owned, prepare_and_launch, prepare_and_launch_with_resources,
+};
 
 mod remote_consent;
 pub use remote_consent::{
@@ -53,6 +57,7 @@ pub use remote_consent::{
 mod ssh_connect;
 pub use ssh_connect::{
     OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, connect_owned_remote,
+    connect_owned_remote_with_resources,
 };
 
 mod ssh_capture;

@@ -15,7 +15,7 @@ serde_json = { workspace = true }
 getrandom = { workspace = true }
 futures-util = { workspace = true, features = ["sink"] }
 subtle = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt", "process"] }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt", "process", "fs"] }
 tokio-tungstenite = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 
@@ -25,3 +25,4 @@ syn = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 workspace-runtime = { workspace = true }
+flate2 = { workspace = true }

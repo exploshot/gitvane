@@ -4,7 +4,7 @@ use super::{
 };
 use providers_remote::{
     Cancellation, DaemonDeploymentConsent, SshConnectConfig, TransportLimits,
-    VerifiedDaemonArtifact, connect_owned_remote,
+    VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
@@ -215,6 +215,7 @@ impl Drop for CancelOnDrop {
 
 pub struct RemoteTransportConfig {
     pub known_hosts: PathBuf,
+    pub resource_dir: PathBuf,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
@@ -312,11 +313,12 @@ impl RemoteConnectionService {
             let registry = Arc::clone(&owned_registry);
             let runtime = owned_runtime.clone();
             Box::pin(async move {
-                let owned = connect_owned_remote::<RepositoryOperation, RepositoryResult>(
-                    config.resolve()?,
-                    intent,
-                )
-                .await?;
+                let owned =
+                    providers_remote::connect_owned_remote_with_resources::<
+                        RepositoryOperation,
+                        RepositoryResult,
+                    >(config.resolve()?, intent, config.resource_dir.clone())
+                    .await?;
                 let parts = owned.into_parts()?;
                 registry
                     .prepare(

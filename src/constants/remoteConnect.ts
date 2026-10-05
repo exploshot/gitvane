@@ -234,6 +234,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   artifactUnavailable: import.meta.env.DEV
     ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make daemon-bundle` to build one for local development."
     : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
+  resourceBundleUnavailable: 'The guest resource bundle is missing or failed verification, so contained tasks cannot run on this host.',
   preparationFailed: 'Preparing the remote daemon failed.',
   tunnelFailed: 'Could not open a tunnel to the host.',
   protocolFailed: 'The remote protocol handshake failed.',

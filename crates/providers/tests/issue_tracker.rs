@@ -106,7 +106,7 @@ fn issue_identity_and_project_cannot_be_substituted_by_server() {
 fn rejects_malformed_or_unsafe_optional_field_values_instead_of_silently_defaulting() {
     let cases = [
         json!([{"name": "State", "value": {"name": "Open", "color": {"background": "url(https://evil.example)"}}}]),
-        json!([{"name": "State", "value": {"name": "Open", "color": {"background": "#fff"}}}]),
+        json!([{"name": "State", "value": {"name": "Open", "color": {"background": "#ffff"}}}]),
         json!([{"name": "State", "value": []}]),
         json!([{"name": "Assignee", "value": null}, {"name": "Assignee", "value": null}]),
         json!([{"name": "Assignee", "value": [{"login": "alice"}, {"login": "alice"}]}]),

@@ -20,6 +20,18 @@ let
       cp gitvane-mcp-relay "$out/bin/"
     '';
   };
+  taskService = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "gitvane-task-service";
+    version = "1";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static ${./guest-task-service.c} -o gitvane-task-service
+    '';
+    installPhase = ''
+      mkdir -p "$out/bin"
+      cp gitvane-task-service "$out/bin/"
+    '';
+  };
   kernel = pkgs.linux.override {
     structuredExtraConfig = with lib.kernel; {
       DEVTMPFS = yes;
@@ -56,6 +68,7 @@ let
     { name = "claude-code"; package = claudeCode; }
     { name = "codex"; package = codex; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
+    { name = "gitvane-task-service"; package = taskService; }
   ];
   manifest = pkgs.writeText "guest-manifest.json" (builtins.toJSON {
     arch = system;
@@ -83,6 +96,7 @@ let
     ${busybox}/bin/mount -t tmpfs tmpfs /run
     ${busybox}/bin/mount -t tmpfs tmpfs /tmp
     ${busybox}/bin/mkdir -p /run/gitvane
+    ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
     export PATH=/bin
     exec ${busybox}/bin/init
@@ -110,14 +124,14 @@ with pathlib.Path(sys.argv[2]).open('rb') as kernel_artifact:
     manifest['kernelSha256'] = hashlib.file_digest(kernel_artifact, 'sha256').hexdigest()
 print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
-      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp
+      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree
       LC_ALL=C sort ${closure}/store-paths | while IFS= read -r storePath; do
         cp -a --no-preserve=ownership "$storePath" root/nix/store/
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::respawn:/bin/sh\n' > root/etc/inittab
+      printf '::once:/bin/gitvane-task-service\n' > root/etc/inittab
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/sh root/bin/sh
       ln -s ${busybox}/bin/cat root/bin/cat
@@ -128,6 +142,7 @@ PY
       ln -s ${claudeCode}/bin/claude root/bin/claude
       ln -s ${codex}/bin/codex root/bin/codex
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
+      ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
       find root -exec touch -h -d @${sourceDateEpoch} {} +
       bytes=$(du -sb root | cut -f1)
       blocks=$(( (bytes + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))

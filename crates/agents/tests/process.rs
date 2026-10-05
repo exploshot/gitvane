@@ -130,7 +130,11 @@ impl ContainedWorkerBackend for EscapedBackend {
         Ok(escaped_session_id())
     }
 
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         let session = EscapedSession {
             gate: Arc::clone(&self.gate),
             stopping: Arc::clone(&self.stopping),
@@ -139,11 +143,11 @@ impl ContainedWorkerBackend for EscapedBackend {
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
         Box::pin(async { Ok(escaped_report()) })
     }
 
-    fn force_stop(&self) -> Result<(), Error> {
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
         Ok(())
     }
 }

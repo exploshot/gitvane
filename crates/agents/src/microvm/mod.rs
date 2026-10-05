@@ -7,3 +7,4 @@ pub mod overlay;
 pub mod protocol;
 pub mod session;
 pub mod share;
+pub mod task_protocol;

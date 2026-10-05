@@ -28,6 +28,7 @@ use agents::microvm::session::{
     ResourceLimits, SelectedCliProfile, SessionArtifacts, SessionBackend, SessionCapacity,
     SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
 };
+use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
     GuestMcpAdmission, GuestTask, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence,
@@ -248,7 +249,11 @@ impl ContainedWorkerBackend for FakeContainedBackend {
         Ok(session_id())
     }
 
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         self.started.store(true, Ordering::Release);
         let session = self.session.lock().expect("session lock").take();
         Box::pin(async move {
@@ -260,11 +265,11 @@ impl ContainedWorkerBackend for FakeContainedBackend {
         })
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
         Box::pin(async { Ok(clean_contained_report()) })
     }
 
-    fn force_stop(&self) -> Result<()> {
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<()> {
         self.forced.store(true, Ordering::Release);
         Ok(())
     }
@@ -349,6 +354,140 @@ fn contained_timing() -> WorkerTiming {
     WorkerTiming { ttl: CONTAINED_RUNTIME, heartbeat_interval: CONTAINED_HEARTBEAT }
 }
 
+const GUEST_ACK: &[u8] = b"ACK1";
+const GUEST_EXIT_WITH_RESIDUE: [u8; 6] = [3, 0, 0, 0, 0, 1];
+
+fn guest_frame(payload: &[u8]) -> Vec<u8> {
+    let mut frame =
+        u32::try_from(payload.len()).expect("guest frame length").to_be_bytes().to_vec();
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn guest_channel() -> Cursor<Vec<u8>> {
+    let mut frames = guest_frame(GUEST_ACK);
+    frames.extend_from_slice(&guest_frame(&GUEST_EXIT_WITH_RESIDUE));
+    Cursor::new(frames)
+}
+
+struct ProtocolContainedSession {
+    protocol: GuestTaskProtocol,
+    channel: Cursor<Vec<u8>>,
+    request: Vec<u8>,
+    ack_gate: Option<Arc<Notify>>,
+    stop_gate: Option<Arc<Notify>>,
+    acknowledging: Arc<AtomicBool>,
+    executing: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
+    descendant: Option<Arc<FakeDescendant>>,
+    report: TeardownReport,
+}
+
+impl ContainedWorkerSession for ProtocolContainedSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        session_id()
+    }
+
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async move {
+            write_request(&mut self.request, task)?;
+            self.acknowledging.store(true, Ordering::Release);
+            if let Some(gate) = &self.ack_gate {
+                gate.notified().await;
+            }
+            self.protocol.acknowledge(&mut self.channel)
+        })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async move {
+            self.executing.store(true, Ordering::Release);
+            let (event, residue) = self.protocol.next(&mut self.channel)?;
+            assert!(residue);
+            Ok(Some(event))
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stopping.store(true, Ordering::Release);
+        let gate = self.stop_gate.clone();
+        let descendant = self.descendant.clone();
+        let report = self.report.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+            if let Some(descendant) = descendant {
+                descendant.stop();
+            }
+            Ok(report)
+        })
+    }
+}
+
+struct ProtocolContainedBackend {
+    session: Mutex<Option<ProtocolContainedSession>>,
+}
+
+impl ContainedWorkerBackend for ProtocolContainedBackend {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
+        agents::microvm::task_protocol::supported(task).map(|_| ()).map_err(WorkerError::Operation)
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId> {
+        Ok(session_id())
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session = self.session.lock().expect("protocol session").take();
+        Box::pin(async move {
+            let session = session.ok_or(Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })?;
+            Ok(Box::new(session) as Box<dyn ContainedWorkerSession>)
+        })
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_contained_report()) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn protocol_backend(
+    ack_gate: Option<Arc<Notify>>,
+    stop_gate: Option<Arc<Notify>>,
+    descendant: Option<Arc<FakeDescendant>>,
+    report: TeardownReport,
+) -> (Arc<dyn ContainedWorkerBackend>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let acknowledging = Arc::new(AtomicBool::new(false));
+    let executing = Arc::new(AtomicBool::new(false));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(ProtocolContainedBackend {
+        session: Mutex::new(Some(ProtocolContainedSession {
+            protocol: GuestTaskProtocol::new(),
+            channel: guest_channel(),
+            request: Vec::new(),
+            ack_gate,
+            stop_gate,
+            acknowledging: Arc::clone(&acknowledging),
+            executing: Arc::clone(&executing),
+            stopping: Arc::clone(&stopping),
+            descendant,
+            report,
+        })),
+    });
+    (backend, acknowledging, executing, stopping)
+}
+
 struct HangingStartBackend {
     cleanup: Arc<AtomicBool>,
     forced: Arc<AtomicBool>,
@@ -365,7 +504,11 @@ impl ContainedWorkerBackend for HangingStartBackend {
         Ok(session_id())
     }
 
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         if self.start_error {
             Box::pin(async {
                 Err(Error::MicroVmRefused {
@@ -378,7 +521,7 @@ impl ContainedWorkerBackend for HangingStartBackend {
         }
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
         self.cleanup.store(true, Ordering::Release);
         if self.teardown_fails {
             Box::pin(async {
@@ -392,7 +535,7 @@ impl ContainedWorkerBackend for HangingStartBackend {
         }
     }
 
-    fn force_stop(&self) -> Result<()> {
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<()> {
         self.forced.store(true, Ordering::Release);
         Ok(())
     }
@@ -473,7 +616,7 @@ async fn vm_start_error_forces_stop_and_quarantines_after_failed_teardown() {
 }
 
 #[tokio::test]
-async fn native_guest_task_requires_ack_before_execution() {
+async fn fake_guest_acknowledgement_timeout_stops_and_quarantines() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
@@ -542,11 +685,11 @@ async fn unavailable_vm_refuses_before_spawn() {
     assert!(matches!(result, Err(WorkerError::Operation(Error::MicroVmRefused { .. }))));
     assert!(!started.load(Ordering::Acquire));
     assert_eq!(service.snapshot().expect("leases").len(), 0);
-    let native: Arc<dyn ContainedWorkerBackend> = Arc::new(MicroVmWorkerBackend);
+    let native: Arc<dyn ContainedWorkerBackend> = Arc::new(MicroVmWorkerBackend::unavailable());
     assert!(matches!(
         native.preflight(&contained_task()),
         Err(WorkerError::Operation(Error::MicroVmRefused {
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::InsufficientIsolation,
             ..
         }))
     ));
@@ -663,7 +806,7 @@ async fn empty_frame_limit_evidence_reaches_contained_worker_output() {
 }
 
 #[tokio::test]
-async fn native_guest_setsid_descendant_blocks_release_until_vm_stop() {
+async fn fake_setsid_descendant_blocks_release_until_vm_stop() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
@@ -726,7 +869,7 @@ async fn native_guest_setsid_descendant_blocks_release_until_vm_stop() {
 }
 
 #[tokio::test]
-async fn uncertain_native_stop_quarantines_lease() {
+async fn fake_teardown_residue_quarantines() {
     let fixture = Fixture::new(None);
     let (service, worktree) = contained_service(&fixture);
     let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
@@ -752,6 +895,122 @@ async fn uncertain_native_stop_quarantines_lease() {
     )
     .expect("start");
     let error = worker.wait().await.expect_err("teardown refused");
+    assert!(matches!(error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Quarantined);
+}
+
+#[tokio::test]
+async fn native_guest_task_requires_ack_before_execution() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let gate = Arc::new(Notify::new());
+    let (backend, acknowledging, executing, _) =
+        protocol_backend(Some(Arc::clone(&gate)), None, None, clean_contained_report());
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start protocol task");
+    tokio::time::timeout(CONTAINED_WAIT, async {
+        while !acknowledging.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("acknowledgement entered");
+    assert!(!executing.load(Ordering::Acquire));
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Active);
+    gate.notify_one();
+    worker.wait_started(CONTAINED_WAIT).expect("guest acknowledgement");
+    assert_eq!(worker.wait().await.expect("protocol worker"), WorkerOutcome::Exited { code: 0 });
+    assert!(executing.load(Ordering::Acquire));
+    let mut invalid = Cursor::new(guest_frame(b"NOPE"));
+    assert!(matches!(
+        GuestTaskProtocol::new().acknowledge(&mut invalid),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+}
+
+#[tokio::test]
+async fn native_guest_setsid_descendant_blocks_release_until_vm_stop() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let mut command = Command::new(DESCENDANT_COMMAND);
+    command.arg(DESCENDANT_SECONDS);
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    }
+    let descendant =
+        Arc::new(FakeDescendant { child: Mutex::new(command.spawn().expect("setsid descendant")) });
+    let gate = Arc::new(Notify::new());
+    let (backend, _, _, stopping) = protocol_backend(
+        None,
+        Some(Arc::clone(&gate)),
+        Some(Arc::clone(&descendant)),
+        clean_contained_report(),
+    );
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start protocol task");
+    tokio::time::timeout(CONTAINED_WAIT, async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("stop entered");
+    let leases = service.snapshot().expect("leases");
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].status, LeaseStatus::Active);
+    assert!(descendant.running());
+    gate.notify_one();
+    assert_eq!(worker.wait().await.expect("protocol worker"), WorkerOutcome::Exited { code: 0 });
+    assert!(!descendant.running());
+}
+
+#[tokio::test]
+async fn uncertain_native_stop_quarantines_lease() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let mut report = clean_contained_report();
+    report.guest_stopped = false;
+    report.residue.push(TeardownResidue {
+        kind: ResidueKind::VmProcess,
+        identifier: session_id().as_str().to_owned(),
+    });
+    let (backend, _, _, _) = protocol_backend(None, None, None, report);
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&service),
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task(),
+        backend,
+    )
+    .expect("start protocol task");
+    let error = worker.wait().await.expect_err("uncertain stop");
     assert!(matches!(error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);

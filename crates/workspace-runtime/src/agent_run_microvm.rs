@@ -1,7 +1,9 @@
+use agents::ContainedWorkerBackend;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::session::{
-    GuestTransport, MicroVmRunner, NativeGuestTransport, NativeSessionBackend, ResourceLimits,
-    SessionArtifacts, SessionGateway, SessionServices, SqlSessionRecords, SystemSessionClock,
+    GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
+    NativeSessionBackend, ResourceLimits, SessionArtifacts, SessionGateway, SessionServices,
+    SqlSessionRecords, SystemSessionClock,
 };
 use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open};
@@ -64,6 +66,16 @@ pub struct MicroVmBundle {
 }
 
 impl MicroVmBundle {
+    pub fn worker_backend(&self) -> Result<Arc<dyn ContainedWorkerBackend>> {
+        Ok(Arc::new(MicroVmWorkerBackend::new(
+            self.architecture,
+            self.manifest_digest.clone(),
+            self.artifacts.clone(),
+            self.scratch_root.clone(),
+            self.limits,
+        )?))
+    }
+
     pub fn locate(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));

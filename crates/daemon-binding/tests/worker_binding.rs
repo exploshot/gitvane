@@ -1,11 +1,13 @@
 #![cfg(unix)]
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask, LeaseClock,
     LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
@@ -72,6 +74,13 @@ const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
 const FAKE_VM_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const GUEST_ACK: &[u8] = b"ACK1";
+
+fn guest_ack_channel() -> Cursor<Vec<u8>> {
+    let mut bytes = u32::try_from(GUEST_ACK.len()).expect("ack length").to_be_bytes().to_vec();
+    bytes.extend_from_slice(GUEST_ACK);
+    Cursor::new(bytes)
+}
 
 fn fake_vm_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(FAKE_VM_ID.to_owned()).expect("session id")
@@ -96,6 +105,9 @@ struct DelayedVmBackend {
 struct DelayedVmSession {
     gate: Arc<Notify>,
     stopping: Arc<AtomicBool>,
+    protocol: GuestTaskProtocol,
+    channel: Cursor<Vec<u8>>,
+    request: Vec<u8>,
 }
 
 impl ContainedWorkerSession for DelayedVmSession {
@@ -103,8 +115,11 @@ impl ContainedWorkerSession for DelayedVmSession {
         fake_vm_id()
     }
 
-    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async move {
+            write_request(&mut self.request, task)?;
+            self.protocol.acknowledge(&mut self.channel)
+        })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
@@ -130,17 +145,26 @@ impl ContainedWorkerBackend for DelayedVmBackend {
         Ok(fake_vm_id())
     }
 
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
-        let session =
-            DelayedVmSession { gate: Arc::clone(&self.gate), stopping: Arc::clone(&self.stopping) };
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session = DelayedVmSession {
+            gate: Arc::clone(&self.gate),
+            stopping: Arc::clone(&self.stopping),
+            protocol: GuestTaskProtocol::new(),
+            channel: guest_ack_channel(),
+            request: Vec::new(),
+        };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
         Box::pin(async { Ok(clean_vm_report()) })
     }
 
-    fn force_stop(&self) -> Result<(), Error> {
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
         Ok(())
     }
 }

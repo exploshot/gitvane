@@ -16,6 +16,7 @@ use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION, Remot
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
@@ -42,6 +43,28 @@ const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
+const WORKER_IMAGE_UNAVAILABLE: &str = "worker microVM unavailable";
+
+fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBackend> {
+    let configured = std::env::current_exe()
+        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+        .and_then(|executable| {
+            let resources =
+                executable.parent().ok_or_else(|| shared_errors::Error::MicroVmRefused {
+                    stage: shared_errors::MicroVmStage::Artifact,
+                    reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+                })?;
+            workspace_runtime::agent_run_microvm::MicroVmBundle::locate(resources, config_directory)
+                .and_then(|bundle| bundle.worker_backend())
+        });
+    match configured {
+        Ok(backend) => backend,
+        Err(error) => {
+            eprintln!("{WORKER_IMAGE_UNAVAILABLE}: {error}");
+            Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable())
+        }
+    }
+}
 
 fn main() {
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
@@ -115,8 +138,8 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
         let credentials = Arc::new(host_transport::prepare()?);
-        let workers = worker_catalog::host()?
-            .with_contained_backend(Arc::new(agents::microvm::session::MicroVmWorkerBackend));
+        let workers =
+            worker_catalog::host()?.with_contained_backend(worker_backend(&runtime.config.path));
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

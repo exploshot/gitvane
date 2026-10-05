@@ -96,6 +96,7 @@ const WORKER_AGENT: &str = "remote-worker";
 const WORKER_LAUNCH_OPERATION: &str = "remote_worker_launch";
 const WORKER_OWNER_PREFIX: &str = "remote";
 const SHARED_LEASE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+const CONTAINED_LAUNCH_ACK_WAIT: Duration = Duration::from_secs(45);
 
 const OWNER_SEPARATOR: char = ':';
 
@@ -262,6 +263,14 @@ enum WorkerExecution {
 }
 
 impl WorkerExecution {
+    fn wait_started(&self, deadline: Duration) -> std::result::Result<(), WorkerError> {
+        match self {
+            Self::Contained(worker) => worker.wait_started(deadline),
+            #[cfg(feature = "test-support")]
+            Self::Direct(_) => Ok(()),
+        }
+    }
+
     fn id(&self) -> agents::LeaseId {
         match self {
             Self::Contained(worker) => worker.id(),
@@ -1113,6 +1122,7 @@ impl DaemonReadBinding {
                 activation: stream.as_ref().map(|_| activate),
             },
         );
+        let readiness = Arc::clone(&process);
         let forwarder = Forwarder {
             bound: bound.clone(),
             grant_id: grant_id.clone(),
@@ -1129,7 +1139,17 @@ impl DaemonReadBinding {
         };
         let lifecycle = Arc::clone(&self.lifecycle);
         runtime.spawn(forward(forwarder, lifecycle));
-        lease
+        drop(workers);
+        let lease = lease?;
+        if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
+            readiness.cancel();
+            let mut workers = lock(&bound.session.workers)?;
+            if let Some(entry) = workers.get_mut(&key) {
+                entry.activation = None;
+            }
+            return Err(worker_error(error));
+        }
+        Ok(lease)
     }
 
     fn worker_repository_lease(

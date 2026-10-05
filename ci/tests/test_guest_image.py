@@ -28,10 +28,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
         source = DEFINITION.read_text()
         package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; \}', source)
         self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 7)
+        self.assertEqual(len(package_names), 8)
         self.assertEqual(set(package_names),
                          {'busybox', 'git', 'nodejs', 'python3', 'claude-code',
-                          'codex', 'gitvane-mcp-relay'})
+                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service'})
         manifest = source.split('manifest = pkgs.writeText', 1)[1].split('closure =', 1)[0]
         self.assertGreater(len(manifest), 0)
         for field in ('arch = system;', 'kernel = {', 'version = kernel.version;',

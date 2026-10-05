@@ -21,6 +21,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 112),
     'git-engine': ('git_engine_integration', 1954),
+    'agents': ('agents_integration', 109),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 735),
     'ngg': ('ngg_integration', 443),
@@ -60,6 +61,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agents': 'fb1f866ba9eefd955248cbe38ea151404acfc8497a32bcb68f79761abede76dd',
     'git-engine': '62efc0239f42ee2bfe821111c36d95906d45cad753aa86d1c4966d55555c0be3',
+    'agents': 'b6d0feff400741ee871e2f450bcb5048d663138ec1b1cac06678c7cda2549d31',
     'ngg': 'badeeb63747dd602bd6be97cd98f514a9bb01d415a6390ba7f6eb21cbc130b0d',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'd9469aa8b1c687acb81ba59913d2e464a1891a9c2031317b44f33f91782457d9',

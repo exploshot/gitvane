@@ -154,7 +154,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 18)
+        self.assertEqual(discovered.call_count, 19)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('agents', 'agents_integration', 132),

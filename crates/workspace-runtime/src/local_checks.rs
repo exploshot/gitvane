@@ -323,16 +323,19 @@ async fn execute_in_worktree(
         excerpt
     });
     let waited = process.wait().await;
+    let excerpt = drain.await.map_err(|error| Error::Ipc { detail: error.to_string() })?;
     if let Err(error) = &waited {
-        return match teardown_error(&error.error) {
-            Some(teardown) => Err(teardown),
-            None => Err(Error::MicroVmRefused {
+        if let Some(teardown) = teardown_error(&error.error) {
+            return Err(teardown);
+        }
+        if !service.snapshot().map_err(worker_error)?.is_empty() {
+            return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Stop,
                 reason: MicroVmRefusal::InsufficientIsolation,
-            }),
-        };
+            });
+        }
+        return Ok(launch_failed(definition.name.clone(), &error.to_string()));
     }
-    let excerpt = drain.await.map_err(|error| Error::Ipc { detail: error.to_string() })?;
     let status = classify_wait(waited);
     Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt })
 }

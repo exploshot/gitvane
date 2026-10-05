@@ -1,11 +1,13 @@
 #![cfg(unix)]
 
+use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask, LeaseService,
     SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_process,
 };
 use std::fs;
+use std::io::Cursor;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -18,7 +20,7 @@ use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::WorkerProcessWaitError;
 use shared_errors::{Error, WorkerError};
 use shared_errors::{MicroVmSessionId, WorkerResult};
-use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
+use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
 use tokio::sync::Notify;
@@ -53,6 +55,20 @@ const FAKE_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const DESCENDANT_PROGRAM: &str = "/bin/sleep";
 const DESCENDANT_SECONDS: &str = "30";
 const FAKE_STOP_WAIT: Duration = Duration::from_secs(5);
+const GUEST_ACK: &[u8] = b"ACK1";
+const GUEST_EXIT_WITH_RESIDUE: [u8; 6] = [3, 0, 0, 0, 0, 1];
+
+fn guest_frame(payload: &[u8]) -> Vec<u8> {
+    let mut frame = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn guest_channel() -> Cursor<Vec<u8>> {
+    let mut bytes = guest_frame(GUEST_ACK);
+    bytes.extend_from_slice(&guest_frame(&GUEST_EXIT_WITH_RESIDUE));
+    Cursor::new(bytes)
+}
 
 fn fake_session_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(FAKE_SESSION_ID.to_owned()).expect("session id")
@@ -79,6 +95,9 @@ struct DelayedCheckSession {
     gate: Arc<Notify>,
     stopping: Arc<AtomicBool>,
     descendant: Arc<Mutex<Child>>,
+    protocol: GuestTaskProtocol,
+    channel: Cursor<Vec<u8>>,
+    request: Vec<u8>,
 }
 
 impl ContainedWorkerSession for DelayedCheckSession {
@@ -86,13 +105,18 @@ impl ContainedWorkerSession for DelayedCheckSession {
         fake_session_id()
     }
 
-    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async move {
+            write_request(&mut self.request, task)?;
+            self.protocol.acknowledge(&mut self.channel)
+        })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
-        Box::pin(async {
-            Ok(Some(SessionEvent::Exited { sequence: 1, outcome: GuestExit::Code { code: 0 } }))
+        Box::pin(async move {
+            let (event, residue) = self.protocol.next(&mut self.channel)?;
+            assert!(residue);
+            Ok(Some(event))
         })
     }
 
@@ -120,20 +144,85 @@ impl ContainedWorkerBackend for DelayedCheckBackend {
         Ok(fake_session_id())
     }
 
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         let session = DelayedCheckSession {
             gate: Arc::clone(&self.gate),
             stopping: Arc::clone(&self.stopping),
             descendant: Arc::clone(&self.descendant),
+            protocol: GuestTaskProtocol::new(),
+            channel: guest_channel(),
+            request: Vec::new(),
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
 
-    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport> {
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
         Box::pin(async { Ok(clean_report()) })
     }
 
-    fn force_stop(&self) -> Result<(), Error> {
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+struct RejectedAckBackend;
+
+struct RejectedAckSession;
+
+impl ContainedWorkerSession for RejectedAckSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        fake_session_id()
+    }
+
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
+        Box::pin(async {
+            let mut channel = Cursor::new(guest_frame(b"NOPE"));
+            GuestTaskProtocol::new().acknowledge(&mut channel)
+        })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async {
+            Err(Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Stream,
+                reason: shared_errors::MicroVmRefusal::InvalidGuestProtocol,
+            })
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_report()) })
+    }
+}
+
+impl ContainedWorkerBackend for RejectedAckBackend {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
+        agents::microvm::task_protocol::encode_request(task)
+            .map(|_| ())
+            .map_err(WorkerError::Operation)
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(fake_session_id())
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        Box::pin(async { Ok(Box::new(RejectedAckSession) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_report()) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
         Ok(())
     }
 }
@@ -323,6 +412,17 @@ async fn configured_checks_refuse_without_a_contained_vm() {
     assert_eq!(second.checks.len(), 1, "second check population");
     assert!(matches!(second.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
     assert_eq!(second.verdict, LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] });
+    let rejected = run_local_check_suite_with_backend(
+        path,
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("guest-ack", "exit 0", 10)],
+        Some(Arc::new(RejectedAckBackend)),
+    )
+    .await
+    .expect("rejected acknowledgement run");
+    assert_eq!(rejected.checks.len(), 1);
+    assert!(matches!(rejected.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
     fixture.assert_untouched_and_cleaned();
 }
 

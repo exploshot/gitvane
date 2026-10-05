@@ -30,7 +30,7 @@ use std::pin::Pin;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, OwnedPermit, Receiver, Sender, error::TrySendError};
@@ -92,6 +92,31 @@ pub struct GuestTask {
     launch: WorkerProcessLaunch,
 }
 
+pub struct ContainedVmLaunch {
+    worktree: PathBuf,
+    common: PathBuf,
+    directory: Arc<File>,
+    fence: u64,
+}
+
+impl ContainedVmLaunch {
+    pub fn worktree(&self) -> &Path {
+        &self.worktree
+    }
+
+    pub fn common(&self) -> &Path {
+        &self.common
+    }
+
+    pub fn directory(&self) -> &File {
+        &self.directory
+    }
+
+    pub fn fence(&self) -> u64 {
+        self.fence
+    }
+}
+
 pub type ContainedFuture<'a, T> =
     Pin<Box<dyn Future<Output = shared_errors::Result<T>> + Send + 'a>>;
 
@@ -124,17 +149,37 @@ pub trait ContainedWorkerSession: Send {
 pub trait ContainedWorkerBackend: Send + Sync {
     fn preflight(&self, task: &GuestTask) -> WorkerResult<()>;
     fn session_id(&self) -> shared_errors::Result<MicroVmSessionId>;
-    fn start(&self) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>>;
-    fn stop_start(&self) -> ContainedFuture<'_, TeardownReport>;
-    fn force_stop(&self) -> shared_errors::Result<()>;
+    fn start(
+        &self,
+        id: MicroVmSessionId,
+        launch: ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>>;
+    fn stop_start(&self, id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport>;
+    fn force_stop(&self, id: &MicroVmSessionId) -> shared_errors::Result<()>;
 }
 
 pub struct OwnedContainedWorker {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
+    started: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl OwnedContainedWorker {
+    pub fn wait_started(&self, deadline: Duration) -> WorkerResult<()> {
+        let receiver = self
+            .started
+            .lock()
+            .map_err(|_| WorkerError::JoinFailed)?
+            .take()
+            .ok_or(WorkerError::AlreadyObserved)?;
+        receiver.recv_timeout(deadline).map_err(|_| {
+            WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })
+        })
+    }
+
     pub fn id(&self) -> LeaseId {
         self.worker.id()
     }
@@ -166,6 +211,9 @@ pub fn start_owned_contained_worker(
     backend: Arc<dyn ContainedWorkerBackend>,
 ) -> WorkerResult<(OwnedContainedWorker, WorkerOutputReceiver)> {
     backend.preflight(&task)?;
+    let launch_path = worktree.canonical_path().to_path_buf();
+    let launch_common = worktree.common_repository_path().to_path_buf();
+    let launch_directory = worktree.directory();
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
         WorkerError::Operation(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
@@ -173,6 +221,7 @@ pub fn start_owned_contained_worker(
         })
     })?;
     let (sender, receiver) = mpsc::channel(task.limits().output_updates);
+    let (started_sender, started_receiver) = sync_channel(1);
     let terminal = reserve(&sender)?;
     let outcome = Arc::new(OnceLock::new());
     let recorded = Arc::clone(&outcome);
@@ -183,14 +232,30 @@ pub fn start_owned_contained_worker(
         owner,
         task_name,
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
-        move |context| contained_run(context, task, backend, runtime, sender, recorded),
+        move |context| {
+            contained_run(
+                context,
+                task,
+                backend,
+                runtime,
+                sender,
+                recorded,
+                launch_path,
+                launch_common,
+                launch_directory,
+                started_sender,
+            )
+        },
         move || {
             if let Some(outcome) = finished.get() {
                 let _sent = terminal.send(WorkerOutputUpdate::Finished { outcome: *outcome });
             }
         },
     )?;
-    Ok((OwnedContainedWorker { worker, outcome }, receiver))
+    Ok((
+        OwnedContainedWorker { worker, outcome, started: Mutex::new(Some(started_receiver)) },
+        receiver,
+    ))
 }
 
 fn contained_run(
@@ -200,9 +265,24 @@ fn contained_run(
     runtime: tokio::runtime::Handle,
     sender: Sender<WorkerOutputUpdate>,
     outcome: Arc<OnceLock<WorkerOutcome>>,
+    launch_path: PathBuf,
+    launch_common: PathBuf,
+    launch_directory: Arc<File>,
+    started_sender: std::sync::mpsc::SyncSender<()>,
 ) -> WorkerResult<()> {
     match catch_unwind(AssertUnwindSafe(|| {
-        contained_run_inner(&context, task, backend, runtime, sender, outcome)
+        contained_run_inner(
+            &context,
+            task,
+            backend,
+            runtime,
+            sender,
+            outcome,
+            launch_path,
+            launch_common,
+            launch_directory,
+            started_sender,
+        )
     })) {
         Ok(result) => result,
         Err(_) => {
@@ -235,6 +315,10 @@ fn contained_run_inner(
     runtime: tokio::runtime::Handle,
     sender: Sender<WorkerOutputUpdate>,
     outcome: Arc<OnceLock<WorkerOutcome>>,
+    launch_path: PathBuf,
+    launch_common: PathBuf,
+    launch_directory: Arc<File>,
+    started_sender: std::sync::mpsc::SyncSender<()>,
 ) -> WorkerResult<()> {
     let mut permit = ContainedMutationGuard {
         context,
@@ -242,10 +326,16 @@ fn contained_run_inner(
         teardown_verified: false,
     };
     let id = backend.session_id().map_err(WorkerError::Operation)?;
+    let launch = ContainedVmLaunch {
+        worktree: launch_path,
+        common: launch_common,
+        directory: launch_directory,
+        fence: permit._permit.fence(),
+    };
     let start = runtime.block_on(async {
         tokio::time::timeout(
             task.limits().max_runtime.min(CONTAINED_VM_START_DEADLINE),
-            backend.start(),
+            backend.start(id.clone(), launch),
         )
         .await
     });
@@ -266,7 +356,7 @@ fn contained_run_inner(
             task.limits().drain_deadline,
             &*backend,
             &id,
-            backend.stop_start(),
+            backend.stop_start(id.clone()),
         )?;
         permit.teardown_verified = true;
         return Err(error);
@@ -301,6 +391,11 @@ fn contained_run_inner(
         };
     }
     let mut observed = None;
+    if result.is_ok() {
+        if started_sender.send(()).is_err() {
+            result = Err(WorkerError::Cancelled);
+        }
+    }
     if result.is_ok() {
         result = contained_events(context, &task, &runtime, &sender, &mut *session)
             .map(|exit| observed = Some(exit));
@@ -356,7 +451,7 @@ fn contained_teardown(
         Ok(Err(Error::MicroVmTeardown { residue, .. })) => residue,
         Ok(Err(_)) | Err(_) => Vec::new(),
     };
-    let force_result = backend.force_stop();
+    let force_result = backend.force_stop(id);
     let mut residue = residue;
     if residue.is_empty() || force_result.is_err() {
         residue.push(TeardownResidue {

@@ -1,0 +1,240 @@
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
+
+use crate::{GuestTask, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT};
+
+const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
+const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
+const HEADER_BYTES: usize = 11;
+const PREFIX_BYTES: usize = 4;
+const FIELD_PREFIX_BYTES: usize = 2;
+const MAX_REQUEST_BYTES: usize = 512 * 1024;
+const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
+const MAX_VALUE_BYTES: usize = 4096;
+const MAX_INPUT_BYTES: usize = 256 * 1024;
+const EXIT_BYTES: usize = 6;
+const STDOUT_KIND: u8 = 1;
+const STDERR_KIND: u8 = 2;
+const EXIT_KIND: u8 = 3;
+const TRUNCATED_KIND: u8 = 4;
+const TRUNCATED_BYTES: usize = 9;
+const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const COMMANDS: [&str; 7] =
+    ["/bin/cat", "/bin/claude", "/bin/codex", "/bin/git", "/bin/node", "/bin/python3", "/bin/sh"];
+
+pub struct GuestTaskProtocol {
+    sequence: u64,
+    output_bytes: usize,
+}
+
+impl GuestTaskProtocol {
+    pub fn new() -> Self {
+        Self { sequence: 0, output_bytes: 0 }
+    }
+
+    pub fn acknowledge(&mut self, stream: &mut impl Read) -> Result<()> {
+        let reply = read_frame(stream, ACKNOWLEDGEMENT.len())
+            .map_err(|_| invalid(MicroVmStage::Handshake))?;
+        if reply != ACKNOWLEDGEMENT {
+            return Err(invalid(MicroVmStage::Handshake));
+        }
+        Ok(())
+    }
+
+    pub fn next(&mut self, stream: &mut impl Read) -> Result<(SessionEvent, bool)> {
+        let frame = read_event_frame(stream)?;
+        self.decode_event(&frame)
+    }
+
+    pub fn decode_event(&mut self, frame: &[u8]) -> Result<(SessionEvent, bool)> {
+        self.sequence =
+            self.sequence.checked_add(1).ok_or_else(|| invalid(MicroVmStage::Stream))?;
+        let kind = *frame.first().ok_or_else(|| invalid(MicroVmStage::Stream))?;
+        match kind {
+            STDOUT_KIND | STDERR_KIND if frame.len() > 1 => {
+                let bytes = frame[1..].to_vec();
+                self.output_bytes = self
+                    .output_bytes
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| invalid(MicroVmStage::Stream))?;
+                if self.output_bytes > MAX_OUTPUT_BYTES {
+                    return Err(invalid(MicroVmStage::Stream));
+                }
+                let bytes = EventBytes::try_from(bytes)?;
+                let event = if kind == STDOUT_KIND {
+                    SessionEvent::Stdout { sequence: self.sequence, bytes }
+                } else {
+                    SessionEvent::Stderr { sequence: self.sequence, bytes }
+                };
+                Ok((event, false))
+            }
+            EXIT_KIND if frame.len() == EXIT_BYTES && frame[5] <= 1 => {
+                let code = i32::from_be_bytes(
+                    frame[1..5].try_into().map_err(|_| invalid(MicroVmStage::Stream))?,
+                );
+                let outcome = if code < 0 {
+                    GuestExit::Signal {
+                        signal: code.checked_neg().ok_or_else(|| invalid(MicroVmStage::Stream))?,
+                    }
+                } else {
+                    GuestExit::Code { code }
+                };
+                Ok((SessionEvent::Exited { sequence: self.sequence, outcome }, frame[5] == 1))
+            }
+            TRUNCATED_KIND if frame.len() == TRUNCATED_BYTES => {
+                let dropped_bytes = u64::from_be_bytes(
+                    frame[1..].try_into().map_err(|_| invalid(MicroVmStage::Stream))?,
+                );
+                if dropped_bytes == 0 {
+                    return Err(invalid(MicroVmStage::Stream));
+                }
+                Ok((
+                    SessionEvent::OutputTruncated { sequence: self.sequence, dropped_bytes },
+                    false,
+                ))
+            }
+            _ => Err(invalid(MicroVmStage::Stream)),
+        }
+    }
+}
+
+impl Default for GuestTaskProtocol {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn supported(task: &GuestTask) -> Result<u8> {
+    if task.profile().is_pinned() {
+        return Err(unsupported());
+    }
+    supported_executable(task.profile().executable())
+}
+
+pub fn supported_executable(executable: &std::path::Path) -> Result<u8> {
+    COMMANDS
+        .iter()
+        .position(|command| executable == std::path::Path::new(*command))
+        .and_then(|index| u8::try_from(index + 1).ok())
+        .ok_or_else(unsupported)
+}
+
+pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
+    let command = supported(task)?;
+    let profile = task.profile();
+    if profile.arguments().len() > MAX_WORKER_PROFILE_ARGUMENTS
+        || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
+    {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let input = match task.input() {
+        Some(value) => value.as_str().as_bytes(),
+        None => &[],
+    };
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let mut body = Vec::with_capacity(HEADER_BYTES);
+    body.extend_from_slice(REQUEST_MAGIC);
+    body.push(command);
+    body.push(
+        u8::try_from(profile.arguments().len()).map_err(|_| invalid(MicroVmStage::Preflight))?,
+    );
+    body.push(
+        u8::try_from(profile.environment().len()).map_err(|_| invalid(MicroVmStage::Preflight))?,
+    );
+    body.extend_from_slice(
+        &u32::try_from(input.len()).map_err(|_| invalid(MicroVmStage::Preflight))?.to_be_bytes(),
+    );
+    for argument in profile.arguments() {
+        append_field(&mut body, argument.as_bytes())?;
+    }
+    for (name, value) in profile.environment() {
+        if !valid_environment_name(name.as_bytes()) {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
+        let mut variable = Vec::with_capacity(name.len() + value.len() + 1);
+        variable.extend_from_slice(name.as_bytes());
+        variable.push(b'=');
+        variable.extend_from_slice(value.as_bytes());
+        append_field(&mut body, &variable)?;
+    }
+    body.extend_from_slice(input);
+    if body.len() > MAX_REQUEST_BYTES {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let length = u32::try_from(body.len()).map_err(|_| invalid(MicroVmStage::Preflight))?;
+    let mut framed = Vec::with_capacity(PREFIX_BYTES + body.len());
+    framed.extend_from_slice(&length.to_be_bytes());
+    framed.extend_from_slice(&body);
+    Ok(framed)
+}
+
+fn valid_environment_name(name: &[u8]) -> bool {
+    let Some(first) = name.first() else { return false };
+    if !first.is_ascii_alphabetic() && *first != b'_' {
+        return false;
+    }
+    name.iter().skip(1).all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+}
+
+pub fn write_request(stream: &mut impl Write, task: &GuestTask) -> Result<()> {
+    stream.write_all(&encode_request(task)?).map_err(|_| invalid(MicroVmStage::Stream))
+}
+
+pub fn read_event_frame(stream: &mut impl Read) -> Result<Vec<u8>> {
+    read_frame(stream, MAX_REPLY_BYTES)
+}
+
+fn append_field(body: &mut Vec<u8>, value: &[u8]) -> Result<()> {
+    if value.len() > MAX_VALUE_BYTES || value.contains(&0) {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let length = u16::try_from(value.len()).map_err(|_| invalid(MicroVmStage::Preflight))?;
+    body.extend_from_slice(&length.to_be_bytes());
+    body.extend_from_slice(value);
+    Ok(())
+}
+
+fn read_frame(stream: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut prefix = [0; PREFIX_BYTES];
+    read_exact_retry(stream, &mut prefix)?;
+    let length =
+        usize::try_from(u32::from_be_bytes(prefix)).map_err(|_| invalid(MicroVmStage::Stream))?;
+    if length == 0 || length > limit {
+        return Err(invalid(MicroVmStage::Stream));
+    }
+    let mut body = vec![0; length];
+    read_exact_retry(stream, &mut body)?;
+    Ok(body)
+}
+
+fn read_exact_retry(stream: &mut impl Read, mut bytes: &mut [u8]) -> Result<()> {
+    while !bytes.is_empty() {
+        match stream.read(bytes) {
+            Ok(0) => return Err(invalid(MicroVmStage::Stream)),
+            Ok(count) => bytes = &mut bytes[count..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock
+                ) => {}
+            Err(_) => return Err(invalid(MicroVmStage::Stream)),
+        }
+    }
+    Ok(())
+}
+
+fn unsupported() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::UnsupportedGuestCommand,
+    }
+}
+
+fn invalid(stage: MicroVmStage) -> Error {
+    Error::MicroVmRefused { stage, reason: MicroVmRefusal::InvalidGuestProtocol }
+}

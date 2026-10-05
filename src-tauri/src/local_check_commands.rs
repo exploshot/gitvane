@@ -1,9 +1,12 @@
+use agents::ContainedWorkerBackend;
 use shared_errors::Error;
 use shared_types::{
     GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
     LocalCommitOid, LocalRepositoryIdentity, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
-use tauri::State;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, State};
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
@@ -13,6 +16,28 @@ use gitvane_core::stack_journal::block_on;
 
 const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8";
 const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
+const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
+
+fn local_check_backend(app: &AppHandle) -> Option<Arc<dyn ContainedWorkerBackend>> {
+    let bundle = app
+        .path()
+        .resource_dir()
+        .map_err(|error| Error::Ipc { detail: error.to_string() })
+        .and_then(|resources| {
+            let data = app
+                .path()
+                .app_data_dir()
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+            MicroVmBundle::locate(&resources, &data)?.worker_backend()
+        });
+    match bundle {
+        Ok(backend) => Some(backend),
+        Err(error) => {
+            eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
+            None
+        }
+    }
+}
 
 pub fn local_check_refusal(
     refusal: git_engine::LocalPullRequestReadRefusal,
@@ -38,6 +63,7 @@ fn run_local_checks_impl(
     path: &std::path::Path,
     store: &store::SqlStore,
     request: RunLocalChecksRequest,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     let repository_identity = identity(path)?;
     let path = path
@@ -62,11 +88,12 @@ fn run_local_checks_impl(
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;
-    let run = block_on(workspace_runtime::local_checks::run_local_check_suite(
+    let run = block_on(workspace_runtime::local_checks::run_local_check_suite_with_backend(
         path,
         request.id.as_str(),
         request.expected_head_oid.as_str(),
         definitions,
+        backend,
     ))?;
     if !recordable_local_check_run(&run) {
         return Ok(RunLocalChecksOutcome::Started { run });
@@ -84,12 +111,14 @@ pub fn recordable_local_check_run(run: &LocalCheckRun) -> bool {
 pub async fn run_local_checks(
     request: RunLocalChecksRequest,
     store: State<'_, std::sync::Arc<store::SqlStore>>,
+    app: AppHandle,
 ) -> Result<RunLocalChecksOutcome, IpcError> {
     let repo_path = request.repository_path.clone();
     let store = std::sync::Arc::clone(store.inner());
     run_custom_repository_mutation(repo_path, move |path, checkpoint| {
         checkpoint()?;
-        run_local_checks_impl(&path, store.as_ref(), request)
+        let backend = local_check_backend(&app);
+        run_local_checks_impl(&path, store.as_ref(), request, backend)
     })
     .await
 }

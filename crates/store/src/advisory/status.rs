@@ -6,8 +6,8 @@ use shared_types::{
 };
 
 use super::{
-    ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, check_budget,
-    invalid, pointer, queries, read_provenance,
+    ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, check_budget, invalid,
+    pointer, queries, read_provenance,
 };
 use crate::sql::error::transaction;
 

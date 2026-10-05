@@ -2,6 +2,7 @@ use agents::microvm::backend::RELAY_PORT;
 use agents::{
     AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
+    MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -24,6 +25,10 @@ const MISSING_TERMINAL_FIXTURE: &str =
 const MALFORMED_FIXTURE: &str = include_str!("fixtures/claude_2_1_286_malformed.jsonl");
 const UNKNOWN_FIXTURE: &str = include_str!("fixtures/codex_0_114_0_unknown.jsonl");
 const FAILED_FIXTURE: &str = include_str!("fixtures/codex_0_114_0_failed.jsonl");
+const CODEX_TURN_STARTED: &str = "{\"type\":\"turn.started\"}";
+const PADDED_TURN_PREFIX: &str = "{\"type\":\"turn.started\",\"padding\":\"";
+const PADDED_TURN_SUFFIX: &str = "\"}";
+const PADDING_BYTE: &str = "x";
 
 fn model(value: &str) -> Result<ModelField> {
     ModelField::new(value.to_owned())
@@ -45,12 +50,18 @@ fn events(driver: &dyn AgentCliDriver, fixture: &str) -> Result<Vec<AgentStreamE
     assert!(!lines.is_empty());
     let mut events = Vec::new();
     for line in lines {
-        if let Some(event) = stream.push_line(line.as_bytes())? {
-            events.push(event);
-        }
+        events.extend(stream.push_line(line.as_bytes())?);
     }
     stream.finish()?;
     Ok(events)
+}
+
+fn padded_turn_started(length: usize) -> String {
+    assert!(length >= PADDED_TURN_PREFIX.len() + PADDED_TURN_SUFFIX.len());
+    format!(
+        "{PADDED_TURN_PREFIX}{}{PADDED_TURN_SUFFIX}",
+        PADDING_BYTE.repeat(length - PADDED_TURN_PREFIX.len() - PADDED_TURN_SUFFIX.len())
+    )
 }
 
 #[test]
@@ -161,11 +172,11 @@ fn failed_terminal_cannot_finish_as_success() -> Result<()> {
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = FAILED_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
-    let mut terminal = None;
+    let mut terminal = Vec::new();
     for line in lines {
         terminal = stream.push_line(line.as_bytes())?;
     }
-    assert_eq!(terminal, Some(AgentStreamEvent::Completed { success: false }));
+    assert_eq!(terminal, vec![AgentStreamEvent::Completed { success: false }]);
     assert!(matches!(
         stream.finish(),
         Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
@@ -387,6 +398,116 @@ fn claude_reports_a_different_started_model_as_unavailable() -> Result<()> {
     assert!(matches!(
         driver.parse_event(line.as_bytes()),
         Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    Ok(())
+}
+
+#[test]
+fn claude_stream_refuses_observed_model_mismatch() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let line = format!(
+        "{{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"{UNAVAILABLE_MODEL}\",\"claude_code_version\":\"{CLAUDE_CODE_CLI_VERSION}\",\"session_id\":\"{CLAUDE_SESSION}\"}}"
+    );
+    assert!(matches!(
+        stream.push_line(line.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    Ok(())
+}
+
+#[test]
+fn claude_terminal_session_must_match_started_session() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let lines: Vec<_> = CLAUDE_FIXTURE.lines().collect();
+    assert!(lines.len() >= 2);
+    stream.push_line(lines[0].as_bytes())?;
+    let terminal = format!(
+        "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"{CODEX_SESSION}\"}}"
+    );
+    assert!(matches!(
+        stream.push_line(terminal.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    Ok(())
+}
+
+#[test]
+fn claude_emits_each_tool_use_in_record_order() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let lines: Vec<_> = CLAUDE_FIXTURE.lines().collect();
+    assert!(!lines.is_empty());
+    stream.push_line(lines[0].as_bytes())?;
+    let record = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"mcp__gitvane__repository_status\"},{\"type\":\"tool_use\",\"name\":\"mcp__gitvane__repository_diff\"}]}}";
+    let events = stream.push_line(record.as_bytes())?;
+    assert_eq!(events.len(), 2);
+    assert!(matches!(&events[0], AgentStreamEvent::ToolUse { server, tool }
+        if server.as_str() == "gitvane" && tool.as_str() == "repository_status"));
+    assert!(matches!(&events[1], AgentStreamEvent::ToolUse { server, tool }
+        if server.as_str() == "gitvane" && tool.as_str() == "repository_diff"));
+    Ok(())
+}
+
+#[test]
+fn stream_record_count_accepts_cap_and_refuses_next() -> Result<()> {
+    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
+    assert!(!lines.is_empty());
+    stream.push_line(lines[0].as_bytes())?;
+    for _ in 1..MAX_CLI_STREAM_RECORDS {
+        stream.push_line(CODEX_TURN_STARTED.as_bytes())?;
+    }
+    assert!(matches!(
+        stream.push_line(CODEX_TURN_STARTED.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded })
+    ));
+    Ok(())
+}
+
+#[test]
+fn stream_byte_count_accepts_cap_and_refuses_next() -> Result<()> {
+    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
+    assert!(!lines.is_empty());
+    let started = lines[0];
+    stream.push_line(started.as_bytes())?;
+    let full = padded_turn_started(MAX_CLI_STREAM_EVENT_BYTES);
+    let mut remaining = MAX_CLI_STREAM_BYTES - started.len();
+    while remaining > MAX_CLI_STREAM_EVENT_BYTES {
+        stream.push_line(full.as_bytes())?;
+        remaining -= full.len();
+    }
+    let final_record = padded_turn_started(remaining);
+    stream.push_line(final_record.as_bytes())?;
+    assert!(matches!(
+        stream.push_line(CODEX_TURN_STARTED.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded })
+    ));
+    Ok(())
+}
+
+#[test]
+fn claude_retry_requires_error_status() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let record = "{\"type\":\"system\",\"subtype\":\"api_retry\"}";
+    assert!(matches!(
+        driver.parse_record(record.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
+    ));
+    Ok(())
+}
+
+#[test]
+fn claude_retry_requires_numeric_error_status() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let record = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":\"429\"}";
+    assert!(matches!(
+        driver.parse_record(record.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
     ));
     Ok(())
 }

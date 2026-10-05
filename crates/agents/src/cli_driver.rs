@@ -11,6 +11,8 @@ use shared_types::agent_tooling::{
 pub const CLAUDE_CODE_CLI_VERSION: &str = "2.1.286";
 pub const CODEX_CLI_VERSION: &str = "0.114.0";
 pub const MAX_CLI_STREAM_EVENT_BYTES: usize = 1_048_576;
+pub const MAX_CLI_STREAM_RECORDS: usize = 10_000;
+pub const MAX_CLI_STREAM_BYTES: usize = 16_777_216;
 pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
@@ -75,9 +77,13 @@ fn claude_tool(name: &str) -> Result<AgentStreamEvent> {
     }
 }
 
-fn claude_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
+fn claude_record(
+    model_id: &ModelField,
+    bytes: &[u8],
+) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
     let value = event_value(bytes)?;
-    match field(&value, "type")? {
+    let mut terminal_session = None;
+    let events = match field(&value, "type")? {
         "system" => match field(&value, "subtype")? {
             "init" => {
                 if field(&value, "model")? != model_id.as_str() {
@@ -86,19 +92,23 @@ fn claude_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStre
                 if field(&value, "claude_code_version")? != CLAUDE_CODE_CLI_VERSION {
                     return Err(rejected(AgentToolingRejection::ProtocolRejected));
                 }
-                Ok(Some(started(model_id, CLAUDE_CODE_CLI_VERSION, field(&value, "session_id")?)?))
+                Ok(vec![started(model_id, CLAUDE_CODE_CLI_VERSION, field(&value, "session_id")?)?])
             }
             "api_retry" => {
-                if value.get("error_status").and_then(Value::as_u64) == Some(RATE_LIMIT_STATUS) {
+                let status = value
+                    .get("error_status")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(stream_rejected)?;
+                if status == RATE_LIMIT_STATUS {
                     let signal: LimitSignal = serde_json::from_value(serde_json::json!({
                         "kind": "rate",
                         "reset": "absent",
                         "source": CLAUDE_SOURCE,
                     }))
                     .map_err(|_| stream_rejected())?;
-                    Ok(Some(AgentStreamEvent::Limit(signal)))
+                    Ok(vec![AgentStreamEvent::Limit(signal)])
                 } else {
-                    Ok(None)
+                    Ok(Vec::new())
                 }
             }
             _ => Err(unknown_event(bytes)),
@@ -109,20 +119,17 @@ fn claude_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStre
                 .and_then(|message| message.get("content"))
                 .and_then(Value::as_array)
                 .ok_or_else(stream_rejected)?;
-            let mut tool = None;
+            let mut tools = Vec::new();
             for block in content {
                 match field(block, "type")? {
                     "text" | "thinking" => {}
                     "tool_use" => {
-                        if tool.is_some() {
-                            return Err(stream_rejected());
-                        }
-                        tool = Some(claude_tool(field(block, "name")?)?);
+                        tools.push(claude_tool(field(block, "name")?)?);
                     }
                     _ => return Err(unknown_event(bytes)),
                 }
             }
-            Ok(tool)
+            Ok(tools)
         }
         "user" => {
             let content = value
@@ -136,12 +143,12 @@ fn claude_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStre
                     _ => return Err(unknown_event(bytes)),
                 }
             }
-            Ok(None)
+            Ok(Vec::new())
         }
         "result" => {
             let is_error =
                 value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
-            CliSessionId::new(field(&value, "session_id")?.to_owned())?;
+            terminal_session = Some(CliSessionId::new(field(&value, "session_id")?.to_owned())?);
             let success = match field(&value, "subtype")? {
                 "success" => !is_error,
                 "error_during_execution"
@@ -158,10 +165,11 @@ fn claude_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStre
                 | "error_max_structured_output_retries" => return Err(stream_rejected()),
                 _ => return Err(unknown_event(bytes)),
             };
-            Ok(Some(AgentStreamEvent::Completed { success }))
+            Ok(vec![AgentStreamEvent::Completed { success }])
         }
         _ => Err(unknown_event(bytes)),
-    }
+    }?;
+    Ok((events, terminal_session))
 }
 
 fn codex_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
@@ -270,8 +278,8 @@ pub struct GuestCommandSpec {
 pub trait AgentCliDriver: Send + Sync {
     fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec>;
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent>;
-    fn parse_record(&self, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
-        self.parse_event(bytes).map(Some)
+    fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
+        self.parse_event(bytes).map(|event| (vec![event], None))
     }
     fn resume_session(
         &self,
@@ -353,10 +361,14 @@ impl AgentCliDriver for ClaudeCodeDriver {
     }
 
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
-        self.parse_record(bytes)?.ok_or_else(stream_rejected)
+        let (mut events, _) = claude_record(&self.model_id, bytes)?;
+        if events.len() != 1 {
+            return Err(stream_rejected());
+        }
+        events.pop().ok_or_else(stream_rejected)
     }
 
-    fn parse_record(&self, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
+    fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
         claude_record(&self.model_id, bytes)
     }
 
@@ -444,11 +456,11 @@ impl AgentCliDriver for CodexDriver {
     }
 
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
-        self.parse_record(bytes)?.ok_or_else(stream_rejected)
+        codex_record(&self.model_id, bytes)?.ok_or_else(stream_rejected)
     }
 
-    fn parse_record(&self, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
-        codex_record(&self.model_id, bytes)
+    fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
+        Ok((codex_record(&self.model_id, bytes)?.into_iter().collect(), None))
     }
 
     fn resume_session(
@@ -469,6 +481,8 @@ pub struct AgentCliStream<'a> {
     successful: bool,
     cancelled: bool,
     failed: bool,
+    record_count: usize,
+    byte_count: usize,
 }
 
 impl<'a> AgentCliStream<'a> {
@@ -481,10 +495,12 @@ impl<'a> AgentCliStream<'a> {
             successful: false,
             cancelled: false,
             failed: false,
+            record_count: 0,
+            byte_count: 0,
         }
     }
 
-    pub fn push_line(&mut self, bytes: &[u8]) -> Result<Option<AgentStreamEvent>> {
+    pub fn push_line(&mut self, bytes: &[u8]) -> Result<Vec<AgentStreamEvent>> {
         if self.cancelled {
             return Err(rejected(AgentToolingRejection::Cancelled));
         }
@@ -492,30 +508,53 @@ impl<'a> AgentCliStream<'a> {
             return Err(stream_rejected());
         }
         let result = (|| {
-            let event = self.driver.parse_record(bytes)?;
-            match &event {
-                Some(AgentStreamEvent::Started { session_id, .. }) => {
-                    if self.started
-                        || self
-                            .expected_session
-                            .as_ref()
-                            .is_some_and(|expected| expected != session_id)
-                    {
-                        return Err(rejected(AgentToolingRejection::ProtocolRejected));
-                    }
-                    self.started = true;
-                }
-                Some(AgentStreamEvent::Completed { success }) => {
-                    if !self.started {
-                        return Err(stream_rejected());
-                    }
-                    self.terminal = true;
-                    self.successful = *success;
-                }
-                Some(_) | None if !self.started => return Err(stream_rejected()),
-                Some(_) | None => {}
+            let record_count = self
+                .record_count
+                .checked_add(1)
+                .ok_or_else(|| rejected(AgentToolingRejection::LimitExceeded))?;
+            let byte_count = self
+                .byte_count
+                .checked_add(bytes.len())
+                .ok_or_else(|| rejected(AgentToolingRejection::LimitExceeded))?;
+            if record_count > MAX_CLI_STREAM_RECORDS || byte_count > MAX_CLI_STREAM_BYTES {
+                return Err(rejected(AgentToolingRejection::LimitExceeded));
             }
-            Ok(event)
+            self.record_count = record_count;
+            self.byte_count = byte_count;
+            let (events, terminal_session) = self.driver.parse_record(bytes)?;
+            for event in &events {
+                match event {
+                    AgentStreamEvent::Started { session_id, .. } => {
+                        if self.started
+                            || self
+                                .expected_session
+                                .as_ref()
+                                .is_some_and(|expected| expected != session_id)
+                        {
+                            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+                        }
+                        self.started = true;
+                        self.expected_session = Some(session_id.clone());
+                    }
+                    AgentStreamEvent::Completed { success } => {
+                        if !self.started
+                            || terminal_session.as_ref().is_some_and(|session| {
+                                self.expected_session.as_ref() != Some(session)
+                            })
+                        {
+                            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+                        }
+                        self.terminal = true;
+                        self.successful = *success;
+                    }
+                    _ if !self.started || self.terminal => return Err(stream_rejected()),
+                    _ => {}
+                }
+            }
+            if !self.started {
+                return Err(stream_rejected());
+            }
+            Ok(events)
         })();
         if result.is_err() {
             self.failed = true;

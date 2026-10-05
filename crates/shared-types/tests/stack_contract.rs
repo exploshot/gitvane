@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use shared_types::ipc_refusal::IpcStackRefusal;
 use shared_types::{
     ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackBranchUnavailable, StackImportPreview,
     StackImportRecord, StackProvenance,
@@ -31,6 +32,23 @@ fn stack_branch_unavailable_reasons_have_stable_wire_names() {
         serde_json::to_value(StackBranchUnavailable::NoCommonAncestor).unwrap(),
         json!("noCommonAncestor")
     );
+}
+
+#[test]
+fn stack_land_refusals_have_stable_wire_names() {
+    let cases = [
+        (IpcStackRefusal::LandEmpty, "landEmpty"),
+        (IpcStackRefusal::LandTrunkUnavailable, "landTrunkUnavailable"),
+        (IpcStackRefusal::LandHeadsOutsideTrunk, "landHeadsOutsideTrunk"),
+        (IpcStackRefusal::LandBindingMissing, "landBindingMissing"),
+        (IpcStackRefusal::LandProviderUnsupported, "landProviderUnsupported"),
+        (IpcStackRefusal::LandPreviewStale, "landPreviewStale"),
+        (IpcStackRefusal::LandSourceRepositoryMismatch, "landSourceRepositoryMismatch"),
+    ];
+    assert!(!cases.is_empty());
+    for (reason, wire_name) in cases {
+        assert_eq!(serde_json::to_value(reason).unwrap(), json!(wire_name));
+    }
 }
 
 fn stack_with(provenance: Value, extra: Option<(&str, Value)>) -> Value {

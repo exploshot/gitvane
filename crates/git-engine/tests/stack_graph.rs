@@ -876,6 +876,13 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
     match reason {
         StackRejection::SchemaVersionUnsupported { .. } => 19,
         StackRejection::StackIdEmpty => 20,
+        StackRejection::LandEmpty { .. } => 92,
+        StackRejection::LandTrunkUnavailable { .. } => 93,
+        StackRejection::LandHeadsOutsideTrunk { .. } => 94,
+        StackRejection::LandBindingMissing { .. } => 95,
+        StackRejection::LandProviderUnsupported { .. } => 96,
+        StackRejection::LandPreviewStale { .. } => 97,
+        StackRejection::LandSourceRepositoryMismatch { .. } => 98,
         StackRejection::OverrideForkUnknown { .. } => 21,
         StackRejection::OverrideChildNotForked { .. } => 22,
         StackRejection::DuplicateOverride { .. } => 23,
@@ -972,6 +979,41 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
 #[test]
 fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     let contract_only = [
+        (StackRejection::LandEmpty { stack_id: STACK_ONE.to_string() }, STACK_ONE.to_string()),
+        (
+            StackRejection::LandTrunkUnavailable {
+                remote: SUBMISSION_REMOTE_FIXTURE.to_string(),
+                trunk_branch: TRUNK.to_string(),
+            },
+            TRUNK.to_string(),
+        ),
+        (
+            StackRejection::LandHeadsOutsideTrunk {
+                remote: SUBMISSION_REMOTE_FIXTURE.to_string(),
+                trunk_branch: TRUNK.to_string(),
+                branches: vec![BRANCH_A.to_string()],
+            },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::LandBindingMissing { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::LandProviderUnsupported { provider: FOREIGN_TOOL.to_string() },
+            FOREIGN_TOOL.to_string(),
+        ),
+        (
+            StackRejection::LandPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::LandSourceRepositoryMismatch {
+                branch_name: BRANCH_A.to_string(),
+                number: CHANGE_REQUEST_ONE,
+            },
+            BRANCH_A.to_string(),
+        ),
         (
             StackRejection::StackSubmissionBaseUnavailable { branch_name: BRANCH_A.to_string() },
             BRANCH_A.to_string(),

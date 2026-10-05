@@ -535,6 +535,13 @@ impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
 pub enum IpcStackRefusal {
     SchemaVersionUnsupported,
     StackIdEmpty,
+    LandEmpty,
+    LandTrunkUnavailable,
+    LandHeadsOutsideTrunk,
+    LandBindingMissing,
+    LandProviderUnsupported,
+    LandPreviewStale,
+    LandSourceRepositoryMismatch,
     TooManyNodes,
     TooManyEdges,
     DuplicateBranchName,
@@ -634,6 +641,21 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
                 Self::SchemaVersionUnsupported
             }
             shared_errors::StackRejection::StackIdEmpty => Self::StackIdEmpty,
+            shared_errors::StackRejection::LandEmpty { .. } => Self::LandEmpty,
+            shared_errors::StackRejection::LandTrunkUnavailable { .. } => {
+                Self::LandTrunkUnavailable
+            }
+            shared_errors::StackRejection::LandHeadsOutsideTrunk { .. } => {
+                Self::LandHeadsOutsideTrunk
+            }
+            shared_errors::StackRejection::LandBindingMissing { .. } => Self::LandBindingMissing,
+            shared_errors::StackRejection::LandProviderUnsupported { .. } => {
+                Self::LandProviderUnsupported
+            }
+            shared_errors::StackRejection::LandPreviewStale { .. } => Self::LandPreviewStale,
+            shared_errors::StackRejection::LandSourceRepositoryMismatch { .. } => {
+                Self::LandSourceRepositoryMismatch
+            }
             shared_errors::StackRejection::TooManyNodes { .. } => Self::TooManyNodes,
             shared_errors::StackRejection::TooManyEdges { .. } => Self::TooManyEdges,
             shared_errors::StackRejection::DuplicateBranchName { .. } => Self::DuplicateBranchName,

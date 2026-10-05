@@ -196,6 +196,13 @@ export const STACK_RESTACK_MAX_REPLAY_COMMITS = 10_000
 export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   ...STACK_RESTORE_REFUSAL_COPY,
   stackIdEmpty: 'This stack has no identity. Reload the repository before trying again.',
+  landEmpty: 'This stack has no branches to land. Refresh the stack before trying again.',
+  landTrunkUnavailable: 'The remote trunk is unavailable. Fetch the remote and try again.',
+  landHeadsOutsideTrunk: 'Some stack branches are outside the remote trunk. Update the stack before landing.',
+  landBindingMissing: 'A stack branch has no linked pull request. Link or submit it before landing.',
+  landProviderUnsupported: 'This provider cannot remove pull requests from a native stack.',
+  landPreviewStale: 'The stack or provider changed since the land preview. Preview it again.',
+  landSourceRepositoryMismatch: 'A pull request comes from a different source repository. Review its binding before landing.',
   tooManyNodes: 'This stack has more branches than GitVane can process in one operation. Split it into smaller stacks.',
   tooManyEdges: 'This stack has more parent relationships than GitVane can process. Simplify its branch relationships.',
   duplicateBranchName: 'A branch appears more than once in this stack. Remove the duplicate membership before trying again.',

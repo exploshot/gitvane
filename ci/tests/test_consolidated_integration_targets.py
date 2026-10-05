@@ -106,9 +106,10 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
     def test_runtime_population_rejects_replaced_names_without_a_count_change(self):
         output = 'sample::replacement: test\n1 test, 0 benchmarks\n'
         with patch.object(population, 'cargo', return_value=output):
-            with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
-                with self.assertRaises(ValueError) as caught:
-                    population.assert_discovered('sample', 'integration', 1)
+            with patch.dict(population.CONSOLIDATED_TESTS, {'sample': ('integration', 1)}):
+                with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
+                    with self.assertRaises(ValueError) as caught:
+                        population.assert_discovered('sample', 'integration', 1)
         actual = hashlib.sha256(b'replacement').hexdigest()
         self.assertIn(f'expected digest {"0" * 64}', str(caught.exception))
         self.assertIn(f'actual digest {actual}', str(caught.exception))

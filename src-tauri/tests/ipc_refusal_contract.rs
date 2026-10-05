@@ -7,7 +7,7 @@ use shared_errors::{
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 92;
+const STACK_REFUSAL_VARIANTS: usize = 99;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
@@ -510,6 +510,44 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
     );
     assert_eq!(source_variant_count(source, "StackRejection"), STACK_REFUSAL_VARIANTS);
     for (reason, wire_reason) in cases {
+        assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
+    }
+    let land_cases = [
+        (Reason::LandEmpty { stack_id: "private-stack".into() }, "landEmpty"),
+        (
+            Reason::LandTrunkUnavailable {
+                remote: "private-remote".into(),
+                trunk_branch: "private-trunk".into(),
+            },
+            "landTrunkUnavailable",
+        ),
+        (
+            Reason::LandHeadsOutsideTrunk {
+                remote: "private-remote".into(),
+                trunk_branch: "private-trunk".into(),
+                branches: vec!["private-branch".into()],
+            },
+            "landHeadsOutsideTrunk",
+        ),
+        (Reason::LandBindingMissing { branch_name: "private-branch".into() }, "landBindingMissing"),
+        (
+            Reason::LandProviderUnsupported { provider: "private-provider".into() },
+            "landProviderUnsupported",
+        ),
+        (Reason::LandPreviewStale { stack_id: "private-stack".into() }, "landPreviewStale"),
+        (
+            Reason::LandSourceRepositoryMismatch {
+                branch_name: "private-branch".into(),
+                number: 42,
+            },
+            "landSourceRepositoryMismatch",
+        ),
+    ];
+    let land_count =
+        variants.iter().filter(|variant| variant.ident.to_string().starts_with("Land")).count();
+    assert!(land_count > 0);
+    assert_eq!(land_cases.len(), land_count);
+    for (reason, wire_reason) in land_cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }
     assert_mapping(

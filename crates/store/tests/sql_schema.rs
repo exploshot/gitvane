@@ -117,9 +117,13 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(provenance_rows.is_empty());
     covered += 1;
     let legacy_keys = repository_configuration_legacy_keys::table
-        .select(repository_configuration_legacy_keys::record_key)
+        .select((
+            repository_configuration_legacy_keys::record_key,
+            repository_configuration_legacy_keys::original_encoding,
+            repository_configuration_legacy_keys::original_schema_version,
+        ))
         .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
+        .load::<(String, Vec<u8>, i64)>(&mut connection)
         .expect("repository configuration legacy keys projection");
     assert!(legacy_keys.is_empty());
     covered += 1;

@@ -39,6 +39,7 @@ SELECT CASE
         OR json_type(CAST(substr(payload, 2) AS TEXT), '$.mcpPolicy') IS NOT 'object'
         OR json_type(CAST(substr(payload, 2) AS TEXT), '$.mcpPolicy.entries') IS NOT 'array'
         OR json_type(CAST(substr(payload, 2) AS TEXT), '$.mcpPolicy.defaultDecision') IS NOT 'text'
+        OR json_extract(CAST(substr(payload, 2) AS TEXT), '$.mcpPolicy.defaultDecision') IS NOT 'deny'
         THEN 0
     WHEN json_extract(CAST(substr(payload, 2) AS TEXT), '$.scope.kind') NOT IN
             ('repository', 'branch_pattern', 'worktree')
@@ -78,7 +79,8 @@ SELECT CASE
                 OR (parent.key = 'entries' AND (
                     json_type(node.value, '$.server') IS NOT 'text'
                     OR json_type(node.value, '$.tool') IS NOT 'text'
-                    OR json_type(node.value, '$.decision') IS NOT 'text'))
+                    OR json_type(node.value, '$.decision') IS NOT 'text'
+                    OR json_extract(node.value, '$.decision') NOT IN ('allow', 'deny')))
                 OR (parent.key = 'mcpServers' AND (
                     json_type(node.value, '$.id') IS NOT 'text'
                     OR json_type(node.value, '$.transport') IS NOT 'text'
@@ -105,13 +107,17 @@ FROM durable_repository_configuration;
 DROP TABLE repository_configuration_upgrade_guard;
 
 CREATE TABLE repository_configuration_legacy_keys (
-    record_key TEXT PRIMARY KEY NOT NULL
+    record_key TEXT PRIMARY KEY NOT NULL,
+    original_encoding BLOB NOT NULL CHECK (original_encoding = X'01'),
+    original_schema_version INTEGER NOT NULL CHECK (original_schema_version IN (1, 2))
 ) STRICT;
 
-INSERT INTO repository_configuration_legacy_keys (record_key)
-SELECT record_key FROM durable_repository_configuration
-WHERE hex(substr(payload, 1, 1)) = '01'
-    AND json_extract(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion') = 1;
+INSERT INTO repository_configuration_legacy_keys
+    (record_key, original_encoding, original_schema_version)
+SELECT record_key, substr(payload, 1, 1),
+    json_extract(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion')
+FROM durable_repository_configuration
+WHERE hex(substr(payload, 1, 1)) = '01';
 
 UPDATE durable_repository_configuration
 SET payload = CAST(X'02' || CAST(

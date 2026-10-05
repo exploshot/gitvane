@@ -11,6 +11,8 @@ diesel::table! {
 diesel::table! {
     repository_configuration_legacy_keys (record_key) {
         record_key -> Text,
+        original_encoding -> Binary,
+        original_schema_version -> BigInt,
     }
 }
 

@@ -11,15 +11,24 @@ SELECT CASE
         AND json_array_length(CAST(substr(payload, 2) AS TEXT), '$.mcpServers') = 0 THEN 1
     ELSE 0
 END
-FROM durable_repository_configuration
-WHERE record_key IN (SELECT record_key FROM repository_configuration_legacy_keys);
+FROM durable_repository_configuration AS configuration
+JOIN repository_configuration_legacy_keys AS legacy
+    ON legacy.record_key = configuration.record_key
+WHERE legacy.original_schema_version = 1;
 
 DROP TABLE repository_configuration_downgrade_guard;
 
 UPDATE durable_repository_configuration
-SET payload = CAST(X'01' || CAST(
-    json_remove(json_set(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion', 1),
-        '$.mcpServers') AS BLOB) AS BLOB)
+SET payload = CAST(
+    (SELECT original_encoding FROM repository_configuration_legacy_keys
+        WHERE record_key = durable_repository_configuration.record_key)
+    || CAST(CASE
+        WHEN (SELECT original_schema_version FROM repository_configuration_legacy_keys
+            WHERE record_key = durable_repository_configuration.record_key) = 1
+        THEN json_remove(json_set(CAST(substr(payload, 2) AS TEXT), '$.schemaVersion', 1),
+            '$.mcpServers')
+        ELSE CAST(substr(payload, 2) AS TEXT)
+    END AS BLOB) AS BLOB)
 WHERE record_key IN (SELECT record_key FROM repository_configuration_legacy_keys);
 
 DROP TABLE repository_configuration_legacy_keys;

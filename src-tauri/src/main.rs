@@ -262,6 +262,11 @@ fn register_remote_transport(
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
         sql_store,
         daemon_artifacts.clone(),
+        Some(
+            app.path()
+                .resource_dir()
+                .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
+        ),
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     // see NGG-273: one trust anchor for connect and browse, the user's

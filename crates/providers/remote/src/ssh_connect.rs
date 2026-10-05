@@ -183,8 +183,27 @@ where
         .find(|artifact| artifact.manifest().target() == capabilities.target())
         .cloned()
         .ok_or(Error::UnsupportedHost)?;
-    let resources = resource_dir
-        .map(|directory| VerifiedResourceBundle::open(&directory, capabilities.target()))
+    let resources = match resource_dir {
+        Some(directory) => {
+            let target = capabilities.target();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    VerifiedResourceBundle::open(&directory, target)
+                })
+                .await
+                .map_err(|_| Error::SupervisorStopped)??,
+            )
+        }
+        None => None,
+    };
+    let resource_consent = resources
+        .as_ref()
+        .map(|bundle| {
+            request
+                .clone()
+                .with_resources(bundle.consent_resources())
+                .and_then(|request| config.consent.authorize(&request))
+        })
         .transpose()?;
     let staged = stage_daemon(staging, capabilities, artifact, &consent_token).await?;
     if stop.requested() {
@@ -195,7 +214,9 @@ where
     }
     let daemon = match resources {
         Some(bundle) => {
-            prepare_and_launch_with_resources(staged, deployment_intent.clone(), bundle).await?
+            let consent = resource_consent.as_ref().ok_or(Error::ConsentMissing)?;
+            prepare_and_launch_with_resources(staged, deployment_intent.clone(), bundle, consent)
+                .await?
         }
         None => prepare_and_launch(staged, deployment_intent.clone()).await?,
     };

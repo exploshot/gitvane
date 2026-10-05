@@ -46,7 +46,8 @@ pub use ssh_staging::{
 
 mod ssh_bootstrap;
 pub use ssh_bootstrap::{
-    OwnedRemoteDaemon, deliver_owned, prepare_and_launch, prepare_and_launch_with_resources,
+    OwnedRemoteDaemon, cancel_prepared_runtime, deliver_owned, prepare_and_launch,
+    prepare_and_launch_with_resources,
 };
 
 mod remote_consent;

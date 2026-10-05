@@ -57,6 +57,8 @@ export const REMOTE_CONSENT_COPY = {
   runtimePath: 'Runtime path',
   runsAsUser: 'Runs as your own SSH account — GitVane does not escalate privileges on this host.',
   artifactsHeading: 'Daemon build being approved',
+  resourcesHeading: 'Guest resources being approved',
+  resourcePath: 'File',
   artifactTarget: 'Platform',
   artifactVersion: 'Version',
   artifactProtocol: 'Protocol version',

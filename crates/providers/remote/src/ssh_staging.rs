@@ -115,6 +115,16 @@ impl StagedDaemon {
     pub fn artifact(&self) -> Result<&VerifiedDaemonArtifact> {
         Ok(&self.lease.as_ref().ok_or(Error::SupervisorStopped)?.artifact)
     }
+    pub(crate) fn ensure_resource_consent(
+        &self,
+        bundle: &VerifiedResourceBundle,
+        consent: &DeploymentConsentToken,
+    ) -> Result<()> {
+        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
+        ensure_consent_target(consent, &lease.capabilities.trust)?;
+        consent.ensure_artifact(&lease.artifact)?;
+        consent.ensure_resources(bundle)
+    }
     pub(crate) async fn stage_resources(
         &self,
         bundle: VerifiedResourceBundle,

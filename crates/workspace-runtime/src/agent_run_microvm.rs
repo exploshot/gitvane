@@ -7,9 +7,9 @@ use agents::microvm::session::{
 };
 use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::GuestArchitecture;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -31,7 +31,6 @@ const SCRATCH_DIRECTORY: &str = "microvm-scratch";
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_COMPRESSED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const MAX_UNCOMPRESSED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const READ_ONLY_DISK_MODE: u32 = 0o400;
 const WRITABLE_MODE_BITS: u32 = 0o222;
@@ -46,16 +45,6 @@ const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GuestManifest {
-    arch: String,
-    kernel_sha256: String,
-    rootfs_sha256: String,
-    rootfs_uncompressed_sha256: String,
-    rootfs_uncompressed_bytes: u64,
-}
 
 pub struct MicroVmBundle {
     architecture: GuestArchitecture,
@@ -83,9 +72,8 @@ impl MicroVmBundle {
         let guest_dir = resource_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
         let bytes = read_artifact(&manifest_path, MAX_MANIFEST_BYTES)?;
-        let manifest: GuestManifest = serde_json::from_slice(&bytes)
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        let architecture = match manifest.arch.as_str() {
+        let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
+        let architecture = match manifest.arch() {
             "aarch64-linux" => GuestArchitecture::Aarch64,
             "x86_64-linux" => GuestArchitecture::X86_64,
             _ => return Err(artifact_error(MicroVmRefusal::WrongArchitecture)),
@@ -93,14 +81,9 @@ impl MicroVmBundle {
         if architecture != host_architecture()? {
             return Err(artifact_error(MicroVmRefusal::WrongArchitecture));
         }
-        let kernel_digest = parse_digest(&manifest.kernel_sha256)?;
-        let base_digest = parse_digest(&manifest.rootfs_sha256)?;
-        let raw_digest = parse_digest(&manifest.rootfs_uncompressed_sha256)?;
-        if manifest.rootfs_uncompressed_bytes == 0
-            || manifest.rootfs_uncompressed_bytes > MAX_UNCOMPRESSED_DISK_BYTES
-        {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
+        let kernel_digest = parse_digest(manifest.kernel_sha256())?;
+        let base_digest = parse_digest(manifest.rootfs_sha256())?;
+        let raw_digest = parse_digest(manifest.rootfs_uncompressed_sha256())?;
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
         #[cfg(target_os = "linux")]
         let sidecar = {
@@ -116,8 +99,8 @@ impl MicroVmBundle {
             &guest_dir.join(BASE_DISK_FILE),
             base_digest,
             raw_digest,
-            &manifest.rootfs_uncompressed_sha256,
-            manifest.rootfs_uncompressed_bytes,
+            manifest.rootfs_uncompressed_sha256(),
+            manifest.rootfs_uncompressed_bytes(),
             &runtime_directory,
         )?;
         let scratch_root =

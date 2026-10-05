@@ -10,6 +10,7 @@ pub mod agent_bus;
 pub mod agent_lease;
 pub mod agent_runtime;
 pub mod agent_tooling;
+pub mod guest_manifest;
 pub mod microvm;
 pub use agent_bus::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
 pub use agent_runtime::{

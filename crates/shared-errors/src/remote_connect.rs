@@ -19,7 +19,7 @@ pub enum RemoteConnectError {
     UnsupportedHost,
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,
-    #[error("recorded deployment consent does not cover the offered daemon artifact")]
+    #[error("recorded deployment consent does not cover the offered artifacts and resources")]
     ConsentArtifactUnapproved,
     #[error("recorded deployment consent could not be read")]
     ConsentUnreadable,

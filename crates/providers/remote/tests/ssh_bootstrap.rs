@@ -2,23 +2,27 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use providers_remote::{
-    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_deployment_consent_request,
-    deliver_owned, discover_ssh_host, prepare_and_launch, prepare_and_launch_with_resources,
-    stage_daemon, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, DeploymentConsentToken, SshConnectConfig, SshStagingConfig,
+    StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
+    connect_owned_remote_with_resources, daemon_deployment_consent_request, deliver_owned,
+    discover_ssh_host, prepare_and_launch, prepare_and_launch_with_resources, stage_daemon,
+    verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use std::fs;
 use std::io::Write;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 #[path = "support/bootstrap.rs"]
 mod support;
 use support::Fixture;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 const HELPER: &str = "bootstrap_process_helper";
 const PREVIOUS_PREPARATION_LIMIT: Duration = Duration::from_secs(30);
 const PIPE_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/minimum-pipe.c");
@@ -28,6 +32,9 @@ const F_GETPIPE_SZ: i32 = 1032;
 const KERNEL_BYTES: &[u8] = b"fixture kernel";
 const ROOTFS_BYTES: &[u8] = b"fixture rootfs";
 const SIDECAR_BYTES: &[u8] = b"#!/bin/sh\nexit 0\n";
+const GRANTED_AT: i64 = 1;
+const RENEWED_AT: i64 = 2;
+const PREPARED_FILE_MODE: u32 = 0o600;
 
 fn resource_target() -> shared_types::daemon_artifact::DaemonArtifactTarget {
     match std::env::consts::ARCH {
@@ -85,15 +92,244 @@ fn installed_resources(fixture: &Fixture) -> PathBuf {
     fixture.root.path().join("home/.gitvane/bin").join(manifest["sha256"].as_str().unwrap())
 }
 
+fn rewrite_manifest(path: &Path, field: &str, value: serde_json::Value) {
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    manifest[field] = value;
+    fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn resource_bundle_rejects_invalid_uncompressed_rootfs_digest() {
+    let root = tempfile::tempdir().unwrap();
+    let resources = resource_fixture(root.path());
+    let manifest = resources.join("guest-image/manifest.json");
+    rewrite_manifest(&manifest, "rootfsUncompressedSha256", serde_json::json!(digest(b"wrong")));
+    assert!(matches!(
+        VerifiedResourceBundle::open(&resources, resource_target()),
+        Err(RemoteConnectError::ResourceBundleUnavailable)
+    ));
+}
+
+#[test]
+fn resource_bundle_rejects_invalid_uncompressed_rootfs_length() {
+    let root = tempfile::tempdir().unwrap();
+    let resources = resource_fixture(root.path());
+    let manifest = resources.join("guest-image/manifest.json");
+    rewrite_manifest(
+        &manifest,
+        "rootfsUncompressedBytes",
+        serde_json::json!(ROOTFS_BYTES.len() - 1),
+    );
+    assert!(matches!(
+        VerifiedResourceBundle::open(&resources, resource_target()),
+        Err(RemoteConnectError::ResourceBundleUnavailable)
+    ));
+}
+
+#[test]
+fn resource_bundle_rejects_invalid_sidecar_schema() {
+    let root = tempfile::tempdir().unwrap();
+    let resources = resource_fixture(root.path());
+    let manifest = resources.join("sidecars/manifest.json");
+    rewrite_manifest(
+        &manifest,
+        "schemaVersion",
+        serde_json::json!(shared_types::sidecar_manifest::SIDECAR_MANIFEST_SCHEMA_VERSION + 1),
+    );
+    assert!(matches!(
+        VerifiedResourceBundle::open(&resources, resource_target()),
+        Err(RemoteConnectError::ResourceBundleUnavailable)
+    ));
+}
+
+#[test]
+fn consent_requires_every_resource_digest_and_renewed_grant() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
+        "fixture.example.test".to_owned(),
+        Some("fixture".to_owned()),
+        2222,
+    )
+    .unwrap();
+    let daemon = daemon_deployment_consent_request(target, &[artifact]).unwrap();
+    let prior =
+        shared_types::remote_consent::RemoteDeploymentConsentGrant::approve(&daemon, GRANTED_AT)
+            .unwrap();
+    let offered = bundle.consent_resources();
+    assert_eq!(offered.len(), shared_types::remote_consent::MAX_REMOTE_CONSENT_RESOURCES);
+    let request = daemon.with_resources(offered.clone()).unwrap();
+    assert!(!prior.authorizes(&request));
+    let renewed =
+        shared_types::remote_consent::RemoteDeploymentConsentGrant::approve(&request, RENEWED_AT)
+            .unwrap();
+    assert!(renewed.authorizes(&request));
+    for index in 0..offered.len() {
+        let mut changed = offered.clone();
+        changed[index].sha256 = digest(b"changed");
+        assert!(!renewed.authorizes(&request.clone().with_resources(changed).unwrap()));
+    }
+}
+
+struct RecordedGrant(shared_types::remote_consent::RemoteDeploymentConsentGrant);
+
+impl DaemonDeploymentConsent for RecordedGrant {
+    fn evaluate(
+        &self,
+        request: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> Result<(), RemoteConnectError> {
+        if self.0.authorizes(request) {
+            return Ok(());
+        }
+        assert_eq!(
+            request.resources().len(),
+            shared_types::remote_consent::MAX_REMOTE_CONSENT_RESOURCES
+        );
+        Err(RemoteConnectError::ConsentArtifactUnapproved)
+    }
+}
+
+fn resource_token(fixture: &Fixture, bundle: &VerifiedResourceBundle) -> DeploymentConsentToken {
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
+        "fixture.example.test".to_owned(),
+        Some("fixture".to_owned()),
+        2222,
+    )
+    .unwrap();
+    let request = daemon_deployment_consent_request(target, &[artifact])
+        .unwrap()
+        .with_resources(bundle.consent_resources())
+        .unwrap();
+    let grant =
+        shared_types::remote_consent::RemoteDeploymentConsentGrant::approve(&request, GRANTED_AT)
+            .unwrap();
+    RecordedGrant(grant).authorize(&request).unwrap()
+}
+
+#[tokio::test]
+async fn daemon_only_grant_refuses_guest_resource_upload() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
+        "fixture.example.test".to_owned(),
+        Some("fixture".to_owned()),
+        2222,
+    )
+    .unwrap();
+    let request =
+        daemon_deployment_consent_request(target, std::slice::from_ref(&artifact)).unwrap();
+    let grant =
+        shared_types::remote_consent::RemoteDeploymentConsentGrant::approve(&request, GRANTED_AT)
+            .unwrap();
+    let config = SshConnectConfig {
+        ssh_binary: fixture.config.ssh_binary.clone(),
+        known_hosts: fixture.config.known_hosts.clone(),
+        artifacts: vec![artifact],
+        client_version: shared_types::remote_protocol::ProtocolText::try_from("fixture".to_owned())
+            .unwrap(),
+        limits: providers_remote::TransportLimits::default(),
+        consent: Arc::new(RecordedGrant(grant)),
+    };
+    let result = connect_owned_remote_with_resources::<RepositoryOperation, RepositoryResult>(
+        config,
+        fixture.config.intent.clone(),
+        resources,
+    )
+    .await;
+    assert!(matches!(result, Err(RemoteConnectError::ConsentArtifactUnapproved)));
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn direct_bundle_launch_refuses_daemon_only_token() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
+        "fixture.example.test".to_owned(),
+        Some("fixture".to_owned()),
+        2222,
+    )
+    .unwrap();
+    let request = daemon_deployment_consent_request(target, &[artifact]).unwrap();
+    let grant =
+        shared_types::remote_consent::RemoteDeploymentConsentGrant::approve(&request, GRANTED_AT)
+            .unwrap();
+    let consent = RecordedGrant(grant).authorize(&request).unwrap();
+    let result = prepare_and_launch_with_resources(
+        fixture.staged().await,
+        fixture.config.intent.clone(),
+        bundle,
+        &consent,
+    )
+    .await;
+    assert!(matches!(result, Err(RemoteConnectError::ConsentArtifactUnapproved)));
+    fixture.no_stage().await;
+    assert!(!fixture.root.path().join("prepared").exists());
+}
+
+#[tokio::test]
+async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
+    let fixture = Fixture::new("normal", HELPER);
+    let staged = fixture.staged().await;
+    let runtime_base = PathBuf::from(format!("/tmp/gv-{}", unsafe { libc::getuid() }));
+    let runtime = tempfile::Builder::new().prefix("gv-").tempdir_in(runtime_base).unwrap();
+    for name in ["token", "config.json"] {
+        let path = runtime.path().join(name);
+        fs::write(&path, b"prepared").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(PREPARED_FILE_MODE)).unwrap();
+    }
+    let directory = runtime.path().to_str().unwrap().to_owned();
+    let result = cancel_prepared_runtime(staged, &directory).await;
+    assert!(matches!(result, Err(RemoteConnectError::Cancelled)));
+    assert!(!runtime.path().exists());
+    assert!(fixture.stages().is_empty());
+}
+
 #[tokio::test]
 async fn remote_staged_bundle_passes_guest_preflight_on_fake_host() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
     let owner = prepare_and_launch_with_resources(
         fixture.staged().await,
         fixture.config.intent.clone(),
         bundle,
+        &consent,
     )
     .await
     .unwrap();
@@ -127,10 +363,12 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
     ));
     fs::write(&missing, KERNEL_BYTES).unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
     let owner = prepare_and_launch_with_resources(
         fixture.staged().await,
         fixture.config.intent.clone(),
         bundle,
+        &consent,
     )
     .await
     .unwrap();
@@ -139,10 +377,12 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
     fs::write(installed_resources(&fixture).join("guest-image/kernel"), b"corrupted kernel")
         .unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
     let result = prepare_and_launch_with_resources(
         fixture.staged().await,
         fixture.config.intent.clone(),
         bundle,
+        &consent,
     )
     .await;
     assert!(matches!(result, Err(RemoteConnectError::ResourceBundleUnavailable)));

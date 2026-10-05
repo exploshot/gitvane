@@ -33,6 +33,7 @@ const REQUEST: RemoteDeploymentConsentRequest = {
     sha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff',
     byteLength: 14_088_336,
   }],
+  resources: [{ path: 'guest-image/kernel', sha256: 'b'.repeat(64), byteLength: 1024 }],
   runsAsInvokingSshUser: true,
   stagingRemovedAfterLaunch: true,
   stagingMayRemainAfterInterruptedUpload: true,
@@ -75,6 +76,8 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.get('[data-ui="remote-consent.staging-path"]').text()).toBe(REQUEST.remoteStagingPath)
     expect(wrapper.get('[data-ui="remote-consent.artifact-version"]').text()).toBe('0.9.0')
     expect(wrapper.get('[data-ui="remote-consent.artifact-digest"]').attributes('title')).toBe(REQUEST.artifacts[0]!.sha256)
+    expect(wrapper.get('[data-ui="remote-consent.resource"]').text()).toContain('guest-image/kernel')
+    expect(wrapper.get('[data-ui="remote-consent.resource"] dd[title]').attributes('title')).toBe(REQUEST.resources[0]!.sha256)
     expect(wrapper.get('[data-ui="remote-consent.runs-as-user"]').text()).toBe(REMOTE_CONSENT_COPY.runsAsUser)
   })
 
@@ -174,7 +177,7 @@ describe('GcRemoteConsentModal', () => {
   })
 
   it('approving grants consent for the exact target and then emits approve', async () => {
-    const grant = { schemaVersion: 1, host: 'box-96core', user: 'ada', port: 22, artifacts: REQUEST.artifacts, grantedAtUnixSeconds: 1_700_000_000 }
+    const grant = { schemaVersion: 1, host: 'box-96core', user: 'ada', port: 22, artifacts: REQUEST.artifacts, resources: REQUEST.resources, grantedAtUnixSeconds: 1_700_000_000 }
     commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: grant })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()

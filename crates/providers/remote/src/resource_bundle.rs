@@ -1,8 +1,11 @@
+use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open, openat};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
+use shared_types::guest_manifest::decode_guest_manifest;
+use shared_types::remote_consent::RemoteConsentResource;
+use shared_types::sidecar_manifest::{SidecarArchitecture, decode_sidecar_manifest};
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -39,49 +42,44 @@ impl VerifiedResourceBundle {
         let guest = child_directory(&root, GUEST_DIRECTORY)?;
         let guest_manifest =
             verified_file(&guest, MANIFEST, "guest-image/manifest.json", MAX_MANIFEST)?;
-        let manifest = parse_manifest(&guest_manifest)?;
         let architecture = match target.arch() {
-            "aarch64" => "aarch64-linux",
-            "x86_64" => "x86_64-linux",
+            "aarch64" => ("aarch64-linux", SidecarArchitecture::Aarch64Linux),
+            "x86_64" => ("x86_64-linux", SidecarArchitecture::X86_64Linux),
             _ => return Err(unavailable()),
         };
-        if manifest.get("arch").and_then(Value::as_str) != Some(architecture) {
+        let manifest =
+            decode_guest_manifest(&manifest_bytes(&guest_manifest)?).map_err(|_| unavailable())?;
+        if manifest.arch() != architecture.0 {
             return Err(unavailable());
         }
         let kernel = verified_file(&guest, KERNEL, "guest-image/kernel", MAX_KERNEL)?;
         let rootfs = verified_file(&guest, ROOTFS, "guest-image/rootfs.img.gz", MAX_ROOTFS)?;
-        ensure_digest(&manifest, "kernelSha256", &kernel)?;
-        ensure_digest(&manifest, "rootfsSha256", &rootfs)?;
+        ensure_digest(manifest.kernel_sha256(), &kernel)?;
+        ensure_digest(manifest.rootfs_sha256(), &rootfs)?;
+        verify_uncompressed(
+            &rootfs,
+            manifest.rootfs_uncompressed_sha256(),
+            manifest.rootfs_uncompressed_bytes(),
+        )?;
         let mut files = vec![kernel, rootfs, guest_manifest];
         if target.os() == "linux" {
             let sidecars = child_directory(&root, SIDECAR_DIRECTORY)?;
             let sidecar_manifest =
                 verified_file(&sidecars, MANIFEST, "sidecars/manifest.json", MAX_MANIFEST)?;
-            let sidecar_data = parse_manifest(&sidecar_manifest)?;
-            if sidecar_data.get("arch").and_then(Value::as_str) != Some(architecture) {
-                return Err(unavailable());
-            }
-            let binaries = sidecar_data
-                .get("binaries")
-                .and_then(Value::as_array)
-                .filter(|entries| entries.len() == 2)
-                .ok_or_else(unavailable)?;
+            let sidecar_data =
+                decode_sidecar_manifest(&manifest_bytes(&sidecar_manifest)?, architecture.1)
+                    .map_err(|_| unavailable())?;
+            let binaries = sidecar_data.binaries();
             for name in [CLOUD_HYPERVISOR, VIRTIOFSD] {
-                let matching: Vec<_> = binaries
-                    .iter()
-                    .filter(|entry| entry.get("name").and_then(Value::as_str) == Some(name))
-                    .collect();
-                if matching.len() != 1 {
-                    return Err(unavailable());
-                }
                 let remote_name = if name == CLOUD_HYPERVISOR {
                     "sidecars/cloud-hypervisor"
                 } else {
                     "sidecars/virtiofsd"
                 };
                 let file = verified_file(&sidecars, name, remote_name, MAX_SIDECAR)?;
-                ensure_digest(matching[0], "sha256", &file)?;
-                if matching[0].get("byteLength").and_then(Value::as_u64) != Some(file.length) {
+                let binary = if name == CLOUD_HYPERVISOR { &binaries[0] } else { &binaries[1] };
+                ensure_digest(binary.sha256(), &file)?;
+                if binary.byte_length() != file.length {
                     return Err(unavailable());
                 }
                 files.push(file);
@@ -93,6 +91,17 @@ impl VerifiedResourceBundle {
 
     pub(crate) fn into_files(self) -> Vec<VerifiedResourceFile> {
         self.files
+    }
+
+    pub fn consent_resources(&self) -> Vec<RemoteConsentResource> {
+        self.files
+            .iter()
+            .map(|file| RemoteConsentResource {
+                path: file.name.to_owned(),
+                sha256: file.digest.clone(),
+                byte_length: file.length,
+            })
+            .collect()
     }
 }
 
@@ -173,20 +182,41 @@ fn verified_file(
     })
 }
 
-fn parse_manifest(file: &VerifiedResourceFile) -> Result<Value, RemoteConnectError> {
+fn manifest_bytes(file: &VerifiedResourceFile) -> Result<Vec<u8>, RemoteConnectError> {
     let mut file = file.file.try_clone().map_err(|_| unavailable())?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|_| unavailable())?;
     std::io::Seek::rewind(&mut file).map_err(|_| unavailable())?;
-    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+    Ok(bytes)
 }
 
-fn ensure_digest(
-    manifest: &Value,
-    field: &str,
-    file: &VerifiedResourceFile,
+fn ensure_digest(expected: &str, file: &VerifiedResourceFile) -> Result<(), RemoteConnectError> {
+    if expected != file.digest {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+fn verify_uncompressed(
+    rootfs: &VerifiedResourceFile,
+    expected_digest: &str,
+    expected_bytes: u64,
 ) -> Result<(), RemoteConnectError> {
-    if manifest.get(field).and_then(Value::as_str) != Some(file.digest.as_str()) {
+    let file = rootfs.file.try_clone().map_err(|_| unavailable())?;
+    let mut decoder = GzDecoder::new(file).take(expected_bytes + 1);
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; READ_CHUNK];
+    let mut length = 0_u64;
+    loop {
+        let count = decoder.read(&mut buffer).map_err(|_| unavailable())?;
+        if count == 0 {
+            break;
+        }
+        length += count as u64;
+        hasher.update(&buffer[..count]);
+    }
+    std::io::Seek::rewind(decoder.get_mut().get_mut()).map_err(|_| unavailable())?;
+    if length != expected_bytes || format!("{:x}", hasher.finalize()) != expected_digest {
         return Err(unavailable());
     }
     Ok(())

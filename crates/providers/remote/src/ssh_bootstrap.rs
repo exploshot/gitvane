@@ -1,4 +1,5 @@
 use crate::VerifiedResourceBundle;
+use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_staging::Input;
 use crate::{AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, StagedDaemon};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -66,7 +67,9 @@ pub async fn prepare_and_launch_with_resources(
     staged: StagedDaemon,
     intent: RemoteConnectIntent,
     bundle: VerifiedResourceBundle,
+    consent: &DeploymentConsentToken,
 ) -> Result<OwnedRemoteDaemon> {
+    staged.ensure_resource_consent(&bundle, consent)?;
     prepare_and_launch_inner(staged, intent, Some(bundle)).await
 }
 
@@ -158,7 +161,7 @@ async fn supervise_prepared(
         }
     }
     if stop.requested() {
-        return fail_staging(staged, Error::Cancelled).await;
+        return cancel_prepared_runtime(staged, receipt.runtime_directory()).await;
     }
     let launcher = match SshDaemonLauncher::start(launch_config, &receipt) {
         Ok(launcher) => launcher,
@@ -187,6 +190,16 @@ async fn supervise_prepared(
         return Err(stop_owner(owned, Error::Cancelled).await);
     }
     Ok(owned)
+}
+pub async fn cancel_prepared_runtime(
+    staged: StagedDaemon,
+    runtime_directory: &str,
+) -> Result<OwnedRemoteDaemon> {
+    let primary = match staged.discard_prepared(runtime_directory).await {
+        Ok(()) => Error::Cancelled,
+        Err(cleanup) => combine(Error::Cancelled, cleanup),
+    };
+    fail_staging(staged, primary).await
 }
 async fn fail_staging(staged: StagedDaemon, primary: Error) -> Result<OwnedRemoteDaemon> {
     match staged.cleanup().await {

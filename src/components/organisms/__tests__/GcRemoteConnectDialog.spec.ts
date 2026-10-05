@@ -548,6 +548,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
     remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
     artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
+    resources: [],
     runsAsInvokingSshUser: true, stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
   }
   const SUCCESS_CATALOG = {

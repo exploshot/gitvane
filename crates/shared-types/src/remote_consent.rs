@@ -9,6 +9,15 @@ use specta::Type;
 
 pub const REMOTE_CONSENT_SCHEMA_VERSION: u16 = 1;
 pub const MAX_REMOTE_CONSENT_ARTIFACTS: usize = 3;
+pub const REMOTE_CONSENT_RESOURCE_PATHS: [&str; 6] = [
+    "guest-image/kernel",
+    "guest-image/rootfs.img.gz",
+    "guest-image/manifest.json",
+    "sidecars/cloud-hypervisor",
+    "sidecars/virtiofsd",
+    "sidecars/manifest.json",
+];
+pub const MAX_REMOTE_CONSENT_RESOURCES: usize = REMOTE_CONSENT_RESOURCE_PATHS.len();
 pub const MAX_REMOTE_CONSENT_KEY_BYTES: usize = 512;
 pub const REMOTE_CONSENT_STAGING_PATH: &str = "~/.gitvane-stage-<32 hex characters>";
 pub const REMOTE_CONSENT_EXECUTABLE_NAME: &str = "gitvane-daemon";
@@ -244,6 +253,39 @@ fn validate_artifacts(artifacts: &[RemoteConsentArtifact]) -> Result<()> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteConsentResource {
+    pub path: String,
+    pub sha256: String,
+    pub byte_length: u64,
+}
+
+impl RemoteConsentResource {
+    pub fn validate(&self) -> Result<()> {
+        if !REMOTE_CONSENT_RESOURCE_PATHS.contains(&self.path.as_str()) {
+            return Err(invalid("resources.path"));
+        }
+        if !valid_sha256_hex(&self.sha256) || self.byte_length == 0 {
+            return Err(invalid("resources.digest"));
+        }
+        Ok(())
+    }
+}
+
+fn validate_resources(resources: &[RemoteConsentResource]) -> Result<()> {
+    if resources.len() > MAX_REMOTE_CONSENT_RESOURCES {
+        return Err(invalid("resources"));
+    }
+    for (index, resource) in resources.iter().enumerate() {
+        resource.validate()?;
+        if resources[..index].iter().any(|earlier| earlier.path == resource.path) {
+            return Err(invalid("resources"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteDeploymentConsentRequest {
     schema_version: u16,
     host: String,
@@ -257,6 +299,7 @@ pub struct RemoteDeploymentConsentRequest {
     remote_executable_name: String,
     remote_runtime_path: Option<String>,
     artifacts: Vec<RemoteConsentArtifact>,
+    resources: Vec<RemoteConsentResource>,
     runs_as_invoking_ssh_user: bool,
     staging_removed_after_launch: bool,
     staging_may_remain_after_interrupted_upload: bool,
@@ -300,6 +343,7 @@ impl RemoteDeploymentConsentRequest {
             remote_executable_name: REMOTE_CONSENT_EXECUTABLE_NAME.to_owned(),
             remote_runtime_path: None,
             artifacts,
+            resources: Vec::new(),
             runs_as_invoking_ssh_user: RUNS_AS_INVOKING_SSH_USER,
             staging_removed_after_launch: STAGING_REMOVED_AFTER_LAUNCH,
             staging_may_remain_after_interrupted_upload:
@@ -323,6 +367,14 @@ impl RemoteDeploymentConsentRequest {
     }
     pub fn artifacts(&self) -> &[RemoteConsentArtifact] {
         &self.artifacts
+    }
+    pub fn resources(&self) -> &[RemoteConsentResource] {
+        &self.resources
+    }
+    pub fn with_resources(mut self, resources: Vec<RemoteConsentResource>) -> Result<Self> {
+        validate_resources(&resources)?;
+        self.resources = resources;
+        Ok(self)
     }
     pub fn remote_staging_path(&self) -> &str {
         &self.remote_staging_path
@@ -350,6 +402,8 @@ pub struct RemoteDeploymentConsentGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_jump: Option<String>,
     pub artifacts: Vec<RemoteConsentArtifact>,
+    #[serde(default)]
+    pub resources: Vec<RemoteConsentResource>,
     pub granted_at_unix_seconds: i64,
 }
 impl RemoteDeploymentConsentGrant {
@@ -365,6 +419,7 @@ impl RemoteDeploymentConsentGrant {
             proxy_command: request.proxy_command.clone(),
             proxy_jump: request.proxy_jump.clone(),
             artifacts: request.artifacts.clone(),
+            resources: request.resources.clone(),
             granted_at_unix_seconds,
         };
         grant.validate()?;
@@ -382,6 +437,7 @@ impl RemoteDeploymentConsentGrant {
             self.proxy_jump.as_deref(),
         )?;
         validate_artifacts(&self.artifacts)?;
+        validate_resources(&self.resources)?;
         if self.granted_at_unix_seconds <= 0 {
             return Err(invalid("grantedAtUnixSeconds"));
         }
@@ -397,7 +453,10 @@ impl RemoteDeploymentConsentGrant {
         )
     }
     pub fn authorizes(&self, request: &RemoteDeploymentConsentRequest) -> bool {
-        if self.validate().is_err() || validate_artifacts(&request.artifacts).is_err() {
+        if self.validate().is_err()
+            || validate_artifacts(&request.artifacts).is_err()
+            || validate_resources(&request.resources).is_err()
+        {
             return false;
         }
         if self.host != request.host
@@ -412,6 +471,10 @@ impl RemoteDeploymentConsentGrant {
             .artifacts
             .iter()
             .all(|offered| self.artifacts.iter().any(|approved| approved == offered))
+            && request
+                .resources
+                .iter()
+                .all(|offered| self.resources.iter().any(|approved| approved == offered))
     }
 }
 

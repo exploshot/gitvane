@@ -121,6 +121,17 @@ async function onApprove(): Promise<void> {
           </div>
         </section>
 
+        <section v-if="request.resources.length > 0" data-ui="remote-consent.resources" class="flex flex-col gap-gc-8">
+          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.resourcesHeading }}</h3>
+          <div v-for="resource in request.resources" :key="resource.path" data-ui="remote-consent.resource" class="rounded-gc-6 border border-bd bg-elev p-gc-8">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
+              <dt class="text-tx3">{{ copy.resourcePath }}</dt><dd class="break-all font-mono text-tx">{{ resource.path }}</dd>
+              <dt class="text-tx3">{{ copy.artifactDigest }}</dt><dd :title="resource.sha256" class="truncate font-mono text-tx">{{ truncatedSha256(resource.sha256) }}</dd>
+              <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ resource.byteLength.toLocaleString(UI_LOCALE) }} {{ copy.bytesSuffix }}</dd>
+            </dl>
+          </div>
+        </section>
+
         <section data-ui="remote-consent.cleanup" class="flex flex-col gap-gc-4">
           <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.cleanupHeading }}</h3>
           <p data-ui="remote-consent.cleanup-text" class="text-gc-12_5 text-tx2">{{ cleanupText }}</p>

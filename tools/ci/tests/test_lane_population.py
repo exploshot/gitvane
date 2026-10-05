@@ -113,7 +113,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(
             module.ADDITIONAL_TESTS,
             (
-                ('gitvane-core', 'stack_land', 22),
+                ('gitvane-core', 'stack_land', 24),
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 33),
                 ('agents', 'cli_driver', 25),
@@ -125,7 +125,7 @@ class LanePopulationTests(unittest.TestCase):
             r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
             source.read_text(),
         )
-        self.assertEqual(len(names), 22)
+        self.assertEqual(len(names), 24)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],

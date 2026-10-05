@@ -119,14 +119,59 @@ struct Workspace {
     members: Option<Vec<String>>,
 }
 
-pub(super) fn workspace_member_names(manifest: Option<&Manifest>) -> BTreeSet<&str> {
-    manifest
-        .and_then(|manifest| manifest.workspace.as_ref())
-        .and_then(|workspace| workspace.members.as_ref())
-        .into_iter()
-        .flatten()
-        .filter_map(|member| member.rsplit('/').next())
-        .collect()
+pub(super) fn workspace_member_paths(manifest: &Manifest) -> Option<&[String]> {
+    manifest.workspace.as_ref()?.members.as_deref()
+}
+
+pub(super) fn workspace_member_names(
+    root: &str,
+    members: &[String],
+    revision_documents: Option<&BTreeMap<String, Vec<u8>>>,
+    parsed: &mut BTreeMap<String, ParsedCargoManifest>,
+    unreadable: &mut BTreeSet<String>,
+    parser: &mut impl CargoDocumentParser,
+) -> Option<BTreeSet<String>> {
+    let documents = revision_documents?;
+    let mut names = BTreeSet::new();
+    for member in members {
+        if member.is_empty()
+            || member.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+            || member.contains(['\\', ':'])
+            || member.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let directory =
+            if root.is_empty() { member.to_owned() } else { format!("{root}/{member}") };
+        let path = root_manifest_path(&directory);
+        if path.len() > MAX_DEPENDENCY_PATH_BYTES {
+            return None;
+        }
+        if unreadable.contains(&path) {
+            return None;
+        }
+        if !parsed.contains_key(&path) {
+            let bytes = documents.get(&path)?;
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(_) => {
+                    unreadable.insert(path);
+                    return None;
+                }
+            };
+            let manifest = match parser.parse_manifest(text, &path) {
+                Ok(manifest) => manifest,
+                Err(_) => {
+                    unreadable.insert(path);
+                    return None;
+                }
+            };
+            parsed.insert(path.clone(), manifest);
+        }
+        let name = parsed.get(&path)?.0.package.as_ref()?.name.clone();
+        names.insert(name);
+    }
+    Some(names)
 }
 
 #[derive(Debug, Deserialize)]

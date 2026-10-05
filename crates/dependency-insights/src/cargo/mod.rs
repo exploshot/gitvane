@@ -2,7 +2,7 @@ mod input;
 mod lockfile;
 mod manifest;
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use shared_errors::Result;
 use shared_types::dependency_insights::{
@@ -52,6 +52,7 @@ impl CargoDocumentParser for StandardCargoDocumentParser {
 pub(crate) struct CargoDocumentCache {
     manifests: BTreeMap<String, ParsedCargoManifest>,
     lockfiles: BTreeMap<String, ParsedCargoLockfile>,
+    unreadable_members: BTreeSet<String>,
 }
 
 impl CargoDocumentCache {
@@ -63,6 +64,10 @@ impl CargoDocumentCache {
     ) -> Result<bool> {
         manifest::cached_has_workspace(text, path, &mut self.manifests, parser)
     }
+
+    pub(crate) fn unreadable_member(&self, path: &str) -> bool {
+        self.unreadable_members.contains(path)
+    }
 }
 
 pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsight>> {
@@ -70,6 +75,7 @@ pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsi
         input,
         &mut CargoDocumentCache::default(),
         &mut StandardCargoDocumentParser,
+        None,
     )
 }
 
@@ -77,20 +83,33 @@ pub(crate) fn analyze_cargo_cached(
     input: CargoAnalysisInput<'_>,
     cache: &mut CargoDocumentCache,
     parser: &mut impl CargoDocumentParser,
+    revision_documents: Option<&BTreeMap<String, Vec<u8>>>,
 ) -> Result<Vec<DependencyInsight>> {
     input::validate_scope(&input)?;
     let declarations = manifest::parse(&input, &mut cache.manifests, parser)?;
+    let root_path = manifest::root_manifest_path(input.workspace_root);
+    let member_paths = cache
+        .manifests
+        .get(&root_path)
+        .and_then(|document| manifest::workspace_member_paths(&document.0))
+        .map(<[String]>::to_vec);
+    let workspace_member_names = member_paths.as_deref().and_then(|members| {
+        manifest::workspace_member_names(
+            input.workspace_root,
+            members,
+            revision_documents,
+            &mut cache.manifests,
+            &mut cache.unreadable_members,
+            parser,
+        )
+    });
     let manifest = cache
         .manifests
         .get(input.manifest_path)
         .ok_or_else(|| input::manifest_error(input.manifest_path, "manifest was not parsed"))?;
-    let workspace_manifest = cache
-        .manifests
-        .get(&manifest::root_manifest_path(input.workspace_root))
-        .map(|document| &document.0);
+    let workspace_manifest = cache.manifests.get(&root_path).map(|document| &document.0);
     let package_identity =
         manifest::package_identity(&manifest.0, workspace_manifest, input.manifest_path)?;
-    let workspace_member_names = manifest::workspace_member_names(workspace_manifest);
     let locked = input
         .lockfile
         .map(|lock| match cache.lockfiles.entry(lock.path.to_owned()) {
@@ -136,7 +155,7 @@ pub(crate) fn analyze_cargo_cached(
             &declaration,
             &packages.0,
             package_identity,
-            &workspace_member_names,
+            workspace_member_names.as_ref(),
             input.manifest_path,
         )?;
         if matches.is_empty() {

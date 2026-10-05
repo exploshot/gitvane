@@ -134,6 +134,24 @@ describe('dependency integration', () => {
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
     wrapper.unmount()
   })
+  it('does_not_replay_corpus_syncs_from_while_consumer_was_ineligible', async () => {
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: 'README.md', hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).not.toHaveBeenCalled()
+    const store = useDependencyInsightsStore()
+    store.completeCorpusSync()
+    store.completeCorpusSync()
+    await flushPromises()
+    expect(commands.analyzeDependencies).not.toHaveBeenCalled()
+    await wrapper.setProps({ context: { ...context, path: PATH } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    store.completeCorpusSync()
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(2)
+  })
   it('analyzes_once_per_background_failure_and_pending_explicit_success', async () => {
     tauri.isTauri.mockReturnValue(true)
     let errorHandler: ((event: { payload: unknown }) => void) | undefined

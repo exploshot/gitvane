@@ -277,7 +277,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   })
   watch(contextKey, () => { closeDetails(); void analyze(onlineEnabled.value) }, { immediate: true, flush: 'sync' })
   watch(() => store.corpusSyncGeneration, () => {
-    if (!eligible.value) return
+    if (!eligible.value) { observedCorpusSyncGeneration = store.corpusSyncGeneration; return }
     const online = onlineEnabled.value
     while (observedCorpusSyncGeneration < store.corpusSyncGeneration) {
       observedCorpusSyncGeneration += DEPENDENCY_GENERATION_STEP

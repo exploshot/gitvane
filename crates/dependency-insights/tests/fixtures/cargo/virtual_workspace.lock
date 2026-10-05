@@ -1,7 +1,7 @@
 version = 4
 
 [[package]]
-name = "member"
+name = "foo"
 version = "0.1.0"
 dependencies = ["serde 1.0.219"]
 

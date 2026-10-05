@@ -1965,7 +1965,7 @@ fn every_registered_command_resolves_to_the_module_that_defines_it() {
 }
 
 #[test]
-fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
+fn provider_link_reads_remote_sessions_and_writes_local_links_after_admission() {
     let universe = universe();
     assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);
     let (_, command) = universe
@@ -1974,6 +1974,11 @@ fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
         .expect("provider link command must be registered");
     let mut command_calls = OrderedReadCalls::default();
     command_calls.visit_block(command);
+    assert_eq!(command_calls.calls.iter().filter(|call| *call == "run_repository_read").count(), 1);
+    assert_eq!(
+        command_calls.calls.iter().filter(|call| *call == "resolve_remote_forward_link").count(),
+        1
+    );
     assert_eq!(
         command_calls
             .calls
@@ -2012,7 +2017,8 @@ fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
         })
         .collect();
     assert!(functions.len() > 2);
-    let forward = functions.get("resolve_forward_link").expect("forward resolver must exist");
+    let forward =
+        functions.get("resolve_forward_link_with_target").expect("forward resolver must exist");
     let writer = functions.get("persist_forward_link").expect("forward writer must exist");
     let mut forward_calls = OrderedReadCalls::default();
     forward_calls.visit_block(&forward.block);

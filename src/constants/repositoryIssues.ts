@@ -1,5 +1,9 @@
 export const ISSUE_MENTION_LOOKUP_LIMIT = 100
 export const TRACKER_HOVER_LOOKUP_CONCURRENCY = 3
+export const REPOSITORY_UNAVAILABLE_ERROR_CODES = new Set([
+  'repository_not_found', 'repository_not_in_session', 'repository_path_unavailable',
+  'repository_endpoint_unsupported', 'repo', 'transport', 'remote_protocol',
+])
 
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',
@@ -9,6 +13,7 @@ export const REPOSITORY_ISSUES_COPY = {
   open: 'Open in provider', openFailed: 'Could not open the issue in your browser.',
   loadFailed: 'Could not load repository issues.',
   noRepository: 'Open a repository to see its issues.',
+  unavailable: 'This repository is unavailable. Reopen it to see its issues.',
   noRemote: 'This checkout has no remote repository.',
   unrecognizedRemotes: 'No recognized GitHub or GitLab remote was found.',
   unconnectedHost: 'Connect the GitHub or GitLab account for this repository to see its issues.',

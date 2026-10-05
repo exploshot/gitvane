@@ -379,6 +379,23 @@ pub async fn resolve_forward_link(
     discovery: RepositoryLinkDiscovery,
 ) -> Result<ForwardRepositoryLinkOutcome, Error> {
     let RepositoryLinkDiscovery { canonical_git_dir, identities, failures } = discovery;
+    resolve_forward_link_with_target(store, Some(canonical_git_dir), identities, failures).await
+}
+
+pub async fn resolve_remote_forward_link(
+    store: &store::SqlStore,
+    remotes: &[git_engine::RemoteEntry],
+) -> Result<ForwardRepositoryLinkOutcome, Error> {
+    let (identities, failures) = partition_remote_identities(remotes);
+    resolve_forward_link_with_target(store, None, identities, failures).await
+}
+
+async fn resolve_forward_link_with_target(
+    store: &store::SqlStore,
+    canonical_git_dir: Option<String>,
+    identities: Vec<RemoteRepositoryIdentitySnapshot>,
+    failures: Vec<UnrecognizedRemote>,
+) -> Result<ForwardRepositoryLinkOutcome, Error> {
     // see NGG-344: one unreadable remote reports alongside the resolution
     // instead of refusing an otherwise unambiguous link.
     if identities.is_empty() {
@@ -459,7 +476,12 @@ pub async fn resolve_forward_link(
     // candidate included, so an unverified folding never resolves silently.
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
-        persist_forward_link(store, canonical_git_dir, provider_repository, linked).await?
+        match canonical_git_dir {
+            Some(canonical_git_dir) => {
+                persist_forward_link(store, canonical_git_dir, provider_repository, linked).await?
+            }
+            None => ForwardRepositoryLinkResolution::Resolved { repository: linked },
+        }
     } else if cached_matches.is_empty() && candidates.len() == 1 {
         let (_, linked) = candidates.remove(0);
         ForwardRepositoryLinkResolution::Unverified { repository: linked }

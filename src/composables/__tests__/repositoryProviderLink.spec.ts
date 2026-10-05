@@ -68,6 +68,15 @@ describe('useRepositoryProviderAccount', () => {
     expect(failure.value).toBeNull()
   })
 
+  it('keeps account lookup idle when the repository session is unavailable', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unavailable' })))
+    const { accountId, failure } = setup('remote://session/grant')
+    await flushPromises()
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBeNull()
+    expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
+  })
+
   it('reports a failed resolution instead of claiming no account exists', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'link lookup failed' } })
     const { accountId, failure } = setup()

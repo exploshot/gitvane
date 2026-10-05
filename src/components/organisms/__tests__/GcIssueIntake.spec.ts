@@ -114,6 +114,55 @@ it('offers an action to connect the matching account when no account is connecte
   expect(shell.settingsSection).toBe('accounts')
 })
 
+it('shows an unavailable remote session without a provider error toast', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unavailable' }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  const endpoint = 'remote://session/grant'
+  ipc.listBranches.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'transport', message: 'remote session retired',
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  await flushPromises()
+
+  expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(useToastStore().items).toEqual([])
+  expect(ipc.mapProviderRepository).not.toHaveBeenCalled()
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  expect(ipc.getIssueTrackerBindings).not.toHaveBeenCalled()
+})
+
+it('loads provider issues for a remote endpoint without looking up local tracker bindings', async () => {
+  const endpoint = 'remote://session/grant'
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  await flushPromises()
+
+  expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null)
+  expect(ipc.getIssueTrackerBindings).not.toHaveBeenCalled()
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(useToastStore().items).toEqual([])
+})
+
+it('shows a missing local repository without provider or branch error toasts', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unavailable' }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.listBranches.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'repository_not_found', message: 'repository missing',
+  } })
+  ipc.getIssueTrackerBindings.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'repository_not_found', message: 'repository missing',
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/missing' } })
+  await flushPromises()
+
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(useToastStore().items).toEqual([])
+})
+
 it('toasts repository mapping failures after resolving a connected account', async () => {
   ipc.mapProviderRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Access expired' } })
 

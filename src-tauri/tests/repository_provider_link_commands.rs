@@ -6,7 +6,7 @@ use crate::common;
 use gitvane_core::provider_adapter::account_git_host;
 use gitvane_core::repository_provider_links::{
     RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery, partition_remote_identities,
-    resolve_forward_link, resolve_reverse_link,
+    resolve_forward_link, resolve_remote_forward_link, resolve_reverse_link,
 };
 use ngg::error::IpcErrorCode;
 use ngg::ipc::dispatch::{
@@ -294,6 +294,43 @@ async fn resolve_forward_link_matches_single_connected_account_and_persists() {
         .expect("repository lookup")
         .expect("repository row persisted by forward resolution");
     assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
+}
+
+#[tokio::test]
+async fn remote_forward_link_resolves_cached_provider_without_creating_local_repository() {
+    let (_temp_dir, store) = setup_store().await;
+    let account_id = seed_provider_account(&store, GITHUB_HOST, GITHUB_ACCOUNT_ID).await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+    let remotes = [git_engine::RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: GITHUB_CLONE_URL.to_string(),
+    }];
+
+    let outcome =
+        resolve_remote_forward_link(&store, &remotes).await.expect("remote forward resolution");
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.host, GITHUB_HOST);
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected remote provider link, got {other:?}"),
+    }
+    let repositories = store.list_repositories().await.expect("local repositories listed");
+    assert!(repositories.is_empty(), "remote link must not create a local repository row");
+}
+
+#[tokio::test]
+async fn remote_forward_link_without_cached_provider_is_unverified() {
+    let (_temp_dir, store) = setup_store().await;
+    seed_provider_account(&store, GITHUB_HOST, GITHUB_ACCOUNT_ID).await;
+    let remotes = [git_engine::RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: GITHUB_CLONE_URL.to_string(),
+    }];
+
+    let outcome =
+        resolve_remote_forward_link(&store, &remotes).await.expect("remote forward resolution");
+    assert!(matches!(outcome.resolution, ForwardRepositoryLinkResolution::Unverified { .. }));
 }
 
 #[tokio::test]

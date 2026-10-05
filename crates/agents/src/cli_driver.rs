@@ -538,6 +538,7 @@ impl<'a> AgentCliStream<'a> {
                     }
                     AgentStreamEvent::Completed { success } => {
                         if !self.started
+                            || self.terminal
                             || terminal_session.as_ref().is_some_and(|session| {
                                 self.expected_session.as_ref() != Some(session)
                             })

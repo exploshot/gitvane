@@ -1,8 +1,8 @@
 use agents::microvm::backend::RELAY_PORT;
 use agents::{
-    AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
+    AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
-    MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
+    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -29,6 +29,40 @@ const CODEX_TURN_STARTED: &str = "{\"type\":\"turn.started\"}";
 const PADDED_TURN_PREFIX: &str = "{\"type\":\"turn.started\",\"padding\":\"";
 const PADDED_TURN_SUFFIX: &str = "\"}";
 const PADDING_BYTE: &str = "x";
+const DOUBLE_TERMINAL_RECORD: &[u8] = b"double-terminal";
+
+struct DoubleTerminalDriver(CodexDriver);
+
+impl AgentCliDriver for DoubleTerminalDriver {
+    fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec> {
+        self.0.guest_launch(request)
+    }
+
+    fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
+        self.0.parse_event(bytes)
+    }
+
+    fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
+        if bytes == DOUBLE_TERMINAL_RECORD {
+            return Ok((
+                vec![
+                    AgentStreamEvent::Completed { success: false },
+                    AgentStreamEvent::Completed { success: true },
+                ],
+                None,
+            ));
+        }
+        self.0.parse_record(bytes)
+    }
+
+    fn resume_session(
+        &self,
+        session_id: &CliSessionId,
+        request: &AgentResumeRequest,
+    ) -> AgentRunFuture<GuestCommandSpec> {
+        self.0.resume_session(session_id, request)
+    }
+}
 
 fn model(value: &str) -> Result<ModelField> {
     ModelField::new(value.to_owned())
@@ -177,6 +211,24 @@ fn failed_terminal_cannot_finish_as_success() -> Result<()> {
         terminal = stream.push_line(line.as_bytes())?;
     }
     assert_eq!(terminal, vec![AgentStreamEvent::Completed { success: false }]);
+    assert!(matches!(
+        stream.finish(),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
+    ));
+    Ok(())
+}
+
+#[test]
+fn two_terminal_events_in_one_record_cannot_replace_failure_with_success() -> Result<()> {
+    let driver = DoubleTerminalDriver(CodexDriver::new(model(CODEX_MODEL)?, None));
+    let mut stream = AgentCliStream::new(&driver, None);
+    let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
+    assert!(!lines.is_empty());
+    stream.push_line(lines[0].as_bytes())?;
+    assert!(matches!(
+        stream.push_line(DOUBLE_TERMINAL_RECORD),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
     assert!(matches!(
         stream.finish(),
         Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })

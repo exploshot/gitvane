@@ -1,4 +1,5 @@
 pub mod agent_runs;
+pub mod agent_tooling;
 mod backup;
 mod bus;
 pub mod conditional_validators;

@@ -185,20 +185,22 @@ pub(crate) fn import_legacy_rows(
                         return Err(migration_error("legacy row reader stopped unexpectedly"));
                     }
                 };
+                let payload = if row.table == DURABLE_REPOSITORY_CONFIGURATION_TABLE {
+                    repository_configuration::upgrade_payload(&row.key, &row.payload)?
+                } else {
+                    row.payload
+                };
                 if row.security {
                     durable_records::security_put_if_absent_or_same(
                         connection,
                         row.table,
                         GUI_GRANTEE,
                         &row.key,
-                        &row.payload,
+                        &payload,
                     )?;
                 } else {
                     durable_records::put_if_absent_or_same(
-                        connection,
-                        row.table,
-                        &row.key,
-                        &row.payload,
+                        connection, row.table, &row.key, &payload,
                     )?;
                 }
                 let count = counts.get_mut(row.table).ok_or_else(|| {

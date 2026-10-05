@@ -2214,7 +2214,7 @@ impl SqlStore {
         })?
     }
 
-    pub(super) async fn call<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn call<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,

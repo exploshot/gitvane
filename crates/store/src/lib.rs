@@ -129,6 +129,9 @@ pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage, AgentRunRepository,
 };
+pub use sql::agent_tooling::{
+    append_tool_call, list_tool_calls, put_model_provenance, set_server_activation,
+};
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,

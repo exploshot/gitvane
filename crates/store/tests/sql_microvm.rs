@@ -82,6 +82,7 @@ fn record(connection: &mut SqliteConnection, seed: u8) -> NewMicroVmRecord {
 fn migration_down_and_up_preserves_existing_agent_runs() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let run = agent_run(8);
     AgentRunRepository::insert(&mut connection, &run).expect("insert agent run");
     let new = NewMicroVmRecord {

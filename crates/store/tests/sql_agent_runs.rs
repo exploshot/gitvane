@@ -14,13 +14,10 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000070";
-const OAUTH_VERSION: &str = "00000000000064";
-const MICROVM_VERSION: &str = "00000000000063";
-const STACK_ACTION_VERSION: &str = "00000000000062";
+const LATEST_VERSION: &str = "00000000000071";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 70;
+const MIGRATION_COUNT: usize = 71;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
@@ -98,17 +95,11 @@ fn agent_run_migration_up_down_preserves_rows() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    revert_after(&mut connection, OAUTH_VERSION);
-    let oauth = connection.revert_last_migration(MIGRATIONS).expect("revert oauth revocation");
-    assert_eq!(oauth.to_string(), OAUTH_VERSION);
-    let microvm = connection.revert_last_migration(MIGRATIONS).expect("revert microvm sessions");
-    assert_eq!(microvm.to_string(), MICROVM_VERSION);
-    let stack_action = connection.revert_last_migration(MIGRATIONS).expect("revert stack action");
-    assert_eq!(stack_action.to_string(), STACK_ACTION_VERSION);
+    revert_after(&mut connection, AGENT_RUNS_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs");
     assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
     let before_versions = applied_migration_versions(&mut connection);
-    assert_eq!(before_versions.len(), MIGRATION_COUNT - 10);
+    assert_eq!(before_versions.len(), crate::sql_support::migration_number(PREVIOUS_VERSION));
     assert_eq!(before_versions.last().map(String::as_str), Some(PREVIOUS_VERSION));
     let before_tables = user_table_names(&mut connection);
     assert!(before_tables.len() > 1);

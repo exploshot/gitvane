@@ -80,9 +80,9 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 706))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'b8a20d564f095b9d8e3a8bc68790a377356138ae0ef27d6e8f89540dba5cb59f')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 705))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 711))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '37dde09fb0a8ae71ca4ac08fedc9a608ad69eb357684ff7bf52b9864769c6a72')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 710))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 442))

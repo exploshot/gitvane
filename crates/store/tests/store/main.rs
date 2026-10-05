@@ -2,6 +2,8 @@
 mod advisory_lookup_queries;
 #[path = "../advisory_store.rs"]
 mod advisory_store;
+#[path = "../agent_tooling.rs"]
+mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
 #[path = "../cache_budget.rs"]

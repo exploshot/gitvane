@@ -1,6 +1,33 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    agent_run_provenance (run_id) {
+        run_id -> Text,
+        fence -> BigInt,
+        record_json -> Text,
+    }
+}
+
+diesel::table! {
+    agent_tool_calls (run_id, sequence) {
+        run_id -> Text,
+        sequence -> BigInt,
+        fence -> BigInt,
+        record_json -> Text,
+    }
+}
+
+diesel::table! {
+    mcp_server_activations (repository_identity, server_id) {
+        repository_identity -> Text,
+        server_id -> Text,
+        definition_digest -> Text,
+        active -> Bool,
+        updated_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
     microvm_sessions (session_id) {
         session_id -> Text,
         run_id -> Text,
@@ -871,6 +898,8 @@ diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id)
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
+diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
+diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
 diesel::joinable!(microvm_sessions -> agent_runs (run_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
@@ -884,6 +913,9 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     agent_runs,
     agent_run_steps,
+    agent_run_provenance,
+    agent_tool_calls,
+    mcp_server_activations,
     bus_clock_state,
     bus_principals,
     bus_mailboxes,

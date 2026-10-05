@@ -1,23 +1,24 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_run_steps, agent_runs, bus_clock_state, bus_deliveries,
-    bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_threads,
-    conditional_request_validator, dependency_analysis_provenance, draft_comment,
+    advisory_corpus_pointer, agent_run_provenance, agent_run_steps, agent_runs, agent_tool_calls,
+    bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals,
+    bus_threads, conditional_request_validator, dependency_analysis_provenance, draft_comment,
     dropped_entity_change, durable_account_registry, durable_app_settings,
     durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
     durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    local_check_definitions, local_check_runs, local_pull_request_projection, microvm_residue,
-    microvm_sessions, pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
-    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_provider_link,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
-    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    local_check_definitions, local_check_runs, local_pull_request_projection,
+    mcp_server_activations, microvm_residue, microvm_sessions, pr_inbox_last_used_filter,
+    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
+    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
+    pull_request_sync_state, recent_repository, recent_repository_import, repository,
+    repository_provider_link, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
     worktree,
@@ -102,6 +103,43 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("agent run steps outcome projection");
     assert!(step_identity_rows.is_empty());
     assert!(step_outcome_rows.is_empty());
+    covered += 1;
+
+    let provenance_rows = agent_run_provenance::table
+        .select((
+            agent_run_provenance::run_id,
+            agent_run_provenance::fence,
+            agent_run_provenance::record_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, String)>(&mut connection)
+        .expect("agent run provenance projection");
+    assert!(provenance_rows.is_empty());
+    covered += 1;
+    let tool_call_rows = agent_tool_calls::table
+        .select((
+            agent_tool_calls::run_id,
+            agent_tool_calls::sequence,
+            agent_tool_calls::fence,
+            agent_tool_calls::record_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, i64, String)>(&mut connection)
+        .expect("agent tool calls projection");
+    assert!(tool_call_rows.is_empty());
+    covered += 1;
+    let activation_rows = mcp_server_activations::table
+        .select((
+            mcp_server_activations::repository_identity,
+            mcp_server_activations::server_id,
+            mcp_server_activations::definition_digest,
+            mcp_server_activations::active,
+            mcp_server_activations::updated_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, bool, i64)>(&mut connection)
+        .expect("MCP server activation projection");
+    assert!(activation_rows.is_empty());
     covered += 1;
 
     let principal_rows = bus_principals::table

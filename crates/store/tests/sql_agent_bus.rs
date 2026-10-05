@@ -25,6 +25,7 @@ const AFTER_LEASE: i64 = BASE_TIME + LEASE_MILLIS as i64;
 const SWEEP_LIMIT: u32 = 10;
 const BUS_TABLE_COUNT: i64 = 7;
 const BUS_MIGRATION_COUNT: usize = 6;
+const TOOLING_MIGRATION_VERSION: &str = "00000000000071";
 const EXPECTED_ONE: i64 = 1;
 const EXPECTED_PRINCIPALS: i64 = 3;
 const EXPECTED_RECLAIM_ATTEMPTS: u32 = 2;
@@ -177,6 +178,8 @@ fn bus_migration_can_revert_and_reapply() {
     .expect("expiry index inventory")
     .count;
     assert_eq!(expiry_index, EXPECTED_ONE);
+    let tooling = connection.revert_last_migration(store::MIGRATIONS).expect("revert tooling");
+    assert_eq!(tooling.to_string(), TOOLING_MIGRATION_VERSION);
     for _ in 0..BUS_MIGRATION_COUNT {
         connection.revert_last_migration(store::MIGRATIONS).expect("revert bus migration");
     }

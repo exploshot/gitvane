@@ -1,0 +1,321 @@
+use diesel::migration::MigrationSource;
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Binary, Text};
+use diesel_migrations::MigrationHarness;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use shared_errors::{AgentToolingRejection, Error};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    WorktreeDisposition,
+};
+use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCallRecord};
+use shared_types::repository_configuration::{
+    ConfigurationScope, RepositoryConfiguration, SCOPE_KEY_SEPARATOR,
+};
+use store::{
+    AgentRunRecord, AgentRunRepository, MIGRATIONS, append_tool_call, list_tool_calls,
+    open_app_sql_store, open_migrated, put_model_provenance, set_server_activation,
+    sql_database_path,
+};
+
+use crate::sql_support::{applied_migration_versions, open_in, scratch, user_table_names};
+
+const MIGRATION_VERSION: &str = "00000000000071";
+const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
+const MIGRATION_COUNT: usize = 71;
+const ADDED_TABLES: [&str; 3] =
+    ["agent_run_provenance", "agent_tool_calls", "mcp_server_activations"];
+const REPOSITORY_IDENTITY: &str = "directory:1:2";
+const SERVER: &str = "gitvane";
+const TOOL: &str = "commit_diff";
+const ACCOUNT_ID: &str = "01234567-89ab-cdef-0123-456789abcdef";
+const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ALTERED_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECRET_PAYLOAD: &str = "super-secret-raw-payload";
+const RUN_SEED: u8 = 7;
+const RUN_TIMESTAMP: i64 = 1_700_000_000_000;
+const TOOL_SEQUENCE: u64 = 1;
+const TOOL_FENCE: u64 = 1;
+const TOOL_ELAPSED_MS: u64 = 12;
+const EXPECTED_SINGLE_ROW: i64 = 1;
+
+#[derive(QueryableByName)]
+struct PayloadRow {
+    #[diesel(sql_type = Binary)]
+    payload: Vec<u8>,
+}
+
+#[derive(QueryableByName)]
+struct CountRow {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[derive(QueryableByName)]
+struct TextRow {
+    #[diesel(sql_type = Text)]
+    record_json: String,
+}
+
+fn configuration_key() -> String {
+    format!(
+        "{REPOSITORY_IDENTITY}{SCOPE_KEY_SEPARATOR}{}",
+        ConfigurationScope::Repository.scope_key()
+    )
+}
+
+fn legacy_configuration() -> Vec<u8> {
+    let payload = json!({
+        "schemaVersion": 1,
+        "scope": { "kind": "repository" },
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": {
+            "defaultDecision": "deny",
+            "entries": [{ "server": SERVER, "tool": TOOL, "decision": "allow" }]
+        }
+    });
+    let mut bytes = vec![1];
+    bytes.extend(serde_json::to_vec(&payload).expect("legacy configuration fixture"));
+    bytes
+}
+
+fn insert_configuration(connection: &mut diesel::SqliteConnection, key: &str, payload: &[u8]) {
+    diesel::sql_query(
+        "INSERT INTO durable_repository_configuration (record_key, payload) VALUES (?, ?)",
+    )
+    .bind::<Text, _>(key)
+    .bind::<Binary, _>(payload)
+    .execute(connection)
+    .expect("configuration fixture inserted");
+}
+
+fn stored_configuration(connection: &mut diesel::SqliteConnection, key: &str) -> Vec<u8> {
+    diesel::sql_query("SELECT payload FROM durable_repository_configuration WHERE record_key = ?")
+        .bind::<Text, _>(key)
+        .get_result::<PayloadRow>(connection)
+        .expect("configuration fixture read")
+        .payload
+}
+
+fn run_record() -> AgentRunRecord {
+    AgentRunRecord {
+        run: AgentRun {
+            run_id: AgentRunId::from_bytes([RUN_SEED; 16]),
+            run_group_id: RunGroupId::new("tooling".to_owned()).expect("run group"),
+            repository_id: REPOSITORY_IDENTITY.to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::DirectProcess,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            created_at_ms: RUN_TIMESTAMP,
+            updated_at_ms: RUN_TIMESTAMP,
+        },
+        task_ref: "audit".to_owned(),
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
+fn call_record(decision: Value, digest: &str) -> ToolCallRecord {
+    serde_json::from_value(json!({
+        "runId": run_record().run.run_id.to_hex(),
+        "fence": TOOL_FENCE,
+        "sequence": TOOL_SEQUENCE,
+        "server": SERVER,
+        "tool": TOOL,
+        "decision": decision,
+        "argumentSha256": digest,
+        "resultSha256": null,
+        "elapsedMs": TOOL_ELAPSED_MS
+    }))
+    .expect("tool call fixture")
+}
+
+fn provenance(model: &str) -> ModelProvenance {
+    serde_json::from_value(json!({
+        "runId": run_record().run.run_id.to_hex(),
+        "fence": TOOL_FENCE,
+        "lane": "subscriptionCli",
+        "accountId": ACCOUNT_ID,
+        "cli": "codex",
+        "cliVersion": "1.2.3",
+        "modelId": model,
+        "mcpProtocolVersion": "2026-07-28"
+    }))
+    .expect("model provenance fixture")
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().build().expect("runtime")
+}
+
+#[test]
+fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .expect("embedded migrations");
+    assert_eq!(embedded.len(), MIGRATION_COUNT);
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
+    assert_eq!(reverted.to_string(), MIGRATION_VERSION);
+    let key = configuration_key();
+    insert_configuration(&mut connection, &key, &legacy_configuration());
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply tooling");
+    assert_eq!(applied.to_string(), MIGRATION_VERSION);
+    let tables = user_table_names(&mut connection);
+    assert!(tables.len() >= ADDED_TABLES.len());
+    for table in ADDED_TABLES {
+        assert!(tables.iter().any(|name| name == table));
+    }
+    drop(connection);
+
+    let mut reopened = open_migrated(&sql_database_path(directory.path())).expect("reopen");
+    let payload = stored_configuration(&mut reopened, &key);
+    assert_eq!(payload.first(), Some(&2));
+    let configuration: RepositoryConfiguration =
+        serde_json::from_slice(&payload[1..]).expect("upgraded configuration");
+    assert_eq!(configuration.schema_version(), 2);
+    assert_eq!(configuration.mcp_policy().entries.len(), EXPECTED_SINGLE_ROW as usize);
+    assert!(configuration.mcp_policy().permits(SERVER, TOOL));
+    assert!(configuration.mcp_servers().is_empty());
+    let reverted = reopened.revert_last_migration(MIGRATIONS).expect("revert tooling");
+    assert_eq!(reverted.to_string(), MIGRATION_VERSION);
+    let downgraded = stored_configuration(&mut reopened, &key);
+    assert_eq!(downgraded.first(), Some(&1));
+    let legacy: Value = serde_json::from_slice(&downgraded[1..]).expect("downgraded policy");
+    assert_eq!(legacy["schemaVersion"], json!(1));
+    assert_eq!(
+        legacy["mcpPolicy"]["entries"].as_array().expect("policy entries").len(),
+        EXPECTED_SINGLE_ROW as usize
+    );
+    assert!(legacy.get("mcpServers").is_none());
+}
+
+#[test]
+fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
+    let key = configuration_key();
+    let valid = legacy_configuration();
+    insert_configuration(&mut connection, &key, &valid);
+    let invalid_key = format!("other{SCOPE_KEY_SEPARATOR}repository");
+    let invalid = vec![9, b'{', b'}'];
+    insert_configuration(&mut connection, &invalid_key, &invalid);
+    assert!(connection.run_next_migration(MIGRATIONS).is_err());
+    assert_eq!(stored_configuration(&mut connection, &key), valid);
+    assert_eq!(stored_configuration(&mut connection, &invalid_key), invalid);
+    let versions = applied_migration_versions(&mut connection);
+    assert!(versions.len() >= MIGRATION_COUNT - 1);
+    assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
+    let tables = user_table_names(&mut connection);
+    assert!(tables.len() >= ADDED_TABLES.len());
+    for table in ADDED_TABLES {
+        assert!(tables.iter().all(|name| name != table));
+    }
+}
+
+#[test]
+fn exact_tool_replay_is_idempotent_and_altered_digest_is_rejected() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let run = run_record();
+    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    let record = call_record(json!("allowed"), DIGEST);
+    runtime.block_on(append_tool_call(&store, &record)).expect("first append");
+    runtime.block_on(append_tool_call(&store, &record)).expect("exact replay");
+    let changed = call_record(json!("allowed"), ALTERED_DIGEST);
+    assert!(matches!(
+        runtime.block_on(append_tool_call(&store, &changed)),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    let listed = runtime.block_on(list_tool_calls(&store, &run.run.run_id)).expect("list calls");
+    assert_eq!(listed.len(), EXPECTED_SINGLE_ROW as usize);
+    assert_eq!(listed[0], record);
+    let first = provenance("model-1");
+    runtime.block_on(put_model_provenance(&store, &first)).expect("first provenance");
+    runtime.block_on(put_model_provenance(&store, &first)).expect("provenance replay");
+    assert!(matches!(
+        runtime.block_on(put_model_provenance(&store, &provenance("model-2"))),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+    drop(store);
+    let mut reopened = open_migrated(&sql_database_path(directory.path())).expect("reopen");
+    let count = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_tool_calls")
+        .get_result::<CountRow>(&mut reopened)
+        .expect("tool call count")
+        .count;
+    assert_eq!(count, EXPECTED_SINGLE_ROW);
+    let provenance_count = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_run_provenance")
+        .get_result::<CountRow>(&mut reopened)
+        .expect("provenance count")
+        .count;
+    assert_eq!(provenance_count, EXPECTED_SINGLE_ROW);
+}
+
+#[test]
+fn denied_tool_call_is_audited_without_raw_payload_or_secret() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let run = run_record();
+    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let digest = format!("{:x}", Sha256::digest(SECRET_PAYLOAD.as_bytes()));
+    let record = call_record(json!({ "denied": { "source": "repositoryPolicy" } }), &digest);
+    runtime().block_on(append_tool_call(&store, &record)).expect("denial appended");
+    drop(store);
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("reopen");
+    let row = diesel::sql_query("SELECT record_json FROM agent_tool_calls")
+        .get_result::<TextRow>(&mut connection)
+        .expect("audited denial");
+    let stored: ToolCallRecord = serde_json::from_str(&row.record_json).expect("valid audit row");
+    assert_eq!(stored, record);
+    assert!(!row.record_json.contains(SECRET_PAYLOAD));
+    assert!(!row.record_json.contains("arguments"));
+    assert!(!row.record_json.contains("resultPayload"));
+    assert_eq!(stored.argument_sha256(), digest);
+    assert_eq!(stored.result_sha256(), None);
+}
+
+#[test]
+fn server_activation_persists_only_validated_definition_identity() {
+    let directory = scratch();
+    let activation: McpServerActivation = serde_json::from_value(json!({
+        "repositoryIdentity": REPOSITORY_IDENTITY,
+        "serverId": SERVER,
+        "definitionDigest": DIGEST,
+        "active": true,
+        "updatedAtMs": RUN_TIMESTAMP
+    }))
+    .expect("activation fixture");
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    runtime().block_on(set_server_activation(&store, &activation)).expect("activation stored");
+    drop(store);
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("reopen");
+    let count = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM mcp_server_activations \
+         WHERE repository_identity = ? AND server_id = ? AND definition_digest = ? AND active = 1",
+    )
+    .bind::<Text, _>(REPOSITORY_IDENTITY)
+    .bind::<Text, _>(SERVER)
+    .bind::<Text, _>(DIGEST)
+    .get_result::<CountRow>(&mut connection)
+    .expect("activation count")
+    .count;
+    assert_eq!(count, EXPECTED_SINGLE_ROW);
+}

@@ -22,6 +22,8 @@ const GUI_GRANTEE: &str = "gui";
 const CLI_GRANTEE: &str = "cli";
 const AUTHORIZED_IDENTITY: &str = "directory:1:2";
 const LEGACY_SCHEMA_VERSION: u32 = 11;
+const LEGACY_CONFIGURATION_SCHEMA_VERSION: u16 = 1;
+const CURRENT_CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const TABLES: [&str; store::LEGACY_DURABLE_TABLE_COUNT] = [
     "durable_app_settings",
     "durable_workspace_session",
@@ -77,6 +79,26 @@ fn legacy_rows(
         .map(|row| {
             let (key, value) = row.unwrap();
             (key.value().to_owned(), value.value().to_vec())
+        })
+        .collect()
+}
+
+fn expected_legacy_rows(
+    database: &redb::Database,
+    table: TableDefinition<&str, &[u8]>,
+    destination: &str,
+) -> Vec<(String, Vec<u8>)> {
+    let rows = legacy_rows(database, table);
+    if destination != "durable_repository_configuration" {
+        return rows;
+    }
+    rows.into_iter()
+        .map(|(key, value)| {
+            let configuration: RepositoryConfiguration =
+                serde_json::from_slice(&value[1..]).expect("configuration fixture");
+            let mut upgraded = vec![CURRENT_CONFIGURATION_ENCODING_VERSION];
+            upgraded.extend(serde_json::to_vec(&configuration).expect("upgraded fixture"));
+            (key, upgraded)
         })
         .collect()
 }
@@ -209,6 +231,9 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
     view_bytes.extend(serde_json::to_vec(&(worktree_key.clone(), view_state(&worktree))).unwrap());
     let profile = profile();
     let configuration = configuration();
+    let mut legacy_configuration = serde_json::to_value(&configuration).unwrap();
+    legacy_configuration["schemaVersion"] = serde_json::json!(LEGACY_CONFIGURATION_SCHEMA_VERSION);
+    legacy_configuration.as_object_mut().unwrap().remove("mcpServers");
     let configuration_key = format!("directory:1:2\u{1f}{}", configuration.scope_key());
     let connection = TrackerConnection {
         connection_id: "tracker".to_owned(),
@@ -276,7 +301,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
         &write,
         store::REPOSITORY_CONFIGURATION_TABLE,
         &configuration_key,
-        &prefixed(&configuration),
+        &prefixed(&legacy_configuration),
     );
     write_row(
         &write,
@@ -405,7 +430,7 @@ fn populated_legacy_state_imports_once_and_never_replays_a_revoked_gui_grant() {
     let expected_rows: Vec<ImportedTableRows> = LEGACY_TABLES
         .iter()
         .map(|(legacy_table, sqlite_table, security)| {
-            (*sqlite_table, *security, legacy_rows(&database, *legacy_table))
+            (*sqlite_table, *security, expected_legacy_rows(&database, *legacy_table, sqlite_table))
         })
         .collect();
     let outcome = store::migrate_legacy_durable_state(&database, &sql, &path).unwrap();
@@ -485,7 +510,7 @@ fn direct_open_preserves_schema_eleven_until_durable_import() {
     let expected_rows: Vec<ImportedTableRows> = LEGACY_TABLES
         .iter()
         .map(|(legacy_table, sqlite_table, security)| {
-            (*sqlite_table, *security, legacy_rows(&database, *legacy_table))
+            (*sqlite_table, *security, expected_legacy_rows(&database, *legacy_table, sqlite_table))
         })
         .collect();
     assert_eq!(expected_rows.len(), store::LEGACY_DURABLE_TABLE_COUNT);
@@ -528,7 +553,7 @@ fn legacy_durable_state_adopts_to_gui_cache_and_reopens_without_replaying_sql_ro
     let expected_rows: Vec<ImportedTableRows> = LEGACY_TABLES
         .iter()
         .map(|(legacy_table, sqlite_table, security)| {
-            (*sqlite_table, *security, legacy_rows(&database, *legacy_table))
+            (*sqlite_table, *security, expected_legacy_rows(&database, *legacy_table, sqlite_table))
         })
         .collect();
     drop(database);

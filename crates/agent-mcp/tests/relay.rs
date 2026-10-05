@@ -5,6 +5,7 @@ use agent_mcp::server::{
 };
 use agents::RepositoryLeaseFence;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmSessionId, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::{
@@ -866,7 +867,7 @@ async fn duplicate_non_tool_params_are_refused_without_forwarding() {
 }
 
 #[tokio::test]
-async fn batch_tool_calls_are_each_audited_once() {
+async fn batch_with_tool_calls_is_refused_once_without_forwarding() {
     const BATCH: &[u8] = br#"[{"id":2,"method":"tools/call","method":"ping","params":{"name":"repository_status","name":"commit_diff"}},{"id":3,"method":"tools/list"},{"id":4,"method":"tools/call","params":{"name":"repository_status"}}]"#;
     let executor = FakeExecutor::default();
     let audit = FakeAudit::default();
@@ -878,23 +879,58 @@ async fn batch_tool_calls_are_each_audited_once() {
         .unwrap();
     assert!(executor.0.lock().await.is_empty());
     let records = audit.0.lock().await;
-    assert_eq!(records.len(), 2);
-    assert!(records.iter().all(|record| record.tool() == "unknown_tool"));
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "batch_refused");
+    assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(BATCH)));
     assert_eq!(observed.replies().await.len(), 1);
 }
 
 #[tokio::test]
-async fn batch_without_tool_calls_has_one_malformed_audit() {
-    const BATCH: &[u8] = br#"[{"id":2,"method":"tools/list"},42]"#;
+async fn oversized_inbound_line_is_audited_before_protocol_rejection() {
+    let oversized = vec![b'x'; agent_mcp::relay::MAX_RELAY_LINE_BYTES];
     let audit = FakeAudit::default();
-    let channel = FakeChannel::new(run(), vm(), wire_raw(BATCH));
-    server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
-        .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
-        .await
-        .unwrap();
+    let channel = FakeChannel::new(run(), vm(), wire_raw(&oversized));
+    let observed = channel.clone();
+    let result =
+        server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+            .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+            .await;
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::AgentTooling {
+            reason: shared_errors::AgentToolingRejection::ProtocolRejected
+        })
+    ));
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].tool(), "unknown_tool");
+    assert_eq!(records[0].tool(), "inbound_line_rejected");
+    assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(&oversized)));
+    assert_eq!(observed.replies().await.len(), 1);
+}
+
+#[tokio::test]
+async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
+    const INCOMPLETE: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call""#;
+    let audit = FakeAudit::default();
+    let mut bytes = wire_raw(INCOMPLETE);
+    assert_eq!(bytes.pop(), Some(b'\n'));
+    let channel = FakeChannel::new(run(), vm(), bytes);
+    let observed = channel.clone();
+    let result =
+        server(FakeAuthority::new(ToolDecision::Allowed), FakeExecutor::default(), audit.clone())
+            .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+            .await;
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::AgentTooling {
+            reason: shared_errors::AgentToolingRejection::ProtocolRejected
+        })
+    ));
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "inbound_line_rejected");
+    assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(INCOMPLETE)));
+    assert_eq!(observed.replies().await.len(), 1);
 }
 
 #[tokio::test]

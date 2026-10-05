@@ -51,6 +51,7 @@ impl RelayChannel for McpHostChannel {
 pub struct RelayReader<C> {
     channel: Arc<C>,
     pending: Vec<u8>,
+    rejection_evidence: Option<Vec<u8>>,
 }
 
 pub struct RelaySender<C> {
@@ -89,7 +90,7 @@ impl RelayResponseBuffer {
 
 impl<C: RelayChannel> RelayReader<C> {
     pub fn new(channel: C) -> Self {
-        Self { channel: Arc::new(channel), pending: Vec::new() }
+        Self { channel: Arc::new(channel), pending: Vec::new(), rejection_evidence: None }
     }
 
     pub fn channel(&self) -> &C {
@@ -100,18 +101,28 @@ impl<C: RelayChannel> RelayReader<C> {
         RelaySender { channel: Arc::clone(&self.channel) }
     }
 
+    pub fn take_rejection_evidence(&mut self) -> Option<Vec<u8>> {
+        self.rejection_evidence.take()
+    }
+
+    fn reject_line(&mut self) -> Error {
+        self.rejection_evidence = Some(std::mem::take(&mut self.pending));
+        rejected()
+    }
+
     pub async fn line(&mut self) -> Result<Option<Vec<u8>>> {
         loop {
             if let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
                 let mut line = self.pending.drain(..=end).collect::<Vec<_>>();
                 line.pop();
                 if line.is_empty() {
+                    self.rejection_evidence = Some(line);
                     return Err(rejected());
                 }
                 return Ok(Some(line));
             }
             if self.pending.len() >= MAX_RELAY_LINE_BYTES {
-                return Err(rejected());
+                return Err(self.reject_line());
             }
             let bytes =
                 tokio::time::timeout(RELAY_READ_TIMEOUT, self.channel.read(RELAY_READ_BYTES))
@@ -120,10 +131,12 @@ impl<C: RelayChannel> RelayReader<C> {
                         reason: AgentToolingRejection::TimedOut,
                     })??;
             if bytes.is_empty() {
-                return if self.pending.is_empty() { Ok(None) } else { Err(rejected()) };
+                return if self.pending.is_empty() { Ok(None) } else { Err(self.reject_line()) };
             }
             if self.pending.len() + bytes.len() > MAX_RELAY_LINE_BYTES {
-                return Err(rejected());
+                let remaining = MAX_RELAY_LINE_BYTES - self.pending.len();
+                self.pending.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+                return Err(self.reject_line());
             }
             self.pending.extend_from_slice(&bytes);
         }

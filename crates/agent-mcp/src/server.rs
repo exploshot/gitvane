@@ -42,16 +42,13 @@ const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_REJECTED: &str = "tool result rejected";
 const TOOL_CALL_METHOD: &str = "tools/call";
+const BATCH_REFUSED: &str = "batch_refused";
+const INBOUND_LINE_REJECTED: &str = "inbound_line_rejected";
 pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
     ambiguous: bool,
     id: Option<Value>,
-}
-
-enum RawInbound {
-    Message(RawMessage),
-    Batch(Vec<RawObservation>),
 }
 
 #[derive(Default)]
@@ -69,7 +66,6 @@ struct RawValueSeed<'a> {
     depth: usize,
     observation: &'a RefCell<RawObservation>,
     in_params: bool,
-    in_message: bool,
 }
 
 struct RawMessageSeed<'a> {
@@ -77,7 +73,7 @@ struct RawMessageSeed<'a> {
 }
 
 impl<'de> DeserializeSeed<'de> for RawMessageSeed<'_> {
-    type Value = RawInbound;
+    type Value = RawMessage;
 
     fn deserialize<D: Deserializer<'de>>(
         self,
@@ -88,7 +84,7 @@ impl<'de> DeserializeSeed<'de> for RawMessageSeed<'_> {
         }
 
         impl<'de> Visitor<'de> for RawMessageVisitor<'_> {
-            type Value = RawInbound;
+            type Value = RawMessage;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
                 formatter.write_str("a JSON-RPC object")
@@ -107,7 +103,6 @@ impl<'de> DeserializeSeed<'de> for RawMessageSeed<'_> {
                         depth: 1,
                         observation: self.observation,
                         in_params: key == "params",
-                        in_message: false,
                     })?;
                     message.ambiguous |= value.ambiguous;
                     match key.as_str() {
@@ -126,28 +121,7 @@ impl<'de> DeserializeSeed<'de> for RawMessageSeed<'_> {
                         _ => {}
                     }
                 }
-                Ok(RawInbound::Message(message))
-            }
-
-            fn visit_seq<S: SeqAccess<'de>>(
-                self,
-                mut sequence: S,
-            ) -> std::result::Result<Self::Value, S::Error> {
-                let mut elements = Vec::new();
-                loop {
-                    let observation = RefCell::new(RawObservation::default());
-                    let element = sequence.next_element_seed(RawValueSeed {
-                        depth: 1,
-                        observation: &observation,
-                        in_params: false,
-                        in_message: true,
-                    })?;
-                    if element.is_none() {
-                        break;
-                    }
-                    elements.push(observation.into_inner());
-                }
-                Ok(RawInbound::Batch(elements))
+                Ok(message)
             }
         }
 
@@ -171,7 +145,6 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
             depth: usize,
             observation: &'a RefCell<RawObservation>,
             in_params: bool,
-            in_message: bool,
         }
 
         impl<'de> Visitor<'de> for RawValueVisitor<'_> {
@@ -193,15 +166,9 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
                     let value = map.next_value_seed(RawValueSeed {
                         depth: self.depth + 1,
                         observation: self.observation,
-                        in_params: self.in_message && key == "params",
-                        in_message: false,
+                        in_params: false,
                     })?;
                     ambiguous |= value.ambiguous;
-                    if self.in_message && key == "method" {
-                        if let Some(method) = value.value.as_str() {
-                            self.observation.borrow_mut().methods.push(method.to_owned());
-                        }
-                    }
                     if self.in_params && key == "name" {
                         if let Some(name) = value.value.as_str() {
                             self.observation.borrow_mut().names.push(name.to_owned());
@@ -222,7 +189,6 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
                     depth: self.depth + 1,
                     observation: self.observation,
                     in_params: false,
-                    in_message: false,
                 })? {
                     ambiguous |= value.ambiguous;
                     values.push(value.value);
@@ -283,7 +249,6 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
             depth: self.depth,
             observation: self.observation,
             in_params: self.in_params,
-            in_message: self.in_message,
         })
     }
 }
@@ -488,7 +453,23 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
     let request_sender = reader.sender();
     let (response_id_sender, mut response_id_receiver) = mpsc::unbounded_channel();
     let requests = async {
-        while let Some(line) = reader.line().await? {
+        loop {
+            let line = match reader.line().await {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(error) => {
+                    if let Some(evidence) = reader.take_rejection_evidence() {
+                        handler
+                            .audit_malformed(Some(INBOUND_LINE_REJECTED), &evidence, false)
+                            .await?;
+                    }
+                    return Err(error);
+                }
+            };
+            if line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') {
+                handler.audit_malformed(Some(BATCH_REFUSED), &line, false).await?;
+                continue;
+            }
             let observation = RefCell::new(RawObservation::default());
             let mut deserializer = serde_json::Deserializer::from_slice(&line);
             let raw = RawMessageSeed { observation: &observation }.deserialize(&mut deserializer);
@@ -498,20 +479,7 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
             };
             let observed = observation.into_inner();
             let raw = match raw {
-                Some(RawInbound::Message(message)) => message,
-                Some(RawInbound::Batch(elements)) => {
-                    let mut call_seen = false;
-                    for element in elements {
-                        if element.methods.iter().any(|method| method == TOOL_CALL_METHOD) {
-                            handler.audit_malformed(None, &line, true).await?;
-                            call_seen = true;
-                        }
-                    }
-                    if !call_seen {
-                        handler.audit_malformed(None, &line, true).await?;
-                    }
-                    continue;
-                }
+                Some(message) => message,
                 None => {
                     handler.audit_malformed(None, &line, true).await?;
                     continue;

@@ -198,8 +198,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 434))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 452))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 459))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 
@@ -450,4 +450,38 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
+        )
+
+    def test_git_engine_inventory_matches_linux_source(self):
+        main = Path(__file__).resolve().parents[3] / 'crates/git-engine/tests/git-engine/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*(?:pub\s+)?mod\s+(\w+);', main.read_text())
+        self.assertGreater(len(modules), 0)
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
+        names = []
+        for relative, module_name in modules:
+            source = (main.parent / relative).resolve()
+            sources = [source]
+            if module_name == 'stack_restack':
+                nested = re.findall(
+                    r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', source.read_text(),
+                )
+                self.assertGreater(len(nested), 0)
+                sources.extend(source.parent / path for path in nested)
+            for path in sources:
+                for attributes, name in declarations.findall(path.read_text()):
+                    if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                        continue
+                    if 'cfg(target_os = "macos")' in attributes:
+                        continue
+                    names.append((module_name, name))
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['git-engine'][1])
+        skipped, filtered_count = module.FILTERED_TESTS['git-engine']
+        self.assertEqual(sum(name == skipped for _, name in names), 1)
+        self.assertEqual(len(names) - 1, filtered_count)
+        baseline = sorted(name for module_name, name in names if module_name != 'commit_row_actions')
+        self.assertEqual(
+            hashlib.sha256('\n'.join(baseline).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['git-engine'],
         )

@@ -1193,7 +1193,7 @@ impl RunServices {
                     let output = match result {
                         Ok((output, observed, terminal)) => {
                             *slot.limit_signals.lock().await = Some((observed, terminal));
-                            Ok(output)
+                            output
                         }
                         Err(error) => Err(error),
                     };
@@ -1571,6 +1571,8 @@ impl RunServices {
                 };
                 if current.run.state == RunState::Preparing {
                     transition_record_async(self.store.as_ref(), &current, transition).await?;
+                    #[cfg(feature = "test-support")]
+                    self.state_notify.notify_waiters();
                 }
                 Err(error)
             }
@@ -2656,7 +2658,7 @@ pub async fn validate_runner_output(
 ) -> Result<AgentRunOutput> {
     validate_runner_output_with_limit(run_id, stream, false, false)
         .await
-        .map(|(output, _, _)| output)
+        .and_then(|(output, _, _)| output)
 }
 
 async fn validate_runner_output_with_limit(
@@ -2664,7 +2666,7 @@ async fn validate_runner_output_with_limit(
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,
     strict_cli_records: bool,
-) -> Result<(AgentRunOutput, Option<LimitSignal>, Option<LimitSignal>)> {
+) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
     let terminal = loop {
@@ -2733,12 +2735,9 @@ async fn validate_runner_output_with_limit(
     } else {
         (None, None)
     };
-    let output = AgentRunOutput::new(
-        BoundedText::new(text)
-            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?,
-        Vec::new(),
-        terminal,
-    )?;
+    let output = BoundedText::new(text)
+        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
+        .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
     Ok((output, observed, terminal_signal))
 }
 

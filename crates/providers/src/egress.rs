@@ -410,7 +410,6 @@ impl EgressService {
         let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
         let response = Self::execute_checked(
             &mut proxy,
-            &session,
             &nonce,
             request,
             body,
@@ -424,7 +423,6 @@ impl EgressService {
 
     async fn execute_checked(
         proxy: &mut EgressProxy,
-        session: &MicroVmSessionId,
         nonce: &EgressNonce,
         mut request: EgressRequest,
         body: &[u8],
@@ -432,6 +430,7 @@ impl EgressService {
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressResponse> {
+        let session = &proxy.session().clone();
         if body.len() > MAX_REQUEST_BODY_BYTES
             || (request.method == EgressMethod::Get && !body.is_empty())
         {

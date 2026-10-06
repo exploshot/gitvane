@@ -270,10 +270,10 @@ async fn download(
     if started.elapsed() >= Duration::from_secs(ADVISORY_BUNDLE_DEADLINE_SECONDS) {
         return Err(invalid(BUNDLE_ID, "bundle deadline exceeded"));
     }
-    let freshness = if inspection.rejected_records == 0 {
-        AdvisoryFreshness::Fresh
-    } else {
+    let freshness = if inspection.invalid_ratio() {
         AdvisoryFreshness::Invalid
+    } else {
+        AdvisoryFreshness::Fresh
     };
     let provenance = AdvisoryProvenance {
         source: AdvisorySourceKind::OsvBulkExport,

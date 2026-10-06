@@ -454,6 +454,44 @@ fn range_endpoints_preserve_prerelease_order_and_ignore_build_metadata() {
 }
 
 #[test]
+fn ecosystem_two_part_endpoints_match_all_boundaries() {
+    let mut advisory = finding(UNCHANGED_ID, "0.61", Some("0.63"));
+    advisory.affected_ranges[0].kind = AdvisoryRangeKind::Ecosystem;
+    advisory.fixed_versions = vec!["0.63.0".into()];
+    assert_eq!(
+        matched("0.60.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    assert_eq!(
+        matched("0.63.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges[0].fixed = None;
+    advisory.affected_ranges[0].last_affected = Some("0.62".into());
+    advisory.fixed_versions.clear();
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    advisory.affected_ranges[0].limit = Some("0.62".into());
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges.clear();
+    advisory.affected_versions = vec!["0.20".into()];
+    assert_eq!(
+        matched("0.20.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    assert_eq!(matched("0.20.1", &[advisory]).status, DependencyInsightStatus::Clear);
+}
+
+#[test]
 fn invalid_last_affected_and_oversized_exact_versions_are_refused() {
     let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
     advisory.affected_ranges[0].last_affected = Some(BASE_VERSION.into());

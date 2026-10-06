@@ -87,6 +87,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::PoolCooling } => "agent_run_pool_cooling", Refused,
     Error::AgentRun { reason: AgentRunError::PoolNoAccounts } => "agent_run_pool_no_accounts", Refused,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
+    Error::AgentRun { reason: AgentRunError::FilteredWorktreeUnavailable { .. } } => "agent_run_filtered_worktree_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,
     Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } } => "agent_run_lease_occupied", Busy,
     Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } } => "agent_run_lease_fenced", Refused,

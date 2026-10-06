@@ -18,9 +18,16 @@ const IGNORED_FILE: &str = "ignored-output.txt";
 const INITIAL_CONTENT: &str = "initial\n";
 const DIRTY_CONTENT: &str = "dirty\n";
 const FILTERED_FILE: &str = "payload.bin";
+const SECOND_FILTERED_FILE: &str = "other.bin";
+const LFS_FILTERED_FILE: &str = "pointer.lfs";
 const FILTERED_CONTENT: &str = "payload\n";
-const FILTER_ATTRIBUTES: &str = "payload.bin filter=fixture\n";
+const FILTER_ATTRIBUTES: &str = "*.bin filter=fixture\n*.lfs filter=lfs\n";
 const FILTER_SMUDGE_CONFIG: &str = "filter.fixture.smudge";
+const FILTER_PROCESS_CONFIG: &str = "filter.lfs.process";
+const FILTER_PROCESS_COMMAND: &str = "git-lfs filter-process";
+const FIXTURE_DRIVER: &str = "fixture";
+const LFS_DRIVER: &str = "lfs";
+const FILTERED_PATH_COUNT: usize = 2;
 const FILTER_SCRIPT: &str = "smudge.sh";
 const OUTSIDE_MARKER: &str = "outside-marker";
 const GITLINK_FILE: &str = ".git";
@@ -196,9 +203,15 @@ fn agent_worktree_checkout_never_runs_host_smudge_filter() {
         .expect("attributes are writable");
     std::fs::write(fixture.repo_path.join(FILTERED_FILE), FILTERED_CONTENT)
         .expect("payload is writable");
+    std::fs::write(fixture.repo_path.join(SECOND_FILTERED_FILE), FILTERED_CONTENT)
+        .expect("second payload is writable");
+    std::fs::write(fixture.repo_path.join(LFS_FILTERED_FILE), FILTERED_CONTENT)
+        .expect("LFS payload is writable");
     let mut index = repository.index().expect("index opens");
     index.add_path(std::path::Path::new(".gitattributes")).expect("attributes stage");
     index.add_path(std::path::Path::new(FILTERED_FILE)).expect("payload stages");
+    index.add_path(std::path::Path::new(SECOND_FILTERED_FILE)).expect("second payload stages");
+    index.add_path(std::path::Path::new(LFS_FILTERED_FILE)).expect("LFS payload stages");
     index.write().expect("index writes");
     let tree = repository.find_tree(index.write_tree().expect("tree writes")).expect("tree opens");
     let signature = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature");
@@ -219,11 +232,44 @@ fn agent_worktree_checkout_never_runs_host_smudge_filter() {
         .expect("smudge config writes");
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
         .expect("agent worktree is created");
+    repository
+        .config()
+        .expect("config opens")
+        .set_str(FILTER_PROCESS_CONFIG, FILTER_PROCESS_COMMAND)
+        .expect("process config writes");
     assert_eq!(
         std::fs::read_to_string(identity.canonical_path.join(FILTERED_FILE))
             .expect("payload is checked out"),
         FILTERED_CONTENT,
     );
+    let error = git_engine::refuse_filtered_agent_worktree(&identity.canonical_path)
+        .expect_err("smudge filter must refuse microVM launch");
+    assert!(matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::FilteredWorktreeUnavailable { driver, path_count }
+        } if driver == FIXTURE_DRIVER && path_count == FILTERED_PATH_COUNT
+    ));
+    repository
+        .config()
+        .expect("config opens")
+        .remove(FILTER_SMUDGE_CONFIG)
+        .expect("smudge config removes");
+    let error = git_engine::refuse_filtered_agent_worktree(&identity.canonical_path)
+        .expect_err("process filter must refuse microVM launch");
+    assert!(matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::FilteredWorktreeUnavailable { driver, path_count }
+        } if driver == LFS_DRIVER && path_count > 0
+    ));
+    repository
+        .config()
+        .expect("config opens")
+        .remove(FILTER_PROCESS_CONFIG)
+        .expect("process config removes");
+    git_engine::refuse_filtered_agent_worktree(&identity.canonical_path)
+        .expect("unconfigured filters must allow launch");
     assert!(!marker.exists(), "smudge filter ran on the host");
 }
 

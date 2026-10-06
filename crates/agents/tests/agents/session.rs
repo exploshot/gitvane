@@ -1719,6 +1719,10 @@ impl GuestTransport for FakeTransport {
         self.exchange(frame)
     }
 
+    fn abort_exchange(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         Box::pin(async move {
             tokio::task::yield_now().await;

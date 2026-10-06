@@ -1,8 +1,9 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use agents::{LaneLaunch, ModelLaneRunner, validate_api_model_endpoint};
 use providers::model_lanes::{
     ApiKeyModelLane, ModelHttpFuture, ModelHttpReply, ModelHttpTransport, ModelKeychain,
-    ModelRunOutcome, ModelSecret, run_api_key_model, run_local_model, validate_api_model_endpoint,
+    ModelRunOutcome, ModelSecret, ProviderModelLaneRunner, run_api_key_model, run_local_model,
 };
 use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
@@ -71,6 +72,52 @@ impl ModelHttpTransport for FakeTransport {
 
 fn model() -> ModelField {
     ModelField::new(MODEL.to_owned()).expect("model")
+}
+
+#[tokio::test]
+async fn injected_runner_executes_api_key_lane_with_secret_from_keychain() {
+    let keychain = Arc::new(FakeKeychain { handles: Mutex::new(Vec::new()) });
+    let transport = Arc::new(FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS));
+    let runner = ProviderModelLaneRunner::new(keychain.clone(), transport.clone());
+    let launch = LaneLaunch::ApiKey {
+        endpoint: API_ENDPOINT.to_owned(),
+        handle: HANDLE.to_owned(),
+        model: model(),
+        input: INPUT.to_owned(),
+        vendor: ModelVendor::OpenAi,
+    };
+
+    let outcome = runner.run(&launch, NOW_MS).await.expect("run");
+
+    assert!(matches!(outcome, ModelRunOutcome::Completed { .. }));
+    let handles = keychain.handles.lock().expect("handles");
+    assert_eq!(handles.len(), 1);
+    assert_eq!(handles[0], HANDLE);
+    let requests = transport.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0.as_str(), "https://api.example.com/v1/responses");
+    assert!(requests[0].2.get(AUTHORIZATION).expect("authorization").is_sensitive());
+}
+
+#[tokio::test]
+async fn injected_runner_executes_local_lane_without_keychain_access() {
+    let keychain = Arc::new(FakeKeychain { handles: Mutex::new(Vec::new()) });
+    let transport = Arc::new(FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS));
+    let runner = ProviderModelLaneRunner::new(keychain.clone(), transport.clone());
+    let launch = LaneLaunch::Local {
+        endpoint: LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint"),
+        model: model(),
+        input: INPUT.to_owned(),
+    };
+
+    let outcome = runner.run(&launch, NOW_MS).await.expect("run");
+
+    assert!(matches!(outcome, ModelRunOutcome::Completed { .. }));
+    assert!(keychain.handles.lock().expect("handles").is_empty());
+    let requests = transport.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0.as_str(), "http://127.0.0.1:11434/v1/responses");
+    assert!(requests[0].2.get(AUTHORIZATION).is_none());
 }
 
 #[tokio::test]

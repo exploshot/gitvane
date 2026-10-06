@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
 
 use crate::contract::time::Timestamp;
+pub use agents::{LocalModelEndpoint, ModelVendor};
 
 const MAX_MODEL_BYTES: usize = 256;
 const MAX_PROBE_RESPONSE_BYTES: usize = 65_536;
@@ -125,35 +126,6 @@ fn valid_output_item(item: &Value) -> Option<bool> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalModelEndpoint {
-    origin: Url,
-}
-
-impl LocalModelEndpoint {
-    pub fn parse(raw: &str) -> Result<Self> {
-        let rest = raw
-            .strip_prefix("http://")
-            .ok_or_else(|| refused(AgentToolingRejection::ModelRejected))?;
-        let authority = match rest.strip_suffix('/') {
-            Some(authority) => authority,
-            None => rest,
-        };
-        let socket = authority
-            .parse::<SocketAddr>()
-            .map_err(|_| refused(AgentToolingRejection::ModelRejected))?;
-        if !socket.ip().is_loopback() || socket.port() == 0 || authority != socket.to_string() {
-            return Err(refused(AgentToolingRejection::ModelRejected));
-        }
-        let origin = Url::parse(raw).map_err(|_| refused(AgentToolingRejection::ModelRejected))?;
-        Ok(Self { origin })
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.origin.as_str()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelCapability {
     pub responses: bool,
@@ -254,8 +226,8 @@ pub async fn probe_local_model(
     if !valid_model(model) {
         return Err(refused(AgentToolingRejection::ModelRejected));
     }
-    let url = endpoint
-        .origin
+    let url = Url::parse(endpoint.as_str())
+        .map_err(|_| refused(AgentToolingRejection::ModelRejected))?
         .join(RESPONSE_PATH)
         .map_err(|_| refused(AgentToolingRejection::ModelRejected))?;
     let reply = transport.probe(url, model).await?;
@@ -283,13 +255,6 @@ pub async fn probe_local_model(
         return Err(refused(AgentToolingRejection::ModelUnavailable));
     }
     Ok(ModelCapability { responses: true, tool_calls: true })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelVendor {
-    OpenAi,
-    Anthropic,
-    Other,
 }
 
 #[derive(Debug, Clone, Copy)]

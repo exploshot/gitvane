@@ -1,16 +1,22 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use agents::{
+    LaneLaunch, LocalModelEndpoint, ModelLaneRunner, ModelRunFuture, ModelVendor,
+    validate_api_model_endpoint,
+};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, Result};
-use shared_types::LimitSignal;
 use shared_types::account_registry::ACCOUNT_KEYCHAIN_SCHEME;
 use shared_types::agent_tooling::ModelField;
 
-use crate::model_tooling::{LimitEvent, LocalModelEndpoint, ModelVendor, classify_limit};
+use crate::model_tooling::{LimitEvent, classify_limit};
+
+pub use agents::ModelRunOutcome;
 
 const MODEL_KEYCHAIN_SERVICE: &str = "com.gitvane.model.credentials.v1";
 const RESPONSE_PATH: &str = "v1/responses";
@@ -163,29 +169,9 @@ impl ModelHttpTransport for ReqwestModelHttpTransport {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ModelRunOutcome {
-    Completed { model: String, text: String, latency_ms: u64 },
-    Limited(LimitSignal),
-}
-
-pub fn validate_api_model_endpoint(raw: &str) -> Result<()> {
-    checked_api_endpoint(raw).map(|_| ())
-}
-
 fn checked_api_endpoint(raw: &str) -> Result<Url> {
-    let url = Url::parse(raw).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
-        return Err(rejected(AgentToolingRejection::ModelRejected));
-    }
-    Ok(url)
+    validate_api_model_endpoint(raw)?;
+    Url::parse(raw).map_err(|_| rejected(AgentToolingRejection::ModelRejected))
 }
 
 fn parse_response(reply: ModelHttpReply, requested_model: &str) -> Result<ModelRunOutcome> {
@@ -405,4 +391,42 @@ pub async fn run_local_model(
     let origin = Url::parse(endpoint.as_str())
         .map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
     send_model(origin, model, input, None, ModelVendor::Other, observed_at_ms, transport).await
+}
+
+pub struct ProviderModelLaneRunner {
+    keychain: Arc<dyn ModelKeychain>,
+    transport: Arc<dyn ModelHttpTransport>,
+}
+
+impl ProviderModelLaneRunner {
+    pub fn new(keychain: Arc<dyn ModelKeychain>, transport: Arc<dyn ModelHttpTransport>) -> Self {
+        Self { keychain, transport }
+    }
+}
+
+impl ModelLaneRunner for ProviderModelLaneRunner {
+    fn run<'a>(&'a self, launch: &'a LaneLaunch, observed_at_ms: i64) -> ModelRunFuture<'a> {
+        Box::pin(async move {
+            match launch {
+                LaneLaunch::Subscription(_) => {
+                    Err(rejected(AgentToolingRejection::ProtocolRejected))
+                }
+                LaneLaunch::ApiKey { endpoint, handle, model, input, vendor } => {
+                    run_api_key_model(
+                        ApiKeyModelLane { endpoint, handle, vendor: *vendor },
+                        model,
+                        input,
+                        observed_at_ms,
+                        self.keychain.as_ref(),
+                        self.transport.as_ref(),
+                    )
+                    .await
+                }
+                LaneLaunch::Local { endpoint, model, input } => {
+                    run_local_model(endpoint, model, input, observed_at_ms, self.transport.as_ref())
+                        .await
+                }
+            }
+        })
+    }
 }

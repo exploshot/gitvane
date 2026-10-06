@@ -199,7 +199,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 76))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1979))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1978)
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 193))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 195))
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
             module.ADDITIONAL_TESTS,
@@ -242,8 +242,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 460))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '92bb5573421ea5db326c7b8d8cfdcd2c5404e3bd60249efc6282a255e1f73ec5')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 783))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '2fb9ab173b45f2e3bfb142ab503d3ba7522d1466069d266aa578406db7c12047')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 785))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '91725f6c1586e240597b1726f244bacc4ce4ce0765b933342fe6cd31278c094f')
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 460))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '92bb5573421ea5db326c7b8d8cfdcd2c5404e3bd60249efc6282a255e1f73ec5')
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 460))

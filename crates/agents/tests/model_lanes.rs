@@ -3,11 +3,10 @@ use std::sync::Arc;
 
 use agents::{
     AccountPool, AgentLaunchRequest, ApiKeyLane, CodexLocalProvider, LaneDispatcher, LaneLaunch,
-    LaneObservation, LocalInferenceLane, ModelAccount, ModelLaneAdapter, PoolPackage,
-    SubscriptionLane, SystemAccountPoolClock,
+    LaneObservation, LocalInferenceLane, ModelAccount, ModelLaneAdapter, ModelLaneRunner,
+    ModelRunFuture, ModelRunOutcome, ModelVendor, PoolPackage, SubscriptionLane,
+    SystemAccountPoolClock,
 };
-use providers::model_lanes::ModelRunOutcome;
-use providers::model_tooling::ModelVendor;
 use shared_errors::Result;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -194,6 +193,90 @@ fn local_lane_refuses_non_loopback_endpoints() {
             .prepare(&local, &unavailable, &request().expect("request"), Path::new("/"))
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn provider_lanes_refuse_execution_without_an_injected_runner() {
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    let api = ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("API lane");
+    let api_profile = profile(
+        API_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
+    );
+    let local_profile = profile(
+        LOCAL_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::Endpoint { url: LOCAL_ENDPOINT.to_owned() },
+    );
+    let launches = [
+        api.prepare(&api_profile, &model, &request().expect("request"), Path::new("/"))
+            .expect("API launch"),
+        local_lane()
+            .prepare(&local_profile, &model, &request().expect("request"), Path::new("/"))
+            .expect("local launch"),
+    ];
+    assert_eq!(launches.len(), 2);
+    for launch in launches {
+        let error = launch.run_provider(ACCOUNT_TIME, None).await.expect_err("missing runner");
+        assert_eq!(error.code(), "agent_tooling_model_unavailable");
+    }
+}
+
+struct RecordedModelLaneRunner;
+
+impl ModelLaneRunner for RecordedModelLaneRunner {
+    fn run<'a>(&'a self, launch: &'a LaneLaunch, _observed_at_ms: i64) -> ModelRunFuture<'a> {
+        Box::pin(async move {
+            let model = match launch {
+                LaneLaunch::ApiKey { model, .. } | LaneLaunch::Local { model, .. } => model,
+                LaneLaunch::Subscription(_) => panic!("subscription delegated to provider"),
+            };
+            Ok(ModelRunOutcome::Completed {
+                model: model.as_str().to_owned(),
+                text: INPUT.to_owned(),
+                latency_ms: 1,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn provider_lanes_delegate_execution_to_the_injected_runner() {
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    let api = ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("API lane");
+    let api_profile = profile(
+        API_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
+    );
+    let local_profile = profile(
+        LOCAL_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::Endpoint { url: LOCAL_ENDPOINT.to_owned() },
+    );
+    let launches = [
+        api.prepare(&api_profile, &model, &request().expect("request"), Path::new("/"))
+            .expect("API launch"),
+        local_lane()
+            .prepare(&local_profile, &model, &request().expect("request"), Path::new("/"))
+            .expect("local launch"),
+    ];
+    assert_eq!(launches.len(), 2);
+    for launch in launches {
+        let outcome = launch
+            .run_provider(ACCOUNT_TIME, Some(&RecordedModelLaneRunner))
+            .await
+            .expect("provider result");
+        assert_eq!(
+            outcome,
+            ModelRunOutcome::Completed {
+                model: MODEL.to_owned(),
+                text: INPUT.to_owned(),
+                latency_ms: 1,
+            }
+        );
+    }
 }
 
 #[test]

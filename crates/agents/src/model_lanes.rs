@@ -1,16 +1,15 @@
+use std::future::Future;
+use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 
-use providers::model_lanes::{
-    ApiKeyModelLane, ModelHttpTransport, ModelKeychain, ModelRunOutcome, run_api_key_model,
-    run_local_model, validate_api_model_endpoint,
-};
-use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
 use shared_types::agent_tooling::{AgentStreamEvent, LimitSignal, ModelField, ModelLane};
+use url::Url;
 
 use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY};
 use crate::{
@@ -25,6 +24,69 @@ const ANTHROPIC_API_ENDPOINT: &str = "https://api.anthropic.com/";
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelVendor {
+    OpenAi,
+    Anthropic,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalModelEndpoint {
+    origin: Url,
+}
+
+impl LocalModelEndpoint {
+    pub fn parse(raw: &str) -> Result<Self> {
+        let rest = raw
+            .strip_prefix("http://")
+            .ok_or_else(|| rejected(AgentToolingRejection::ModelRejected))?;
+        let authority = match rest.strip_suffix('/') {
+            Some(authority) => authority,
+            None => rest,
+        };
+        let socket = authority
+            .parse::<SocketAddr>()
+            .map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
+        if !socket.ip().is_loopback() || socket.port() == 0 || authority != socket.to_string() {
+            return Err(rejected(AgentToolingRejection::ModelRejected));
+        }
+        let origin = Url::parse(raw).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
+        Ok(Self { origin })
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.origin.as_str()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelRunOutcome {
+    Completed { model: String, text: String, latency_ms: u64 },
+    Limited(LimitSignal),
+}
+
+pub type ModelRunFuture<'a> = Pin<Box<dyn Future<Output = Result<ModelRunOutcome>> + Send + 'a>>;
+
+pub trait ModelLaneRunner: Send + Sync {
+    fn run<'a>(&'a self, launch: &'a LaneLaunch, observed_at_ms: i64) -> ModelRunFuture<'a>;
+}
+
+pub fn validate_api_model_endpoint(raw: &str) -> Result<()> {
+    let url = Url::parse(raw).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err(rejected(AgentToolingRejection::ModelRejected));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,24 +115,15 @@ impl LaneLaunch {
     pub async fn run_provider(
         &self,
         observed_at_ms: i64,
-        keychain: &dyn ModelKeychain,
-        transport: &dyn ModelHttpTransport,
+        runner: Option<&dyn ModelLaneRunner>,
     ) -> Result<ModelRunOutcome> {
         match self {
             Self::Subscription(_) => Err(rejected(AgentToolingRejection::ProtocolRejected)),
-            Self::ApiKey { endpoint, handle, model, input, vendor } => {
-                run_api_key_model(
-                    ApiKeyModelLane { endpoint, handle, vendor: *vendor },
-                    model,
-                    input,
-                    observed_at_ms,
-                    keychain,
-                    transport,
-                )
-                .await
-            }
-            Self::Local { endpoint, model, input } => {
-                run_local_model(endpoint, model, input, observed_at_ms, transport).await
+            Self::ApiKey { .. } | Self::Local { .. } => {
+                runner
+                    .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?
+                    .run(self, observed_at_ms)
+                    .await
             }
         }
     }

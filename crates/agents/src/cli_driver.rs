@@ -355,6 +355,7 @@ pub struct GuestCommandSpec {
     pub environment: Vec<(String, String)>,
     pub stdin: Vec<u8>,
     pub input: AgentRunInput,
+    pub resume_session: Option<CliSessionId>,
 }
 
 pub enum PoolSwitchOutcome {
@@ -426,7 +427,7 @@ impl ClaudeCodeDriver {
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
         checked_environment(request, CLAUDE_ENV_KEY)?;
-        let mut arguments = vec![
+        let arguments = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
             "stream-json".to_owned(),
@@ -457,15 +458,13 @@ impl ClaudeCodeDriver {
             "--permission-prompts".to_owned(),
             "none".to_owned(),
         ];
-        if let Some(session_id) = session_id {
-            arguments.extend(["--resume".to_owned(), session_id.as_str().to_owned()]);
-        }
         Ok(GuestCommandSpec {
             program: CLAUDE_PROGRAM,
             arguments,
             environment: request.environment.clone(),
             stdin: request.input.instructions().as_str().as_bytes().to_vec(),
             input: request.input.clone(),
+            resume_session: session_id.cloned(),
         })
     }
 }
@@ -551,9 +550,6 @@ impl CodexDriver {
                 provider.as_str().to_owned(),
             ]);
         }
-        if let Some(session_id) = session_id {
-            arguments.extend(["resume".to_owned(), session_id.as_str().to_owned()]);
-        }
         arguments.push("-".to_owned());
         Ok(GuestCommandSpec {
             program: CODEX_PROGRAM,
@@ -561,6 +557,7 @@ impl CodexDriver {
             environment: request.environment.clone(),
             stdin: request.input.instructions().as_str().as_bytes().to_vec(),
             input: request.input.clone(),
+            resume_session: session_id.cloned(),
         })
     }
 }

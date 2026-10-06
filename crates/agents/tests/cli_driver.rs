@@ -63,7 +63,6 @@ const GUEST_STDOUT_KIND: u8 = 1;
 const EXPECTED_RESUME_ATTEMPTS: usize = 1;
 const NO_RESUME_ATTEMPTS: usize = 0;
 const LIMIT_EVENT_COUNT: usize = 1;
-const RESUME_ARGUMENT_PAIR: usize = 2;
 const FAKE_VENDOR: &str = "fake_vendor";
 const SECRET_MARKER: &str = "test-secret-must-not-escape";
 
@@ -456,9 +455,7 @@ async fn claude_resume_keeps_the_explicit_session() -> Result<()> {
     let command =
         driver.resume_session(&session, &AgentResumeRequest::new(request(CLAUDE_MODEL)?)).await?;
     assert_eq!(command.program, "/bin/claude");
-    assert!(
-        command.arguments.windows(2).any(|args| args[0] == "--resume" && args[1] == CLAUDE_SESSION)
-    );
+    assert_eq!(command.resume_session.as_ref(), Some(&session));
     let mut stream = AgentCliStream::new(&driver, Some(session));
     let lines: Vec<_> = CLAUDE_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
@@ -499,12 +496,7 @@ async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
     };
     assert_ne!(second_account, first_account);
     assert_eq!(lease.lease()?.account_id, second_account);
-    assert!(
-        command
-            .arguments
-            .windows(RESUME_ARGUMENT_PAIR)
-            .any(|args| { args[0] == "--resume" && args[1] == CLAUDE_SESSION })
-    );
+    assert_eq!(command.resume_session.as_ref().map(CliSessionId::as_str), Some(CLAUDE_SESSION));
     assert_eq!(command.environment, vec![(CLAUDE_ENV_KEY.to_owned(), second_account.to_string())]);
     assert_eq!(
         pool.cooling_until(&first_account)?,
@@ -567,12 +559,7 @@ async fn guest_limit_waits_then_resumes_once_at_stated_reset() -> Result<()> {
     };
     assert_eq!(resumed_account, account_id);
     assert_eq!(lease.lease()?.account_id, account_id);
-    assert!(
-        command
-            .arguments
-            .windows(RESUME_ARGUMENT_PAIR)
-            .any(|args| { args[0] == "--resume" && args[1] == CLAUDE_SESSION })
-    );
+    assert_eq!(command.resume_session.as_ref().map(CliSessionId::as_str), Some(CLAUDE_SESSION));
     assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
     lease.complete()?;
     Ok(())
@@ -628,9 +615,7 @@ async fn codex_resume_keeps_the_explicit_session() -> Result<()> {
     let command =
         driver.resume_session(&session, &AgentResumeRequest::new(request(CODEX_MODEL)?)).await?;
     assert_eq!(command.program, "/bin/codex");
-    assert!(
-        command.arguments.windows(2).any(|args| args[0] == "resume" && args[1] == CODEX_SESSION)
-    );
+    assert_eq!(command.resume_session.as_ref(), Some(&session));
     let mut stream = AgentCliStream::new(&driver, Some(session));
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
     assert!(!lines.is_empty());

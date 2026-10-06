@@ -27,6 +27,11 @@
 #define MAX_ENVIRONMENT 64
 #define MAX_VALUE_BYTES 4096
 #define HEADER_BYTES 17
+#define CLI_HEADER_BYTES 19
+#define CLI_CLAUDE_PROGRAM "/bin/claude"
+#define CLI_CODEX_PROGRAM "/bin/codex"
+#define MAX_RESUME_SESSION_BYTES 256
+#define RESUME_ARGUMENTS 2
 #define MAX_OUTPUT_UPDATES 256
 #define RESERVED_OUTPUT_UPDATES 2
 #define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
@@ -197,14 +202,54 @@ static char *field(uint8_t **cursor, const uint8_t *end)
     return value;
 }
 
+static int valid_utf8(const uint8_t *bytes, size_t length)
+{
+    for (size_t index = 0; index < length;) {
+        uint8_t first = bytes[index];
+        if (first < 0x80) { index++; continue; }
+        size_t count = first >= 0xc2 && first <= 0xdf ? 2
+            : first >= 0xe0 && first <= 0xef ? 3
+            : first >= 0xf0 && first <= 0xf4 ? 4 : 0;
+        if (count == 0 || length - index < count) { return 0; }
+        for (size_t part = 1; part < count; part++) {
+            if ((bytes[index + part] & 0xc0) != 0x80) { return 0; }
+        }
+        uint8_t second = bytes[index + 1];
+        if ((first == 0xe0 && second < 0xa0)
+            || (first == 0xed && second >= 0xa0)
+            || (first == 0xf0 && second < 0x90)
+            || (first == 0xf4 && second >= 0x90)) { return 0; }
+        index += count;
+    }
+    return 1;
+}
+
+static int valid_session_id(const uint8_t *bytes, size_t length)
+{
+    if (length == 0 || length > MAX_RESUME_SESSION_BYTES) { return 0; }
+    for (size_t index = 0; index < length; index++) {
+        uint8_t value = bytes[index];
+        if ((value >= 'A' && value <= 'Z')
+            || (value >= 'a' && value <= 'z')
+            || (value >= '0' && value <= '9')) { continue; }
+        if (index == 0 || (value != '.' && value != '_' && value != '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
 {
-    if (length < HEADER_BYTES || memcmp(bytes, "GVT1", 4) != 0
+    int cli = length >= CLI_HEADER_BYTES && memcmp(bytes, "GVT2", 4) == 0;
+    if (length < HEADER_BYTES || (!cli && memcmp(bytes, "GVT1", 4) != 0)
         || bytes[4] == 0 || bytes[4] >= sizeof(commands) / sizeof(commands[0])
         || bytes[5] > MAX_ARGUMENTS || bytes[6] > MAX_ENVIRONMENT) {
         return -1;
     }
     task->program = commands[bytes[4]];
+    if (cli && strcmp(task->program, CLI_CLAUDE_PROGRAM) != 0
+        && strcmp(task->program, CLI_CODEX_PROGRAM) != 0) { return -1; }
     task->arguments[0] = (char *)task->program;
     task->input_length = number32(bytes + 7);
     task->runtime_ms = number32(bytes + 11);
@@ -215,24 +260,57 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         || task->output_updates > MAX_OUTPUT_UPDATES) {
         return -1;
     }
-    uint8_t *cursor = bytes + HEADER_BYTES;
+    uint16_t resume_length = cli ? number16(bytes + HEADER_BYTES) : 0;
+    if (resume_length != 0 && bytes[5] > MAX_ARGUMENTS - RESUME_ARGUMENTS) { return -1; }
+    uint8_t *cursor = bytes + (cli ? CLI_HEADER_BYTES : HEADER_BYTES);
     const uint8_t *end = bytes + length;
     for (uint8_t index = 0; index < bytes[5]; index++) {
         task->arguments[index + 1] = field(&cursor, end);
-        if (task->arguments[index + 1] == NULL) {
+        if (task->arguments[index + 1] == NULL
+            || (cli && !valid_utf8((uint8_t *)task->arguments[index + 1],
+                strlen(task->arguments[index + 1])))) {
             return -1;
         }
     }
     for (uint8_t index = 0; index < bytes[6]; index++) {
         task->environment[index] = field(&cursor, end);
         if (task->environment[index] == NULL
-            || !valid_environment(task->environment[index])) {
+            || !valid_environment(task->environment[index])
+            || (cli && !valid_utf8((uint8_t *)task->environment[index],
+                strlen(task->environment[index])))) {
             return -1;
         }
+    }
+    if (cli && resume_length != 0) {
+        if ((size_t)(end - cursor) < resume_length
+            || !valid_session_id(cursor, resume_length)) { return -1; }
+        char *session = malloc((size_t)resume_length + 1);
+        if (session == NULL) { return -1; }
+        memcpy(session, cursor, resume_length);
+        session[resume_length] = '\0';
+        cursor += resume_length;
+        uint8_t argument_count = bytes[5];
+        if (strcmp(task->program, CLI_CODEX_PROGRAM) == 0) {
+            if (argument_count == 0
+                || strcmp(task->arguments[argument_count], "-") != 0) {
+                free(session); return -1;
+            }
+            free(task->arguments[argument_count]);
+            task->arguments[argument_count] = strdup("resume");
+            task->arguments[argument_count + 1] = session;
+            task->arguments[argument_count + 2] = strdup("-");
+        } else {
+            task->arguments[argument_count + 1] = strdup("--resume");
+            task->arguments[argument_count + 2] = session;
+        }
+        if (task->arguments[argument_count] == NULL
+            || task->arguments[argument_count + 1] == NULL
+            || task->arguments[argument_count + 2] == NULL) { return -1; }
     }
     if ((size_t)(end - cursor) != task->input_length) {
         return -1;
     }
+    if (cli && !valid_utf8(cursor, task->input_length)) { return -1; }
     task->input = cursor;
     return 0;
 }

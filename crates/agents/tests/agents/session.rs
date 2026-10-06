@@ -32,10 +32,11 @@ use agents::microvm::session::{
 };
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
-    GuestMcpAdmission, GuestTask, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence,
-    RunContext, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
-    WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
+    AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec,
+    GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
+    RepositoryLeaseFence, RunContext, RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
+    start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -48,7 +49,7 @@ use shared_errors::{
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
 };
-use shared_types::agent_tooling::{GitVaneTool, McpServerActivation, RunToolGrant};
+use shared_types::agent_tooling::{CliSessionId, GitVaneTool, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
     SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
@@ -75,6 +76,8 @@ const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
 const REVISION: u64 = 1;
 const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
+const CLI_OUTPUT: &[u8] = b"CLI output";
+const CLI_EXIT: &[u8] = &[3, 0, 0, 0, 0, 0];
 const MANIFEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_BYTES: &[u8] = b"fake immutable guest base";
 const INITIAL_COMMIT: &str = "initial";
@@ -1464,6 +1467,7 @@ struct FakeBackend {
     checkout_path: PathBuf,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    doorbell_reply: Arc<Mutex<Vec<u8>>>,
 }
 
 impl SessionBackend for FakeBackend {
@@ -1528,6 +1532,7 @@ impl SessionBackend for FakeBackend {
             early_exit: Arc::clone(&self.early_exit),
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
+            doorbell_reply: Arc::clone(&self.doorbell_reply),
             identity: self.failure == Some(Failure::Identity),
             binding: if matches!(
                 self.failure,
@@ -1568,6 +1573,7 @@ struct FakeDriver {
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    doorbell_reply: Arc<Mutex<Vec<u8>>>,
     identity: bool,
     binding: ShareBinding,
 }
@@ -1601,7 +1607,7 @@ impl BackendDriver for FakeDriver {
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         Ok(Box::new(FakeDoorbellStream {
-            reply: Cursor::new(DOORBELL_REPLY.to_vec()),
+            reply: Cursor::new(self.doorbell_reply.lock().expect("guest reply").clone()),
             requests: Arc::clone(&self.doorbell_requests),
         }))
     }
@@ -1924,6 +1930,9 @@ impl GuestTransport for FakeTransport {
     }
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
+        if frame.channel() == GuestChannel::Stdio(StdioChannel::Stdin) {
+            self.log.lock().expect("log").push("stdin");
+        }
         if frame.channel()
             == agents::microvm::protocol::GuestChannel::Stdio(
                 agents::microvm::protocol::StdioChannel::Stdin,
@@ -2182,6 +2191,7 @@ struct Fixture {
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    doorbell_reply: Arc<Mutex<Vec<u8>>>,
     frames_drained: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -2300,6 +2310,7 @@ impl Fixture {
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
+        let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -2320,6 +2331,7 @@ impl Fixture {
             checkout_path: checkout.clone(),
             mounted_root: Arc::clone(&mounted_root),
             doorbell_requests: Arc::clone(&doorbell_requests),
+            doorbell_reply: Arc::clone(&doorbell_reply),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -2357,6 +2369,7 @@ impl Fixture {
             records,
             profile_frames,
             doorbell_requests,
+            doorbell_reply,
             frames_drained,
             launch_gate,
             resume_record,
@@ -3068,6 +3081,100 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
     assert!(!task.is_finished());
     task.await.expect("mcp write task").expect("mcp write");
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn subscription_runner_sends_resume_command_to_fake_guest() {
+    let fixture = Fixture::new(None);
+    let mut guest_reply = guest_frame(GUEST_ACK);
+    let mut output_frame = vec![1];
+    output_frame.extend_from_slice(CLI_OUTPUT);
+    guest_reply.extend_from_slice(&guest_frame(&output_frame));
+    guest_reply.extend_from_slice(&guest_frame(CLI_EXIT));
+    *fixture.doorbell_reply.lock().expect("guest reply") = guest_reply;
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let log = Arc::clone(&fixture.log);
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let input = AgentRunInput::new(
+        BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
+        Vec::new(),
+    )
+    .expect("task input");
+    let session_id =
+        CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
+    let command = GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec!["exec".to_owned(), "-".to_owned()],
+        environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
+        stdin: CONTAINED_TASK.as_bytes().to_vec(),
+        input: input.clone(),
+        resume_session: Some(session_id),
+    };
+    let expected = agents::microvm::task_protocol::encode_cli_request(
+        &command,
+        RUNTIME,
+        agents::MAX_WORKER_OUTPUT_UPDATES,
+    )
+    .expect("resume request");
+    let context = RunContext {
+        run_id: fixture.spec.description().run_id,
+        attempt: RunAttempt::new(1),
+        account_lease: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input,
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        lane_launch: Some(LaneLaunch::Subscription(command)),
+        guest_mcp: None,
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let handle = runner.start(context).await.expect("run start");
+    let sent = requests.lock().expect("requests").clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0], expected);
+    assert!(!log.lock().expect("log").contains(&"stdin"));
+    let mut output = handle.take_output().await.expect("output");
+    let first = tokio::time::timeout(CONTAINED_WAIT, output.recv())
+        .await
+        .expect("CLI output deadline")
+        .expect("CLI output read");
+    assert!(
+        matches!(first, Some(RunnerOutputFrame::Stdout(bytes)) if bytes.as_slice() == CLI_OUTPUT)
+    );
+    runner.stop(&handle).await.expect("stop");
 }
 
 #[tokio::test]

@@ -76,7 +76,6 @@ const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
-const LANE_MCP_CONFIG_PATH: &str = "/run/gitvane/mcp.json";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
 enum DoorbellOutcome {
@@ -648,12 +647,7 @@ impl RunServices {
             .provider_model()
             .cloned()
             .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-        let request = AgentLaunchRequest::new(
-            input,
-            LANE_MCP_CONFIG_PATH.to_owned(),
-            vec![model.clone()],
-            Vec::new(),
-        )?;
+        let request = AgentLaunchRequest::new(input, vec![model.clone()], Vec::new())?;
         let dispatch = dispatcher.prepare_leased(package, &model, &request, lease)?;
         Ok((Some(dispatch.lease), Some(dispatch.launch)))
     }

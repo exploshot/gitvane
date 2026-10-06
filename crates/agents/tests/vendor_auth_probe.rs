@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CREDENTIAL_BYTES: &[u8] = b"credential";
+const VALID_CREDENTIAL_BYTES: &[u8] = br#"{"session":"present"}"#;
+const OVERSIZED_CREDENTIAL_BYTES: usize = 1_048_577;
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -19,18 +21,42 @@ fn inspect(tool: AccountToolKind, root: &Path, profile: &Path) -> shared_errors:
 }
 
 #[test]
-fn codex_nonempty_credential_is_signed_in() {
+fn codex_json_object_credential_is_signed_in() {
     let (_temporary, root, profile) = profile();
-    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), CREDENTIAL_BYTES).expect("credential");
+    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), VALID_CREDENTIAL_BYTES)
+        .expect("credential");
     assert!(inspect(AccountToolKind::Codex, &root, &profile).expect("status"));
     assert!(!inspect(AccountToolKind::ClaudeCode, &root, &profile).expect("other tool status"));
 }
 
 #[test]
-fn claude_nonempty_credential_is_signed_in() {
+fn claude_json_object_credential_is_signed_in() {
     let (_temporary, root, profile) = profile();
-    std::fs::write(profile.join(CLAUDE_CREDENTIAL_FILE), CREDENTIAL_BYTES).expect("credential");
+    std::fs::write(profile.join(CLAUDE_CREDENTIAL_FILE), VALID_CREDENTIAL_BYTES)
+        .expect("credential");
     assert!(inspect(AccountToolKind::ClaudeCode, &root, &profile).expect("status"));
+}
+
+#[test]
+fn non_json_credential_is_unavailable() {
+    let (_temporary, root, profile) = profile();
+    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), CREDENTIAL_BYTES).expect("credential");
+    assert!(inspect(AccountToolKind::Codex, &root, &profile).is_err());
+}
+
+#[test]
+fn json_array_credential_is_unavailable() {
+    let (_temporary, root, profile) = profile();
+    std::fs::write(profile.join(CLAUDE_CREDENTIAL_FILE), b"[]").expect("credential");
+    assert!(inspect(AccountToolKind::ClaudeCode, &root, &profile).is_err());
+}
+
+#[test]
+fn oversized_credential_is_unavailable() {
+    let (_temporary, root, profile) = profile();
+    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), vec![b' '; OVERSIZED_CREDENTIAL_BYTES])
+        .expect("credential");
+    assert!(inspect(AccountToolKind::Codex, &root, &profile).is_err());
 }
 
 #[test]
@@ -41,10 +67,10 @@ fn missing_credential_is_signed_out() {
 }
 
 #[test]
-fn empty_credential_is_signed_out() {
+fn empty_credential_is_unavailable() {
     let (_temporary, root, profile) = profile();
     std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), b"").expect("credential");
-    assert!(!inspect(AccountToolKind::Codex, &root, &profile).expect("status"));
+    assert!(inspect(AccountToolKind::Codex, &root, &profile).is_err());
 }
 
 #[test]

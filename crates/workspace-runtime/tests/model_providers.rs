@@ -12,6 +12,7 @@ const ACCOUNT_TIMESTAMP: i64 = 1;
 const INITIAL_CAP: usize = 1;
 const INCREASED_CAP: usize = 3;
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
+const OVERSIZED_CREDENTIAL_BYTES: usize = 1_048_577;
 
 #[test]
 fn provider_mutations_reconcile_pool_and_report_missing_profile() {
@@ -66,6 +67,19 @@ fn provider_mutations_reconcile_pool_and_report_missing_profile() {
     );
     assert_eq!(increased.available_capacity, 0);
     std::fs::write(profile_directory.join(CODEX_CREDENTIAL_FILE), b"credential")
+        .expect("credential");
+    let invalid = snapshot(Arc::clone(&store), &profiles).expect("invalid credential snapshot");
+    assert!(matches!(invalid.accounts[0].availability, ModelProviderAvailability::Unavailable));
+    assert_eq!(invalid.available_capacity, 0);
+    std::fs::write(
+        profile_directory.join(CODEX_CREDENTIAL_FILE),
+        vec![b' '; OVERSIZED_CREDENTIAL_BYTES],
+    )
+    .expect("credential");
+    let oversized = snapshot(Arc::clone(&store), &profiles).expect("oversized credential snapshot");
+    assert!(matches!(oversized.accounts[0].availability, ModelProviderAvailability::Unavailable));
+    assert_eq!(oversized.available_capacity, 0);
+    std::fs::write(profile_directory.join(CODEX_CREDENTIAL_FILE), br#"{"session":"present"}"#)
         .expect("credential");
     let signed_in = snapshot(Arc::clone(&store), &profiles).expect("signed-in snapshot");
     assert!(matches!(signed_in.accounts[0].availability, ModelProviderAvailability::SignedIn));

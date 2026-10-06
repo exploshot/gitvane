@@ -15,6 +15,8 @@ async conflictAgentAvailable(repoPath: string) : Promise<Result<boolean, IpcErro
 async getConflictAgentBundle(repoPath: string, operationId: string, branchName: string) : Promise<Result<ConflictAgentBundle, IpcError>> {
 async dispatchConflictAgent(repoPath: string, operationId: string, branchName: string, accountId: string, modelId: string) : Promise<Result<AgentRun, IpcError>> {
 async getConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId) : Promise<Result<ConflictAgentProposal, IpcError>> {
+async getConflictAgentDraft(repoPath: string, operationId: string, branchName: string) : Promise<Result<ConflictAgentDraft | null, IpcError>> {
+async discardConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId) : Promise<Result<null, IpcError>> {
 async acceptConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId, accepted: boolean) : Promise<Result<null, IpcError>> {
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRunDetail(runId: AgentRunId, afterStepSequence: number | null, afterArtifactId: string | null, limit: number) : Promise<Result<AgentRunDetail, IpcError>> {

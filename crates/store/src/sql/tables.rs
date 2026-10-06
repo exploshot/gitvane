@@ -39,6 +39,7 @@ pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
 pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
 pub const LOCAL_AGENT_REVIEW_REPORTS_TABLE: &str = "local_agent_review_reports";
 pub const LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE: &str = "local_agent_review_suggestions";
+pub const CONFLICT_AGENT_DRAFTS_TABLE: &str = "conflict_agent_drafts";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_CHUNK_TABLE: &str = "review_analysis_chunk";
 pub const REVIEW_ANALYSIS_FILE_INDEX_TABLE: &str = "review_analysis_file_index";
@@ -88,7 +89,7 @@ pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_prov
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
-pub const SQL_TABLE_NAMES: [&str; 87] = [
+pub const SQL_TABLE_NAMES: [&str; 88] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
@@ -143,6 +144,7 @@ pub const SQL_TABLE_NAMES: [&str; 87] = [
     LOCAL_CHECK_RUNS_TABLE,
     LOCAL_AGENT_REVIEW_REPORTS_TABLE,
     LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE,
+    CONFLICT_AGENT_DRAFTS_TABLE,
     REVIEW_ANALYSIS_TABLE,
     REVIEW_ANALYSIS_CHUNK_TABLE,
     REVIEW_ANALYSIS_FILE_INDEX_TABLE,

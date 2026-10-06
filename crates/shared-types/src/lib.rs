@@ -12,8 +12,8 @@ pub mod agent_lease;
 pub mod agent_runtime;
 pub mod conflict_agent;
 pub use conflict_agent::{
-    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
-    ConflictAgentStages,
+    ConflictAgentBundle, ConflictAgentDraft, ConflictAgentNodeIdentity, ConflictAgentPath,
+    ConflictAgentProposal, ConflictAgentStages,
 };
 pub mod agent_tooling;
 pub mod guest_manifest;

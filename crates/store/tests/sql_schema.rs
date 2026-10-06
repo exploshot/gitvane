@@ -4,21 +4,21 @@ use store::sql_schema::{
     advisory_corpus_pointer, agent_run_provenance, agent_run_steps, agent_run_unread_output,
     agent_runs, agent_tool_calls, bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes,
     bus_messages, bus_principals, bus_threads, conditional_request_validator,
-    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
-    durable_app_settings, durable_authorized_repositories, durable_import_completion,
-    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
-    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
-    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
-    model_account_pool_state, pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
-    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
-    repository_provider_link, review_analysis, review_analysis_chunk,
-    review_analysis_configured_teammate, review_analysis_file_index,
+    conflict_agent_drafts, dependency_analysis_provenance, draft_comment, dropped_entity_change,
+    durable_account_registry, durable_app_settings, durable_authorized_repositories,
+    durable_import_completion, durable_provider_profiles, durable_remote_deployment_consent,
+    durable_repository_configuration, durable_tracker_bindings, durable_tracker_connections,
+    durable_workspace_session, durable_worktree_view_state, local_agent_review_reports,
+    local_agent_review_suggestions, local_check_definitions, local_check_runs,
+    local_pull_request_projection, mcp_approval_boundaries, mcp_approval_policy_digests,
+    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
+    microvm_sessions, model_account_pool_state, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
+    pull_request_sync_state, recent_repository, recent_repository_import, repository,
+    repository_configuration_legacy_keys, repository_provider_link, review_analysis,
+    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
@@ -645,6 +645,22 @@ fn every_declared_column_survives_the_applied_migrations() {
         )
         .expect("local agent review suggestions projection");
     assert!(agent_review_suggestions.is_empty());
+    covered += 1;
+
+    let conflict_drafts = conflict_agent_drafts::table
+        .select((
+            conflict_agent_drafts::run_id,
+            conflict_agent_drafts::repository_identity,
+            conflict_agent_drafts::operation_id,
+            conflict_agent_drafts::branch_name,
+            conflict_agent_drafts::bundle_json,
+            conflict_agent_drafts::proposal_json,
+            conflict_agent_drafts::state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, String, String)>(&mut connection)
+        .expect("conflict agent draft projection");
+    assert!(conflict_drafts.is_empty());
     covered += 1;
 
     let review_analyses = review_analysis::table

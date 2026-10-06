@@ -46,6 +46,8 @@ mod sql_agent_bus;
 mod sql_agent_runs;
 #[path = "../sql_backup.rs"]
 mod sql_backup;
+#[path = "../sql_conflict_agent_drafts.rs"]
+mod sql_conflict_agent_drafts;
 #[path = "../sql_dropped_entity_change.rs"]
 mod sql_dropped_entity_change;
 #[path = "../sql_durable_concurrency.rs"]

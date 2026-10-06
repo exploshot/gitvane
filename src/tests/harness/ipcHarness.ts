@@ -48,6 +48,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getConflictAgentBundle: notFixtured('getConflictAgentBundle'),
   dispatchConflictAgent: notFixtured('dispatchConflictAgent'),
   getConflictAgentProposal: notFixtured('getConflictAgentProposal'),
+  getConflictAgentDraft: notFixtured('getConflictAgentDraft'),
+  discardConflictAgentProposal: notFixtured('discardConflictAgentProposal'),
   acceptConflictAgentProposal: notFixtured('acceptConflictAgentProposal'),
   getAgentRun: notFixtured('getAgentRun'),
   getAgentRunDetail: notFixtured('getAgentRunDetail'),

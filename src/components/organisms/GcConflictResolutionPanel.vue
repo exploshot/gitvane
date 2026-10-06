@@ -93,6 +93,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
         <GcConflictProgress :resolved="resolvedCount" :total="conflicts.length" />
       </div>
     </header>
+    <slot name="agent" />
     <div class="flex min-h-0 min-w-0 flex-1">
       <aside v-if="!readyToContinue" :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
         <div class="shrink-0 px-gc-12 py-gc-10">

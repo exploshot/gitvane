@@ -10,7 +10,9 @@ const commands = vi.hoisted(() => ({
   dispatchConflictAgent: vi.fn(),
   getAgentRun: vi.fn(),
   getConflictAgentProposal: vi.fn(),
+  getConflictAgentDraft: vi.fn(),
   acceptConflictAgentProposal: vi.fn(),
+  discardConflictAgentProposal: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -50,12 +52,14 @@ describe('GcStackConflictAgentHook', () => {
     commands.dispatchConflictAgent.mockResolvedValue({ status: 'ok', data: { runId: 'a'.repeat(32) } })
     commands.getAgentRun.mockResolvedValue({ status: 'ok', data: { state: 'completed' } })
     commands.getConflictAgentProposal.mockResolvedValue({ status: 'ok', data: draft })
+    commands.getConflictAgentDraft.mockResolvedValue({ status: 'ok', data: null })
     commands.acceptConflictAgentProposal.mockResolvedValue({ status: 'ok', data: null })
+    commands.discardConflictAgentProposal.mockResolvedValue({ status: 'ok', data: null })
   })
 
   afterEach(() => vi.useRealTimers())
 
-  it('hides the hook when isolation or a configured model profile is unavailable', async () => {
+  it('conflict_agent_hook_hidden_when_runtime_unavailable', async () => {
     commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: false })
     const unavailable = await mountReady()
     expect(unavailable.find('[data-stack-conflict-agent]').exists()).toBe(false)
@@ -87,8 +91,29 @@ describe('GcStackConflictAgentHook', () => {
     const wrapper = await mountReady()
     await produceDraft(wrapper)
     await wrapper.get('[data-stack-conflict-agent-reject]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(false)
     expect(commands.acceptConflictAgentProposal).not.toHaveBeenCalled()
+    expect(commands.discardConflictAgentProposal).toHaveBeenCalledWith(
+      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32),
+    )
+    wrapper.unmount()
+  })
+
+  it('restores a stored proposal draft after the hook remounts', async () => {
+    commands.getConflictAgentDraft.mockResolvedValue({
+      status: 'ok', data: { runId: 'a'.repeat(32), proposal: draft },
+    })
+    const wrapper = await mountReady()
+    expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
+    expect(commands.dispatchConflictAgent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('hides the hook when the paused worktree vanishes before draft retrieval', async () => {
+    commands.getConflictAgentDraft.mockResolvedValue(unavailable)
+    const wrapper = await mountReady()
+    expect(wrapper.find('[data-stack-conflict-agent]').exists()).toBe(false)
     wrapper.unmount()
   })
 

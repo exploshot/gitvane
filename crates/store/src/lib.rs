@@ -45,6 +45,10 @@ pub use sql::agent_tooling::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
     revoke_tool_approval, set_tool_approval_policy_digest, set_tool_approval_scope,
 };
+pub use sql::conflict_agent_drafts::{
+    StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
+    save_conflict_agent_draft, settle_conflict_agent_draft,
+};
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,

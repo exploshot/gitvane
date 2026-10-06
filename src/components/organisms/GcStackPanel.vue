@@ -765,13 +765,15 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <h4>{{ STACK_VIEW_COPY.blocked }}</h4>
                   <ul><li v-for="branch in selectedPause.blockedDescendants" :key="branch">{{ branch }}</li></ul>
                   <GcButton data-stack-open-resolver :aria-expanded="resolverOpen" @click="resolverOpen = !resolverOpen">{{ STACK_VIEW_COPY.resolver }}</GcButton>
-                  <GcStackConflictAgentHook
-                    v-if="selectedPause.reason === 'conflict' && repoPath !== null"
-                    :repo-path="repoPath" :operation-id="operation.id" :branch-name="selectedPause.branchName"
-                    @applied="resolverOpen = false"
-                  />
                 </div>
-                <GcConflictResolutionPanel v-if="resolverOpen" :repo-path="selectedPause.worktreePath" />
+                <GcConflictResolutionPanel v-if="resolverOpen" :repo-path="selectedPause.worktreePath">
+                  <template v-if="selectedPause.reason === 'conflict' && repoPath !== null" #agent>
+                    <GcStackConflictAgentHook
+                      :repo-path="repoPath" :operation-id="operation.id" :branch-name="selectedPause.branchName"
+                      @applied="resolverOpen = false"
+                    />
+                  </template>
+                </GcConflictResolutionPanel>
                 <div class="flex gap-gc-8">
                   <GcButton data-stack-continue :disabled="state.operationBusy" variant="primary" @click="continueNode(selectedPause.branchName)">{{ STACK_COPY.continue }}</GcButton>
                   <GcButton data-stack-skip :disabled="state.operationBusy" @click="skipNode(selectedPause.branchName)">{{ STACK_COPY.skip }}</GcButton>

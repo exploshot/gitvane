@@ -742,6 +742,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    conflict_agent_drafts (run_id) {
+        run_id -> Text,
+        repository_identity -> Text,
+        operation_id -> Text,
+        branch_name -> Text,
+        bundle_json -> Text,
+        proposal_json -> Text,
+        state -> Text,
+    }
+}
+
+diesel::table! {
     review_analysis (id) {
         id -> Text,
         provider_account_id -> Text,
@@ -1105,6 +1117,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     local_pull_request_projection,
     local_agent_review_reports,
     local_agent_review_suggestions,
+    conflict_agent_drafts,
     review_analysis,
     review_analysis_chunk,
     review_analysis_file_index,

@@ -41,7 +41,15 @@ async function refreshAvailability(current: number): Promise<void> {
       item.modelFamilies.length > 0)
     const model = selected?.modelFamilies[0]
     if (selected === undefined || model === undefined) return
+    const saved = await commands.getConflictAgentDraft(
+      props.repoPath, props.operationId, props.branchName,
+    )
+    if (current !== generation || saved.status === 'error') return
     account.value = { id: selected.id, model }
+    if (saved.data !== null) {
+      runId.value = saved.data.runId
+      draft.value = saved.data.proposal
+    }
     available.value = true
   } catch {
     if (current === generation) available.value = false
@@ -168,12 +176,31 @@ async function accept(): Promise<void> {
   }
 }
 
-function reject(): void {
-  cancelPoll()
-  draft.value = null
-  runId.value = null
+async function reject(): Promise<void> {
+  const id = runId.value
+  if (id === null || draft.value === null || busy.value) return
+  busy.value = true
   error.value = null
-  busy.value = false
+  const current = generation
+  try {
+    const result = await commands.discardConflictAgentProposal(
+      props.repoPath, props.operationId, props.branchName, id,
+    )
+    if (current !== generation) return
+    busy.value = false
+    if (result.status === 'error') {
+      if (result.error.refusal?.kind === 'conflictAgent' && result.error.refusal.reason === 'unavailable') {
+        available.value = false
+        return
+      }
+      error.value = copy.failed
+      return
+    }
+    draft.value = null
+    runId.value = null
+  } catch {
+    if (current === generation) { busy.value = false; error.value = copy.failed }
+  }
 }
 
 function resolutionLabel(resolution: ConflictResolution): string {

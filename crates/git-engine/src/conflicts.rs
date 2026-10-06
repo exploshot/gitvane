@@ -4,7 +4,7 @@ pub(crate) use index_paths::{
     ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
 };
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
@@ -17,8 +17,9 @@ use rustix::fs::{
     unlinkat,
 };
 use rustix::io::dup;
-use shared_errors::Error;
+use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 
@@ -64,6 +65,33 @@ pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error>
     }
 
     Ok(result)
+}
+
+pub fn seal_conflict_agent_bundle(
+    node: ConflictAgentNodeIdentity,
+    expected_paths: &[String],
+    conflicts: Vec<MergeConflict>,
+) -> Result<ConflictAgentBundle, Error> {
+    let expected: BTreeSet<&str> = expected_paths.iter().map(String::as_str).collect();
+    let actual: BTreeSet<&str> = conflicts.iter().map(|conflict| conflict.path.as_str()).collect();
+    if expected.len() != expected_paths.len()
+        || actual.len() != conflicts.len()
+        || expected != actual
+    {
+        return Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable });
+    }
+    let paths = conflicts
+        .into_iter()
+        .map(|conflict| ConflictAgentPath {
+            path: conflict.path,
+            stages: ConflictAgentStages {
+                ancestor: conflict.ancestor,
+                ours: conflict.ours,
+                theirs: conflict.theirs,
+            },
+        })
+        .collect();
+    ConflictAgentBundle::seal(node, paths)
 }
 
 pub fn resolve_merge_conflicts(

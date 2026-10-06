@@ -32,7 +32,7 @@ fn scheduled_sync_failure_emits_one_error_event() {
     let emissions = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&emissions);
     let events: CorpusEventSink = Arc::new(move |snapshot| {
-        assert!(snapshot.status.is_none());
+        assert!(snapshot.outcome.is_none());
         assert!(snapshot.error.is_some());
         observed.fetch_add(1, Ordering::SeqCst);
     });

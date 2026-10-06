@@ -8,8 +8,9 @@ use providers::advisory::{
 use providers::transport::conditional::ValidatorCache;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
-    AdvisoryCorpusStatus, AdvisoryFreshness, DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings,
-    Ecosystem, MAX_ADVISORY_BUNDLE_BYTES, SyncAdvisoryCorpusRequest,
+    AdvisoryCorpusSyncOutcome, AdvisoryFreshness, CorpusSyncFailure, CorpusSyncFailureReason,
+    DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings, Ecosystem, EcosystemCorpusStatus,
+    MAX_ADVISORY_BUNDLE_BYTES, SyncAdvisoryCorpusRequest,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -19,6 +20,21 @@ const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_BUSY: &str = "an advisory corpus sync is already running";
 const EMPTY_SYNC: &str = "advisory sync requires a bounded ecosystem selection";
 const INVALID_INSTALL: &str = "advisory sync has no valid revision or timestamp";
+const SYNC_FAILURE_MESSAGE: &str = "advisory corpus sync failed";
+const MAX_SYNC_FAILURE_MESSAGE_BYTES: usize = shared_types::MAX_ADVISORY_SUMMARY_BYTES;
+
+fn bounded_failure_message(message: &str) -> String {
+    let mut bounded = String::new();
+    for character in message.chars() {
+        let safe =
+            if character.is_control() || character.is_whitespace() { ' ' } else { character };
+        if bounded.len() + safe.len_utf8() > MAX_SYNC_FAILURE_MESSAGE_BYTES {
+            break;
+        }
+        bounded.push(safe);
+    }
+    if bounded.trim().is_empty() { SYNC_FAILURE_MESSAGE.to_owned() } else { bounded }
+}
 
 struct SyncState {
     validators: ValidatorCache,
@@ -44,7 +60,7 @@ impl AdvisoryCorpusSync {
         directory: PathBuf,
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
-    ) -> Result<AdvisoryCorpusStatus, IpcError> {
+    ) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
         let session = Arc::clone(&self.state).try_lock_owned().map_err(|_| invalid(SYNC_BUSY))?;
         self.sync_locked(directory, request, transport, session).await
     }
@@ -55,7 +71,7 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         cadence_hours: u32,
         transport: &dyn AdvisoryTransport,
-    ) -> Result<Option<AdvisoryCorpusStatus>, IpcError> {
+    ) -> Result<Option<AdvisoryCorpusSyncOutcome>, IpcError> {
         let session = Arc::clone(&self.state).lock_owned().await;
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
@@ -81,7 +97,7 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
         mut session: OwnedMutexGuard<SyncState>,
-    ) -> Result<AdvisoryCorpusStatus, IpcError> {
+    ) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
             return Err(invalid(EMPTY_SYNC).into());
         }
@@ -94,6 +110,7 @@ impl AdvisoryCorpusSync {
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
         let mut failures = Vec::new();
+        let mut imported = Vec::new();
         for ecosystem in ecosystems.iter().copied() {
             let root = directory.clone();
             let download = async {
@@ -129,7 +146,11 @@ impl AdvisoryCorpusSync {
             let download = match download {
                 Ok(download) => download,
                 Err(error) => {
-                    failures.push(format!("{}: {}", ecosystem.name(), error.message));
+                    failures.push(CorpusSyncFailure {
+                        ecosystem,
+                        reason: CorpusSyncFailureReason::Download,
+                        message: bounded_failure_message(&error.message),
+                    });
                     continue;
                 }
             };
@@ -195,28 +216,52 @@ impl AdvisoryCorpusSync {
                 Ok((returned, result)) => {
                     session = returned;
                     if let Err(error) = result {
-                        failures.push(format!("{}: {error}", ecosystem.name()));
+                        failures.push(CorpusSyncFailure {
+                            ecosystem,
+                            reason: CorpusSyncFailureReason::Install,
+                            message: bounded_failure_message(&error.to_string()),
+                        });
+                    } else {
+                        imported.push(ecosystem);
                     }
                 }
                 Err(error) => {
                     session = Arc::clone(&self.state).lock_owned().await;
-                    failures.push(format!("{}: {INSTALL_WORKER}: {error}", ecosystem.name()));
+                    failures.push(CorpusSyncFailure {
+                        ecosystem,
+                        reason: CorpusSyncFailureReason::Worker,
+                        message: bounded_failure_message(&format!("{INSTALL_WORKER}: {error}")),
+                    });
                 }
             }
         }
-        if !failures.is_empty() {
+        if imported.is_empty() {
             return Err(Error::DependencyInsights {
                 reason: DependencyInsightsRejection::CorpusSyncFailed {
-                    failures: failures.join("; "),
+                    failures: failures
+                        .iter()
+                        .map(|failure| format!("{}: {}", failure.ecosystem.name(), failure.message))
+                        .collect::<Vec<_>>()
+                        .join("; "),
                 },
             }
             .into());
         }
         dispatch::run_git_operation(GitOperationKind::Read, move || {
-            let result = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?
-                .status_for_ecosystems(now()?, &ecosystems);
+            let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?;
+            let checked_at = now()?;
+            let status = corpus.status_for_ecosystems(checked_at, &ecosystems)?;
+            let ecosystems = ecosystems
+                .into_iter()
+                .map(|ecosystem| {
+                    Ok(EcosystemCorpusStatus {
+                        ecosystem,
+                        status: corpus.status_for_ecosystems(checked_at, &[ecosystem])?,
+                    })
+                })
+                .collect::<shared_errors::Result<Vec<_>>>()?;
             drop(session);
-            result
+            Ok(AdvisoryCorpusSyncOutcome { status, ecosystems, imported, failures })
         })
         .await
     }

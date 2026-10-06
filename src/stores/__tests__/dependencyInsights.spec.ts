@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
 import { bindCorpusHotLifecycle, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, deferred,
-  FIRST_SCHEDULER_GENERATION, NEXT_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
+  FIRST_SCHEDULER_GENERATION, NEXT_SCHEDULER_GENERATION, scheduledCorpusSnapshot, corpusSyncOutcome, partialCorpusSyncOutcome } from '@/api/__tests__/dependencyInsightsFixtures'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
-import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
 
 const STATUS_TIMESTAMP_STEP_MILLIS = 1
 function validatedSnapshot(snapshot: ScheduledCorpusSnapshot): ScheduledCorpusSnapshot {
@@ -149,7 +149,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.status).toBe('unknown')
     expect(store.corpus.data).toEqual(recovered)
     expect(store.schedulerFailed).toBe(false)
-    vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(recovered)
+    vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(corpusSyncOutcome(recovered))
     await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: recovered.budgetBytes, force: false })
     expect(api.syncAdvisoryCorpus).toHaveBeenCalledOnce()
     statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(advisoryCorpusStatus(2), FIRST_SCHEDULER_GENERATION)) })
@@ -184,7 +184,7 @@ describe('dependencyInsights store', () => {
   })
   it('counts an explicit sync response once', async () => {
     const data = advisoryCorpusStatus()
-    vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
+    vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(corpusSyncOutcome(data))
     const store = useDependencyInsightsStore()
     const initial = store.corpusSyncGeneration
     await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })
@@ -192,7 +192,7 @@ describe('dependencyInsights store', () => {
     expect(api.getAdvisoryCorpusStatus).not.toHaveBeenCalled()
   })
   it('Shares a pending explicit corpus sync between repeated clicks', async () => {
-    const response = deferred<AdvisoryCorpusStatus>()
+    const response = deferred<AdvisoryCorpusSyncOutcome>()
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
     const store = useDependencyInsightsStore()
     const request = { ecosystems: ['npm' as const], budgetBytes: 1024, force: false }
@@ -200,9 +200,28 @@ describe('dependencyInsights store', () => {
     const second = store.loadCorpus(request)
     expect(store.corpusSyncInFlight).toBe(true)
     expect(api.syncAdvisoryCorpus).toHaveBeenCalledTimes(1)
-    response.resolve({ provenance: dependencyInsight().provenance, recordCount: 1,
-      occupiedBytes: 1, budgetBytes: request.budgetBytes, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] })
+    response.resolve(corpusSyncOutcome({ provenance: dependencyInsight().provenance, recordCount: 1,
+      occupiedBytes: 1, budgetBytes: request.budgetBytes, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] }))
     await Promise.all([first, second])
+    expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
+  })
+  it('keeps an explicit sync outcome when a status read started during the sync finishes first', async () => {
+    const sync = deferred<AdvisoryCorpusSyncOutcome>()
+    const read = deferred<AdvisoryCorpusStatus>()
+    const stale = advisoryCorpusStatus()
+    const installed = advisoryCorpusStatus(2)
+    vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(sync.promise)
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(read.promise)
+    const store = useDependencyInsightsStore()
+    const pendingSync = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: installed.budgetBytes, force: false })
+    const pendingRead = store.loadCorpus()
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    read.resolve(stale)
+    await pendingRead
+    sync.resolve(corpusSyncOutcome(installed))
+    await pendingSync
+    expect(store.corpus.data).toEqual(installed)
+    expect(store.corpusEcosystems).toEqual(corpusSyncOutcome(installed).ecosystems)
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
   })
   it('Counts a background sync and drops the older explicit response', async () => {
@@ -212,7 +231,7 @@ describe('dependencyInsights store', () => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
-    const response = deferred<AdvisoryCorpusStatus>()
+    const response = deferred<AdvisoryCorpusSyncOutcome>()
     const base = advisoryCorpusStatus()
     const fetchedAtMillis = base.provenance.fetchedAtMillis
     if (fetchedAtMillis === null) throw new Error('Timestamp required')
@@ -227,7 +246,7 @@ describe('dependencyInsights store', () => {
     const pending = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: base.budgetBytes, force: false })
     if (statusEvent === undefined) throw new Error('Corpus listener required')
     statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(background)) })
-    response.resolve(explicit)
+    response.resolve(corpusSyncOutcome(explicit))
     await pending
     expect(store.corpusSyncGeneration).toBe(initial + DEPENDENCY_GENERATION_STEP)
     store.$dispose()
@@ -239,7 +258,7 @@ describe('dependencyInsights store', () => {
       if (event === ADVISORY_CORPUS_STATUS_EVENT) statusEvent = callback
       return Promise.resolve(vi.fn())
     })
-    const response = deferred<AdvisoryCorpusStatus>()
+    const response = deferred<AdvisoryCorpusSyncOutcome>()
     const stale = advisoryCorpusStatus()
     const current = advisoryCorpusStatus(2)
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
@@ -252,7 +271,7 @@ describe('dependencyInsights store', () => {
     statusEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(current)) })
     await store.loadCorpus()
     expect(store.corpus.data).toEqual(current)
-    response.resolve(stale)
+    response.resolve(corpusSyncOutcome(stale))
     await pending
     expect(store.corpus.data).toEqual(current)
     store.$dispose()
@@ -325,7 +344,7 @@ describe('dependencyInsights store', () => {
       if (event === ADVISORY_CORPUS_ERROR_EVENT) errorEvent = callback
       return Promise.resolve(vi.fn())
     })
-    const response = deferred<AdvisoryCorpusStatus>()
+    const response = deferred<AdvisoryCorpusSyncOutcome>()
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
     const store = useDependencyInsightsStore()
     store.startCorpusEvents()
@@ -346,7 +365,7 @@ describe('dependencyInsights store', () => {
       if (event === ADVISORY_CORPUS_ERROR_EVENT) errorEvent = callback
       return Promise.resolve(vi.fn())
     })
-    const response = deferred<AdvisoryCorpusStatus>()
+    const response = deferred<AdvisoryCorpusSyncOutcome>()
     const data = advisoryCorpusStatus()
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(response.promise)
     const store = useDependencyInsightsStore()
@@ -357,7 +376,7 @@ describe('dependencyInsights store', () => {
     errorEvent({ payload: validatedSnapshot(scheduledCorpusSnapshot(null, undefined, 'background sync failed')) })
     expect(store.corpus.status).toBe('failed')
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
-    response.resolve(data)
+    response.resolve(corpusSyncOutcome(data))
     await pending
     expect(store.corpus.data).toBeNull()
     expect(store.corpus.message).toContain('background sync failed')
@@ -365,7 +384,7 @@ describe('dependencyInsights store', () => {
     store.$dispose()
   })
   it('Keeps newer refreshed status after an older explicit failure', async () => {
-    const explicit = deferred<AdvisoryCorpusStatus>()
+    const explicit = deferred<AdvisoryCorpusSyncOutcome>()
     const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1,
       budgetBytes: 1024, countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }] }
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(explicit.promise)
@@ -524,7 +543,7 @@ describe('dependencyInsights store', () => {
 it('keeps fresh synced corpus metadata separate from a clear dependency verdict', async () => {
   const data: AdvisoryCorpusStatus = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
     countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 2 }] }
-  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(corpusSyncOutcome(data))
   const store = useDependencyInsightsStore()
   await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: data.budgetBytes, force: false })
   expect(store.corpus.data?.countsByEcosystem.length).toBeGreaterThanOrEqual(2)
@@ -532,6 +551,37 @@ it('keeps fresh synced corpus metadata separate from a clear dependency verdict'
   expect(store.corpus.status).toBe('unknown')
   expect(store.detail.data).toBeNull()
   expect(api.getDependencyInsight).not.toHaveBeenCalled()
+})
+
+it('keeps imported corpus status and per ecosystem failures after partial sync', async () => {
+  const outcome = partialCorpusSyncOutcome()
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(outcome)
+  const store = useDependencyInsightsStore()
+  await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: outcome.status.budgetBytes, force: false })
+  expect(store.corpus.data).toEqual(outcome.status)
+  expect(store.corpus.status).toBe('unknown')
+  expect(store.corpusEcosystems).toEqual(outcome.ecosystems)
+  expect(store.corpusSyncFailures).toEqual(outcome.failures)
+  expect(store.corpusSyncOutcome).toEqual({ kind: 'succeeded' })
+  store.receiveScheduledCorpus({ generation: FIRST_SCHEDULER_GENERATION, outcome, error: null })
+  expect(store.corpus.data).toEqual(outcome.status)
+  expect(store.corpusSyncFailures).toEqual(outcome.failures)
+})
+
+it('clears partial sync evidence after an independent status read changes the corpus', async () => {
+  const partial = partialCorpusSyncOutcome()
+  const fresh = advisoryCorpusStatus(3)
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(partial)
+  vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(fresh)
+  const store = useDependencyInsightsStore()
+  await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: partial.status.budgetBytes, force: false })
+  expect(store.corpusSyncFailures).toHaveLength(1)
+  expect(store.corpusEcosystems).toHaveLength(2)
+  await store.loadCorpus()
+  expect(store.corpus.data).toEqual(fresh)
+  expect(store.corpusSyncFailures).toEqual([])
+  expect(store.corpusEcosystems).toEqual([])
+  expect(store.corpusSyncOutcome).toEqual({ kind: 'succeeded' })
 })
 
 it('forwards exact selectors and advances a stable detail selection generation', async () => {

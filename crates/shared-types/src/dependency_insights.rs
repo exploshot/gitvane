@@ -659,6 +659,38 @@ pub struct AdvisoryCorpusStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EcosystemCorpusStatus {
+    pub ecosystem: Ecosystem,
+    pub status: AdvisoryCorpusStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CorpusSyncFailureReason {
+    Download,
+    Install,
+    Worker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CorpusSyncFailure {
+    pub ecosystem: Ecosystem,
+    pub reason: CorpusSyncFailureReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryCorpusSyncOutcome {
+    pub status: AdvisoryCorpusStatus,
+    pub ecosystems: Vec<EcosystemCorpusStatus>,
+    pub imported: Vec<Ecosystem>,
+    pub failures: Vec<CorpusSyncFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SyncAdvisoryCorpusRequest {
     pub ecosystems: Vec<Ecosystem>,
     pub budget_bytes: u64,

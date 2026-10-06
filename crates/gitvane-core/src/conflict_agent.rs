@@ -50,31 +50,39 @@ async fn cancel_dispatched_run(
     store: &SqlStore,
     services: &RunServices,
     run_id: AgentRunId,
-) -> Result<()> {
+) -> Result<RunState> {
     loop {
         let current = store.get_agent_run(run_id).await?.run;
-        if matches!(
-            current.state,
-            RunState::Completed | RunState::Failed | RunState::Cancelled | RunState::Cancelling
-        ) {
-            return Ok(());
+        if confirmed_terminal(current.state) {
+            return Ok(current.state);
+        }
+        if matches!(current.state, RunState::Cancelling | RunState::RecoveryBlocked) {
+            return Err(Error::AgentRun {
+                reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() },
+            });
         }
         match services.cancel(run_id, current.revision).await {
-            Ok(_) => return Ok(()),
+            Ok(cancelled) if confirmed_terminal(cancelled.state) => return Ok(cancelled.state),
+            Ok(_) => {
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() },
+                });
+            }
             Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => continue,
             Err(error @ Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } }) => {
                 let latest = store.get_agent_run(run_id).await?.run;
-                if matches!(
-                    latest.state,
-                    RunState::Completed | RunState::Failed | RunState::Cancelled
-                ) {
-                    return Ok(());
+                if confirmed_terminal(latest.state) {
+                    return Ok(latest.state);
                 }
                 return Err(error);
             }
             Err(error) => return Err(error),
         }
     }
+}
+
+fn confirmed_terminal(state: RunState) -> bool {
+    matches!(state, RunState::Completed | RunState::Failed | RunState::Cancelled)
 }
 
 pub async fn reconcile_dispatched_draft<F, Fut>(
@@ -84,9 +92,13 @@ pub async fn reconcile_dispatched_draft<F, Fut>(
 ) -> Result<()>
 where
     F: FnOnce(AgentRunId) -> Fut,
-    Fut: Future<Output = Result<()>>,
+    Fut: Future<Output = Result<RunState>>,
 {
-    cancel(run_id).await?;
+    if !confirmed_terminal(cancel(run_id).await?) {
+        return Err(Error::AgentRun {
+            reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() },
+        });
+    }
     if !store::settle_conflict_agent_draft(store, run_id, false).await? {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }

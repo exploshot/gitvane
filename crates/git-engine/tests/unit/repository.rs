@@ -58,3 +58,18 @@ fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
         with_repository_binding(&checkout, &admitted, || subprocess_git_directory(&original));
     assert!(matches!(result, Err(Error::Validation { .. })));
 }
+
+#[cfg(unix)]
+#[test]
+fn bound_repository_refuses_resolved_path_mismatch() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let original = git2::Repository::init(&checkout).expect("original repository");
+    let admitted = repository_directories(&original).expect("admitted metadata");
+    let foreign = root.path().join("foreign");
+    git2::Repository::init(&foreign).expect("foreign repository");
+    let result = with_repository_binding(&checkout, &admitted, || {
+        super::open_repository(foreign.to_str().expect("foreign path"))
+    });
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}

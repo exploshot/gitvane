@@ -418,8 +418,8 @@ fn verify_worktree_binding(path: &Path, repository: &Repository) -> Result<(), E
                 path: Some(path.to_path_buf()),
                 detail: error.to_string(),
             })?;
-            if requested == binding.workdir
-                && repository_directories(repository)? != binding.metadata
+            if requested != binding.workdir
+                || repository_directories(repository)? != binding.metadata
             {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
             }

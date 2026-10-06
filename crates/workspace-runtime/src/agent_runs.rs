@@ -3354,7 +3354,6 @@ impl RunServices {
             }
             return Ok(cancelled);
         }
-        self.admit_record(&record)?;
         if !matches!(
             record.run.state,
             RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount
@@ -3364,12 +3363,35 @@ impl RunServices {
                 return Err(self.owner_conflict(&record)?);
             };
             let live_lease_id = entry.permit.grant().record().holder().lease_id().to_hex();
-            if !self.owner_live(&record)?
-                || record.lease_id.as_deref() != Some(live_lease_id.as_str())
+            if record.lease_id.as_deref() != Some(live_lease_id.as_str())
+                || (matches!(action, Control::Pause) && !self.owner_live(&record)?)
             {
                 return Err(self.owner_conflict(&record)?);
             }
             let now = now_ms()?.max(record.run.updated_at_ms);
+            if matches!(action, Control::Cancel) && self.admit_record(&record).is_err() {
+                let result = self
+                    .lifecycle
+                    .cancel_owned_after_admission_loss(
+                        run_id,
+                        revision,
+                        entry.permit.as_ref(),
+                        entry.handle.as_ref(),
+                        now,
+                    )
+                    .await?;
+                if result.run.state == RunState::Cancelled {
+                    if let Some(lease) = entry.account_lease.as_mut() {
+                        lease.complete()?;
+                    }
+                    live.remove(&run_id);
+                    self.queue_notify.notify_one();
+                }
+                return Ok(result.run);
+            }
+            if matches!(action, Control::Pause) {
+                self.admit_record(&record)?;
+            }
             let result = match action {
                 Control::Cancel => {
                     self.lifecycle
@@ -3423,6 +3445,7 @@ impl RunServices {
             }
             return Ok(result.run);
         }
+        self.admit_record(&record)?;
         let path = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;

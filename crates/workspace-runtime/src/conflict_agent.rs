@@ -1,6 +1,12 @@
 use std::collections::BTreeSet;
+use std::fs::File;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+#[cfg(unix)]
+use rustix::fs::{Mode, OFlags, open};
 
 use shared_errors::{ConflictAgentRefusal, Error, Result};
 use shared_types::{
@@ -9,6 +15,10 @@ use shared_types::{
 };
 
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+
+#[cfg(unix)]
+const PINNED_DIRECTORY_FLAGS: OFlags =
+    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 pub struct ConflictAgentAdmission {
     scope: Arc<RepositoryScope>,
@@ -59,6 +69,7 @@ pub struct VerifiedPausedConflict<'a> {
     branch_name: &'a str,
     worktree_alias: &'a str,
     worktree_path: PathBuf,
+    worktree_pin: File,
     metadata: git_engine::RepositoryMetadata,
 }
 
@@ -67,6 +78,31 @@ impl VerifiedPausedConflict<'_> {
         let current = std::fs::canonicalize(self.worktree_alias)
             .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
         if current != self.worktree_path {
+            return Err(refused(ConflictAgentRefusal::Unavailable));
+        }
+        #[cfg(unix)]
+        {
+            let current = File::from(
+                open(&self.worktree_path, PINNED_DIRECTORY_FLAGS, Mode::empty())
+                    .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?,
+            );
+            let current =
+                current.metadata().map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+            let pinned = self
+                .worktree_pin
+                .metadata()
+                .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+            if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+                return Err(refused(ConflictAgentRefusal::Unavailable));
+            }
+        }
+        #[cfg(not(unix))]
+        if !self
+            .worktree_pin
+            .metadata()
+            .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?
+            .is_dir()
+        {
             return Err(refused(ConflictAgentRefusal::Unavailable));
         }
         Ok(())
@@ -121,6 +157,7 @@ impl VerifiedPausedConflict<'_> {
         git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
             resolve(path, &resolutions)
         })
+        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))
     }
 }
 
@@ -154,6 +191,17 @@ pub fn verified_paused_node<'a>(
         std::fs::canonicalize(repo_path).map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
     let paused_checkout = std::fs::canonicalize(&pause.worktree_path)
         .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    #[cfg(unix)]
+    let worktree_pin = File::from(
+        open(&paused_checkout, PINNED_DIRECTORY_FLAGS, Mode::empty())
+            .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?,
+    );
+    #[cfg(not(unix))]
+    let worktree_pin =
+        File::open(&paused_checkout).map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    if !worktree_pin.metadata().map_err(|_| refused(ConflictAgentRefusal::Unavailable))?.is_dir() {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
     if source_checkout == paused_checkout {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
@@ -169,13 +217,16 @@ pub fn verified_paused_node<'a>(
         paused_checkout.to_str().ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?,
     )
     .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
-    Ok(VerifiedPausedConflict {
+    let verified = VerifiedPausedConflict {
         operation,
         branch_name,
         worktree_alias: &pause.worktree_path,
         worktree_path: paused_checkout,
+        worktree_pin,
         metadata,
-    })
+    };
+    verified.validate_alias()?;
+    Ok(verified)
 }
 
 pub fn seal_paused_conflicts(

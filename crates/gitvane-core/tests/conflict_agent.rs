@@ -4,9 +4,9 @@ use gitvane_core::conflict_agent::{
 use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
 };
-use shared_errors::{ConflictAgentRefusal, Error};
+use shared_errors::{AgentRunError, ConflictAgentRefusal, Error};
 use shared_types::account_registry::AccountToolKind;
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::agent_tooling::SHA1_OID_HEX_BYTES;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -95,7 +95,32 @@ async fn late_unavailable_reconciles_dispatched_run_before_discarding_draft() {
     let directory = tempfile::tempdir().expect("store directory");
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let run_id = AgentRunId::from_bytes(TEST_RUN_ID);
-    let bundle = ConflictAgentBundle::seal(
+    store::record_conflict_agent_run(&store, REPOSITORY_ID.to_owned(), run_id, draft_bundle())
+        .await
+        .expect("pending draft");
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let store_ref = &store;
+    let cancelled_ref = &cancelled;
+    reconcile_dispatched_draft(&store, run_id, |_| async move {
+        assert!(
+            store::get_conflict_agent_draft(store_ref, run_id)
+                .await
+                .expect("draft before cancellation")
+                .is_some()
+        );
+        cancelled_ref.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(RunState::Cancelled)
+    })
+    .await
+    .expect("reconciled run");
+    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        store::get_conflict_agent_draft(&store, run_id).await.expect("settled draft").is_none()
+    );
+}
+
+fn draft_bundle() -> ConflictAgentBundle {
+    ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new("stack-a".to_owned()),
             operation_id: StackOperationId::new("operation-a".to_owned()),
@@ -114,27 +139,31 @@ async fn late_unavailable_reconciles_dispatched_run_before_discarding_draft() {
             },
         }],
     )
-    .expect("sealed bundle");
-    store::record_conflict_agent_run(&store, REPOSITORY_ID.to_owned(), run_id, bundle)
+    .expect("sealed bundle")
+}
+
+#[tokio::test]
+async fn recovery_blocked_keeps_dispatched_draft() {
+    assert_unsettled_draft(RunState::RecoveryBlocked).await;
+}
+
+#[tokio::test]
+async fn cancelling_keeps_dispatched_draft() {
+    assert_unsettled_draft(RunState::Cancelling).await;
+}
+
+async fn assert_unsettled_draft(state: RunState) {
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let run_id = AgentRunId::from_bytes(TEST_RUN_ID);
+    store::record_conflict_agent_run(&store, REPOSITORY_ID.to_owned(), run_id, draft_bundle())
         .await
         .expect("pending draft");
-    let cancelled = std::sync::atomic::AtomicBool::new(false);
-    let store_ref = &store;
-    let cancelled_ref = &cancelled;
-    reconcile_dispatched_draft(&store, run_id, |_| async move {
-        assert!(
-            store::get_conflict_agent_draft(store_ref, run_id)
-                .await
-                .expect("draft before cancellation")
-                .is_some()
-        );
-        cancelled_ref.store(true, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    })
-    .await
-    .expect("reconciled run");
-    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(
+        reconcile_dispatched_draft(&store, run_id, |_| async move { Ok(state) }).await,
+        Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+    ));
     assert!(
-        store::get_conflict_agent_draft(&store, run_id).await.expect("settled draft").is_none()
+        store::get_conflict_agent_draft(&store, run_id).await.expect("retained draft").is_some()
     );
 }

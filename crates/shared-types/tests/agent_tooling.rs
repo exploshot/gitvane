@@ -235,9 +235,9 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
     let outputs = [
         json!({"kind": "repository_status", "data": {"clean": true}}),
         json!({"kind": "commit_diff", "data": {"patch": "diff"}}),
-        json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft"}}),
-        json!({"kind": "commit_proposal", "data": {"proposalId": "proposal"}}),
-        json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal"}}),
+        json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}}),
+        json!({"kind": "commit_proposal", "data": {"proposalId": "proposal", "preview": {"expectedBaseOid": BASE_OID, "message": "message"}}}),
+        json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());

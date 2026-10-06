@@ -49,6 +49,7 @@ import type {
   ForwardRepositoryLinkOutcome,
   GraphPage,
   GraphLayoutRow,
+  GitVaneTool,
   HistoryIndexStatus,
   IpcError,
   RemoteConnectFailure,
@@ -66,6 +67,7 @@ import type {
   LocalReviewThreadMutationOutcome,
   MergeLocalPullRequestOutcome,
   MergeConflict,
+  McpServerActivation,
   OperationConsequence,
   PatchApplyOutcome,
   ProviderAccountListing,
@@ -97,6 +99,8 @@ import type {
   RemoteDirectoryListing,
   RemoteEntry,
   RemoteHostSpecs,
+  RunToolGrant,
+  RunToolGrantPreview,
   RepositoryGrantList,
   RepositoryStatus,
   RepositoryWatchSubscription,
@@ -138,6 +142,9 @@ import type {
   SubtreeEntry,
   SubtreeListing,
   TagCreateOutcome,
+  ToolApprovalScope,
+  ToolCallRecord,
+  ToolingConfigurationStatus,
   TrackerConnection,
   TrackerConnectOutcome,
   RepositoryTrackerBinding,
@@ -201,6 +208,14 @@ const STACK_TIMESTAMP_MS = 1788512400000
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER = 'd'
 const PURGE_PLAN_FINGERPRINT_CHARACTER = 'e'
 const SHA256_HEX_LENGTH = 64
+const TOOLING_SERVER_ID = 'qa.agent.tools'
+const TOOLING_EXECUTABLE = '/bin/server'
+const TOOLING_DIGEST = 'a'.repeat(SHA256_HEX_LENGTH)
+const TOOLING_GRANT_FENCE = 1
+const TOOLING_GRANT_DURATION_MS = 60_000
+const TOOLING_ROLE_TOOLS: GitVaneTool[] = ['repository_status', 'commit_diff', 'commit_proposal']
+let toolingApprovalScope: ToolApprovalScope = 'global'
+let toolingActivation: McpServerActivation | null = null
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
   SHA256_HEX_LENGTH,
 )
@@ -657,6 +672,8 @@ export const control = {
     stashes.clear()
     stashSequence = 0
     jobSequence = 0
+    toolingApprovalScope = 'global'
+    toolingActivation = null
     control.dialogPath = DEFAULT_PATH
   },
 }
@@ -706,6 +723,47 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   pause_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'paused', revision: 1 }),
   resume_agent_run: (): AgentRun => AGENT_RUN,
   subscribe_agent_runs: (): null => null,
+  preview_run_tool_grant: (args): RunToolGrantPreview => ({
+    runId: args?.runId as string,
+    fence: TOOLING_GRANT_FENCE,
+    roleTemplate: { role: 'author', tools: TOOLING_ROLE_TOOLS },
+    policyDecisions: TOOLING_ROLE_TOOLS.map(tool => ({ tool, decision: 'allowed' })),
+    server: TOOLING_SERVER_ID,
+    configurationDigest: TOOLING_DIGEST,
+  }),
+  approve_run_tool_grant: (args): RunToolGrant => ({
+    runId: args?.runId as string,
+    fence: TOOLING_GRANT_FENCE,
+    configurationDigest: TOOLING_DIGEST,
+    approvedTools: args?.tools as GitVaneTool[],
+    expiresAtMs: Date.now() + TOOLING_GRANT_DURATION_MS,
+  }),
+  list_run_tool_calls: (): ToolCallRecord[] => [],
+  set_mcp_server_activation: (args): McpServerActivation => {
+    toolingActivation = {
+      repositoryIdentity: args?.repositoryPath as string,
+      serverId: args?.serverId as string,
+      definitionDigest: args?.definitionDigest as string,
+      active: args?.active as boolean,
+      updatedAtMs: Date.now(),
+    }
+    return toolingActivation
+  },
+  get_tooling_configuration_status: (): ToolingConfigurationStatus => ({
+    servers: [{
+      serverId: TOOLING_SERVER_ID,
+      effectiveDigest: TOOLING_DIGEST,
+      definition: { id: TOOLING_SERVER_ID, transport: 'guestStdio', executable: TOOLING_EXECUTABLE, workdir: null },
+      activation: toolingActivation,
+    }],
+    approvalScope: toolingApprovalScope,
+    approvedTools: null,
+  }),
+  get_tool_approval_scope: (): ToolApprovalScope => toolingApprovalScope,
+  set_tool_approval_scope: (args): ToolApprovalScope => {
+    toolingApprovalScope = args?.scope as ToolApprovalScope
+    return toolingApprovalScope
+  },
   load_recent_repositories: (): [] => [],
   replace_recent_repositories: (): null => null,
   list_dropped_entity_changes: () => [],

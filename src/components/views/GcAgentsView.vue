@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
 import { AGENT_RUN_COPY, AGENT_RUN_GROUPS } from '@/constants/agentRuns'
+import { AGENT_TOOLING_COPY } from '@/constants/agentTooling'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useRepositoryStore } from '@/stores/repository'
 import type { AgentRunId } from '@/types/generated/bindings'
@@ -12,8 +14,12 @@ import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
 const agentRuns = useAgentRunsStore()
+const selectedRunId = ref<AgentRunId | null>(null)
 
-watch(() => repository.repoPath, path => { void agentRuns.open(path) }, { immediate: true })
+watch(() => repository.repoPath, path => {
+  selectedRunId.value = null
+  void agentRuns.open(path)
+}, { immediate: true })
 onBeforeUnmount(() => { agentRuns.stop() })
 
 function act(runId: AgentRunId, action: AgentRunAction): void {
@@ -45,10 +51,18 @@ function act(runId: AgentRunId, action: AgentRunAction): void {
         <GcCard v-for="group in AGENT_RUN_GROUPS" :key="group" class="p-gc-14" :data-group="group">
           <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.groups[group] }} ({{ agentRuns.groupedRuns[group].length }})</h2>
           <ul>
-            <GcAgentRunRow v-for="run in agentRuns.groupedRuns[group]" :key="run.runId" :run="run" :busy="agentRuns.pending[run.runId] === true" @action="act" />
+            <template v-for="run in agentRuns.groupedRuns[group]" :key="run.runId">
+              <GcAgentRunRow :run="run" :busy="agentRuns.pending[run.runId] === true" @action="act" />
+              <li class="pb-gc-8">
+                <GcButton size="row" :data-ui="`agent-tooling.select.${run.runId}`" @click="selectedRunId = run.runId">{{ AGENT_TOOLING_COPY.selectRun }}</GcButton>
+              </li>
+            </template>
           </ul>
         </GcCard>
       </template>
+      <GcCard v-if="selectedRunId === null" class="p-gc-14" data-ui="agent-tooling.prompt">{{ AGENT_TOOLING_COPY.noRun }}</GcCard>
+      <GcAgentToolingPanel v-else-if="repository.repoPath !== null && agentRuns.runs[selectedRunId] !== undefined"
+        :key="selectedRunId" :repository-path="repository.repoPath" :run-id="selectedRunId" />
       <GcCard class="p-gc-14" data-ui="agent-runs.worktrees">
         <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.worktrees }}</h2>
         <ul>

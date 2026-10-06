@@ -23,12 +23,19 @@ const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
 const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
+const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_tooling.rs";
 const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("start_agent_run", "submit", "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
     ("subscribe_agent_runs", "replay_events_since", "admit_path"),
     ("get_agent_run_replay", "replay_events_since", "admit_path"),
     ("list_agent_worktree_owners", "list_worktree_ownership", "admit_path"),
+];
+const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 4] = [
+    ("preview_run_tool_grant", "preview_run_tool_grant", "admit_run_path"),
+    ("approve_run_tool_grant", "approve_run_tool_grant", "admit_run_path"),
+    ("list_run_tool_calls", "list_run_tool_calls", "admit_recorded_run_path"),
+    ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
 ];
 const CHOKEPOINTS: [&str; 13] = [
     "run_repository_operation",
@@ -456,7 +463,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 84] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 85] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -492,6 +499,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 84] = [
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
     // see NGG-1430
     ("../crates/workspace-runtime/src/agent_runs.rs", "use"),
+    ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",
@@ -1727,6 +1735,42 @@ fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     verified
 }
 
+fn verified_agent_tooling_scoped_commands(universe: &Universe) -> BTreeSet<String> {
+    let source = parse(AGENT_TOOLING_RUNTIME_MODULE);
+    let methods: BTreeMap<String, &syn::ImplItemFn> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(block) => Some(block),
+            _ => None,
+        })
+        .flat_map(|block| block.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) => Some((method.sig.ident.to_string(), method)),
+            _ => None,
+        })
+        .collect();
+    assert!(!methods.is_empty());
+    let admit_path = methods.get("admit_path").expect("tooling path admission helper");
+    assert!(EngineScan::of_block(&admit_path.block).calls.contains("admit"));
+    let admit_run_path = methods.get("admit_run_path").expect("tooling run admission helper");
+    assert!(EngineScan::of_block(&admit_run_path.block).calls.contains("admit_path"));
+    let admit_recorded_run_path =
+        methods.get("admit_recorded_run_path").expect("recorded tooling run admission helper");
+    assert!(EngineScan::of_block(&admit_recorded_run_path.block).calls.contains("admit_path"));
+    let mut verified = BTreeSet::new();
+    for (command, method, admission) in AGENT_TOOLING_SCOPED_COMMANDS {
+        let (signature, block) =
+            universe.commands.get(command).expect("registered tooling command");
+        assert!(takes_repository_path(signature));
+        assert!(EngineScan::of_block(block).calls.contains(method));
+        let runtime = methods.get(method).expect("tooling service method");
+        assert!(EngineScan::of_block(&runtime.block).calls.contains(admission));
+        assert!(verified.insert(command.to_owned()));
+    }
+    verified
+}
+
 #[test]
 fn agent_run_commands_retain_repository_admission() {
     let universe = universe();
@@ -2281,6 +2325,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
     verified_local_check_command(&universe);
     dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
+    dispatched.extend(verified_agent_tooling_scoped_commands(&universe));
 
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(

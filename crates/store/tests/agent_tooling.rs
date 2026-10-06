@@ -26,7 +26,7 @@ use crate::sql_support::{
 const MIGRATION_VERSION: &str = "00000000000071";
 const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
 const APPROVAL_MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = 74;
+const MIGRATION_COUNT: usize = 76;
 const ADDED_TABLES: [&str; 4] = [
     "agent_run_provenance",
     "agent_tool_calls",
@@ -158,6 +158,7 @@ fn run_record() -> AgentRunRecord {
             created_at_ms: RUN_TIMESTAMP,
             updated_at_ms: RUN_TIMESTAMP,
         },
+        source_worktree_path: None,
         task_ref: "audit".to_owned(),
         input: None,
         worktree_admin_identity: None,

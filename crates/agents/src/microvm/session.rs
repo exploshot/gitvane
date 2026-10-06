@@ -880,7 +880,9 @@ impl SessionServices {
 pub struct McpHostChannel {
     peer_session_id: MicroVmSessionId,
     peer_run_id: AgentRunId,
-    stream: Arc<Mutex<Box<dyn VmStream>>>,
+    peer_nonce: [u8; HOST_NONCE_BYTES],
+    reader: Arc<Mutex<Box<dyn VmStream>>>,
+    writer: Arc<Mutex<Box<dyn VmStream>>>,
 }
 
 impl McpHostChannel {
@@ -892,12 +894,16 @@ impl McpHostChannel {
         self.peer_run_id
     }
 
+    pub fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES] {
+        self.peer_nonce
+    }
+
     pub async fn write(&self, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() || bytes.len() > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let payload = bytes.to_vec();
-        let stream = Arc::clone(&self.stream);
+        let stream = Arc::clone(&self.writer);
         let id = self.peer_session_id.clone();
         tokio::task::spawn_blocking(move || {
             stream
@@ -914,7 +920,7 @@ impl McpHostChannel {
         if max_bytes == 0 || max_bytes > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
-        let stream = Arc::clone(&self.stream);
+        let stream = Arc::clone(&self.reader);
         let id = self.peer_session_id.clone();
         tokio::task::spawn_blocking(move || {
             let mut bytes = vec![0_u8; max_bytes];
@@ -1524,10 +1530,15 @@ impl MicroVmSession {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
+        let writer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
         Ok(McpHostChannel {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
-            stream: Arc::new(Mutex::new(stream)),
+            peer_nonce: self.inner.nonce,
+            reader: Arc::new(Mutex::new(stream)),
+            writer: Arc::new(Mutex::new(writer)),
         })
     }
 
@@ -2627,6 +2638,14 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn open_host_mcp_channel(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        let session = Arc::clone(&self.session);
+        Box::pin(async move { session.open_host_mcp_channel(run_id, fence, RELAY_PORT).await })
+    }
     fn session_id(&self) -> MicroVmSessionId {
         self.session.description().session_id.clone()
     }

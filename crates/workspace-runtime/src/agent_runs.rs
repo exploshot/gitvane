@@ -6,6 +6,7 @@ use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
+use agents::microvm::session::McpHostChannel;
 use agents::{
     AgentRunFuture, GuestMcpAdmission, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
     RunnerOutputFrame, RunnerOutputStream,
@@ -29,15 +30,19 @@ use shared_types::agent_runtime::{
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
-use shared_types::agent_tooling::{AgentRole, RoleToolTemplate, RunToolGrant};
+use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
-use shared_types::repository_configuration::{ResolutionContext, resolve_configuration};
+use shared_types::repository_configuration::{
+    EffectiveConfiguration, ResolutionContext, resolve_configuration,
+};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -62,6 +67,45 @@ const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+pub trait RunMcpHost: Send + Sync {
+    fn register<'a>(
+        &'a self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+        effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+    fn serve<'a>(
+        &'a self,
+        channel: McpHostChannel,
+        grant: RunToolGrant,
+        effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+}
+
+pub fn validate_active_server_definitions(
+    effective: &EffectiveConfiguration,
+    activations: &[McpServerActivation],
+    repository_path: &Path,
+) -> Result<()> {
+    for activation in activations.iter().filter(|activation| activation.active()) {
+        let definition =
+            effective.mcp_servers.iter().find(|server| server.id == activation.server_id()).ok_or(
+                Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected },
+            )?;
+        let digest = definition.definition_digest(repository_path).map_err(|_| {
+            Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected }
+        })?;
+        if digest != activation.definition_digest() {
+            return Err(Error::AgentTooling {
+                reason: AgentToolingRejection::ServerActivationRejected,
+            });
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunProvenance {
@@ -185,6 +229,7 @@ pub struct RunServices {
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
+    mcp_host: Option<Arc<dyn RunMcpHost>>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
@@ -247,6 +292,7 @@ impl RunServices {
             lifecycle,
             runner,
             runner_configured: cfg!(feature = "test-support"),
+            mcp_host: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -292,6 +338,11 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self
+    }
+
+    pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
+        self.mcp_host = Some(host);
         self
     }
 
@@ -369,6 +420,15 @@ impl RunServices {
         let required = request.required_isolation;
         let path = PathBuf::from(&request.repository_path);
         let admission = self.scope.admit(&path)?;
+        let request = AgentRunRequest::new(
+            request.run_id,
+            admission.canonical().to_str().ok_or_else(persistence)?.to_owned(),
+            request.kind,
+            request.task_ref,
+            required,
+            request.input,
+        )?;
+        let path = admission.canonical().to_path_buf();
         let common = admission.common().to_path_buf();
         let repository_id = repository_id(admission.common())?;
         let scope = Arc::clone(&self.scope);
@@ -404,6 +464,7 @@ impl RunServices {
                         created_at_ms: now,
                         updated_at_ms: now,
                     },
+                    source_worktree_path: Some(request.repository_path.clone()),
                     task_ref: request.task_ref.clone(),
                     input: Some(request.input.clone()),
                     worktree_admin_identity: None,
@@ -491,10 +552,64 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
+        if self.awaiting_tool_approval(&run).await? {
+            return Ok(run);
+        }
         match self.dispatch(run.clone(), launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
             other => other,
         }
+    }
+
+    async fn awaiting_tool_approval(&self, run: &AgentRun) -> Result<bool> {
+        let repository_identity =
+            repository_identity_from_directory(Path::new(&run.repository_id))?;
+        let activations =
+            list_server_activations(self.store.as_ref(), repository_identity.as_str()).await?;
+        if !activations.iter().any(|activation| activation.active()) {
+            return Ok(false);
+        }
+        let record = self.store.get_agent_run(run.run_id).await?;
+        let path = PathBuf::from(record.source_worktree_path.ok_or_else(persistence)?);
+        let admission = self.scope.admit(&path)?;
+        if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() }));
+        }
+        let path_text = path.to_str().ok_or_else(persistence)?;
+        let worktree = list_worktrees(path_text)?
+            .into_iter()
+            .find(|worktree| worktree.path == path_text)
+            .ok_or_else(|| {
+                run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
+            })?;
+        let layers =
+            self.store.list_repository_configurations(repository_identity.as_str()).await?;
+        let worktree_identity = repository_identity_from_directory(&path)?;
+        let effective = resolve_configuration(
+            &layers,
+            &ResolutionContext {
+                branch_name: worktree.branch_name,
+                worktree_identity: Some(worktree_identity.as_str().to_owned()),
+            },
+        )
+        .map_err(|_| Error::AgentTooling {
+            reason: AgentToolingRejection::ServerActivationRejected,
+        })?;
+        let configuration_digest = effective_configuration_digest(&effective)?;
+        let approvals = matching_tool_approvals(
+            self.store.as_ref(),
+            run.run_id,
+            repository_identity.as_str(),
+            &configuration_digest,
+        )
+        .await?;
+        let template = RoleToolTemplate::new(match run.kind {
+            RunKind::Author => AgentRole::Author,
+            RunKind::Reviewer => AgentRole::Reviewer,
+            RunKind::Conflict => AgentRole::Conflict,
+            RunKind::LocalTask => return Ok(false),
+        });
+        Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
     }
 
     async fn dispatch(
@@ -504,12 +619,14 @@ impl RunServices {
     ) -> Result<AgentRun> {
         self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
-        let path =
-            self.scope.admitted_worktree_for_common_directory(Path::new(&run.repository_id))?;
+        let record = self.store.get_agent_run(run_id).await?;
+        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = Arc::new(self.scope.admit(&path)?);
+        if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        }
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
-        let record = self.store.get_agent_run(run_id).await?;
         #[cfg(feature = "test-support")]
         if run.required_isolation == IsolationClass::DirectProcess
             && (run.kind != RunKind::LocalTask
@@ -550,8 +667,34 @@ impl RunServices {
             .await?;
         let started = self.start_prepared(prepared.clone(), grant, launch).await;
         match started {
-            Ok((running, handle)) => {
+            Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
+                if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
+                    let host = Arc::clone(host);
+                    let mcp_handle = Arc::clone(&handle);
+                    tokio::spawn(async move {
+                        let result = async {
+                            let fence =
+                                RepositoryLeaseFence::new(mcp_grant.fence()).map_err(|_| {
+                                    Error::AgentTooling {
+                                        reason: AgentToolingRejection::StaleGrant,
+                                    }
+                                })?;
+                            let channel = tokio::select! {
+                                result = mcp_handle.open_host_mcp_channel(fence) => result?,
+                                result = mcp_handle.terminal_waiter() => return result,
+                            };
+                            tokio::select! {
+                                result = host.serve(channel, mcp_grant, effective) => result,
+                                result = mcp_handle.terminal_waiter() => result,
+                            }
+                        }
+                        .await;
+                        if let Err(error) = result {
+                            eprintln!("agent MCP host stopped: {error}");
+                        }
+                    });
+                }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
                     notify: Notify::new(),
@@ -673,12 +816,14 @@ impl RunServices {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "guest admission states the full run envelope")]
     async fn guest_mcp_admission(
         &self,
         run_id: AgentRunId,
         run_kind: RunKind,
         repository_identity: &str,
         repository_path: &str,
+        run_worktree_path: &Path,
         fence: u64,
         max_runtime: std::time::Duration,
     ) -> Result<Option<GuestMcpAdmission>> {
@@ -714,13 +859,7 @@ impl RunServices {
         .map_err(|_| Error::AgentTooling {
             reason: AgentToolingRejection::ServerActivationRejected,
         })?;
-        if activations.iter().any(|activation| {
-            !effective.mcp_servers.iter().any(|server| server.id == activation.server_id())
-        }) {
-            return Err(Error::AgentTooling {
-                reason: AgentToolingRejection::ServerActivationRejected,
-            });
-        }
+        validate_active_server_definitions(&effective, &activations, run_worktree_path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
         let mut approved_tools = matching_tool_approvals(
             self.store.as_ref(),
@@ -742,7 +881,35 @@ impl RunServices {
         let grant =
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
+        if let Some(host) = &self.mcp_host {
+            host.register(grant.clone(), role, repository_identity.to_owned(), effective.clone())
+                .await?;
+        }
         Ok(Some(GuestMcpAdmission { effective, activations, grant }))
+    }
+
+    #[cfg(feature = "test-support")]
+    #[expect(clippy::too_many_arguments, reason = "guest admission states the full run envelope")]
+    pub async fn guest_mcp_admission_for_test(
+        &self,
+        run_id: AgentRunId,
+        run_kind: RunKind,
+        repository_identity: &str,
+        source_path: &str,
+        run_worktree_path: &Path,
+        fence: u64,
+        max_runtime: std::time::Duration,
+    ) -> Result<Option<GuestMcpAdmission>> {
+        self.guest_mcp_admission(
+            run_id,
+            run_kind,
+            repository_identity,
+            source_path,
+            run_worktree_path,
+            fence,
+            max_runtime,
+        )
+        .await
     }
 
     async fn start_prepared(
@@ -750,7 +917,7 @@ impl RunServices {
         prepared: AgentRunRecord,
         grant: RunGrant,
         mut launch: agents::WorkerProcessLaunch,
-    ) -> Result<(AgentRunRecord, RunHandle)> {
+    ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
         let prepared = if prepared.run.worktree_id.is_some() {
@@ -815,10 +982,14 @@ impl RunServices {
                 prepared.run.kind,
                 repository_identity.as_str(),
                 &repository_path,
+                &identity.canonical_path,
                 permit.grant().record().fence().get(),
                 launch.limits.max_runtime,
             )
             .await?;
+        let host_mcp = guest_mcp
+            .as_ref()
+            .map(|admission| (admission.grant.clone(), admission.effective.clone()));
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -836,7 +1007,8 @@ impl RunServices {
             launch,
             guest_mcp,
         };
-        self.lifecycle
+        let (record, handle) = self
+            .lifecycle
             .start(
                 run_id,
                 prepared.run.revision,
@@ -844,7 +1016,8 @@ impl RunServices {
                 context,
                 now_ms()?.max(prepared.run.updated_at_ms),
             )
-            .await
+            .await?;
+        Ok((record, handle, host_mcp))
     }
 
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
@@ -1086,10 +1259,13 @@ impl RunServices {
         if self.owner_live(&record)? {
             return Err(self.owner_conflict(&record)?);
         }
-        let path = self
-            .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = Arc::new(self.scope.admit(&path)?);
+        if admission.common() != Path::new(&record.run.repository_id)
+            || admission.canonical() != path
+        {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        }
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
@@ -1894,6 +2070,7 @@ fn existing_run(
                 || record.task_ref != request.task_ref
                 || record.input.as_ref() != Some(&request.input)
                 || record.run.required_isolation != request.required_isolation
+                || record.source_worktree_path.as_deref() != Some(request.repository_path.as_str())
             {
                 return Err(run_error(AgentRunError::InvalidRequest));
             }

@@ -16,6 +16,26 @@ SPEC.loader.exec_module(module)
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_agent_mcp_inventory_matches_source(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/agent-mcp/tests/agent-mcp/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        self.assertEqual(modules, ['../relay.rs', '../tools.rs'])
+        names = []
+        for path in modules:
+            source = (main.parent / path).resolve()
+            names.extend(re.findall(
+                r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+                source.read_text(),
+            ))
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agent-mcp'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agent-mcp'],
+        )
+
     def test_agent_inventory_matches_linux_source(self):
         root = Path(__file__).resolve().parents[3]
         tests = root / 'crates/agents/tests/agents'
@@ -151,7 +171,8 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 138))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 139))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 68))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -187,19 +208,19 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 743))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '209a9f30b8169d9ce545b9b1b0022f57c9eea51ddaa0d1ad07b0d2f4f65ff773')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 742))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 746))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '838419ebb3dbc95e082356a6a78704cff405aa7beacc12c81ab46d2e2e93d71e')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 745))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 454))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'a0d72cf62105f30859db670f7c1809f20a20097f5d2238977e65fcff8179808f')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 759))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 459))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 454))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 472))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 
@@ -247,10 +268,10 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 21)
+        self.assertEqual(discovered.call_count, 22)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1956),
+            ('agent-mcp', 'agent_mcp_integration', 68),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -440,6 +461,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('cancelled_submit_after_insert_keeps_queue_worker_alive', names)
         self.assertIn('role_policy_and_user_choice_intersect_with_populated_fixture', names)
         self.assertIn('policy_change_and_revoked_approval_deny', names)
+        self.assertIn('launch_grant_uses_source_policy_when_run_worktree_policy_differs', names)
         self.assertIn('global_approval_does_not_expand_the_run_catalog', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])

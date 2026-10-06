@@ -21,7 +21,7 @@ use crate::sql_support::{
 };
 
 const MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = 74;
+const MIGRATION_COUNT: usize = 76;
 const APPROVAL_TABLE: &str = "mcp_tool_approvals";
 const SCOPE_TABLE: &str = "mcp_approval_scope";
 const POLICY_DIGEST_TABLE: &str = "mcp_approval_policy_digests";
@@ -397,6 +397,22 @@ fn activation_definition_change_revokes_approval_in_the_same_transaction() {
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
         .expect("approval after definition change");
     assert!(revoked.is_empty());
+}
+
+#[test]
+fn first_activation_preserves_approval_for_the_active_policy_digest() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    let stored = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
+    let first = activation(REPOSITORY, DIGEST, UPDATED_AT_MS);
+    runtime.block_on(set_server_activation(&store, &first)).expect("first activation");
+    let matching = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("approval after first activation");
+    assert_eq!(matching, vec![GitVaneTool::CommitDiff]);
 }
 
 #[test]

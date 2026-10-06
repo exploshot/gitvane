@@ -16,7 +16,7 @@ use tauri::{AppHandle, State};
 use tauri_specta::Event;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
@@ -34,6 +34,7 @@ pub fn initialize(
     store: Arc<store::SqlStore>,
     app_data_dir: &std::path::Path,
     resource_dir: Option<&std::path::Path>,
+    mcp_host: Arc<dyn RunMcpHost>,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let mut services = RunServices::new_isolated(
         dispatch::repository_scope_handle(),
@@ -42,7 +43,8 @@ pub fn initialize(
         desktop_workers::current()?.leases(),
         DEFAULT_RUN_CAPACITY,
         RunLaunchConfig::from_host_environment(),
-    )?;
+    )?
+    .with_mcp_host(mcp_host);
     let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {
         match MicroVmBundle::locate(resource_dir, app_data_dir)

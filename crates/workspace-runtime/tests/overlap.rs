@@ -13,6 +13,9 @@ const FIRST: &str = "changed\ntwo\nthree\nfour\n";
 const LAST: &str = "one\ntwo\nthree\nchanged\n";
 const SHIFTED: &str = "inserted\none\nchanged\nthree\nfour\n";
 const SECOND: &str = "one\nchanged\nthree\nfour\n";
+const SHARED: &str = "shared\ntwo\nthree\nfour\n";
+const SHARED_LEFT: &str = "shared\ntwo\nchanged\nfour\n";
+const SHARED_RIGHT: &str = "shared\ntwo\nthree\nchanged\n";
 const RENAMED: &str = "renamed.txt";
 const BRANCHES: [&str; 3] = ["left", "right", "join"];
 
@@ -140,6 +143,58 @@ fn nonintersecting_lines_produce_no_overlap() {
             &[stack(&[("left", "main"), ("right", "main")])],
         )
         .unwrap();
+    assert!(report.overlaps.is_empty());
+}
+
+#[test]
+fn edits_with_shared_hunk_context_do_not_overlap() {
+    let fixture = Fixture::new();
+    fixture.edit("left", FIRST);
+    fixture.edit("right", SECOND);
+    let selected: Vec<_> = fixture
+        .worktrees()
+        .into_iter()
+        .filter(|record| record.branch_name.as_deref() != Some("join"))
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert!(report.overlaps.is_empty());
+}
+
+#[test]
+fn pairwise_merge_base_excludes_commits_shared_by_two_of_three_worktrees() {
+    let fixture = Fixture::new();
+    let repository = Repository::open(&fixture.main).unwrap();
+    std::fs::write(fixture.main.join(FILE), SHARED).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new(FILE)).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repository.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
+    let shared = repository
+        .commit(Some("refs/heads/main"), &signature, &signature, "shared", &tree, &[&parent])
+        .unwrap();
+    for branch in ["left", "right"] {
+        repository
+            .find_reference(&format!("refs/heads/{branch}"))
+            .unwrap()
+            .set_target(shared, "shared base")
+            .unwrap();
+        fixture.edit(branch, SHARED);
+        let path = fixture.paths.iter().find(|path| path.file_name().unwrap() == branch).unwrap();
+        let worktree = Repository::open(path).unwrap();
+        let mut index = worktree.index().unwrap();
+        index.add_path(Path::new(FILE)).unwrap();
+        index.write().unwrap();
+    }
+    fixture.edit("left", SHARED_LEFT);
+    fixture.edit("right", SHARED_RIGHT);
+    let selected = fixture.worktrees();
+    assert_eq!(selected.len(), BRANCHES.len());
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
     assert!(report.overlaps.is_empty());
 }
 

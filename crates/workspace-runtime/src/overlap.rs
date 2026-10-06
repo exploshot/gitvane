@@ -11,6 +11,7 @@ use shared_types::{
 const MAX_ACTIVE_WORKTREES: usize = 128;
 const INVALID_WORKTREE: &str = "worktree is not registered with the repository";
 const GENERATION_ENCODING: &str = "overlap generation cannot be encoded";
+const REPOSITORY_OPEN_OPERATION: &str = "open";
 
 #[derive(Default)]
 pub struct OverlapIndex {
@@ -67,36 +68,13 @@ impl OverlapIndex {
                 Ok(head) => {
                     branch_heads.insert(owner.path.clone(), head);
                 }
-                Err(_) => mark_unavailable(owner, &mut unavailable),
-            }
-        }
-        let mut base: Option<String> = None;
-        for owner in worktrees {
-            let Some(head) = branch_heads.get(&owner.path) else {
-                continue;
-            };
-            match &base {
-                None => base = Some(head.clone()),
-                Some(current) => match git_engine::resolve_merge_base(repo_path, current, head) {
-                    Ok(common) => base = Some(common),
-                    Err(_) => mark_unavailable(owner, &mut unavailable),
-                },
+                Err(Error::Repo { operation, .. }) if operation == REPOSITORY_OPEN_OPERATION => {
+                    mark_unavailable(owner, &mut unavailable);
+                }
+                Err(error) => return Err(error),
             }
         }
         let mut truncated = BTreeMap::<String, OverlapTruncated>::new();
-        if let Some(base) = &base {
-            for owner in worktrees {
-                if !branch_heads.contains_key(&owner.path)
-                    || unavailable.iter().any(|entry| entry.owner == owner.path)
-                {
-                    continue;
-                }
-                if let Some(files) = load(owner, base, &mut unavailable) {
-                    record_truncation(&owner.path, &files, &mut truncated);
-                    changes.insert(owner.path.clone(), files);
-                }
-            }
-        }
         let mut seen = BTreeSet::new();
         for (position, left) in worktrees.iter().enumerate() {
             for right in worktrees.iter().skip(position + 1) {
@@ -108,9 +86,18 @@ impl OverlapIndex {
                     continue;
                 }
                 let relation = relation(pair.0, pair.1, stacks);
-                let (Some(left_files), Some(right_files)) =
-                    (changes.get(&pair.0.path), changes.get(&pair.1.path))
+                let (Some(left_head), Some(right_head)) =
+                    (branch_heads.get(&pair.0.path), branch_heads.get(&pair.1.path))
                 else {
+                    continue;
+                };
+                let base = git_engine::resolve_merge_base(repo_path, left_head, right_head)?;
+                load(pair.0, &base, &mut changes, &mut unavailable, &mut truncated)?;
+                load(pair.1, &base, &mut changes, &mut unavailable, &mut truncated)?;
+                let (Some(left_files), Some(right_files)) = (
+                    changes.get(&(pair.0.path.clone(), base.clone())),
+                    changes.get(&(pair.1.path.clone(), base)),
+                ) else {
                     continue;
                 };
                 for left_file in &left_files.files {
@@ -194,24 +181,36 @@ fn relation(left: &Worktree, right: &Worktree, stacks: &[Stack]) -> OverlapRelat
 fn load(
     owner: &Worktree,
     base: &str,
+    changes: &mut BTreeMap<(String, String), shared_types::WorktreeChangedRanges>,
     unavailable: &mut Vec<OverlapUnavailable>,
-) -> Option<shared_types::WorktreeChangedRanges> {
-    if owner.unavailable_reason.is_some() {
-        return None;
+    truncated: &mut BTreeMap<String, OverlapTruncated>,
+) -> Result<(), Error> {
+    let key = (owner.path.clone(), base.to_owned());
+    if changes.contains_key(&key) || unavailable.iter().any(|entry| entry.owner == owner.path) {
+        return Ok(());
     }
     if !Path::new(&owner.path).exists() {
         unavailable.push(OverlapUnavailable {
             owner: owner.path.clone(),
             reason: OverlapUnavailableReason::Missing,
         });
-        return None;
+        return Ok(());
     }
     match git_engine::changed_ranges(&owner.path, base) {
-        Ok(files) => Some(files),
-        Err(_) => {
-            mark_unavailable(owner, unavailable);
-            None
+        Ok(files) => {
+            record_truncation(&owner.path, &files, truncated);
+            changes.insert(key, files);
+            Ok(())
         }
+        Err(Error::Repo { operation, .. }) if operation == REPOSITORY_OPEN_OPERATION => {
+            mark_unavailable(owner, unavailable);
+            Ok(())
+        }
+        Err(Error::Validation { .. }) if !Path::new(&owner.path).exists() => {
+            mark_unavailable(owner, unavailable);
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -259,7 +258,7 @@ fn intersecting(
     let mut right_hits = BTreeSet::new();
     for left_range in &left.ranges {
         for right_range in &right.ranges {
-            if left_range.start < right_range.end && right_range.start < left_range.end {
+            if ranges_intersect(left_range, right_range) {
                 left_hits.insert((left_range.start, left_range.end));
                 right_hits.insert((right_range.start, right_range.end));
             }
@@ -269,4 +268,13 @@ fn intersecting(
         left_hits.into_iter().map(|(start, end)| ChangedLineRange { start, end }).collect(),
         right_hits.into_iter().map(|(start, end)| ChangedLineRange { start, end }).collect(),
     )
+}
+
+fn ranges_intersect(left: &ChangedLineRange, right: &ChangedLineRange) -> bool {
+    match (left.start == left.end, right.start == right.end) {
+        (true, true) => left.start == right.start,
+        (true, false) => right.start <= left.start && left.start < right.end,
+        (false, true) => left.start <= right.start && right.start < left.end,
+        (false, false) => left.start < right.end && right.start < left.end,
+    }
 }

@@ -7,6 +7,7 @@ const BASE: &str = "one\ntwo\nthree\n";
 const EDITED: &str = "one\nchanged\nthree\n";
 const RENAMED: &str = "renamed.txt";
 const RANGE_GAP: &str = "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n";
+const INSERTED: &str = "new\none\ntwo\nthree\n";
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -34,6 +35,26 @@ fn committed_and_uncommitted_lines_are_unioned_in_base_coordinates() {
     assert_eq!(tracked.ranges[0].start, 2);
     assert_eq!(tracked.ranges[0].end, 3);
     assert!(result.files.iter().any(|file| file.path == "untracked.txt"));
+}
+
+#[test]
+fn ranges_exclude_context_and_anchor_pure_insertions() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    crate::common::write_file(directory.path(), FILE, BASE);
+    stage(&repo, FILE);
+    crate::common::commit_all(&repo, "base", None);
+    crate::common::write_file(directory.path(), FILE, EDITED);
+    let edited = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
+    assert_eq!(edited.files.len(), 1);
+    assert_eq!(edited.files[0].ranges.len(), 2);
+    assert_eq!((edited.files[0].ranges[0].start, edited.files[0].ranges[0].end), (2, 3));
+    assert_eq!((edited.files[0].ranges[1].start, edited.files[0].ranges[1].end), (2, 2));
+    crate::common::write_file(directory.path(), FILE, INSERTED);
+    let inserted = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
+    assert_eq!(inserted.files.len(), 1);
+    assert_eq!(inserted.files[0].ranges.len(), 1);
+    assert_eq!((inserted.files[0].ranges[0].start, inserted.files[0].ranges[0].end), (0, 0));
 }
 
 #[test]

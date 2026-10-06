@@ -8,7 +8,6 @@ use crate::validation::validated_index_entry_path;
 
 pub const MAX_OVERLAP_FILES: usize = 256;
 pub const MAX_OVERLAP_RANGES_PER_FILE: usize = 128;
-const FIRST_LINE: u32 = 1;
 const RANGE_SPAN: u32 = 1;
 
 pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeChangedRanges, Error> {
@@ -48,21 +47,61 @@ pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeCha
         let mut ranges_truncated = false;
         if !whole_file {
             if let Some(patch) = patch {
-                for hunk_index in 0..patch.num_hunks() {
-                    if ranges.len() >= MAX_OVERLAP_RANGES_PER_FILE {
-                        ranges_truncated = true;
-                        break;
-                    }
-                    let (hunk, _) =
+                'hunks: for hunk_index in 0..patch.num_hunks() {
+                    let (hunk, line_count) =
                         patch.hunk(hunk_index).map_err(|error| git_err("overlap_hunk", error))?;
-                    let start = hunk.old_start().max(FIRST_LINE);
-                    let end =
-                        start.checked_add(hunk.old_lines().max(RANGE_SPAN)).ok_or_else(|| {
-                            Error::Diff {
-                                detail: "WIP line number exceeds the supported range".to_owned(),
+                    let mut old_cursor = if hunk.old_lines() == 0 {
+                        hunk.old_start()
+                    } else {
+                        hunk.old_start().saturating_sub(RANGE_SPAN)
+                    };
+                    for line_index in 0..line_count {
+                        let line = patch
+                            .line_in_hunk(hunk_index, line_index)
+                            .map_err(|error| git_err("overlap_line", error))?;
+                        let range = match line.origin() {
+                            ' ' => {
+                                old_cursor =
+                                    old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
+                                        Error::Diff {
+                                            detail: "WIP line number exceeds the supported range"
+                                                .to_owned(),
+                                        }
+                                    })?;
+                                continue;
                             }
-                        })?;
-                    ranges.push(ChangedLineRange { start, end });
+                            '-' => {
+                                old_cursor =
+                                    old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
+                                        Error::Diff {
+                                            detail: "WIP line number exceeds the supported range"
+                                                .to_owned(),
+                                        }
+                                    })?;
+                                ChangedLineRange {
+                                    start: old_cursor,
+                                    end: old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
+                                        Error::Diff {
+                                            detail: "WIP line number exceeds the supported range"
+                                                .to_owned(),
+                                        }
+                                    })?,
+                                }
+                            }
+                            '+' => ChangedLineRange { start: old_cursor, end: old_cursor },
+                            _ => continue,
+                        };
+                        if ranges.last().is_some_and(|previous: &ChangedLineRange| {
+                            previous.start == range.start && previous.end == range.end
+                        }) {
+                            continue;
+                        }
+                        if ranges.len() >= MAX_OVERLAP_RANGES_PER_FILE {
+                            ranges_truncated = true;
+                            break 'hunks;
+                        }
+                        ranges.push(range);
+                    }
                 }
             }
         }

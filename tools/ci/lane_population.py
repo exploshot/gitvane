@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,7 +15,6 @@ NAMED_SELECTORS = ('--test', '--bin', '--bench', '--example')
 AMBIGUOUS_SELECTORS = ('--tests', '--bins', '--benches', '--examples', '--all-targets')
 HARNESS_HEADER = re.compile(r'^\s*Running (.+)$')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
-DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
 COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
@@ -42,8 +42,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 18),
 )
-TOOLS_CI_TEST_COUNT = 206
-TOOLS_CI_TEST_DIGEST = 'ae44cada31bdc7c0907f2607c61e0e163de932b4ec32691ad3b3cbebe7ad2c6d'
+TOOLS_CI_TEST_COUNT = 211
+TOOLS_CI_TEST_DIGEST = '179e487562b9942f2ac96707d62e2e0c36252b527a21f4dbb71445940da99c08'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -185,8 +185,16 @@ def clippy_compiler_artifact_paths(arguments, launcher=None):
     return paths
 
 
+def declared_test_names(source, features=None):
+    parser_path = Path(__file__).with_name('repin.py')
+    spec = importlib.util.spec_from_file_location('repin', parser_path)
+    parser = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(parser)
+    return parser.source_tests(Path(source), features)
+
+
 def gated(source, arguments, launcher=None):
-    declared = len(DECLARED_TEST.findall(Path(source).read_text()))
+    declared = len(declared_test_names(source))
     if declared == 0:
         raise ValueError(f'{source} declares no test attributes for this lane to compile')
     target = Path(source).as_posix()

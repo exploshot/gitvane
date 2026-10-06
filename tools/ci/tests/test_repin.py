@@ -1,0 +1,118 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / 'repin.py'
+SPEC = importlib.util.spec_from_file_location('repin', MODULE_PATH)
+assert SPEC is not None
+assert SPEC.loader is not None
+repin = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(repin)
+
+
+class RepinTests(unittest.TestCase):
+    def test_rust_parser_reads_modules_and_cfg_without_counting_comments_or_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'main.rs').write_text('''
+#[path = "case.rs"]
+mod case;
+''')
+            (root / 'case.rs').write_text('''
+const TEXT: &str = "#[test] fn ghost() {}";
+// #[test] fn also_ghost() {}
+#[test]
+fn first() {}
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn second() {}
+#[cfg(feature = "extra")]
+#[test]
+fn third() {}
+#[cfg(target_os = "macos")]
+#[test]
+fn fourth() {}
+''')
+            self.assertEqual(repin.source_tests(root / 'main.rs', set()), ['case::first', 'case::second'])
+            self.assertEqual(repin.source_tests(root / 'main.rs', {'extra'}), ['case::first', 'case::second', 'case::third'])
+
+    def test_cfg_attr_enables_test_only_when_its_condition_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg_attr(feature = "extra", test)]
+fn conditional() {}
+#[cfg_attr(feature = "extra", cfg(windows), test)]
+fn disabled_by_expanded_cfg() {}
+#[cfg_attr(feature = "extra", cfg_attr(test, tokio::test))]
+async fn nested() {}
+''')
+            self.assertEqual(repin.source_tests(source, set()), [])
+            self.assertEqual(repin.source_tests(source, {'extra'}), ['conditional', 'nested'])
+
+    def test_test_function_visibility_is_parsed_before_fn(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[test]
+pub(crate) fn crate_visible() {}
+#[tokio::test]
+pub(in crate) async fn scoped_visible() {}
+#[test]
+pub fn public() {}
+''')
+            self.assertEqual(repin.source_tests(source), ['crate_visible', 'scoped_visible', 'public'])
+
+    def test_recomputed_empty_population_is_rejected(self):
+        with mock.patch.object(repin, 'source_tests', return_value=[]), mock.patch.object(repin, 'dev_features', return_value=set()):
+            with self.assertRaisesRegex(ValueError, 'empty population'):
+                repin.populate(mock.Mock(CONSOLIDATED_TESTS={'sample': ('target', 1)}))
+        with self.assertRaisesRegex(ValueError, 'empty digest population'):
+            repin.digest(['commit_row_actions::only'], 'git-engine')
+
+    def test_check_reports_drift_without_writing_and_repin_updates_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pin = root / 'pin.py'
+            pin.write_text('old')
+            with mock.patch.object(repin, 'ROOT', root), mock.patch.object(repin, 'updated_files', return_value={pin: 'new'}):
+                self.assertEqual(repin.main(['--check']), 1)
+                self.assertEqual(pin.read_text(), 'old')
+                self.assertEqual(repin.main([]), 0)
+                self.assertEqual(pin.read_text(), 'new')
+                self.assertEqual(repin.main(['--check']), 0)
+
+    def test_assignment_repin_preserves_layout_and_updates_only_changed_value(self):
+        source = "PIN = {\n    'a': ('target', 2),\n    'b': ('other', 3),\n}\n"
+        expected = source.replace("('target', 2)", "('target', 4)")
+        self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 4), 'b': ('other', 3)}), expected)
+        self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 2), 'b': ('other', 3)}), source)
+
+    def test_documented_count_updates_one_match(self):
+        source = '`GcAgentsView`, `GcSettingsView`) over ~190 components and 3 Pinia stores.\n'
+        pattern = repin.DOC_COUNT_PATTERNS['Pinia stores']
+        self.assertEqual(repin.docs_count(source, pattern, 'Pinia stores', 4), source.replace('3 Pinia', '4 Pinia'))
+        with self.assertRaisesRegex(ValueError, 'expected one'):
+            repin.docs_count('no store count', pattern, 'Pinia stores', 4)
+
+    def test_documented_counts_refuse_unrelated_examples_when_targets_change(self):
+        cases = (
+            ('typed IPC commands', '| `src-tauri/` | shell with changed wording | future |'),
+            ('Diesel migrations', '| `store/` — Diesel/SQLite | changed wording | future |'),
+            ('Pinia stores', '`GcAgentsView`, `GcSettingsView`) over ~190 components with a changed count.'),
+        )
+        for label, target in cases:
+            with self.subTest(label=label):
+                example = f'Example: 2 {label}\n'
+                with self.assertRaisesRegex(ValueError, 'expected one documented count'):
+                    repin.docs_count(f'{target}\n{example}', repin.DOC_COUNT_PATTERNS[label], label, 4)
+
+    def test_current_tree_pins_and_documented_counts_match_source(self):
+        spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)
+        lane = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lane)
+        for path, content in repin.updated_files(lane).items():
+            self.assertEqual(path.read_text(), content)

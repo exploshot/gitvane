@@ -12,8 +12,11 @@ use agents::{
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
-    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
-    remove_clean_agent_worktree,
+    AGENT_WORKTREE_DIRECTORY, AdvanceLocalPullRequestHeadOutcome,
+    AdvanceLocalPullRequestHeadRequest, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
+    CreateLocalPullRequestRequest, GitEnvironmentPolicy, LocalPullRequestId,
+    OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_agent_worktree,
+    create_local_pull_request, open_local_pull_request, remove_clean_agent_worktree,
 };
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
 use shared_types::account_registry::{
@@ -41,7 +44,7 @@ use shared_types::repository_configuration::{
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -49,6 +52,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
 use tokio::sync::{mpsc, watch};
+use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
@@ -72,6 +76,8 @@ const EXPECTED_ADMITTED_SERVERS: usize = 1;
 const CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const ACTIVATED_SERVER_EXECUTABLE: &str = "gitvane-mcp-server";
 const GUEST_PROGRAM: &str = "codex";
+const AUTHOR_TITLE: &str = "Agent change";
+const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
 const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
 const COMMIT_PROPOSAL_TOOL: &str = "commit_proposal";
@@ -350,6 +356,72 @@ impl MicroVmBackendHandle for DoorbellGuest {
 struct DoorbellRunner {
     revisions: mpsc::Sender<u64>,
     first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+struct CompletedAuthorRunner;
+
+impl AgentRunner for CompletedAuthorRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            let repository =
+                git2::Repository::open(&context.worktree.canonical_path).expect("author worktree");
+            let parent = repository.head().expect("author HEAD").peel_to_commit().expect("base");
+            std::fs::write(
+                context.worktree.canonical_path.join(AUTHOR_CHANGE_FILE),
+                context.run_id.to_hex(),
+            )
+            .expect("author change");
+            let mut index = repository.index().expect("author index");
+            index.add_path(Path::new(AUTHOR_CHANGE_FILE)).expect("staged author change");
+            index.write().expect("persisted author index");
+            let tree = repository
+                .find_tree(index.write_tree().expect("author tree ID"))
+                .expect("author tree");
+            let signature =
+                git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+            repository
+                .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
+                .expect("author commit");
+            let (status, _) = watch::channel(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                shared_types::microvm::GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
+            )));
+            let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            RunHandle::micro_vm(
+                context.run_id,
+                context.attempt,
+                Box::new(DoorbellGuest {
+                    run_id: context.run_id,
+                    fence: context.lease_fence,
+                    status,
+                    events: Mutex::new(Some(events)),
+                    _event_sender: event_sender,
+                    revisions,
+                    first_send_failure: None,
+                }),
+            )
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 impl AgentRunner for DoorbellRunner {
@@ -791,6 +863,24 @@ async fn wait_for_removed_completion(
     })
     .await
     .expect("removed completion deadline")
+}
+
+async fn complete_author_run(services: &RunServices, request: AgentRunRequest) -> AuthorArtifact {
+    let started = services.submit(request).await.expect("author run");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let run = services.get(started.run_id).await.expect("author state");
+            if run.state == RunState::Completed
+                && run.disposition == WorktreeDisposition::CleanRemovable
+            {
+                break;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("author completion deadline");
+    services.get_author_artifact(started.run_id).await.expect("author artifact")
 }
 
 fn request(path: &std::path::Path) -> AgentRunRequest {
@@ -1605,6 +1695,126 @@ async fn local_task_with_stored_approval_is_denied_guest_mcp_admission() {
     }));
     let result = services.submit(request(&fixture.path)).await;
     assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+}
+
+#[tokio::test]
+async fn completed_author_runner_commits_a_changed_tree() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(CompletedAuthorRunner));
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    let base = repository.head().expect("HEAD").peel_to_commit().expect("base commit");
+    let mut author_request = request(&fixture.path);
+    author_request.kind = RunKind::Author;
+    author_request.required_isolation = IsolationClass::MicroVm;
+    author_request.task_ref = format!("{NEW_AUTHOR_PREFIX}{}:{AUTHOR_TITLE}", base.id());
+    let artifact = complete_author_run(&services, author_request).await;
+    let AuthorArtifact::New { base_oid, head_oid, .. } = artifact else {
+        panic!("new author artifact");
+    };
+    assert_eq!(base_oid, base.id().to_string());
+    let head = repository
+        .find_commit(git2::Oid::from_str(&head_oid).expect("author OID"))
+        .expect("author commit");
+    assert_ne!(head.tree_id(), base.tree_id());
+    assert!(head.tree().expect("author tree").get_name(AUTHOR_CHANGE_FILE).is_some());
+}
+
+#[tokio::test]
+async fn completed_author_leaves_external_refs_unchanged_until_user_publishes() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let services = fixture.services.clone().with_runner_for_test(Arc::new(CompletedAuthorRunner));
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    let original_head = repository.head().expect("HEAD").target().expect("head OID");
+    let path = fixture.path.to_str().expect("repository path");
+    let mut first_request = request(&fixture.path);
+    first_request.kind = RunKind::Author;
+    first_request.required_isolation = IsolationClass::MicroVm;
+    first_request.task_ref = format!("{NEW_AUTHOR_PREFIX}{original_head}:{AUTHOR_TITLE}");
+    let first_artifact = complete_author_run(&services, first_request).await;
+    let AuthorArtifact::New { id, title, base_oid, head_oid } = first_artifact else {
+        panic!("new author artifact");
+    };
+    let pull_request_id = LocalPullRequestId::parse(&id).expect("local pull request ID");
+    assert_ne!(head_oid, base_oid);
+    assert!(matches!(
+        open_local_pull_request(path, &pull_request_id).expect("local pull request lookup"),
+        OpenLocalPullRequestOutcome::Missing
+    ));
+    assert_eq!(repository.head().expect("HEAD").target(), Some(original_head));
+
+    let created = create_local_pull_request(
+        path,
+        &CreateLocalPullRequestRequest {
+            id: pull_request_id.clone(),
+            title,
+            base: base_oid,
+            head: head_oid,
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("user publishes new author result");
+    let CreateLocalPullRequestOutcome::Created(first_review) = created else {
+        panic!("new local pull request");
+    };
+
+    let mut revision_request = request(&fixture.path);
+    revision_request.kind = RunKind::Author;
+    revision_request.required_isolation = IsolationClass::MicroVm;
+    revision_request.task_ref = format!(
+        "{REVISION_AUTHOR_PREFIX}{}:{}:{}",
+        pull_request_id.as_str(),
+        first_review.revision_oid,
+        first_review.head_oid
+    );
+    let revision_artifact = complete_author_run(&services, revision_request).await;
+    let AuthorArtifact::Revision { id, expected_revision_oid, head_oid } = revision_artifact else {
+        panic!("revision author artifact");
+    };
+    assert_ne!(head_oid, first_review.head_oid);
+    let before_publish =
+        open_local_pull_request(path, &pull_request_id).expect("review before publish");
+    assert!(matches!(
+        before_publish,
+        OpenLocalPullRequestOutcome::Found(ref record)
+            if record.revision_oid == first_review.revision_oid
+                && record.head_oid == first_review.head_oid
+    ));
+    assert_eq!(repository.head().expect("HEAD").target(), Some(original_head));
+
+    let advanced = advance_local_pull_request_head(
+        path,
+        &AdvanceLocalPullRequestHeadRequest {
+            id: LocalPullRequestId::parse(&id).expect("revision pull request ID"),
+            expected_revision_oid,
+            head: head_oid.clone(),
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("user publishes author revision");
+    assert!(matches!(
+        advanced,
+        AdvanceLocalPullRequestHeadOutcome::Advanced(ref record)
+            if record.head_oid == head_oid
+                && record.revision_oid != first_review.revision_oid
+    ));
 }
 
 #[tokio::test]

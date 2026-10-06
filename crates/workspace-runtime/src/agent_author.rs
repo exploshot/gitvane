@@ -1,8 +1,6 @@
 use git_engine::{
-    AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest, AgentWorktreeIdentity,
-    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
-    LocalPullRequest, LocalPullRequestId, MAX_LOCAL_PULL_REQUEST_TITLE_BYTES,
-    OpenLocalPullRequestOutcome,
+    AgentWorktreeIdentity, LocalPullRequest, LocalPullRequestId,
+    MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
@@ -42,16 +40,6 @@ pub trait AuthorGit {
     -> Result<String>;
     fn position(&self, repo_path: &str, identity: &AgentWorktreeIdentity, base: &str)
     -> Result<()>;
-    fn create(
-        &self,
-        repo_path: &str,
-        request: &CreateLocalPullRequestRequest,
-    ) -> Result<CreateLocalPullRequestOutcome>;
-    fn advance(
-        &self,
-        repo_path: &str,
-        request: &AdvanceLocalPullRequestHeadRequest,
-    ) -> Result<AdvanceLocalPullRequestHeadOutcome>;
 }
 
 pub struct GitAuthor;
@@ -82,30 +70,6 @@ impl AuthorGit for GitAuthor {
         base: &str,
     ) -> Result<()> {
         git_engine::position_agent_worktree(repo_path, identity, base)
-    }
-
-    fn create(
-        &self,
-        repo_path: &str,
-        request: &CreateLocalPullRequestRequest,
-    ) -> Result<CreateLocalPullRequestOutcome> {
-        git_engine::create_local_pull_request(
-            repo_path,
-            request,
-            GitEnvironmentPolicy::ScrubInherited,
-        )
-    }
-
-    fn advance(
-        &self,
-        repo_path: &str,
-        request: &AdvanceLocalPullRequestHeadRequest,
-    ) -> Result<AdvanceLocalPullRequestHeadOutcome> {
-        git_engine::advance_local_pull_request_head(
-            repo_path,
-            request,
-            GitEnvironmentPolicy::ScrubInherited,
-        )
     }
 }
 
@@ -220,39 +184,6 @@ pub fn author_artifact(
                 expected_revision_oid,
                 head_oid,
             })
-        }
-    }
-}
-
-pub fn publish_author(
-    repo_path: &str,
-    record: &AgentRunRecord,
-    git: &impl AuthorGit,
-) -> Result<LocalPullRequest> {
-    match author_artifact(repo_path, record, git)? {
-        AuthorArtifact::Unavailable { .. } => Err(unavailable()),
-        AuthorArtifact::New { id, title, base_oid, head_oid } => {
-            let request = CreateLocalPullRequestRequest {
-                id: LocalPullRequestId::parse(&id)?,
-                title,
-                base: base_oid,
-                head: head_oid,
-            };
-            match git.create(repo_path, &request)? {
-                CreateLocalPullRequestOutcome::Created(value) => Ok(value),
-                CreateLocalPullRequestOutcome::Refused(_) => Err(unavailable()),
-            }
-        }
-        AuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
-            let request = AdvanceLocalPullRequestHeadRequest {
-                id: LocalPullRequestId::parse(&id)?,
-                expected_revision_oid,
-                head: head_oid,
-            };
-            match git.advance(repo_path, &request)? {
-                AdvanceLocalPullRequestHeadOutcome::Advanced(value) => Ok(value),
-                AdvanceLocalPullRequestHeadOutcome::Refused(_) => Err(unavailable()),
-            }
         }
     }
 }

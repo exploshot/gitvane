@@ -111,7 +111,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
   })
 
-  it('opens an automatically published local pull request without creating it twice', async () => {
+  it('opens an existing local pull request without creating it twice', async () => {
     mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
     mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'New', data: {
       id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),
@@ -140,7 +140,7 @@ describe('GcAgentsView', () => {
     expect(commands.createLocalPullRequest).not.toHaveBeenCalled()
   })
 
-  it('reopens and verifies an automatically published pull request after a create race', async () => {
+  it('reopens and verifies a concurrently created pull request after a create race', async () => {
     mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
     mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'New', data: {
       id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),

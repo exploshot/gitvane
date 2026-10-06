@@ -344,13 +344,19 @@ const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 5] = [
     "list_local_review_threads",
     "get_latest_local_check_run",
 ];
-const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str); 5] = [
-    ("dispatch_conflict_agent", "dispatch"),
-    ("get_conflict_agent_proposal", "proposal"),
-    ("get_conflict_agent_draft", "latest_draft"),
-    ("discard_conflict_agent_proposal", "discard_draft"),
-    ("get_latest_local_check_run", "latest_local_check_run"),
+const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str, IdentityArgument); 5] = [
+    ("dispatch_conflict_agent", "dispatch", IdentityArgument::PausedNodeTarget(2)),
+    ("get_conflict_agent_proposal", "proposal", IdentityArgument::PausedNodeTarget(3)),
+    ("get_conflict_agent_draft", "latest_draft", IdentityArgument::Direct(1)),
+    ("discard_conflict_agent_proposal", "discard_draft", IdentityArgument::Direct(1)),
+    ("get_latest_local_check_run", "latest_local_check_run", IdentityArgument::Direct(0)),
 ];
+
+#[derive(Clone, Copy)]
+enum IdentityArgument {
+    Direct(usize),
+    PausedNodeTarget(usize),
+}
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -2431,32 +2437,226 @@ fn provider_link_path_responses_require_repository_scope_admission() {
     assert!(path_fields.is_empty(), "reverse lookup exposes a path before admission");
 }
 
+#[derive(Default)]
+struct IdentityCommandCalls {
+    functions: Vec<syn::ExprCall>,
+    methods: Vec<syn::ExprMethodCall>,
+}
+
+impl<'ast> Visit<'ast> for IdentityCommandCalls {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        self.functions.push(call.clone());
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.methods.push(call.clone());
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+struct IdentityShadow<'a> {
+    binding: &'a str,
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for IdentityShadow<'_> {
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        self.found |= bound_variable_name(&local.pat).as_deref() == Some(self.binding);
+        syn::visit::visit_local(self, local);
+    }
+}
+
+fn identity_grant_binding(statement: &syn::Stmt) -> Option<String> {
+    let syn::Stmt::Local(local) = statement else { return None };
+    let syn::Pat::Ident(binding) = &local.pat else { return None };
+    if binding.mutability.is_some() || binding.by_ref.is_some() {
+        return None;
+    }
+    let name = binding.ident.to_string();
+    let Expr::Try(result) = local.init.as_ref()?.expr.as_ref() else { return None };
+    let awaited = match result.expr.as_ref() {
+        Expr::MethodCall(mapping) if mapping.method == "map_err" && mapping.args.len() == 1 => {
+            mapping.receiver.as_ref()
+        }
+        other => other,
+    };
+    let Expr::Await(awaited) = awaited else { return None };
+    let Expr::Call(call) = awaited.base.as_ref() else { return None };
+    (called_name(&call.func).as_deref() == Some("run_repository_identity_operation"))
+        .then_some(name)
+}
+
+fn identity_grant_input(argument: &Expr, name: &str) -> bool {
+    match (name, argument) {
+        ("get_latest_local_check_run", Expr::Field(field)) => {
+            receiver_binding(&field.base).as_deref() == Some("request")
+                && matches!(&field.member, syn::Member::Named(member) if member == "repository_path")
+        }
+        (_, Expr::MethodCall(clone)) => {
+            clone.method == "clone"
+                && clone.args.is_empty()
+                && receiver_binding(&clone.receiver).as_deref() == Some("repo_path")
+        }
+        _ => false,
+    }
+}
+
+fn identity_grant_callback(argument: &Expr, name: &str) -> bool {
+    if name != "get_latest_local_check_run" {
+        return matches!(argument, Expr::Path(path)
+            if path.path.segments.len() == 1
+                && path.path.segments[0].ident == "Ok");
+    }
+    let Expr::Closure(closure) = argument else { return false };
+    let Some(syn::Pat::Ident(path)) = closure.inputs.first() else { return false };
+    if closure.inputs.len() != 1 {
+        return false;
+    }
+    let Expr::Call(call) = closure.body.as_ref() else { return false };
+    called_name(&call.func).as_deref() == Some("identity")
+        && call.args.len() == 1
+        && forwards_binding(&call.args[0], &path.ident.to_string())
+}
+
+fn admitted_identity_argument(argument: &Expr, binding: &str, location: IdentityArgument) -> bool {
+    match location {
+        IdentityArgument::Direct(_) => forwards_binding(argument, binding),
+        IdentityArgument::PausedNodeTarget(_) => {
+            let Expr::Struct(target) = argument else { return false };
+            if !target.path.is_ident("PausedNodeTarget") || target.rest.is_some() {
+                return false;
+            }
+            target.fields.iter().any(|field| {
+                matches!(&field.member, syn::Member::Named(name) if name == "identity_path")
+                    && forwards_binding(&field.expr, binding)
+            })
+        }
+    }
+}
+
+fn verify_admitted_identity_core_command(
+    block: &Block,
+    name: &str,
+    core_call: &str,
+    location: IdentityArgument,
+) -> Result<(), String> {
+    let mut grants = Vec::new();
+    let mut approved = Vec::new();
+    for (position, statement) in block.stmts.iter().enumerate() {
+        let mut calls = IdentityCommandCalls::default();
+        calls.visit_stmt(statement);
+        for call in calls.functions {
+            if called_name(&call.func).as_deref() == Some("run_repository_identity_operation") {
+                grants.push((position, call.clone()));
+            }
+            if called_name(&call.func).as_deref() == Some(core_call) {
+                approved.push((position, Expr::Call(call)));
+            }
+        }
+        for call in calls.methods {
+            if call.method == core_call {
+                approved.push((position, Expr::MethodCall(call)));
+            }
+        }
+    }
+    let [(grant_position, grant)] = grants.as_slice() else {
+        return Err(format!("{name} must have exactly one repository identity grant"));
+    };
+    let [(core_position, operation)] = approved.as_slice() else {
+        return Err(format!("{name} must have exactly one {core_call} call"));
+    };
+    if grant_position >= core_position {
+        return Err(format!("{name} must grant before {core_call}"));
+    }
+    let Some(binding) = identity_grant_binding(&block.stmts[*grant_position]) else {
+        return Err(format!("{name} must bind the admitted identity"));
+    };
+    let mut shadow = IdentityShadow { binding: &binding, found: false };
+    for statement in &block.stmts[*grant_position + 1..=*core_position] {
+        shadow.visit_stmt(statement);
+    }
+    if shadow.found {
+        return Err(format!("{name} shadows the admitted identity before {core_call}"));
+    }
+    if grant.args.len() != 3
+        || !identity_grant_input(&grant.args[0], name)
+        || !identity_grant_callback(&grant.args[2], name)
+        || !matches!(&grant.args[1], Expr::Path(path)
+            if path.path.segments.iter().map(|part| part.ident.to_string())
+                .eq(["GitOperationKind", "Read"].map(str::to_owned)))
+    {
+        return Err(format!("{name} must grant its repository input and return the admitted path"));
+    }
+    if grant.args.iter().take(2).any(|argument| {
+        let scan = EngineScan::of_closure(argument);
+        scan.engine_sites > 0 || scan.chokepoint_sites > 0
+    }) {
+        return Err(format!("{name} has an engine site inside the grant arguments"));
+    }
+    let arguments = match operation {
+        Expr::Call(call)
+            if name != "get_latest_local_check_run"
+                && matches!(call.func.as_ref(), Expr::Path(path) if path.path.segments.iter().map(|part| part.ident.to_string()).eq([CORE_CRATE, "conflict_agent", core_call].map(str::to_owned))) =>
+        {
+            &call.args
+        }
+        Expr::MethodCall(call)
+            if name == "get_latest_local_check_run"
+                && receiver_binding(&call.receiver).as_deref() == Some("store") =>
+        {
+            &call.args
+        }
+        _ => return Err(format!("{name} must call the approved {core_call} operation")),
+    };
+    let position = match location {
+        IdentityArgument::Direct(position) | IdentityArgument::PausedNodeTarget(position) => {
+            position
+        }
+    };
+    if !arguments
+        .get(position)
+        .is_some_and(|argument| admitted_identity_argument(argument, &binding, location))
+    {
+        return Err(format!("{name} must pass the admitted identity to {core_call}"));
+    }
+    if arguments.iter().any(|argument| {
+        let scan = EngineScan::of_closure(argument);
+        scan.engine_sites > 0 || scan.chokepoint_sites > 0
+    }) {
+        return Err(format!("{name} has an engine site inside a {core_call} argument"));
+    }
+    let scan = EngineScan::of_block(block);
+    let grant_scan = EngineScan::of_closure(&Expr::Call(grant.clone()));
+    let approved_scan = EngineScan::of_closure(operation);
+    if !scan.dispatches
+        || scan.engine_sites != grant_scan.engine_sites + approved_scan.engine_sites
+        || scan.chokepoint_sites != grant_scan.chokepoint_sites + approved_scan.chokepoint_sites
+    {
+        return Err(format!("{name} has an additional engine call site"));
+    }
+    Ok(())
+}
+
 fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<String> {
     let verified: BTreeSet<String> = ADMITTED_IDENTITY_CORE_COMMANDS
         .iter()
-        .map(|(name, core_call)| {
+        .map(|(name, core_call, location)| {
             let (_, block) = universe.commands.get(*name).expect("admitted core command");
-            let statements: Vec<_> = block
-                .stmts
-                .iter()
-                .map(|statement| {
-                    history_call_names(&Block {
-                        brace_token: Default::default(),
-                        stmts: vec![statement.clone()],
-                    })
-                })
-                .collect();
-            let admission = statements
-                .iter()
-                .position(|calls| calls.contains("run_repository_identity_operation"))
-                .expect("repository identity grant");
-            let core = statements
-                .iter()
-                .position(|calls| calls.contains(*core_call))
-                .expect("admitted core call");
-            assert!(admission < core, "{name} must admit the repository before {core_call}");
-            let scan = EngineScan::of_block(block);
-            assert!(scan.dispatches && scan.engine_sites > 0);
+            let result = verify_admitted_identity_core_command(block, name, core_call, *location);
+            assert!(result.is_ok(), "{result:?}");
+            let mut injected = block.clone();
+            let direct = if *name == "get_latest_local_check_run" {
+                syn::parse_quote! { let _ = git_engine::repository_identity(&request.repository_path); }
+            } else {
+                syn::parse_quote! { let _ = git_engine::repository_identity(&repo_path); }
+            };
+            injected.stmts.insert(0, direct);
+            assert!(
+                verify_admitted_identity_core_command(&injected, name, core_call, *location)
+                    .is_err(),
+                "{name} accepted an extra direct engine call"
+            );
             (*name).to_owned()
         })
         .collect();

@@ -255,7 +255,7 @@ pub async fn latest_draft(
 
 pub async fn discard_draft(
     store: &SqlStore,
-    repository_path: &str,
+    identity_path: PathBuf,
     operation_id: &str,
     branch_name: &str,
     run_id: AgentRunId,
@@ -270,7 +270,10 @@ pub async fn discard_draft(
     }
     let record = store.get_agent_run(run_id).await?;
     if record.run.kind != RunKind::Conflict
-        || record.run.repository_id != repository_identity(repository_path)?
+        || record.run.repository_id
+            != repository_identity(
+                identity_path.to_str().ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?,
+            )?
     {
         return Err(refused(ConflictAgentRefusal::NodeMismatch));
     }

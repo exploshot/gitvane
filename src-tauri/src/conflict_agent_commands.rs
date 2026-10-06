@@ -237,7 +237,7 @@ pub async fn discard_conflict_agent_proposal(
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
-    dispatch::run_repository_identity_operation(
+    let identity = dispatch::run_repository_identity_operation(
         repo_path.clone(),
         GitOperationKind::Read,
         Ok::<PathBuf, Error>,
@@ -246,7 +246,7 @@ pub async fn discard_conflict_agent_proposal(
     .map_err(map_unavailable)?;
     gitvane_core::conflict_agent::discard_draft(
         store.inner().as_ref(),
-        &repo_path,
+        identity,
         &operation_id,
         &branch_name,
         run_id,

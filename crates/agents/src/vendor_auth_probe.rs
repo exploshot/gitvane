@@ -19,6 +19,14 @@ use std::time::Duration;
 
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
+const CLAUDE_VENDOR_DIRECTORY: &str = ".local/share/claude/versions";
+const NPM_GLOBAL_DIRECTORY: &str = "lib/node_modules";
+const USER_NPM_GLOBAL_DIRECTORY: &str = ".npm-global/lib/node_modules";
+const USER_LOCAL_NPM_DIRECTORY: &str = ".local/lib/node_modules";
+const USR_LOCAL_DIRECTORY: &str = "/usr/local";
+const HOMEBREW_DIRECTORY: &str = "/opt/homebrew";
+const CLAUDE_PACKAGE: &str = "@anthropic-ai/claude-code";
+const CODEX_PACKAGE: &str = "@openai/codex";
 const CLAUDE_CONFIG_DIRECTORY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_CONFIG_DIRECTORY: &str = "CODEX_HOME";
 const HOME_VARIABLE: &str = "HOME";
@@ -127,6 +135,33 @@ fn trusted_executable(path: &Path) -> Result<File> {
     Err(unavailable())
 }
 
+fn vendor_installation(tool: AccountToolKind, path: &Path) -> Result<()> {
+    let home = std::env::var_os(HOME_VARIABLE).ok_or_else(unavailable)?;
+    let home = fs::canonicalize(PathBuf::from(home)).map_err(|_| unavailable())?;
+    let package = match tool {
+        AccountToolKind::ClaudeCode => CLAUDE_PACKAGE,
+        AccountToolKind::Codex => CODEX_PACKAGE,
+    };
+    let npm_directories = [
+        home.join(USER_NPM_GLOBAL_DIRECTORY),
+        home.join(USER_LOCAL_NPM_DIRECTORY),
+        PathBuf::from(USR_LOCAL_DIRECTORY).join(NPM_GLOBAL_DIRECTORY),
+        PathBuf::from(HOMEBREW_DIRECTORY).join(NPM_GLOBAL_DIRECTORY),
+    ];
+    let native_installation = match tool {
+        AccountToolKind::ClaudeCode => {
+            let directory = home.join(CLAUDE_VENDOR_DIRECTORY);
+            path.starts_with(&directory)
+                && path.parent().and_then(Path::parent) == Some(directory.as_path())
+                && path.file_name() == Some(OsStr::new(CLAUDE_PROGRAM))
+        }
+        AccountToolKind::Codex => false,
+    };
+    let npm_installation =
+        npm_directories.iter().any(|directory| path.starts_with(directory.join(package)));
+    if native_installation || npm_installation { Ok(()) } else { Err(unavailable()) }
+}
+
 pub fn resolve_vendor_cli(tool: AccountToolKind) -> Result<PathBuf> {
     let search_path = std::env::var_os(PATH_VARIABLE).ok_or_else(unavailable)?;
     for directory in std::env::split_paths(&search_path) {
@@ -144,6 +179,7 @@ pub fn resolve_vendor_cli(tool: AccountToolKind) -> Result<PathBuf> {
             continue;
         }
         let canonical = fs::canonicalize(&candidate).map_err(|_| unavailable())?;
+        vendor_installation(tool, &canonical)?;
         trusted_executable(&canonical)?;
         return Ok(canonical);
     }

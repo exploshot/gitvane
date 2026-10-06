@@ -45,6 +45,35 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['agents'],
         )
 
+    def test_ngg_inventory_matches_default_feature_source(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'src-tauri/tests/ngg/main.rs'
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
+        modules = re.findall(r'((?:#\[[^\n]*\]\s*)+)mod\s+\w+;', main.read_text())
+        self.assertGreater(len(modules), 0)
+        names = []
+        for attributes in modules:
+            if 'feature = "mcp-bridge"' in attributes:
+                continue
+            path = re.search(r'path = "([^"]+)"', attributes)
+            self.assertIsNotNone(path)
+            source = (main.parent / path.group(1)).read_text()
+            names.extend(
+                name
+                for test_attributes, name in declarations.findall(source)
+                if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', test_attributes)
+            )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('local_check_ipc_refuses_without_vm', names)
+        self.assertIn('local_check_ipc_records_only_settled_run', names)
+        self.assertIn('local_check_ipc_uses_each_preflight_program_once', names)
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['ngg'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['ngg'],
+        )
+
     def test_tools_ci_python_inventory_matches_pin(self):
         directory = Path(__file__).resolve().parent
         files = sorted(directory.glob('test_*.py'))
@@ -145,14 +174,14 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 742))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 443))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'badeeb63747dd602bd6be97cd98f514a9bb01d415a6390ba7f6eb21cbc130b0d')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 747))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 427))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 445))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 434))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 452))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 

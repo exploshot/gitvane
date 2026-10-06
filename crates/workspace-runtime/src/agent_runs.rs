@@ -2787,7 +2787,12 @@ impl RunServices {
             if let Some(slot) = previous {
                 let _value = slot.value.lock().await;
                 if !slot.consumed.load(Ordering::Acquire) {
-                    self.retained_outputs.lock().await.entry(run_id).or_default().push_back(slot);
+                    self.retained_outputs
+                        .lock()
+                        .await
+                        .entry(run_id)
+                        .or_default()
+                        .push_back(Arc::clone(&slot));
                 }
             }
         }

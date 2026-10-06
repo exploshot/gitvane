@@ -34,11 +34,11 @@ fn terminal_login_commands_use_the_selected_profile() {
     assert_eq!(
         terminal_login_command(AccountToolKind::ClaudeCode, profile, claude)
             .expect("terminal command"),
-        "env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' '/opt/vendor/claude' auth login"
+        "/usr/bin/env -i PATH='/usr/bin:/bin' HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' '/opt/vendor/claude' auth login"
     );
     assert_eq!(
         terminal_login_command(AccountToolKind::Codex, profile, codex).expect("terminal command"),
-        "env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' '/opt/vendor/codex' login"
+        "/usr/bin/env -i PATH='/usr/bin:/bin' HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' '/opt/vendor/codex' login"
     );
 }
 

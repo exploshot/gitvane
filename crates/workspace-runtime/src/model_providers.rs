@@ -157,25 +157,34 @@ fn account_view(
             ModelProviderCooling { until_ms: at.value(), estimated: true }
         }
     });
-    let availability = match &profile.credential {
+    let mut availability = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
             ModelProviderAvailability::LoginRequiredInTerminal
         }
         AccountCredentialReference::ApiKey { handle } => {
-            if providers::model_provider_status::api_key_available(handle)? {
-                ModelProviderAvailability::Ready
-            } else {
-                ModelProviderAvailability::SignedOut
+            match providers::model_provider_status::api_key_available(handle) {
+                Ok(true) => ModelProviderAvailability::Ready,
+                Ok(false) => ModelProviderAvailability::SignedOut,
+                Err(_) => ModelProviderAvailability::Unavailable,
             }
         }
         AccountCredentialReference::Endpoint { .. } => ModelProviderAvailability::SignedOut,
     };
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            Some(providers::model_provider_status::terminal_login_command(
-                profile.tool,
-                &profile_root.join(profile.directory_name()),
-            )?)
+            match agents::resolve_vendor_cli(profile.tool).and_then(|executable| {
+                providers::model_provider_status::terminal_login_command(
+                    profile.tool,
+                    &profile_root.join(profile.directory_name()),
+                    &executable,
+                )
+            }) {
+                Ok(command) => Some(command),
+                Err(_) => {
+                    availability = ModelProviderAvailability::Unavailable;
+                    None
+                }
+            }
         }
         _ => None,
     };

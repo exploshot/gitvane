@@ -766,7 +766,7 @@ pub fn start_owned_process(
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
     let (process, output, _) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, false)?;
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, false, false)?;
     Ok((process, output))
 }
 
@@ -779,8 +779,27 @@ pub fn start_owned_process_raw(
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
     let (process, _, raw) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, true)?;
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, true, false)?;
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
+}
+
+pub(crate) fn start_owned_auth_probe(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
+    let (process, output, _) = start_owned_process_inner(
+        service,
+        worktree,
+        "vendor-auth-probe",
+        "vendor-auth-probe",
+        timing,
+        launch,
+        false,
+        true,
+    )?;
+    Ok((process, output))
 }
 
 fn start_owned_process_inner(
@@ -791,8 +810,9 @@ fn start_owned_process_inner(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
     raw: bool,
+    trusted_auth_probe: bool,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
-    if !cfg!(feature = "test-support") {
+    if !cfg!(feature = "test-support") && !trusted_auth_probe {
         return Err(WorkerError::Operation(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::InsufficientIsolation,
@@ -1196,10 +1216,15 @@ fn spawn(
         .stderr(Stdio::piped());
     let pinned = Arc::clone(directory);
     let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
+    let working_directory = profile.working_directory.as_ref().map(Arc::clone);
     unsafe {
         command.pre_exec(move || {
             if let Some(descriptor) = &executable_descriptor {
                 fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
+                    .map_err(std::io::Error::from)?;
+            }
+            if let Some(directory) = &working_directory {
+                fcntl_setfd(directory.as_ref(), rustix::io::FdFlags::empty())
                     .map_err(std::io::Error::from)?;
             }
             fchdir(pinned.as_ref()).map_err(std::io::Error::from)

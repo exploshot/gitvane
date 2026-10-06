@@ -14,6 +14,8 @@ const LOOPBACK_HOST: &str = "localhost";
 const HTTPS_SCHEME: &str = "https";
 const CLAUDE_CONFIG_DIRECTORY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_CONFIG_DIRECTORY: &str = "CODEX_HOME";
+const SAFE_VENDOR_PATH: &str = "/usr/bin:/bin";
+const ENV_EXECUTABLE: &str = "/usr/bin/env";
 const MODEL_PROVIDER_PROBE_TASK_FAILED: &str = "model provider probe task failed";
 
 pub async fn next_probe_result(
@@ -54,7 +56,7 @@ pub fn terminal_login_command(
     let escaped = profile.replace('\'', "'\\''");
     let executable = executable.replace('\'', "'\\''");
     Ok(format!(
-        "env -i PATH=\"$PATH\" HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' '{executable}' {arguments}"
+        "{ENV_EXECUTABLE} -i PATH='{SAFE_VENDOR_PATH}' HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' '{executable}' {arguments}"
     ))
 }
 

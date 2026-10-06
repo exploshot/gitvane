@@ -39,15 +39,27 @@ fn provider_mutations_reconcile_pool_and_report_missing_profile() {
     )
     .expect("add account");
     assert_eq!(added.accounts.len(), 1);
-    assert!(matches!(
-        added.accounts[0].availability,
-        ModelProviderAvailability::LoginRequiredInTerminal
-    ));
-    let login_command = format!(
-        "env -i PATH=\"$PATH\" HOME='{0}' XDG_CONFIG_HOME='{0}' CODEX_HOME='{0}' codex login",
-        profile_directory.display()
-    );
-    assert_eq!(added.accounts[0].login_command.as_deref(), Some(login_command.as_str()));
+    match agents::resolve_vendor_cli(AccountToolKind::Codex) {
+        Ok(executable) => {
+            assert!(matches!(
+                added.accounts[0].availability,
+                ModelProviderAvailability::LoginRequiredInTerminal
+            ));
+            let login_command = format!(
+                "/usr/bin/env -i PATH='/usr/bin:/bin' HOME='{0}' XDG_CONFIG_HOME='{0}' CODEX_HOME='{0}' '{1}' login",
+                profile_directory.display(),
+                executable.display()
+            );
+            assert_eq!(added.accounts[0].login_command.as_deref(), Some(login_command.as_str()));
+        }
+        Err(_) => {
+            assert!(matches!(
+                added.accounts[0].availability,
+                ModelProviderAvailability::Unavailable
+            ));
+            assert!(added.accounts[0].login_command.is_none());
+        }
+    }
     assert_eq!(added.available_capacity, 0);
     std::fs::create_dir_all(profile_directory).expect("profile directory");
     let increased = mutate(
@@ -61,10 +73,10 @@ fn provider_mutations_reconcile_pool_and_report_missing_profile() {
     )
     .expect("increase concurrency");
     assert_eq!(increased.accounts[0].concurrency_cap, INCREASED_CAP);
-    assert!(matches!(
-        increased.accounts[0].availability,
-        ModelProviderAvailability::LoginRequiredInTerminal
-    ));
+    assert_eq!(
+        increased.accounts[0].login_command.is_some(),
+        added.accounts[0].login_command.is_some()
+    );
     assert_eq!(increased.available_capacity, 0);
     let removed = mutate(
         Arc::clone(&store),

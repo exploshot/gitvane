@@ -34,6 +34,7 @@ fn run() -> AgentRun {
         revision: 2,
         disposition: WorktreeDisposition::Active,
         failure: None,
+        waiting_reset_at_ms: None,
         created_at_ms: 1_700_000_000_000,
         updated_at_ms: 1_700_000_000_100,
     }
@@ -182,6 +183,24 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
     assert!(serde_json::from_value::<AgentRunPage>(malformed[2].clone()).is_err());
     assert!(serde_json::from_value::<AgentRunEvent>(malformed[3].clone()).is_err());
     assert!(serde_json::from_value::<AgentWorktreeOwner>(malformed[4].clone()).is_err());
+}
+
+#[test]
+fn waiting_run_ipc_requires_a_positive_reset_time() {
+    const RESET_AT_MS: i64 = 1_700_000_100_000;
+    let mut waiting = run();
+    waiting.state = RunState::WaitingForAccount;
+    waiting.waiting_reset_at_ms = Some(RESET_AT_MS);
+    let encoded = serde_json::to_value(&waiting).unwrap();
+    assert_eq!(encoded["state"], json!("waitingForAccount"));
+    assert_eq!(encoded["waitingResetAtMs"], json!(RESET_AT_MS));
+    assert_eq!(serde_json::from_value::<AgentRun>(encoded.clone()).unwrap(), waiting);
+    let mut missing = encoded.clone();
+    missing["waitingResetAtMs"] = Value::Null;
+    assert!(serde_json::from_value::<AgentRun>(missing).is_err());
+    let mut invalid = encoded;
+    invalid["waitingResetAtMs"] = json!(0);
+    assert!(serde_json::from_value::<AgentRun>(invalid).is_err());
 }
 
 #[test]

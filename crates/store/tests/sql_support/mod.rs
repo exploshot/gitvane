@@ -22,14 +22,19 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 83;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 84;
 const LAST_CONTIGUOUS_MIGRATION: usize = 81;
 const LOCAL_AGENT_REVIEW_MIGRATION: usize = 83;
+const ACCOUNT_SWITCH_WAITING_MIGRATION: usize = 84;
 const MODEL_POOL_HISTORY_MIGRATION: usize = 86;
 
 pub fn expected_migration_versions() -> Vec<String> {
     (1..=LAST_CONTIGUOUS_MIGRATION)
-        .chain([LOCAL_AGENT_REVIEW_MIGRATION, MODEL_POOL_HISTORY_MIGRATION])
+        .chain([
+            LOCAL_AGENT_REVIEW_MIGRATION,
+            ACCOUNT_SWITCH_WAITING_MIGRATION,
+            MODEL_POOL_HISTORY_MIGRATION,
+        ])
         .map(|version| format!("{version:014}"))
         .collect()
 }

@@ -11,6 +11,8 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
 
+const WAITING_RESET_AT_MS = Date.UTC(2026, 9, 7, 12)
+
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
   getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(),
@@ -207,6 +209,17 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(open).not.toHaveBeenCalled()
     expect(wrapper.get('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
+  })
+
+  it('shows the durable account wait and reset time with cancel available', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({
+      rows: [agentRun({ state: 'waitingForAccount', waitingResetAtMs: WAITING_RESET_AT_MS })], nextCursor: null,
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-group="waiting"]').text()).toContain(AGENT_RUN_COPY.groups.waiting)
+    expect(wrapper.get('[data-ui="agent-runs.waiting-reset"]').text()).toContain(new Date(WAITING_RESET_AT_MS).toLocaleString())
+    expect(wrapper.get('[data-run-id] button').text()).toBe(AGENT_RUN_COPY.cancel)
   })
 
   it('passes the current revision to pause, resume and cancel IPC actions', async () => {

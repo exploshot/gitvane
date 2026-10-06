@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from guest_cli_resume import check_guest_cli_resume
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -38,6 +39,7 @@ class GuestOutputTests(unittest.TestCase):
         self.assertIn('if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }', child)
         self.assertNotIn('write_all(channel,', service)
         self.assertIn('return LocalCheckStatus::TimedOut;', checks)
+        check_guest_cli_resume(self)
 
 
 if __name__ == '__main__':

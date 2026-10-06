@@ -163,6 +163,8 @@ diesel::table! {
         ended_at_ms -> Nullable<BigInt>,
         input_json -> Nullable<Text>,
         source_worktree_path -> Nullable<Text>,
+        waiting_reset_at_ms -> Nullable<BigInt>,
+        resume_session_id -> Nullable<Text>,
     }
 }
 

@@ -44,7 +44,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
@@ -132,13 +132,35 @@ const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const FAILED_TERMINAL_TRANSITIONS: usize = 6;
 const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
 const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const CODEX_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const CODEX_STARTED_RECORD: &str =
+    "{\"type\":\"thread.started\",\"thread_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
+const CODEX_LIMIT_RECORD: &str =
+    "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
+const CODEX_COMPLETED_RECORD: &str = "{\"type\":\"turn.completed\"}";
+const EXPECTED_SWITCH_DISPATCHES: usize = 2;
 const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
+const WAITING_PROFILE_DIRECTORY: &str = "waiting-profiles";
+const WAITING_WORKER_SHUTDOWN_WAIT: Duration = Duration::from_millis(1100);
+const DELETE_MODEL_ACCOUNT_POOL: &str = "DELETE FROM model_account_pool_state";
+const CORRUPT_MODEL_ACCOUNT_POOL: &str = "UPDATE model_account_pool_state SET state_json = ?";
+const INVALID_MODEL_ACCOUNT_POOL: &str = "invalid pool state";
 
 struct FailingPoolClock {
     fail_next: AtomicBool,
     failed: AtomicBool,
+}
+
+struct ManualPoolClock {
+    now: AtomicI64,
+}
+
+impl AccountPoolClock for ManualPoolClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        Ok(self.now.load(Ordering::Acquire))
+    }
 }
 
 impl AccountPoolClock for FailingPoolClock {
@@ -379,6 +401,121 @@ struct AdmissionProbeRunner {
 
 struct RecordingLaneRunner {
     dispatches: Arc<Mutex<Vec<bool>>>,
+}
+
+struct AccountSwitchRunner {
+    dispatches: Arc<Mutex<Vec<AccountSwitchDispatch>>>,
+}
+
+struct AccountSwitchDispatch {
+    run_id: AgentRunId,
+    worktree: PathBuf,
+    input: AgentRunInput,
+    command_input: AgentRunInput,
+    account_id: AccountId,
+    arguments: Vec<String>,
+    environment: Vec<(String, String)>,
+}
+
+impl AgentRunner for AccountSwitchRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let dispatches = Arc::clone(&self.dispatches);
+        Box::pin(async move {
+            let account_id =
+                context.account_lease.as_ref().expect("account lease").account_id.clone();
+            let Some(LaneLaunch::Subscription(command)) = context.lane_launch else {
+                panic!("subscription command missing");
+            };
+            let first = {
+                let mut calls = dispatches.lock().expect("dispatch records");
+                let first = calls.is_empty();
+                calls.push(AccountSwitchDispatch {
+                    run_id: context.run_id,
+                    worktree: context.worktree.canonical_path,
+                    input: context.input,
+                    command_input: command.input,
+                    account_id,
+                    arguments: command.arguments,
+                    environment: command.environment,
+                });
+                first
+            };
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let guest = DoorbellGuest {
+                run_id: context.run_id,
+                fence: context.lease_fence,
+                status: status.clone(),
+                events: Mutex::new(Some(events)),
+                _event_sender: sender.clone(),
+                revisions,
+                first_send_failure: None,
+            };
+            tokio::spawn(async move {
+                let terminal = if first { CODEX_LIMIT_RECORD } else { CODEX_COMPLETED_RECORD };
+                let code =
+                    if first { i32::from(FAILED_EXIT_CODE) } else { i32::from(SUCCESS_EXIT_CODE) };
+                let started = format!("{CODEX_STARTED_RECORD}\n");
+                let ended = format!("{terminal}\n");
+                assert!(
+                    sender
+                        .send(SessionEvent::Stdout {
+                            sequence: 1,
+                            bytes: started.into_bytes().try_into().expect("started bytes"),
+                        })
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    sender
+                        .send(SessionEvent::Stdout {
+                            sequence: 2,
+                            bytes: ended.into_bytes().try_into().expect("terminal bytes"),
+                        })
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    sender
+                        .send(SessionEvent::Exited {
+                            sequence: 3,
+                            outcome: shared_types::microvm::GuestExit::Code { code },
+                        })
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    status
+                        .send(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                            shared_types::microvm::GuestExit::Code { code },
+                        )))
+                        .is_ok()
+                );
+            });
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 #[derive(Default)]
@@ -1945,6 +2082,450 @@ async fn rate_limit_fallback_lease_relaunches_the_same_run() {
     let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
     let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
     assert_ne!(first_cooled, second_cooled);
+    {
+        let mut fixture = fixture().await;
+        let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
+        assert!(!ids.is_empty());
+        let pool = model_account_pool_for(&ids);
+        let profiles = ids
+            .iter()
+            .map(|id| AccountProfile {
+                id: AccountId::try_from((*id).to_owned()).expect("account ID"),
+                tool: AccountToolKind::Codex,
+                label: MODEL_FAMILY.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(profiles.len(), EXPECTED_SWITCH_DISPATCHES);
+        let profile_root = fixture._scratch.path().join("profiles");
+        std::fs::create_dir(&profile_root).expect("profile root");
+        for profile in &profiles {
+            std::fs::create_dir(profile_root.join(profile.directory_name()))
+                .expect("profile directory");
+        }
+        let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+        let dispatcher = Arc::new(
+            LaneDispatcher::new(
+                Arc::clone(&pool),
+                registry,
+                vec![Box::new(SubscriptionLane)],
+                profile_root,
+            )
+            .expect("dispatcher"),
+        );
+        let dispatches = Arc::new(Mutex::new(Vec::new()));
+        fixture.services = fixture
+            .services
+            .with_runner_for_test(Arc::new(AccountSwitchRunner {
+                dispatches: Arc::clone(&dispatches),
+            }))
+            .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+            .with_lane_dispatcher(dispatcher);
+        let mut submitted = request(&fixture.path);
+        submitted.required_isolation = IsolationClass::MicroVm;
+        submitted.input = submitted
+            .input
+            .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+        let expected_input = submitted.input.clone();
+        let started = fixture.services.submit(submitted).await.expect("first dispatch");
+        let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+        let calls = dispatches.lock().expect("dispatches");
+        assert!(!calls.is_empty());
+        assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+        assert_eq!(completed.run_id, started.run_id);
+        assert_eq!(completed.worktree_id, started.worktree_id);
+        assert_eq!(calls[0].run_id, calls[1].run_id);
+        assert_eq!(calls[0].worktree, calls[1].worktree);
+        assert_eq!(calls[0].input, expected_input);
+        assert_eq!(calls[1].input, expected_input);
+        assert_eq!(calls[0].command_input, expected_input);
+        assert_eq!(calls[1].command_input, expected_input);
+        assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
+        assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
+        assert_ne!(calls[0].environment, calls[1].environment);
+        assert!(
+            calls[1]
+                .arguments
+                .windows(2)
+                .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
+        );
+        let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
+        assert!(matches!(
+            pool.cooling_until(&first).expect("cooldown"),
+            Some(agents::CoolingUntil::Estimated(_))
+        ));
+        let snapshot = pool.snapshot().expect("pool snapshot");
+        assert!(!snapshot.is_empty());
+        assert!(snapshot.iter().any(|account| {
+            account.id == first && account.running == 0 && account.cooling.is_some()
+        }));
+    }
+}
+
+struct WaitingSubscriptionFixture {
+    fixture: Fixture,
+    clock: Arc<ManualPoolClock>,
+    pool: Arc<AccountPool>,
+    registry: AccountRegistry,
+    profile_root: PathBuf,
+    dispatches: Arc<Mutex<Vec<AccountSwitchDispatch>>>,
+}
+
+async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
+    let mut fixture = fixture().await;
+    let now = agents::SystemAccountPoolClock.now_ms().expect("clock");
+    let clock = Arc::new(ManualPoolClock { now: AtomicI64::new(now) });
+    let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let registry = AccountRegistry::new(
+        vec![AccountProfile {
+            id: id.clone(),
+            tool: AccountToolKind::Codex,
+            label: MODEL_FAMILY.to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        }],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    let pool = Arc::new(
+        AccountPool::new_durable(
+            &registry,
+            vec![ModelAccount {
+                id: id.clone(),
+                credential_id: id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            clock.clone(),
+            Arc::clone(&fixture.store),
+        )
+        .expect("durable pool"),
+    );
+    let profile_root = fixture._scratch.path().join(WAITING_PROFILE_DIRECTORY);
+    let profile = registry.accounts().first().expect("account profile");
+    std::fs::create_dir_all(profile_root.join(profile.directory_name()))
+        .expect("profile directory");
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry.clone(),
+            vec![Box::new(SubscriptionLane)],
+            profile_root.clone(),
+        )
+        .expect("dispatcher"),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    fixture.services = fixture
+        .services
+        .with_runner_for_test(Arc::new(AccountSwitchRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_account_pool(Arc::clone(&pool))
+        .with_lane_dispatcher(dispatcher);
+    WaitingSubscriptionFixture { fixture, clock, pool, registry, profile_root, dispatches }
+}
+
+async fn start_waiting_subscription(setup: &WaitingSubscriptionFixture) -> AgentRunId {
+    let mut submitted = request(&setup.fixture.path);
+    submitted.required_isolation = IsolationClass::MicroVm;
+    submitted.input = submitted
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+    let started = setup.fixture.services.submit(submitted).await.expect("first dispatch");
+    let waiting =
+        wait_for_state(&setup.fixture.services, started.run_id, RunState::WaitingForAccount).await;
+    assert!(waiting.waiting_reset_at_ms.is_some());
+    started.run_id
+}
+
+fn restarted_waiting_services(setup: &WaitingSubscriptionFixture) -> RunServices {
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task reference");
+    RunServices::new(
+        Arc::clone(&setup.fixture.scope),
+        Arc::clone(&setup.fixture.store),
+        setup.fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("restart leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("restart services")
+}
+
+async fn replace_waiting_services(setup: &mut WaitingSubscriptionFixture, services: RunServices) {
+    setup.fixture.services = services;
+    tokio::time::sleep(WAITING_WORKER_SHUTDOWN_WAIT).await;
+}
+
+fn assert_waiting_failed(record: &store::AgentRunRecord, failure: RunFailure) {
+    assert_eq!(record.run.state, RunState::Failed);
+    assert_eq!(record.run.failure, Some(failure));
+    assert!(record.run.waiting_reset_at_ms.is_none());
+    assert!(record.resume_session_id.is_none());
+    assert!(record.owner_instance_id.is_none());
+    assert!(record.ended_at_ms.is_some());
+    assert_eq!(record.run.disposition, WorktreeDisposition::RetainedUnknown);
+}
+
+async fn wait_for_waiting_failure(
+    setup: &WaitingSubscriptionFixture,
+    run_id: AgentRunId,
+) -> store::AgentRunRecord {
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let record = setup.fixture.store.get_agent_run(run_id).await.expect("waiting run");
+            if record.run.state == RunState::Failed
+                && record.run.disposition == WorktreeDisposition::RetainedUnknown
+            {
+                break record;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("waiting failure deadline")
+}
+
+#[tokio::test]
+async fn all_exhausted_subscription_accounts_enter_durable_waiting() {
+    let setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("waiting record");
+    let package = pool_package(run_id);
+    let earliest = setup.pool.earliest_reset(&package).expect("earliest reset").expect("cooldown");
+    assert_eq!(record.run.waiting_reset_at_ms, Some(earliest.at_ms()));
+    assert_eq!(record.resume_session_id.as_ref().map(|id| id.as_str()), Some(CODEX_SESSION_ID));
+    assert!(record.owner_instance_id.is_none());
+    assert!(record.run.failure.is_none());
+}
+
+#[tokio::test]
+async fn restart_reconciliation_keeps_waiting_subscription() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let before = setup.fixture.store.get_agent_run(run_id).await.expect("waiting record");
+    let pool = Arc::new(
+        AccountPool::load_existing(Arc::clone(&setup.fixture.store), setup.clock.clone())
+            .expect("reload pool")
+            .expect("durable pool"),
+    );
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            setup.registry.clone(),
+            vec![Box::new(SubscriptionLane)],
+            setup.profile_root.clone(),
+        )
+        .expect("restart dispatcher"),
+    );
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart leases"),
+    );
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task reference");
+    let services = RunServices::new(
+        Arc::clone(&setup.fixture.scope),
+        Arc::clone(&setup.fixture.store),
+        setup.fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("restart services")
+    .with_runner_for_test(Arc::new(AccountSwitchRunner {
+        dispatches: Arc::clone(&setup.dispatches),
+    }))
+    .with_account_pool(pool)
+    .with_lane_dispatcher(dispatcher);
+    setup.fixture.services = services;
+    setup.fixture.services.reconcile().await.expect("reconcile");
+    let after = setup.fixture.store.get_agent_run(run_id).await.expect("waiting after restart");
+    assert_eq!(after.run.state, RunState::WaitingForAccount);
+    assert_eq!(after.run.revision, before.run.revision);
+    assert_eq!(after.run.waiting_reset_at_ms, before.run.waiting_reset_at_ms);
+    assert_eq!(after.resume_session_id, before.resume_session_id);
+    let reset = after.run.waiting_reset_at_ms.expect("reset time");
+    setup.clock.now.store(reset, Ordering::Release);
+    let completed = wait_for_removed_completion(&setup.fixture.services, run_id).await;
+    assert_eq!(completed.state, RunState::Completed);
+    let calls = setup.dispatches.lock().expect("dispatch records");
+    assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+    assert!(
+        calls[1]
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
+    );
+}
+
+#[tokio::test]
+async fn reconciliation_fails_waiting_run_when_repository_disappears() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup);
+    replace_waiting_services(&mut setup, restarted).await;
+    std::fs::remove_dir_all(&setup.fixture.path).expect("remove repository");
+    setup.fixture.services.reconcile().await.expect("reconcile missing repository");
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("settled run");
+    assert_waiting_failed(&record, RunFailure::WorktreeChanged);
+}
+
+#[tokio::test]
+async fn queue_fails_waiting_run_when_worktree_disappears() {
+    let setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let waiting = setup.fixture.store.get_agent_run(run_id).await.expect("waiting run");
+    let worktree = waiting.run.worktree_path.as_deref().expect("worktree path");
+    std::fs::remove_dir_all(worktree).expect("remove worktree");
+    let record = wait_for_waiting_failure(&setup, run_id).await;
+    assert_waiting_failed(&record, RunFailure::WorktreeChanged);
+}
+
+#[tokio::test]
+async fn cancellation_settles_unowned_waiting_run_without_repository_admission() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup);
+    replace_waiting_services(&mut setup, restarted).await;
+    std::fs::remove_dir_all(&setup.fixture.path).expect("remove repository");
+    let waiting = setup.fixture.store.get_agent_run(run_id).await.expect("waiting run");
+    let cancelled = setup
+        .fixture
+        .services
+        .cancel(run_id, waiting.run.revision)
+        .await
+        .expect("cancel unavailable run");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::RetainedUnknown);
+    assert!(cancelled.waiting_reset_at_ms.is_none());
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("cancelled run");
+    assert!(record.resume_session_id.is_none());
+}
+
+#[tokio::test]
+async fn reset_fails_waiting_run_when_pool_disappears() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup).with_no_accounts();
+    replace_waiting_services(&mut setup, restarted).await;
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(setup.fixture._scratch.path()))
+            .expect("SQL connection");
+    let removed =
+        diesel::sql_query(DELETE_MODEL_ACCOUNT_POOL).execute(&mut connection).expect("remove pool");
+    assert_eq!(removed, 1);
+    drop(connection);
+    setup.fixture.services.reconcile().await.expect("reconcile waiting run");
+    let record = wait_for_waiting_failure(&setup, run_id).await;
+    assert_waiting_failed(&record, RunFailure::Admission);
+}
+
+#[tokio::test]
+async fn reconciliation_fails_waiting_run_when_pool_is_invalid() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup).with_no_accounts();
+    replace_waiting_services(&mut setup, restarted).await;
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(setup.fixture._scratch.path()))
+            .expect("SQL connection");
+    let changed = diesel::sql_query(CORRUPT_MODEL_ACCOUNT_POOL)
+        .bind::<Text, _>(INVALID_MODEL_ACCOUNT_POOL)
+        .execute(&mut connection)
+        .expect("invalidate pool");
+    assert_eq!(changed, 1);
+    drop(connection);
+    setup.fixture.services.reconcile().await.expect("reconcile invalid pool");
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("settled run");
+    assert_waiting_failed(&record, RunFailure::Admission);
+}
+
+#[tokio::test]
+async fn reset_fails_waiting_run_when_pool_acquisition_errors() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(true),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    let restarted = restarted_waiting_services(&setup).with_model_account_policy(
+        pool,
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    replace_waiting_services(&mut setup, restarted).await;
+    setup.fixture.services.reconcile().await.expect("reconcile waiting run");
+    let record = wait_for_waiting_failure(&setup, run_id).await;
+    assert!(clock.failed.load(Ordering::Acquire));
+    assert_waiting_failed(&record, RunFailure::Admission);
+}
+
+#[tokio::test]
+async fn reset_automatically_resumes_subscription_session() {
+    let setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let reset = setup
+        .fixture
+        .store
+        .get_agent_run(run_id)
+        .await
+        .expect("waiting")
+        .run
+        .waiting_reset_at_ms
+        .expect("reset");
+    setup.clock.now.store(reset, Ordering::Release);
+    let completed = wait_for_removed_completion(&setup.fixture.services, run_id).await;
+    assert_eq!(completed.state, RunState::Completed);
+    let calls = setup.dispatches.lock().expect("dispatch records");
+    assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+    assert!(
+        calls[1]
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
+    );
+}
+
+#[tokio::test]
+async fn cancel_while_waiting_releases_account_and_repository_ownership() {
+    let setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let waiting = setup.fixture.services.get(run_id).await.expect("waiting");
+    let cancelled = setup.fixture.services.cancel(run_id, waiting.revision).await.expect("cancel");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert!(cancelled.waiting_reset_at_ms.is_none());
+    let stored = setup.fixture.store.get_agent_run(run_id).await.expect("cancelled record");
+    assert!(stored.resume_session_id.is_none());
+    assert!(stored.owner_instance_id.is_none());
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert_eq!(
+        setup
+            .pool
+            .snapshot()
+            .expect("pool state")
+            .iter()
+            .find(|row| row.id == account)
+            .expect("account")
+            .running,
+        0
+    );
+    let admission = Arc::new(setup.fixture.scope.admit(&setup.fixture.path).expect("admission"));
+    let lease = hold_repository_lease(Arc::clone(&setup.fixture.scope), admission, OWNER, TASK_REF)
+        .expect("repository lease released");
+    lease.release().expect("release probe");
 }
 
 #[tokio::test]

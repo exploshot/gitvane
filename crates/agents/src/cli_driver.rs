@@ -115,6 +115,29 @@ pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<Limi
     kind.map(|kind| LimitSignal::new(kind, ResetTime::Absent, source.to_owned())).transpose()
 }
 
+pub fn limited_session_from_cli_output(
+    tool: shared_types::account_registry::AccountToolKind,
+    model: &ModelField,
+    bytes: &[u8],
+) -> Result<CliSessionId> {
+    let driver: Box<dyn AgentCliDriver> = match tool {
+        shared_types::account_registry::AccountToolKind::ClaudeCode => {
+            Box::new(ClaudeCodeDriver::new(model.clone()))
+        }
+        shared_types::account_registry::AccountToolKind::Codex => {
+            Box::new(CodexDriver::new(model.clone(), None))
+        }
+    };
+    let mut stream = AgentCliStream::new(driver.as_ref(), None);
+    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        stream.push_line(line)?;
+    }
+    if !stream.started || !stream.terminal || stream.successful || stream.failed {
+        return Err(stream_rejected());
+    }
+    stream.expected_session.ok_or_else(stream_rejected)
+}
+
 fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {
     let is_error = value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
     let session = CliSessionId::new(field(value, "session_id")?.to_owned())?;
@@ -332,6 +355,27 @@ pub struct GuestCommandSpec {
     pub environment: Vec<(String, String)>,
     pub stdin: Vec<u8>,
     pub input: AgentRunInput,
+    pub resume_session: Option<CliSessionId>,
+}
+
+pub enum PoolSwitchOutcome {
+    Continue(Vec<AgentStreamEvent>),
+    Resume { events: Vec<AgentStreamEvent>, account_id: AccountId, command: GuestCommandSpec },
+    Waiting(Vec<AgentStreamEvent>),
+}
+
+fn credential_unavailable() -> Error {
+    Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable }
+}
+
+async fn resume_for_account(
+    driver: &dyn AgentCliDriver,
+    session_id: &CliSessionId,
+    account_id: &AccountId,
+    request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
+) -> Result<GuestCommandSpec> {
+    let request = request_for_account(account_id).map_err(|_| credential_unavailable())?;
+    driver.resume_session(session_id, &request).await
 }
 
 pub trait AgentCliDriver: Send + Sync {
@@ -383,7 +427,7 @@ impl ClaudeCodeDriver {
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
         checked_environment(request, CLAUDE_ENV_KEY)?;
-        let mut arguments = vec![
+        let arguments = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
             "stream-json".to_owned(),
@@ -414,15 +458,13 @@ impl ClaudeCodeDriver {
             "--permission-prompts".to_owned(),
             "none".to_owned(),
         ];
-        if let Some(session_id) = session_id {
-            arguments.extend(["--resume".to_owned(), session_id.as_str().to_owned()]);
-        }
         Ok(GuestCommandSpec {
             program: CLAUDE_PROGRAM,
             arguments,
             environment: request.environment.clone(),
             stdin: request.input.instructions().as_str().as_bytes().to_vec(),
             input: request.input.clone(),
+            resume_session: session_id.cloned(),
         })
     }
 }
@@ -508,9 +550,6 @@ impl CodexDriver {
                 provider.as_str().to_owned(),
             ]);
         }
-        if let Some(session_id) = session_id {
-            arguments.extend(["resume".to_owned(), session_id.as_str().to_owned()]);
-        }
         arguments.push("-".to_owned());
         Ok(GuestCommandSpec {
             program: CODEX_PROGRAM,
@@ -518,6 +557,7 @@ impl CodexDriver {
             environment: request.environment.clone(),
             stdin: request.input.instructions().as_str().as_bytes().to_vec(),
             input: request.input.clone(),
+            resume_session: session_id.cloned(),
         })
     }
 }
@@ -553,6 +593,7 @@ pub struct AgentCliStream<'a> {
     successful: bool,
     cancelled: bool,
     failed: bool,
+    waiting_for_account: bool,
     record_count: usize,
     byte_count: usize,
 }
@@ -567,6 +608,7 @@ impl<'a> AgentCliStream<'a> {
             successful: false,
             cancelled: false,
             failed: false,
+            waiting_for_account: false,
             record_count: 0,
             byte_count: 0,
         }
@@ -576,7 +618,7 @@ impl<'a> AgentCliStream<'a> {
         if self.cancelled {
             return Err(rejected(AgentToolingRejection::Cancelled));
         }
-        if self.terminal || self.failed {
+        if self.terminal || self.failed || self.waiting_for_account {
             return Err(stream_rejected());
         }
         let result = (|| {
@@ -641,23 +683,68 @@ impl<'a> AgentCliStream<'a> {
         lease: &mut AccountLeaseGuard,
         package: &PoolPackage,
         request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
-    ) -> Result<(Vec<AgentStreamEvent>, Option<(AccountId, GuestCommandSpec)>)> {
+    ) -> Result<PoolSwitchOutcome> {
         let events = self.push_line(bytes)?;
         let Some(signal) = events.iter().find_map(|event| match event {
             AgentStreamEvent::Limit(signal) => Some(signal),
             _ => None,
         }) else {
-            return Ok((events, None));
+            return Ok(PoolSwitchOutcome::Continue(events));
         };
         let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
         let admission = lease.limited(package, signal)?;
         let PoolAdmission::Leased(next) = admission else {
-            return Err(Error::AgentRun { reason: AgentRunError::PoolCooling });
+            self.waiting_for_account = true;
+            return Ok(PoolSwitchOutcome::Waiting(events));
         };
-        let request = request_for_account(&next.account_id)?;
-        let command = self.driver.resume_session(&session_id, &request).await?;
+        let command = match resume_for_account(
+            self.driver,
+            &session_id,
+            &next.account_id,
+            request_for_account,
+        )
+        .await
+        {
+            Ok(command) => command,
+            Err(error) => {
+                lease.release()?;
+                self.waiting_for_account = true;
+                return Err(error);
+            }
+        };
         *self = Self::new(self.driver, Some(session_id));
-        Ok((events, Some((next.account_id, command))))
+        Ok(PoolSwitchOutcome::Resume { events, account_id: next.account_id, command })
+    }
+
+    pub async fn resume_after_cooldown(
+        &mut self,
+        lease: &mut AccountLeaseGuard,
+        package: &PoolPackage,
+        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
+    ) -> Result<PoolSwitchOutcome> {
+        if !self.waiting_for_account {
+            return Err(stream_rejected());
+        }
+        let PoolAdmission::Leased(next) = lease.resume(package)? else {
+            return Ok(PoolSwitchOutcome::Waiting(Vec::new()));
+        };
+        let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
+        let command = match resume_for_account(
+            self.driver,
+            &session_id,
+            &next.account_id,
+            request_for_account,
+        )
+        .await
+        {
+            Ok(command) => command,
+            Err(error) => {
+                lease.release()?;
+                return Err(error);
+            }
+        };
+        *self = Self::new(self.driver, Some(session_id));
+        Ok(PoolSwitchOutcome::Resume { events: Vec::new(), account_id: next.account_id, command })
     }
 
     pub fn cancel(&mut self) {

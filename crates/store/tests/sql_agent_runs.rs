@@ -11,6 +11,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
+use shared_types::agent_tooling::CliSessionId;
 use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path};
 
 use crate::sql_support::{
@@ -18,7 +19,8 @@ use crate::sql_support::{
 };
 
 const LATEST_VERSION: &str = "00000000000086";
-const ARTIFACT_VERSION: &str = "00000000000081";
+const WAITING_PREVIOUS_VERSION: &str = "00000000000083";
+const WAITING_VERSION: &str = "00000000000084";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
 const SETTLEMENT_VERSION: &str = "00000000000077";
 const INPUT_VERSION: &str = "00000000000073";
@@ -58,8 +60,93 @@ const HISTORY_BATCH_LIMIT: u32 = 2;
 const HISTORY_AGE_MS: i64 = 100;
 const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
 const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
+const ARTIFACT_MIGRATION_VERSION: &str = "00000000000081";
 const ARTIFACT_TABLE: &str = "agent_artifacts";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
+const WAITING_RESET_AT_MS: i64 = 100;
+const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
+
+#[test]
+fn waiting_migration_84_is_additive_and_reversible() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, WAITING_PREVIOUS_VERSION);
+    let before_tables = user_table_names(&mut connection);
+    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    seed_run_without_source_worktree(&mut connection, &run);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("waiting migration");
+    assert_eq!(applied.to_string(), WAITING_VERSION);
+    assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("preserved run"),
+        run
+    );
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("waiting rollback");
+    assert_eq!(reverted.to_string(), WAITING_VERSION);
+    assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_input_schema_run(&mut connection, &run);
+}
+
+#[test]
+fn waiting_account_reset_and_resume_session_survive_reopen() {
+    let directory = scratch();
+    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let run_id = run.run.run_id;
+    {
+        let mut connection = open_in(directory.path());
+        AgentRunRepository::insert(&mut connection, &run).expect("insert");
+        let (preparing, step) =
+            advance(&run, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+        AgentRunRepository::transition(
+            &mut connection,
+            run_id,
+            run.run.revision,
+            &preparing,
+            &step,
+        )
+        .expect("prepare");
+        let (running, step) = advance(
+            &preparing,
+            RunState::Running,
+            RunStepKind::RunnerStart,
+            SECOND_TRANSITION_SEQUENCE,
+        );
+        AgentRunRepository::transition(
+            &mut connection,
+            run_id,
+            preparing.run.revision,
+            &running,
+            &step,
+        )
+        .expect("run");
+        let (mut waiting, step) = advance(
+            &running,
+            RunState::WaitingForAccount,
+            RunStepKind::Reconcile,
+            WAITING_STEP_SEQUENCE,
+        );
+        waiting.run.waiting_reset_at_ms = Some(WAITING_RESET_AT_MS);
+        waiting.resume_session_id =
+            Some(CliSessionId::new(RESUME_SESSION_ID.to_owned()).expect("session"));
+        AgentRunRepository::transition(
+            &mut connection,
+            run_id,
+            running.run.revision,
+            &waiting,
+            &step,
+        )
+        .expect("wait");
+    }
+    let mut reopened = open_in(directory.path());
+    let stored = AgentRunRepository::get(&mut reopened, run_id).expect("reopen waiting run");
+    assert_eq!(stored.run.state, RunState::WaitingForAccount);
+    assert_eq!(stored.run.waiting_reset_at_ms, Some(WAITING_RESET_AT_MS));
+    assert_eq!(
+        stored.resume_session_id.as_ref().map(CliSessionId::as_str),
+        Some(RESUME_SESSION_ID)
+    );
+}
 
 #[derive(QueryableByName)]
 struct DetachedPrincipal {
@@ -91,9 +178,11 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
             revision: 0,
             disposition: WorktreeDisposition::None,
             failure: None,
+            waiting_reset_at_ms: None,
             created_at_ms,
             updated_at_ms: created_at_ms,
         },
+        resume_session_id: None,
         source_worktree_path: None,
         task_ref: format!("task-{seed}"),
         input: None,
@@ -114,18 +203,15 @@ fn artifacts_migration_81_is_additive_and_reversible() {
     assert!(!before.is_empty());
     assert!(!before.iter().any(|table| table == ARTIFACT_TABLE));
     let run = record(36, REPOSITORY, 10);
-    AgentRunRepository::insert(&mut connection, &run).expect("existing run");
+    seed_run_without_source_worktree(&mut connection, &run);
     let applied = connection.run_next_migration(MIGRATIONS).expect("artifact migration");
-    assert_eq!(applied.to_string(), ARTIFACT_VERSION);
+    assert_eq!(applied.to_string(), ARTIFACT_MIGRATION_VERSION);
     let after = user_table_names(&mut connection);
     assert_eq!(after.len(), before.len() + 1);
     assert!(after.iter().any(|table| table == ARTIFACT_TABLE));
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
-        run
-    );
+    assert_input_schema_run(&mut connection, &run);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("artifact rollback");
-    assert_eq!(reverted.to_string(), ARTIFACT_VERSION);
+    assert_eq!(reverted.to_string(), ARTIFACT_MIGRATION_VERSION);
     assert_eq!(user_table_names(&mut connection), before);
 }
 
@@ -440,10 +526,16 @@ fn migration_77_fails_only_queued_runs_missing_the_source_worktree() {
     let fixtures = [&missing, &recorded];
     assert_eq!(fixtures.len(), EXPECTED_RUNS);
     for fixture in fixtures {
-        AgentRunRepository::insert(&mut connection, fixture).expect("pre-migration run");
+        seed_run_without_source_worktree(&mut connection, fixture);
     }
+    diesel::sql_query("UPDATE agent_runs SET source_worktree_path = ? WHERE run_id = ?")
+        .bind::<Text, _>(SOURCE_WORKTREE)
+        .bind::<Text, _>(recorded.run.run_id.to_hex())
+        .execute(&mut connection)
+        .expect("record source worktree");
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply migration 77");
     assert_eq!(applied.to_string(), SETTLEMENT_VERSION);
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     assert_eq!(
         AgentRunRepository::get(&mut connection, missing.run.run_id).expect("settled run"),
         settled_missing_source(missing)
@@ -537,15 +629,16 @@ fn model_account_pool_migration_preserves_existing_agent_runs() {
     let before = user_table_names(&mut connection);
     assert!(before.len() > MODEL_POOL_TABLE_COUNT);
     let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &run).expect("pre-pool run");
+    seed_run_without_source_worktree(&mut connection, &run);
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply model pool migration");
     assert_eq!(applied.to_string(), MODEL_POOL_VERSION);
     let after = user_table_names(&mut connection);
     assert_eq!(after.len(), before.len() + MODEL_POOL_TABLE_COUNT);
     assert!(after.iter().any(|table| table == "model_account_pool_state"));
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     assert_eq!(
         AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
-        run
+        settled_missing_source(run)
     );
 }
 
@@ -723,6 +816,7 @@ fn agent_run_unread_output_migration_preserves_existing_rows() {
     assert_eq!(applied.to_string(), SETTLEMENT_PREVIOUS_VERSION);
     let applied = connection.run_next_migration(MIGRATIONS).expect("correct queued state encoding");
     assert_eq!(applied.to_string(), SETTLEMENT_VERSION);
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     assert_eq!(
         AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"),
         settled_missing_source(run)

@@ -143,16 +143,28 @@ pub struct AccountPool {
 
 pub struct AccountLeaseGuard {
     pool: Arc<AccountPool>,
+    run_id: AgentRunId,
     lease: Option<AccountLease>,
 }
 
 impl AccountLeaseGuard {
     pub fn new(pool: Arc<AccountPool>, lease: AccountLease) -> Self {
-        Self { pool, lease: Some(lease) }
+        Self { pool, run_id: lease.run_id, lease: Some(lease) }
     }
 
     pub fn lease(&self) -> Result<&AccountLease> {
         self.lease.as_ref().ok_or_else(invalid)
+    }
+
+    pub fn resume(&mut self, package: &PoolPackage) -> Result<PoolAdmission> {
+        if self.lease.is_some() || package.run_id != self.run_id {
+            return Err(invalid());
+        }
+        let admission = self.pool.acquire(package)?;
+        if let PoolAdmission::Leased(lease) = &admission {
+            self.lease = Some(lease.clone());
+        }
+        Ok(admission)
     }
 
     pub fn complete(&mut self) -> Result<()> {
@@ -426,6 +438,33 @@ impl AccountPool {
                 .find(|entry| &entry.account.id == account_id)
                 .ok_or_else(invalid)?;
             Ok(account.cooling)
+        })
+    }
+
+    pub fn earliest_reset(&self, package: &PoolPackage) -> Result<Option<CoolingUntil>> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            let eligible: Vec<_> = state
+                .accounts
+                .iter()
+                .filter(|entry| {
+                    entry.enabled
+                        && entry
+                            .account
+                            .model_families
+                            .iter()
+                            .any(|family| family == &package.model_family)
+                        && package.pin.as_ref().is_none_or(|pin| pin == &entry.account.id)
+                })
+                .collect();
+            if eligible.is_empty() {
+                return Err(invalid());
+            }
+            if eligible.iter().any(|entry| entry.cooling.is_none()) {
+                return Ok(None);
+            }
+            Ok(eligible.iter().filter_map(|entry| entry.cooling).min_by_key(|reset| reset.at_ms()))
         })
     }
 

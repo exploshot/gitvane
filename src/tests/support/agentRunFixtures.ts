@@ -18,6 +18,7 @@ export function agentRun(patch: Partial<AgentRun> = {}): AgentRun {
     revision: 4,
     disposition: 'none',
     failure: null,
+    waitingResetAtMs: null,
     createdAtMs: 1,
     updatedAtMs: 2,
     ...patch,

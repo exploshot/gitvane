@@ -5,13 +5,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agents::microvm::task_protocol::{
-    GuestTaskProtocol, encode_inbox_doorbell, encode_request, supported_executable,
+    GuestTaskProtocol, encode_cli_request, encode_inbox_doorbell, encode_request,
+    supported_executable,
 };
 use agents::{
-    GuestTask, MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile,
+    GuestCommandSpec, GuestTask, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use shared_types::agent_tooling::{CliSessionId, MAX_CLI_SESSION_ID_BYTES};
 use shared_types::microvm::{GuestExit, SessionEvent};
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
@@ -24,6 +27,9 @@ const TEST_ARGUMENTS: [&str; 2] = ["-c", "$(touch /tmp/should-not-run); 'literal
 const TEST_ENVIRONMENT: [(&str, &str); 2] = [("LANG", "C"), ("TASK_FLAG", "a=b")];
 const REQUEST_PREFIX_BYTES: usize = 4;
 const REQUEST_HEADER_BYTES: usize = 17;
+const CLI_REQUEST_HEADER_BYTES: usize = REQUEST_HEADER_BYTES + 2;
+const CLI_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
+const CLI_INPUT: &str = "Review the changes";
 const TIMEOUT_FRAME: [u8; 1] = [5];
 const COMPLETE_EXIT_FRAME: [u8; 10] = [0, 0, 0, 6, 3, 0, 0, 0, 0, 0];
 const PARTIAL_OUTPUT_FRAME: [u8; 5] = [0, 0, 0, 2, 1];
@@ -70,6 +76,93 @@ fn field(bytes: &[u8], cursor: &mut usize) -> Vec<u8> {
     let value = bytes[*cursor..end].to_vec();
     *cursor = end;
     value
+}
+
+fn cli_command() -> GuestCommandSpec {
+    GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec!["exec".to_owned(), "-".to_owned()],
+        environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
+        stdin: CLI_INPUT.as_bytes().to_vec(),
+        input: AgentRunInput::new(
+            BoundedText::new(CLI_INPUT.to_owned()).expect("input text"),
+            Vec::new(),
+        )
+        .expect("input"),
+        resume_session: Some(CliSessionId::new(CLI_SESSION.to_owned()).expect("session")),
+    }
+}
+
+#[test]
+fn cli_launch_frame_round_trips_selected_program_arguments_and_resume_session() {
+    let command = cli_command();
+    let request =
+        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES).expect("CLI request");
+    let body = &request[REQUEST_PREFIX_BYTES..];
+    assert_eq!(
+        usize::try_from(u32::from_be_bytes(
+            request[..REQUEST_PREFIX_BYTES].try_into().expect("length")
+        ))
+        .expect("size"),
+        body.len()
+    );
+    assert_eq!(&body[..4], b"GVT2");
+    assert_eq!(
+        body[4],
+        supported_executable(PathBuf::from(command.program).as_path()).expect("program")
+    );
+    assert_eq!(usize::from(body[5]), command.arguments.len());
+    assert_eq!(usize::from(body[6]), command.environment.len());
+    assert_eq!(
+        usize::from(u16::from_be_bytes(
+            body[REQUEST_HEADER_BYTES..CLI_REQUEST_HEADER_BYTES].try_into().expect("resume length")
+        )),
+        CLI_SESSION.len()
+    );
+    let mut cursor = CLI_REQUEST_HEADER_BYTES;
+    let arguments =
+        (0..command.arguments.len()).map(|_| field(body, &mut cursor)).collect::<Vec<_>>();
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(
+        arguments,
+        command.arguments.iter().map(|value| value.as_bytes().to_vec()).collect::<Vec<_>>()
+    );
+    let environment =
+        (0..command.environment.len()).map(|_| field(body, &mut cursor)).collect::<Vec<_>>();
+    assert_eq!(environment.len(), 1);
+    assert_eq!(environment[0], b"CODEX_HOME=/run/gitvane/codex");
+    assert_eq!(&body[cursor..cursor + CLI_SESSION.len()], CLI_SESSION.as_bytes());
+    cursor += CLI_SESSION.len();
+    assert_eq!(&body[cursor..], CLI_INPUT.as_bytes());
+}
+
+#[test]
+fn cli_launch_frame_refuses_oversized_arguments_and_invalid_session_id() {
+    let mut command = cli_command();
+    command.arguments = vec!["arg".to_owned(); MAX_WORKER_PROFILE_ARGUMENTS + 1];
+    assert_eq!(command.arguments.len(), MAX_WORKER_PROFILE_ARGUMENTS + 1);
+    assert!(matches!(
+        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        })
+    ));
+    let long_session = "a".repeat(MAX_CLI_SESSION_ID_BYTES + 1);
+    let invalid_sessions = ["bad/session", "", long_session.as_str()];
+    assert_eq!(invalid_sessions.len(), 3);
+    assert!(
+        invalid_sessions.iter().all(|session| CliSessionId::new((*session).to_owned()).is_err())
+    );
+    let mut command = cli_command();
+    command.stdin = vec![0xff];
+    assert!(matches!(
+        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        })
+    ));
 }
 
 #[test]

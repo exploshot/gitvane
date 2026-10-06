@@ -29,8 +29,9 @@ use tokio::sync::{mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
-    AgentRunFuture, AgentRunner, LaneLaunch, MicroVmBackendHandle, RepositoryLeaseFence,
-    RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch, MicroVmBackendHandle,
+    RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness,
+    RunnerStopReport, RunnerStopVerdict,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
@@ -67,6 +68,7 @@ const EMPTY_FRAME_CHARGE_BYTES: u64 = 1;
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
+const CLI_ACK_DEADLINE: Duration = Duration::from_secs(10);
 const CONTROL_STOP_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const GUEST_MCP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 const GUEST_MCP_INSTALL_COMMAND: &[u8] = b"mcp-install:";
@@ -1717,6 +1719,73 @@ impl MicroVmSession {
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
+    async fn launch_cli(&self, command: &GuestCommandSpec) -> Result<()> {
+        let runtime = self.inner.limits.runtime;
+        let request =
+            task_protocol::encode_cli_request(command, runtime, crate::MAX_WORKER_OUTPUT_UPDATES)?;
+        let backend = Arc::clone(&self.inner.backend);
+        let id = self.inner.description.session_id.clone();
+        let (mut stream, mut protocol) = tokio::time::timeout(
+            CLI_ACK_DEADLINE,
+            tokio::task::spawn_blocking(move || {
+                let mut stream = backend.connect_vsock(RELAY_PORT)?;
+                stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                let mut protocol =
+                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?;
+                protocol.acknowledge_until(
+                    &mut stream,
+                    Instant::now() + runtime.min(CLI_ACK_DEADLINE),
+                )?;
+                Ok::<_, Error>((stream, protocol))
+            }),
+        )
+        .await
+        .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
+        .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
+        let inner = Arc::clone(&self.inner);
+        let _reader = tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;
+            let result = loop {
+                if inner.stopping.load(Ordering::Acquire) {
+                    break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+                }
+                match protocol.next(&mut stream, deadline) {
+                    Ok((SessionEvent::Exited { outcome, .. }, residue)) => {
+                        let mut exit = match lock(&inner.exit, &inner.description.session_id) {
+                            Ok(exit) => exit,
+                            Err(error) => break Err(error),
+                        };
+                        *exit = Some(if residue { GuestExit::Lost } else { outcome });
+                        break Ok(!residue);
+                    }
+                    Ok((event, _)) => {
+                        if let Err(error) = forward_cli_event(&inner, event) {
+                            break Err(error);
+                        }
+                    }
+                    Err(error) => break Err(error),
+                }
+            };
+            let failed_cli = !matches!(result, Ok(true));
+            let recorded = if failed_cli {
+                lock(&inner.exit, &inner.description.session_id)
+                    .map(|mut exit| *exit = Some(GuestExit::Lost))
+            } else {
+                Ok(())
+            };
+            let runtime_handle = inner.runtime.clone();
+            let _stop = runtime_handle.spawn(async move {
+                let _ = stop_inner_with_failure(
+                    &inner,
+                    DEFAULT_STOP_GRACE,
+                    failed_cli || recorded.is_err(),
+                )
+                .await;
+            });
+        });
+        Ok(())
+    }
+
     pub(crate) fn install_guest_mcp_server(
         &self,
         run_id: AgentRunId,
@@ -2001,6 +2070,54 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
     tokio::task::spawn_blocking(move || transport.send(reply))
         .await
         .map_err(|_| failed(MicroVmStage::Egress, &id))?
+}
+
+fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
+    let bytes = match &event {
+        SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
+            u64::try_from(bytes.as_slice().len())
+                .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?
+        }
+        SessionEvent::OutputTruncated { .. } => 0,
+        _ => return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)),
+    };
+    let mut stopped = inner.stopped_tx.subscribe();
+    if inner.stopping.load(Ordering::Acquire) || *stopped.borrow() {
+        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+    }
+    let permits = inner.runtime.block_on(async {
+        tokio::select! {
+            permits = inner.event_tx.reserve_many(OUTPUT_EVENT_RESERVATION + 1) => permits
+                .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id)),
+            _ = stopped.changed() => Err(failed(MicroVmStage::Stream, &inner.description.session_id)),
+        }
+    })?;
+    let _guard = lock(&inner.event_lock, &inner.description.session_id)?;
+    if inner.stopping.load(Ordering::Acquire) {
+        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+    }
+    let previous = inner
+        .output_bytes
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| total.checked_add(bytes))
+        .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    if previous.checked_add(bytes).is_none_or(|total| total > inner.limits.output_bytes) {
+        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+    }
+    let sequence = inner.next_sequence()?;
+    let event = match event {
+        SessionEvent::Stdout { bytes, .. } => SessionEvent::Stdout { sequence, bytes },
+        SessionEvent::Stderr { bytes, .. } => SessionEvent::Stderr { sequence, bytes },
+        SessionEvent::OutputTruncated { dropped_bytes, .. } => {
+            SessionEvent::OutputTruncated { sequence, dropped_bytes }
+        }
+        _ => return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)),
+    };
+    let mut permits = permits;
+    let permit = permits
+        .next()
+        .ok_or_else(|| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    permit.send(event);
+    Ok(())
 }
 
 fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
@@ -2994,6 +3111,9 @@ impl AgentRunner for MicroVmRunner {
         let selected_cli_profile = self.selected_cli_profile.clone();
         Box::pin(async move {
             context.input.validate()?;
+            if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
+                return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest });
+            }
             if context.required_isolation != IsolationClass::MicroVm {
                 return Err(refused(
                     MicroVmStage::Preflight,
@@ -3063,15 +3183,21 @@ impl AgentRunner for MicroVmRunner {
             } else {
                 None
             };
-            let input = serde_json::to_vec(&context.input)
-                .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
-            for chunk in input.chunks(FrameLimits::default().max_payload_bytes()) {
-                session.write_stdin(chunk).await?;
+            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+                if let Err(error) = session.launch_cli(command).await {
+                    session.stop(DEFAULT_STOP_GRACE).await?;
+                    return Err(error);
+                }
+            } else {
+                let input = serde_json::to_vec(&context.input).map_err(|_| {
+                    refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
+                })?;
+                for chunk in input.chunks(FrameLimits::default().max_payload_bytes()) {
+                    session.write_stdin(chunk).await?;
+                }
+                session.close_stdin().await?;
             }
-            session.close_stdin().await?;
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;
-            let mut events = handle.take_micro_vm_events()?;
-            tokio::spawn(async move { while events.recv().await.is_some() {} });
             Ok(handle)
         })
     }

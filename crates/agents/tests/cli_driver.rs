@@ -1,22 +1,28 @@
 use agents::microvm::backend::RELAY_PORT;
+use agents::microvm::task_protocol::GuestTaskProtocol;
 use agents::{
-    AccountLeaseGuard, AccountPool, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
-    AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
-    ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec, MAX_CLI_STREAM_BYTES,
-    MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount, PoolAdmission, PoolPackage,
+    AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
+    AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
+    CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec,
+    MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount,
+    PoolAdmission, PoolPackage, PoolSwitchOutcome, limited_session_from_cli_output,
     terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::{
-    AgentStreamEvent, CliSessionId, LimitKind, ModelField, ResetTime,
+    AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField, PositiveTimestamp,
+    ResetTime,
 };
+use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 const CLAUDE_MODEL: &str = "claude-sonnet-5";
 const CODEX_MODEL: &str = "gpt-5.4";
@@ -49,6 +55,60 @@ const CLAUDE_TERMINAL_RATE_LIMIT: &[u8] =
 const CODEX_TERMINAL_USAGE_LIMIT: &[u8] =
     b"{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
+const STATED_RESET_MS: i64 = 20_000;
+const BEFORE_RESET_MS: i64 = STATED_RESET_MS - 1;
+const INITIAL_TIME_MS: i64 = 10_000;
+const GUEST_FRAME_DEADLINE: Duration = Duration::from_secs(1);
+const GUEST_STDOUT_KIND: u8 = 1;
+const EXPECTED_RESUME_ATTEMPTS: usize = 1;
+const NO_RESUME_ATTEMPTS: usize = 0;
+const LIMIT_EVENT_COUNT: usize = 1;
+const FAKE_VENDOR: &str = "fake_vendor";
+const SECRET_MARKER: &str = "test-secret-must-not-escape";
+
+struct FakeClock(AtomicI64);
+
+impl AccountPoolClock for FakeClock {
+    fn now_ms(&self) -> Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct StatedLimitDriver {
+    inner: ClaudeCodeDriver,
+    resume_attempts: Arc<AtomicUsize>,
+}
+
+impl AgentCliDriver for StatedLimitDriver {
+    fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec> {
+        self.inner.guest_launch(request)
+    }
+
+    fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
+        self.inner.parse_event(bytes)
+    }
+
+    fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
+        if bytes == CLAUDE_RATE_LIMIT {
+            let signal = LimitSignal::new(
+                LimitKind::Rate,
+                ResetTime::Stated { at_ms: PositiveTimestamp::new(STATED_RESET_MS)? },
+                FAKE_VENDOR.to_owned(),
+            )?;
+            return Ok((vec![AgentStreamEvent::Limit(signal)], None));
+        }
+        self.inner.parse_record(bytes)
+    }
+
+    fn resume_session(
+        &self,
+        session_id: &CliSessionId,
+        request: &AgentResumeRequest,
+    ) -> AgentRunFuture<GuestCommandSpec> {
+        self.resume_attempts.fetch_add(1, Ordering::SeqCst);
+        self.inner.resume_session(session_id, request)
+    }
+}
 
 fn pool_account(raw: &str) -> Result<AccountId> {
     AccountId::try_from(raw.to_owned()).map_err(|reason| Error::AccountRegistry { reason })
@@ -84,7 +144,53 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
         .collect();
     let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new())
         .map_err(|reason| Error::AccountRegistry { reason })?;
-    Ok(Arc::new(AccountPool::new(&registry, accounts, Arc::new(agents::SystemAccountPoolClock))?))
+    Ok(Arc::new(AccountPool::new(
+        &registry,
+        accounts,
+        Arc::new(FakeClock(AtomicI64::new(INITIAL_TIME_MS))),
+    )?))
+}
+
+fn cooling_fixture(clock: Arc<FakeClock>) -> Result<Arc<AccountPool>> {
+    let id = pool_account(FIRST_POOL_ACCOUNT)?;
+    let profile = AccountProfile {
+        id: id.clone(),
+        tool: AccountToolKind::ClaudeCode,
+        label: FIRST_POOL_ACCOUNT.to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new())
+        .map_err(|reason| Error::AccountRegistry { reason })?;
+    let account = ModelAccount {
+        id: id.clone(),
+        credential_id: id,
+        tool: AccountToolKind::ClaudeCode,
+        enabled: true,
+        concurrency_cap: POOL_ACCOUNT_CAP,
+        model_families: vec![POOL_MODEL_FAMILY.to_owned()],
+    };
+    Ok(Arc::new(AccountPool::new(&registry, vec![account], clock)?))
+}
+
+fn guest_frame(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+fn guest_stdout_line(protocol: &mut GuestTaskProtocol, line: &[u8]) -> Result<Vec<u8>> {
+    let mut payload = vec![GUEST_STDOUT_KIND];
+    payload.extend_from_slice(line);
+    let mut channel = Cursor::new(guest_frame(&payload));
+    let (event, residue) = protocol.next(&mut channel, Instant::now() + GUEST_FRAME_DEADLINE)?;
+    assert!(!residue);
+    let shared_types::microvm::SessionEvent::Stdout { bytes, .. } = event else {
+        panic!("guest stdout unavailable");
+    };
+    Ok(bytes.as_slice().to_vec())
 }
 
 struct DoubleTerminalDriver(CodexDriver);
@@ -129,6 +235,15 @@ fn request(available_model: &str) -> Result<AgentLaunchRequest> {
     AgentLaunchRequest::new(input, vec![model(available_model)?], vec![])
 }
 
+fn resume_request_for_account(account: &AccountId) -> Result<AgentResumeRequest> {
+    let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
+    Ok(AgentResumeRequest::new(AgentLaunchRequest::new(
+        input,
+        vec![model(CLAUDE_MODEL)?],
+        vec![(CLAUDE_ENV_KEY.to_owned(), account.as_str().to_owned())],
+    )?))
+}
+
 fn events(driver: &dyn AgentCliDriver, fixture: &str) -> Result<Vec<AgentStreamEvent>> {
     let mut stream = AgentCliStream::new(driver, None);
     let lines: Vec<_> = fixture.lines().collect();
@@ -139,6 +254,33 @@ fn events(driver: &dyn AgentCliDriver, fixture: &str) -> Result<Vec<AgentStreamE
     }
     stream.finish()?;
     Ok(events)
+}
+
+#[test]
+fn limited_cli_output_identifies_the_session_to_resume() -> Result<()> {
+    let started = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
+    assert!(!started.is_empty());
+    let output = format!(
+        "{started}\n{}",
+        std::str::from_utf8(CLAUDE_TERMINAL_RATE_LIMIT).expect("terminal record")
+    );
+    assert_eq!(
+        limited_session_from_cli_output(
+            AccountToolKind::ClaudeCode,
+            &model(CLAUDE_MODEL)?,
+            output.as_bytes(),
+        )?,
+        CliSessionId::new(CLAUDE_SESSION.to_owned())?
+    );
+    assert!(
+        limited_session_from_cli_output(
+            AccountToolKind::ClaudeCode,
+            &model(CLAUDE_MODEL)?,
+            CLAUDE_FIXTURE.as_bytes(),
+        )
+        .is_err()
+    );
+    Ok(())
 }
 
 fn padded_turn_started(length: usize) -> String {
@@ -313,9 +455,7 @@ async fn claude_resume_keeps_the_explicit_session() -> Result<()> {
     let command =
         driver.resume_session(&session, &AgentResumeRequest::new(request(CLAUDE_MODEL)?)).await?;
     assert_eq!(command.program, "/bin/claude");
-    assert!(
-        command.arguments.windows(2).any(|args| args[0] == "--resume" && args[1] == CLAUDE_SESSION)
-    );
+    assert_eq!(command.resume_session.as_ref(), Some(&session));
     let mut stream = AgentCliStream::new(&driver, Some(session));
     let lines: Vec<_> = CLAUDE_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
@@ -337,32 +477,133 @@ async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
     };
     let first_account = first.account_id.clone();
     let mut lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
-    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let resume_attempts = Arc::new(AtomicUsize::new(NO_RESUME_ATTEMPTS));
+    let driver = StatedLimitDriver {
+        inner: ClaudeCodeDriver::new(model(CLAUDE_MODEL)?),
+        resume_attempts: Arc::clone(&resume_attempts),
+    };
+    let mut protocol = GuestTaskProtocol::new();
     let mut stream = AgentCliStream::new(&driver, None);
     let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
-    stream.push_line(first_line.as_bytes())?;
-    let (_, resumed) = stream
-        .push_line_with_pool(CLAUDE_RATE_LIMIT, &mut lease, &package, |account| {
-            let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
-            Ok(AgentResumeRequest::new(AgentLaunchRequest::new(
-                input,
-                vec![model(CLAUDE_MODEL)?],
-                vec![(CLAUDE_ENV_KEY.to_owned(), account.as_str().to_owned())],
-            )?))
-        })
+    let started = guest_stdout_line(&mut protocol, first_line.as_bytes())?;
+    stream.push_line(&started)?;
+    let limited = guest_stdout_line(&mut protocol, CLAUDE_RATE_LIMIT)?;
+    let resumed = stream
+        .push_line_with_pool(&limited, &mut lease, &package, resume_request_for_account)
         .await?;
-    let (second_account, command) = resumed.expect("resume command");
+    let PoolSwitchOutcome::Resume { account_id: second_account, command, .. } = resumed else {
+        panic!("resume command unavailable");
+    };
     assert_ne!(second_account, first_account);
     assert_eq!(lease.lease()?.account_id, second_account);
-    assert!(
-        command
-            .arguments
-            .windows(2)
-            .any(|args| { args[0] == "--resume" && args[1] == CLAUDE_SESSION })
-    );
+    assert_eq!(command.resume_session.as_ref().map(CliSessionId::as_str), Some(CLAUDE_SESSION));
     assert_eq!(command.environment, vec![(CLAUDE_ENV_KEY.to_owned(), second_account.to_string())]);
-    assert!(pool.cooling_until(&first_account)?.is_some());
+    assert_eq!(
+        pool.cooling_until(&first_account)?,
+        Some(agents::CoolingUntil::Stated(PositiveTimestamp::new(STATED_RESET_MS)?))
+    );
+    assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
     stream.push_line(first_line.as_bytes())?;
+    lease.complete()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn guest_limit_waits_then_resumes_once_at_stated_reset() -> Result<()> {
+    let clock = Arc::new(FakeClock(AtomicI64::new(INITIAL_TIME_MS)));
+    let pool = cooling_fixture(Arc::clone(&clock))?;
+    let package =
+        PoolPackage::new(AgentRunId::generate()?, POOL_MODEL_FAMILY.to_owned(), None, true)?
+            .enable_fallback_on_limit();
+    let PoolAdmission::Leased(first) = pool.acquire(&package)? else {
+        panic!("initial account unavailable");
+    };
+    let account_id = first.account_id.clone();
+    let mut lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    let resume_attempts = Arc::new(AtomicUsize::new(NO_RESUME_ATTEMPTS));
+    let driver = StatedLimitDriver {
+        inner: ClaudeCodeDriver::new(model(CLAUDE_MODEL)?),
+        resume_attempts: Arc::clone(&resume_attempts),
+    };
+    let mut protocol = GuestTaskProtocol::new();
+    let mut stream = AgentCliStream::new(&driver, None);
+    let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
+    let started = guest_stdout_line(&mut protocol, first_line.as_bytes())?;
+    assert!(matches!(
+        stream
+            .push_line_with_pool(&started, &mut lease, &package, resume_request_for_account)
+            .await?,
+        PoolSwitchOutcome::Continue(_)
+    ));
+    let limited = guest_stdout_line(&mut protocol, CLAUDE_RATE_LIMIT)?;
+    let waiting = stream
+        .push_line_with_pool(&limited, &mut lease, &package, resume_request_for_account)
+        .await?;
+    assert!(matches!(waiting, PoolSwitchOutcome::Waiting(events)
+        if events.len() == LIMIT_EVENT_COUNT && matches!(events.first(), Some(AgentStreamEvent::Limit(_)))));
+    assert_eq!(
+        pool.cooling_until(&account_id)?,
+        Some(agents::CoolingUntil::Stated(PositiveTimestamp::new(STATED_RESET_MS)?))
+    );
+    assert_eq!(resume_attempts.load(Ordering::SeqCst), NO_RESUME_ATTEMPTS);
+    clock.0.store(BEFORE_RESET_MS, Ordering::SeqCst);
+    assert!(matches!(stream.resume_after_cooldown(
+        &mut lease, &package, resume_request_for_account
+    ).await?, PoolSwitchOutcome::Waiting(events) if events.is_empty()));
+    assert_eq!(resume_attempts.load(Ordering::SeqCst), NO_RESUME_ATTEMPTS);
+    clock.0.store(STATED_RESET_MS, Ordering::SeqCst);
+    let resumed =
+        stream.resume_after_cooldown(&mut lease, &package, resume_request_for_account).await?;
+    let PoolSwitchOutcome::Resume { account_id: resumed_account, command, .. } = resumed else {
+        panic!("resume command unavailable");
+    };
+    assert_eq!(resumed_account, account_id);
+    assert_eq!(lease.lease()?.account_id, account_id);
+    assert_eq!(command.resume_session.as_ref().map(CliSessionId::as_str), Some(CLAUDE_SESSION));
+    assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
+    lease.complete()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn credential_resolution_failure_is_redacted_and_retriable() -> Result<()> {
+    let pool = pool_fixture()?;
+    let package =
+        PoolPackage::new(AgentRunId::generate()?, POOL_MODEL_FAMILY.to_owned(), None, true)?
+            .enable_fallback_on_limit();
+    let PoolAdmission::Leased(first) = pool.acquire(&package)? else {
+        panic!("initial account unavailable");
+    };
+    let mut lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    let resume_attempts = Arc::new(AtomicUsize::new(NO_RESUME_ATTEMPTS));
+    let driver = StatedLimitDriver {
+        inner: ClaudeCodeDriver::new(model(CLAUDE_MODEL)?),
+        resume_attempts: Arc::clone(&resume_attempts),
+    };
+    let mut protocol = GuestTaskProtocol::new();
+    let mut stream = AgentCliStream::new(&driver, None);
+    let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
+    stream.push_line(&guest_stdout_line(&mut protocol, first_line.as_bytes())?)?;
+    let limited = guest_stdout_line(&mut protocol, CLAUDE_RATE_LIMIT)?;
+    let error = match stream
+        .push_line_with_pool(&limited, &mut lease, &package, |_| {
+            Err(Error::Validation { reason: SECRET_MARKER.to_owned() })
+        })
+        .await
+    {
+        Ok(_) => panic!("credential failure was accepted"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        &error,
+        Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable }
+    ));
+    assert!(!error.to_string().contains(SECRET_MARKER));
+    assert!(lease.lease().is_err());
+    let resumed =
+        stream.resume_after_cooldown(&mut lease, &package, resume_request_for_account).await?;
+    assert!(matches!(resumed, PoolSwitchOutcome::Resume { .. }));
+    assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
     lease.complete()?;
     Ok(())
 }
@@ -374,9 +615,7 @@ async fn codex_resume_keeps_the_explicit_session() -> Result<()> {
     let command =
         driver.resume_session(&session, &AgentResumeRequest::new(request(CODEX_MODEL)?)).await?;
     assert_eq!(command.program, "/bin/codex");
-    assert!(
-        command.arguments.windows(2).any(|args| args[0] == "resume" && args[1] == CODEX_SESSION)
-    );
+    assert_eq!(command.resume_session.as_ref(), Some(&session));
     let mut stream = AgentCliStream::new(&driver, Some(session));
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
     assert!(!lines.is_empty());

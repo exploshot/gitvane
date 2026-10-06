@@ -7,17 +7,23 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 
 use crate::{
-    GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME, MAX_WORKER_PROFILE_ARGUMENTS,
-    MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile,
+    GuestCommandSpec, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
+    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
+const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
+const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
 const HEADER_BYTES: usize = 17;
+const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
+const RESUME_ARGUMENTS: usize = 2;
 const PREFIX_BYTES: usize = 4;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
@@ -234,31 +240,70 @@ pub fn supported_executable(executable: &std::path::Path) -> Result<u8> {
 }
 
 pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
-    let command = supported(task)?;
-    let profile = task.profile();
-    if profile.arguments().len() > MAX_WORKER_PROFILE_ARGUMENTS
-        || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
-        || task.limits().max_runtime.is_zero()
-        || task.limits().max_runtime > MAX_WORKER_PROCESS_RUNTIME
-        || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES)
-            .contains(&task.limits().output_updates)
-    {
-        return Err(invalid(MicroVmStage::Preflight));
-    }
-    let runtime_millis = u32::try_from(task.limits().max_runtime.as_millis())
-        .map_err(|_| invalid(MicroVmStage::Preflight))?;
-    if runtime_millis == 0 {
-        return Err(invalid(MicroVmStage::Preflight));
-    }
     let input = match task.input() {
         Some(value) => value.as_str().as_bytes(),
         None => &[],
     };
+    encode_fields(task.profile(), input, task.limits(), None)
+}
+
+pub fn encode_cli_request(
+    command: &GuestCommandSpec,
+    runtime: Duration,
+    output_updates: usize,
+) -> Result<Vec<u8>> {
+    if !matches!(command.program, CLAUDE_PROGRAM | CODEX_PROGRAM)
+        || (command.resume_session.is_some()
+            && command.arguments.len() > MAX_WORKER_PROFILE_ARGUMENTS - RESUME_ARGUMENTS)
+        || std::str::from_utf8(&command.stdin).is_err()
+    {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let profile = WorkerProcessProfile::new(
+        PathBuf::from(command.program),
+        command.arguments.iter().map(|argument| OsString::from(argument.as_str())).collect(),
+        command
+            .environment
+            .iter()
+            .map(|(name, value)| (OsString::from(name.as_str()), OsString::from(value.as_str())))
+            .collect(),
+    )
+    .map_err(|_| invalid(MicroVmStage::Preflight))?;
+    let limits = WorkerProcessLimits {
+        max_runtime: runtime,
+        termination_grace: DOORBELL_RUNTIME,
+        drain_deadline: DOORBELL_RUNTIME,
+        output_updates,
+    };
+    encode_fields(&profile, &command.stdin, &limits, Some(command.resume_session.as_ref()))
+}
+
+fn encode_fields(
+    profile: &WorkerProcessProfile,
+    input: &[u8],
+    limits: &WorkerProcessLimits,
+    resume: Option<Option<&CliSessionId>>,
+) -> Result<Vec<u8>> {
+    let command = supported_executable(profile.executable())?;
+    if profile.arguments().len() > MAX_WORKER_PROFILE_ARGUMENTS
+        || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
+        || limits.max_runtime.is_zero()
+        || limits.max_runtime > MAX_WORKER_PROCESS_RUNTIME
+        || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&limits.output_updates)
+    {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let runtime_millis = u32::try_from(limits.max_runtime.as_millis())
+        .map_err(|_| invalid(MicroVmStage::Preflight))?;
+    if runtime_millis == 0 {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
     if input.len() > MAX_INPUT_BYTES {
         return Err(invalid(MicroVmStage::Preflight));
     }
-    let mut body = Vec::with_capacity(HEADER_BYTES);
-    body.extend_from_slice(REQUEST_MAGIC);
+    let mut body =
+        Vec::with_capacity(if resume.is_some() { CLI_HEADER_BYTES } else { HEADER_BYTES });
+    body.extend_from_slice(if resume.is_some() { CLI_REQUEST_MAGIC } else { REQUEST_MAGIC });
     body.push(command);
     body.push(
         u8::try_from(profile.arguments().len()).map_err(|_| invalid(MicroVmStage::Preflight))?,
@@ -271,14 +316,29 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
     );
     body.extend_from_slice(&runtime_millis.to_be_bytes());
     body.extend_from_slice(
-        &u16::try_from(task.limits().output_updates)
+        &u16::try_from(limits.output_updates)
             .map_err(|_| invalid(MicroVmStage::Preflight))?
             .to_be_bytes(),
     );
+    if let Some(session) = resume {
+        let length = session.map_or(0, |value| value.as_str().len());
+        body.extend_from_slice(
+            &u16::try_from(length).map_err(|_| invalid(MicroVmStage::Preflight))?.to_be_bytes(),
+        );
+    }
     for argument in profile.arguments() {
+        if resume.is_some() && std::str::from_utf8(argument.as_bytes()).is_err() {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
         append_field(&mut body, argument.as_bytes())?;
     }
     for (name, value) in profile.environment() {
+        if resume.is_some()
+            && (std::str::from_utf8(name.as_bytes()).is_err()
+                || std::str::from_utf8(value.as_bytes()).is_err())
+        {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
         if !valid_environment_name(name.as_bytes()) {
             return Err(invalid(MicroVmStage::Preflight));
         }
@@ -287,6 +347,9 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
         variable.push(b'=');
         variable.extend_from_slice(value.as_bytes());
         append_field(&mut body, &variable)?;
+    }
+    if let Some(Some(session)) = resume {
+        append_resume(&mut body, session.as_str())?;
     }
     body.extend_from_slice(input);
     if body.len() > MAX_REQUEST_BYTES {
@@ -297,6 +360,12 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
     framed.extend_from_slice(&length.to_be_bytes());
     framed.extend_from_slice(&body);
     Ok(framed)
+}
+
+fn append_resume(body: &mut Vec<u8>, session: &str) -> Result<()> {
+    CliSessionId::new(session.to_owned()).map_err(|_| invalid(MicroVmStage::Preflight))?;
+    body.extend_from_slice(session.as_bytes());
+    Ok(())
 }
 
 fn valid_environment_name(name: &[u8]) -> bool {

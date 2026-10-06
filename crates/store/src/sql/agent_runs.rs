@@ -9,6 +9,7 @@ use shared_types::agent_runtime::{
     RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
     WorktreeDisposition, WorktreeId, validate_repository_id,
 };
+use shared_types::agent_tooling::CliSessionId;
 
 use crate::sql::error::write_transaction;
 use crate::sql::schema::{agent_run_steps, agent_run_unread_output, agent_runs};
@@ -34,6 +35,7 @@ const OUTPUT_UNREAD: &str = "unread";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRecord {
     pub run: AgentRun,
+    pub resume_session_id: Option<CliSessionId>,
     pub source_worktree_path: Option<String>,
     pub task_ref: String,
     pub input: Option<AgentRunInput>,
@@ -76,6 +78,8 @@ struct DbAgentRun {
     ended_at_ms: Option<i64>,
     input_json: Option<String>,
     source_worktree_path: Option<String>,
+    waiting_reset_at_ms: Option<i64>,
+    resume_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable)]
@@ -170,6 +174,7 @@ fn validate_record(record: &AgentRunRecord) -> Result<()> {
         input.validate()?;
     }
     if record.task_ref.trim().is_empty()
+        || (run.state == RunState::WaitingForAccount && record.resume_session_id.is_none())
         || record.task_ref.len() > MAX_TASK_REF_BYTES
         || record.task_ref.chars().any(char::is_control)
         || run.worktree_id.is_some() != record.worktree_admin_identity.is_some()
@@ -209,6 +214,8 @@ impl DbAgentRun {
             worktree_id: run.worktree_id.map(WorktreeId::to_hex),
             worktree_path: run.worktree_path.clone(),
             source_worktree_path: record.source_worktree_path.clone(),
+            waiting_reset_at_ms: run.waiting_reset_at_ms,
+            resume_session_id: record.resume_session_id.as_ref().map(|id| id.as_str().to_owned()),
             worktree_admin_identity: record.worktree_admin_identity.clone(),
             kind: encode(&run.kind)?,
             task_ref: record.task_ref.clone(),
@@ -253,11 +260,17 @@ impl DbAgentRun {
             revision: positive_u64(self.revision)?,
             disposition: decode::<WorktreeDisposition>(self.disposition)?,
             failure: decode_optional::<RunFailure>(self.failure_code)?,
+            waiting_reset_at_ms: self.waiting_reset_at_ms,
             created_at_ms: self.created_at_ms,
             updated_at_ms: self.updated_at_ms,
         };
         let record = AgentRunRecord {
             run,
+            resume_session_id: self
+                .resume_session_id
+                .map(CliSessionId::new)
+                .transpose()
+                .map_err(|_| persistence())?,
             source_worktree_path: self.source_worktree_path,
             task_ref: self.task_ref,
             input: self
@@ -337,6 +350,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
                 matches!(step, RunStepKind::Pause | RunStepKind::Stop | RunStepKind::Reconcile)
             }
             Paused => matches!(step, RunStepKind::Pause | RunStepKind::Reconcile),
+            WaitingForAccount => step == RunStepKind::Reconcile,
             Cancelling => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
             RecoveryBlocked => step == RunStepKind::Reconcile,
             Completed | Failed | Cancelled => false,
@@ -352,13 +366,18 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
             matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
         }
         (Running, Queued) => step == RunStepKind::Reconcile,
-        (Queued | Preparing | Running | Paused | RecoveryBlocked, Cancelling) => {
-            step == RunStepKind::Stop
+        (Running, WaitingForAccount) | (WaitingForAccount, Queued) => {
+            step == RunStepKind::Reconcile
         }
+        (
+            Queued | Preparing | Running | Paused | RecoveryBlocked | WaitingForAccount,
+            Cancelling,
+        ) => step == RunStepKind::Stop,
         (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
         (Running, Completed) => step == RunStepKind::GuestExit,
         (
-            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked,
+            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked
+            | WaitingForAccount,
             Failed,
         )
         | (Queued | Preparing | Running | Pausing | Paused | Cancelling, RecoveryBlocked) => true,
@@ -549,6 +568,8 @@ impl AgentRunRepository {
             || record.run.attempt.value() != FIRST_ATTEMPT
             || record.run.worktree_id.is_some()
             || record.run.failure.is_some()
+            || record.run.waiting_reset_at_ms.is_some()
+            || record.resume_session_id.is_some()
             || record.run.actual_isolation.is_some()
             || record.run.disposition != WorktreeDisposition::None
             || record.lease_id.is_some()
@@ -673,11 +694,15 @@ impl AgentRunRepository {
                         (RunState::Queued, RunState::Preparing)
                             | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
                             | (RunState::Running, RunState::Queued)
+                            | (RunState::WaitingForAccount, RunState::Queued)
                     )
                 || matches!(
                     (current.run.state, next.run.state),
                     (
-                        RunState::Paused | RunState::RecoveryBlocked | RunState::Running,
+                        RunState::Paused
+                            | RunState::RecoveryBlocked
+                            | RunState::Running
+                            | RunState::WaitingForAccount,
                         RunState::Queued
                     )
                 ) && next.run.attempt == current.run.attempt
@@ -717,7 +742,9 @@ impl AgentRunRepository {
                     to: encode(&next.run.state)?,
                 }));
             }
-            if current.run.state == RunState::Running && next.run.state == RunState::Queued {
+            if current.run.state == RunState::Running
+                && matches!(next.run.state, RunState::Queued | RunState::WaitingForAccount)
+            {
                 diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
                     .execute(connection)
                     .map_err(|_| persistence())?;

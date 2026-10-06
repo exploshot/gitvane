@@ -1,3 +1,4 @@
+use crate::AccountLease;
 use crate::microvm::session::McpHostChannel;
 use crate::model_lanes::LaneLaunch;
 use crate::{
@@ -18,7 +19,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
-use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
+use shared_types::agent_tooling::{CliSessionId, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
     TeardownReport, TeardownResidue,
@@ -549,6 +550,7 @@ enum PublicationState {
 pub struct RunContext {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
+    pub account_lease: Option<AccountLease>,
     pub worktree: AgentWorktreeIdentity,
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,
@@ -794,6 +796,11 @@ pub enum RunTransition {
     RecoveryBlocked(RunFailure),
     Requeued,
     RetryAfterLimit,
+    WaitForAccount {
+        reset_at_ms: i64,
+        session_id: CliSessionId,
+    },
+    CooldownElapsed,
     Cleanup(WorktreeDisposition),
 }
 
@@ -820,13 +827,14 @@ pub fn apply_run_transition(
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
         (Paused, RunTransition::Resume { .. }) => (Queued, RunStepKind::Admission),
         (
-            Queued | Preparing | Running | Paused | RecoveryBlocked,
+            Queued | Preparing | Running | Paused | RecoveryBlocked | WaitingForAccount,
             RunTransition::CancelRequested,
         ) => (Cancelling, RunStepKind::Stop),
         (Cancelling, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (
-            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked,
+            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked
+            | WaitingForAccount,
             RunTransition::Failed(_),
         ) => (Failed, RunStepKind::Reconcile),
         (
@@ -838,6 +846,10 @@ pub fn apply_run_transition(
         }
         (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
         (Running, RunTransition::RetryAfterLimit) => (Queued, RunStepKind::Reconcile),
+        (Running, RunTransition::WaitForAccount { .. }) => {
+            (WaitingForAccount, RunStepKind::Reconcile)
+        }
+        (WaitingForAccount, RunTransition::CooldownElapsed) => (Queued, RunStepKind::Reconcile),
         (Completed | Failed | Cancelled, RunTransition::Cleanup(_)) => {
             (from, RunStepKind::WorktreeCleanup)
         }
@@ -937,11 +949,46 @@ pub fn apply_run_transition(
             next.owner_instance_id = None;
             next.run.failure = None;
         }
+        RunTransition::WaitForAccount { reset_at_ms, session_id } => {
+            if *reset_at_ms <= 0 {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            }
+            next.run.waiting_reset_at_ms = Some(*reset_at_ms);
+            next.resume_session_id = Some(session_id.clone());
+            next.run.actual_isolation = None;
+            next.lease_id = None;
+            next.lease_fence = None;
+            next.owner_instance_id = None;
+            next.run.failure = None;
+        }
+        RunTransition::CooldownElapsed => {
+            if current.run.waiting_reset_at_ms.is_none_or(|reset| reset > now_ms) {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            }
+            next.run.waiting_reset_at_ms = None;
+            next.run.attempt = increment_attempt(next.run.attempt)?;
+            next.run.actual_isolation = None;
+            next.run.failure = None;
+        }
+        RunTransition::CancelRequested => {
+            next.run.waiting_reset_at_ms = None;
+            next.resume_session_id = None;
+        }
         RunTransition::Paused | RunTransition::Cancelled | RunTransition::Completed => {
             next.run.failure = None;
+            if matches!(
+                transition,
+                RunTransition::Paused | RunTransition::Cancelled | RunTransition::Completed
+            ) {
+                next.resume_session_id = None;
+            }
         }
         RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
             next.run.failure = Some(*reason);
+            if matches!(transition, RunTransition::Failed(_)) {
+                next.run.waiting_reset_at_ms = None;
+                next.resume_session_id = None;
+            }
             if matches!(transition, RunTransition::RecoveryBlocked(_))
                 && next.run.worktree_id.is_some()
             {
@@ -1516,6 +1563,9 @@ impl RunLifecycle {
         {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
+        if current.run.state == RunState::WaitingForAccount {
+            return Ok(current);
+        }
         let verdict = match observation {
             ReconcileObservation::LiveOwner => {
                 self.check_permit(&current, scope.permit.as_ref())?;
@@ -1571,7 +1621,10 @@ impl RunLifecycle {
         }
         let transition = match current.run.state {
             RunState::Cancelling => RunTransition::Cancelled,
-            RunState::Queued | RunState::Paused | RunState::RecoveryBlocked => return Ok(current),
+            RunState::Queued
+            | RunState::Paused
+            | RunState::RecoveryBlocked
+            | RunState::WaitingForAccount => return Ok(current),
             RunState::Preparing | RunState::Running | RunState::Pausing => {
                 RunTransition::Failed(RunFailure::RunnerLost)
             }
@@ -1615,7 +1668,9 @@ impl RunLifecycle {
                         self.reconcile_one(record.clone(), scope, observation, now_ms).await?
                     }
                     None => {
-                        if record.run.state == RunState::RecoveryBlocked
+                        if record.run.state == RunState::WaitingForAccount {
+                            record.clone()
+                        } else if record.run.state == RunState::RecoveryBlocked
                             && record.run.failure == Some(RunFailure::WorktreeChanged)
                         {
                             record.clone()

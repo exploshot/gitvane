@@ -457,6 +457,49 @@ async fn fixture_transition(
     Ok(next)
 }
 
+async fn insert_completed_author_run(
+    store: &store::SqlStore,
+    run_id: AgentRunId,
+    identity: AgentWorktreeIdentity,
+    created_at_ms: i64,
+    disposition: WorktreeDisposition,
+) {
+    let mut current = record(RunState::Queued, &identity.repository_id, None);
+    current.run.run_id = run_id;
+    current.run.kind = RunKind::Author;
+    current.run.created_at_ms = created_at_ms;
+    current.run.updated_at_ms = created_at_ms;
+    store.insert_agent_run(current.clone()).await.expect("queued author run inserts");
+    let transitions = [
+        RunTransition::Prepare {
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
+        RunTransition::WorktreeCreated(identity),
+        RunTransition::Started(IsolationClass::DirectProcess),
+        RunTransition::Completed,
+    ];
+    for transition in transitions {
+        let (next, step) = apply_run_transition(&current, &transition, created_at_ms)
+            .expect("legal author transition");
+        store
+            .transition_agent_run(run_id, current.run.revision, next.clone(), step)
+            .await
+            .expect("author transition persists");
+        current = next;
+    }
+    if disposition != WorktreeDisposition::Active {
+        let (next, step) =
+            apply_run_transition(&current, &RunTransition::Cleanup(disposition), created_at_ms)
+                .expect("legal author cleanup");
+        store
+            .transition_agent_run(run_id, current.run.revision, next, step)
+            .await
+            .expect("author cleanup persists");
+    }
+}
+
 #[tokio::test]
 async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
     let scratch = tempfile::tempdir().expect("scratch");
@@ -759,25 +802,25 @@ async fn completed_author_keeps_a_clean_worktree_for_pull_request_publication() 
     let repository_text = repository_path.to_str().expect("repository path");
     let worktree = git_engine::create_agent_worktree(repository_text, run_id(), worktree_id())
         .expect("agent worktree opens");
-    let mut terminal = record(
-        RunState::Completed,
-        repository_id.to_str().expect("common path"),
-        Some(worktree.canonical_path.to_str().expect("worktree path")),
-    );
-    terminal.run.kind = RunKind::Author;
-    terminal.run.disposition = WorktreeDisposition::Active;
-    terminal.worktree_admin_identity = Some(worktree.admin_identity);
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
-    store.insert_agent_run(terminal).await.expect("terminal run inserts");
+    insert_completed_author_run(
+        &store,
+        run_id(),
+        worktree.clone(),
+        FIRST_TIME,
+        WorktreeDisposition::Active,
+    )
+    .await;
     let lease = Arc::new(permit(
         &repository_id,
         worktree.canonical_path.parent().expect("run directory"),
         FIRST_FENCE,
     ));
+    let revision = store.get_agent_run(run_id()).await.expect("completed run").run.revision;
     let cleaned = fenced_lifecycle(store)
         .cleanup(
             run_id(),
-            0,
+            revision,
             RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
             RunnerStopReport::fenced_for_test(run_id(), RunAttempt::new(1)),
             NEXT_TIME,
@@ -812,24 +855,19 @@ async fn retained_author_cleanup(dirty_oldest: bool) {
         let worktree_id = WorktreeId::from_bytes([(ordinal + population) as u8; 16]);
         let worktree = git_engine::create_agent_worktree(repository_text, run_id, worktree_id)
             .expect("agent worktree opens");
-        let mut terminal = record(
-            RunState::Completed,
-            repository_id.to_str().expect("common path"),
-            Some(worktree.canonical_path.to_str().expect("worktree path")),
-        );
-        terminal.run.run_id = run_id;
-        terminal.run.worktree_id = Some(worktree_id);
-        terminal.run.kind = RunKind::Author;
-        terminal.run.disposition = if ordinal == population {
+        let disposition = if ordinal == population {
             WorktreeDisposition::Active
         } else {
             WorktreeDisposition::CleanRemovable
         };
-        terminal.run.created_at_ms = FIRST_TIME + ordinal as i64;
-        terminal.run.updated_at_ms = FIRST_TIME + ordinal as i64;
-        terminal.ended_at_ms = Some(FIRST_TIME + ordinal as i64);
-        terminal.worktree_admin_identity = Some(worktree.admin_identity);
-        store.insert_agent_run(terminal).await.expect("terminal run inserts");
+        insert_completed_author_run(
+            &store,
+            run_id,
+            worktree.clone(),
+            FIRST_TIME + ordinal as i64,
+            disposition,
+        )
+        .await;
         worktrees.push(worktree.canonical_path);
     }
     assert_eq!(worktrees.len(), population);
@@ -843,10 +881,11 @@ async fn retained_author_cleanup(dirty_oldest: bool) {
         worktrees[population - 1].parent().expect("run directory"),
         FIRST_FENCE,
     ));
+    let revision = store.get_agent_run(latest).await.expect("completed run").run.revision;
     let cleaned = fenced_lifecycle(Arc::clone(&store))
         .cleanup(
             latest,
-            0,
+            revision,
             RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
             RunnerStopReport::fenced_for_test(latest, RunAttempt::new(1)),
             NEXT_TIME + population as i64,

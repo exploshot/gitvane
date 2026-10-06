@@ -123,6 +123,27 @@ fn settlement(
 }
 
 #[tokio::test]
+async fn generated_review_prompt_passes_agent_run_input_validation() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path,
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid),
+        },
+    )
+    .await
+    .expect("review input is valid");
+    assert!(matches!(outcome, LocalAgentReviewOutcome::Available(_)));
+    assert_eq!(fake.requests.lock().expect("requests").len(), 1);
+}
+
+#[tokio::test]
 async fn accepting_one_suggestion_carries_another_to_the_new_revision() {
     let (_directory, path, record) = fixture();
     let data_directory = tempfile::tempdir().expect("data directory");

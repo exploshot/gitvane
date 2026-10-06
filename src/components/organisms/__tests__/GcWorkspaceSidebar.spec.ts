@@ -529,11 +529,45 @@ describe('GcWorkspaceSidebar Explorer', () => {
       owner: { repositoryId: REPO_PATH, worktreeId: '00000000000000000000000000000002',
         worktreePath: LINKED_PATH, runId, state: 'running' },
     }] } } }
-    commands.listAgentWorktreeOwners.mockResolvedValueOnce(owned)
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', value: { rows: [] } } })
+    commands.listAgentWorktreeOwners.mockResolvedValue(owned)
     const { pinia, wrapper } = mountSidebar(true)
     await flushPromises()
     expect(wrapper.get(ui('explorer-worktrees.toggle')).attributes('aria-expanded')).toBe('true')
+    commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: { state: 'available', value: { rows: [] } } })
+    await wrapper.get(`[data-ui="explorer-agent-run.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(useShellStore(pinia).agentRunTarget).toBeNull()
+    expect(wrapper.find(`[data-ui="explorer-agent-run.${runId}"]`).exists()).toBe(false)
+  })
+
+  it('refuses a chip reassigned to another run before the click', async () => {
+    const runId = '00000000000000000000000000000001'
+    const replacementRunId = '00000000000000000000000000000003'
+    const owned = (ownerRunId: string) => ({ status: 'ok', data: { state: 'available', value: { rows: [{
+      worktree: worktrees[1], availability: 'available',
+      owner: { repositoryId: REPO_PATH, worktreeId: '00000000000000000000000000000002',
+        worktreePath: LINKED_PATH, runId: ownerRunId, state: 'running' },
+    }] } } })
+    commands.listAgentWorktreeOwners.mockResolvedValue(owned(runId))
+    const { pinia, wrapper } = mountSidebar(true)
+    await flushPromises()
+    commands.listAgentWorktreeOwners.mockResolvedValue(owned(replacementRunId))
+    await wrapper.get(`[data-ui="explorer-agent-run.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(useShellStore(pinia).agentRunTarget).toBeNull()
+    expect(wrapper.find(`[data-ui="explorer-agent-run.${runId}"]`).exists()).toBe(false)
+  })
+
+  it('clears a chip when backend ownership becomes unavailable', async () => {
+    const runId = '00000000000000000000000000000001'
+    commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: { state: 'available', value: { rows: [{
+      worktree: worktrees[1], availability: 'available',
+      owner: { repositoryId: REPO_PATH, worktreeId: '00000000000000000000000000000002',
+        worktreePath: LINKED_PATH, runId, state: 'running' },
+    }] } } })
+    const { pinia, wrapper } = mountSidebar(true)
+    await flushPromises()
+    commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: { state: 'repositoryUnavailable', value: { repositoryPath: REPO_PATH } } })
     await wrapper.get(`[data-ui="explorer-agent-run.${runId}"]`).trigger('click')
     await flushPromises()
     expect(useShellStore(pinia).agentRunTarget).toBeNull()

@@ -353,7 +353,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     "start_agent_run",
     "analyze_dependencies",
     "compare_dependencies",
@@ -383,6 +383,9 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
     "merge_local_pull_request",
     "run_local_checks",
     "get_latest_local_check_run",
+    "start_local_agent_review",
+    "list_local_agent_reviews",
+    "settle_local_agent_suggestion",
     // see NGG-235: repo_path names the checkout the stack is submitted from.
     "preview_stack_submission",
     "confirm_stack_submission",
@@ -466,7 +469,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 87] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 103] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -490,6 +493,22 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 87] = [
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "use"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::head"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "prepare_author_worktree"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "author_artifact"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "use"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "pinned_pull_request"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "list_local_agent_reviews"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "current_pull_request"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "existing_suggestion_thread"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "carry_pending_suggestions"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "settle_local_agent_suggestion"),
     // see NGG-285
     ("../crates/workspace-runtime/src/credential_settlement.rs", "use"),
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -611,6 +630,42 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 87] = [
     ("src/local_merge_commands.rs", "unresolved_thread_count_for_merge"),
     ("src/local_merge_commands.rs", "publish_merged_projection"),
 ];
+
+#[test]
+fn local_agent_review_commands_admit_payload_repository_paths() {
+    let source = parse("src/local_agent_review_commands.rs");
+    let admission = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "admitted_path" => Some(function),
+            _ => None,
+        })
+        .expect("local review admission helper");
+    assert!(
+        EngineScan::of_block(&admission.block).calls.contains("run_repository_workdir_operation")
+    );
+    let universe = universe();
+    for command in
+        ["start_local_agent_review", "list_local_agent_reviews", "settle_local_agent_suggestion"]
+    {
+        assert!(SCOPED_TARGET_PAYLOAD_COMMANDS.contains(&command));
+        let (_, block) = universe.commands.get(command).expect("registered local review command");
+        assert!(EngineScan::of_block(block).calls.contains("admitted_path"));
+    }
+}
+
+#[test]
+fn local_review_and_author_git_sites_are_audited() {
+    let sites = scan_library().sites;
+    for entry in [
+        ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
+        ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
+    ] {
+        assert!(ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT.contains(&entry));
+        assert!(sites.contains(&(entry.0.to_owned(), entry.1.to_owned())));
+    }
+}
 
 fn crate_file(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)

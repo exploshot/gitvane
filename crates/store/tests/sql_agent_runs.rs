@@ -17,7 +17,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000083";
+const LATEST_VERSION: &str = "00000000000082";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
 const SETTLEMENT_VERSION: &str = "00000000000077";
 const INPUT_VERSION: &str = "00000000000073";
@@ -57,8 +57,11 @@ const HISTORY_BATCH_LIMIT: u32 = 2;
 const HISTORY_AGE_MS: i64 = 100;
 const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
 const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
+const ARTIFACT_MIGRATION_VERSION: &str = "00000000000081";
 const ARTIFACT_TABLE: &str = "agent_artifacts";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
+const SINGLE_ORPHAN_SCAN_BATCH: u32 = 1;
+const ARTIFACT_ID_HEX_BYTES: usize = 32;
 
 #[derive(QueryableByName)]
 struct DetachedPrincipal {
@@ -115,7 +118,7 @@ fn artifacts_migration_81_is_additive_and_reversible() {
     let run = record(36, REPOSITORY, 10);
     AgentRunRepository::insert(&mut connection, &run).expect("existing run");
     let applied = connection.run_next_migration(MIGRATIONS).expect("artifact migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), ARTIFACT_MIGRATION_VERSION);
     let after = user_table_names(&mut connection);
     assert_eq!(after.len(), before.len() + 1);
     assert!(after.iter().any(|table| table == ARTIFACT_TABLE));
@@ -124,7 +127,7 @@ fn artifacts_migration_81_is_additive_and_reversible() {
         run
     );
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("artifact rollback");
-    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(reverted.to_string(), ARTIFACT_MIGRATION_VERSION);
     assert_eq!(user_table_names(&mut connection), before);
 }
 
@@ -314,6 +317,33 @@ fn interrupted_retention_reclaims_unreferenced_artifact_file() {
             HISTORY_BATCH_LIMIT,
         ))
         .expect("recover interrupted sweep");
+    assert!(!orphan.exists());
+}
+
+#[test]
+fn orphan_scan_skips_directory_entries_before_the_single_file_batch() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    runtime
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            100,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
+        .expect("create artifact root");
+    let orphan = directory.path().join("agent-artifacts").join("d".repeat(ARTIFACT_ID_HEX_BYTES));
+    std::fs::write(&orphan, HISTORY_ARTIFACT_BYTES).expect("orphan fixture");
+    runtime
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            RECOVERY_FUTURE_MS,
+            SINGLE_ORPHAN_SCAN_BATCH,
+        ))
+        .expect("scan first file");
     assert!(!orphan.exists());
 }
 

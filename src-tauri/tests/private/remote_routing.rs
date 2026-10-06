@@ -1752,6 +1752,41 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
 }
 
 #[test]
+fn agent_history_failures_keep_their_typed_desktop_codes() {
+    let cases = [
+        ("agent_history_invalid_request", IpcErrorCode::AgentHistoryInvalidRequest),
+        ("agent_history_artifact_missing", IpcErrorCode::AgentHistoryArtifactMissing),
+        (
+            "agent_history_artifact_digest_mismatch",
+            IpcErrorCode::AgentHistoryArtifactDigestMismatch,
+        ),
+        ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
+    ];
+    for (code, expected) in cases {
+        let class = shared_errors::error_class_for_code(code).expect("known history error");
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned())
+                .expect("incarnation"),
+            id: RequestId::new(TYPED_FAILURE_REQUEST_ID).expect("request"),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).expect("grant"),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).expect("message"),
+                data: None,
+                typed: Some(Box::new(
+                    RpcTypedFailure::new(code, class).expect("typed history error"),
+                )),
+                git_exit: None,
+            },
+        };
+        assert_eq!(rpc_failure_ipc_error(failure).code, expected, "{code}");
+    }
+}
+
+#[test]
 fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
     use shared_errors::{AgentToolingRejection, Error};
     use shared_types::ipc_refusal::{IpcAgentToolingRefusal, IpcRefusal};

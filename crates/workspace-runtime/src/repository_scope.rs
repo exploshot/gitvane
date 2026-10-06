@@ -49,13 +49,10 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
 fn pin_resolved_common_directory(
     common: &Path,
     resolved: &git_engine::RepositoryMetadata,
+    file: std::fs::File,
 ) -> shared_errors::Result<std::fs::File> {
-    let (opened_identity, file) =
-        RepositoryIdentity::open_directory(common).map_err(|_| refuse_repository(common))?;
     if resolved.common() != common
         || !resolved.matches_common_directory(&file).map_err(|_| refuse_repository(common))?
-        || RepositoryIdentity::from_directory(common).map_err(|_| refuse_repository(common))?
-            != opened_identity
     {
         return Err(refuse_repository(common));
     }
@@ -227,9 +224,9 @@ impl RepositoryScope {
             .map(|common| {
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
-                let resolved = git_engine::repository_metadata(source)
+                let (resolved, file) = git_engine::repository_metadata_with_common_pin(source)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
-                let file = pin_resolved_common_directory(common, &resolved)
+                let file = pin_resolved_common_directory(common, &resolved, file)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
                 Ok(std::sync::Arc::new(file))
             })

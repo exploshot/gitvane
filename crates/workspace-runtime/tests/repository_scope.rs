@@ -250,6 +250,47 @@ fn changed_creation_token_is_refused_with_a_fresh_process_registry() {
 
 #[cfg(unix)]
 #[test]
+fn live_registry_refuses_matching_forged_disk_and_journal_tokens() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    assert!(scope.admit(&sequencer).is_ok());
+    let token = sequencer.join(SEQUENCER_CREATION_TOKEN);
+    assert_ne!(std::fs::read_to_string(&token).unwrap(), REPLACEMENT_TOKEN);
+    std::fs::write(&token, REPLACEMENT_TOKEN).unwrap();
+    let journal = source.join(".git").join(RECOVERY_DIRECTORY);
+    let entries: Vec<_> = std::fs::read_dir(journal).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let registration = entries[0].as_ref().unwrap().path();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&registration).unwrap()).unwrap();
+    value["sequencer_token"] = serde_json::json!(REPLACEMENT_TOKEN);
+    std::fs::write(&registration, serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryPathUnavailable { .. })));
+}
+
+#[cfg(unix)]
+#[test]
+fn git_resolution_returns_the_common_directory_pin_it_identified() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    git2::Repository::init(&source).unwrap();
+    let (resolved, pin) =
+        git_engine::repository_metadata_with_common_pin(source.to_str().unwrap()).unwrap();
+    assert!(resolved.matches_common_directory(&pin).unwrap());
+    let parked = root.path().join("parked-git");
+    std::fs::rename(source.join(".git"), &parked).unwrap();
+    std::fs::create_dir(source.join(".git")).unwrap();
+    let replacement = std::fs::File::open(source.join(".git")).unwrap();
+    assert!(resolved.matches_common_directory(&pin).unwrap());
+    assert!(!resolved.matches_common_directory(&replacement).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
 fn byte_identical_replacement_of_retained_sequencer_is_unavailable() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

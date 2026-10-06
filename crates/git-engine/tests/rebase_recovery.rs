@@ -26,6 +26,28 @@ const REGISTRATION_EXTENSION: &str = "json";
 const INVALID_REGISTRATION_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase/";
 const RECOVERY_REF_SUFFIXES: [&str; 2] = ["original", "result"];
+#[cfg(unix)]
+const REBASE_SOURCE: &str = include_str!("../src/rebase.rs");
+#[cfg(unix)]
+const SEQUENCER_CREATION_TOKEN: &str = ".git/.ngg-creation-token";
+
+#[cfg(unix)]
+#[test]
+fn sequencer_is_populated_and_synced_before_directory_publication() {
+    let (_, creation) = REBASE_SOURCE.split_once("fn create_sequencer_directory(").unwrap();
+    let (creation, _) = creation.split_once("fn publish_sequencer_directory(").unwrap();
+    let populate = creation.find("populate_sequencer(source, &staged_path").unwrap();
+    let verify = creation.find("read_sequencer_token(&directory)").unwrap();
+    let sync = creation.find(".sync_all()").unwrap();
+    let publish = creation.find("publish_sequencer_directory(&parent").unwrap();
+    assert!(populate < verify && verify < sync && sync < publish);
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let root = Path::new(&pause.sequencer_path);
+    assert!(root.join(SEQUENCER_MARKER).is_file());
+    assert!(root.join(SESSION).is_file());
+    assert!(root.join(SEQUENCER_CREATION_TOKEN).is_file());
+}
 
 struct Fixture {
     directory: tempfile::TempDir,

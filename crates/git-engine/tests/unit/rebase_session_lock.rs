@@ -14,15 +14,18 @@ use super::{
 };
 #[cfg(unix)]
 use super::{
-    SEQUENCER_TOKEN_DIRECTORY, SEQUENCER_TOKEN_FILE, create_sequencer_directory,
-    publish_sequencer_directory, register_sequencer_identity, sequencer_identities,
-    unregister_sequencer_identity, verify_retained_rebase_sequencer_identity,
-    write_sequencer_token,
+    SEQUENCER_TOKEN_DIRECTORY, SEQUENCER_TOKEN_FILE, publish_sequencer_directory,
+    register_sequencer_identity, sequencer_identities, unregister_sequencer_identity,
+    verify_retained_rebase_sequencer_identity, write_sequencer_token,
 };
 use shared_types::{RebaseExecution, RebasePause};
 
 #[cfg(unix)]
 const TEST_SEQUENCER_TOKEN: &str = "00112233445566778899aabbccddeeff";
+#[cfg(unix)]
+const CREATED_SEQUENCER_TOKEN: &str = "112233445566778899aabbccddeeff00";
+#[cfg(unix)]
+const CREATED_SEQUENCER_NAME: &str = "created";
 #[cfg(unix)]
 const INVALID_REGISTRATION_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 
@@ -37,13 +40,21 @@ fn open(repository: &Repository) -> File {
 }
 
 #[cfg(unix)]
+fn create_test_sequencer_directory(root: &Path) -> (PathBuf, File, String) {
+    let path = root.join(format!("{SEQUENCER_DIRECTORY_PREFIX}{CREATED_SEQUENCER_NAME}"));
+    std::fs::create_dir(&path).unwrap();
+    let descriptor = File::open(&path).unwrap();
+    (path, descriptor, CREATED_SEQUENCER_TOKEN.to_owned())
+}
+
+#[cfg(unix)]
 #[test]
 fn created_sequencer_descriptor_remains_bound_after_path_replacement() {
     let scratch = tempfile::tempdir().unwrap();
     let repository = Repository::init(scratch.path()).unwrap();
     let root = sequencer_root(&repository).unwrap();
     std::fs::create_dir(&root).unwrap();
-    let (path, descriptor, token) = create_sequencer_directory(&root).unwrap();
+    let (path, descriptor, token) = create_test_sequencer_directory(&root);
     let created = descriptor.metadata().unwrap();
     let opened = std::fs::metadata(&path).unwrap();
     assert_eq!((created.dev(), created.ino()), (opened.dev(), opened.ino()));
@@ -109,7 +120,7 @@ fn changed_creation_token_returns_typed_invalid_registration() {
     let repository = Repository::init(scratch.path()).unwrap();
     let root = sequencer_root(&repository).unwrap();
     std::fs::create_dir(&root).unwrap();
-    let (path, descriptor, token) = create_sequencer_directory(&root).unwrap();
+    let (path, descriptor, token) = create_test_sequencer_directory(&root);
     assert_ne!(token, TEST_SEQUENCER_TOKEN);
     std::fs::create_dir(path.join(SEQUENCER_TOKEN_DIRECTORY)).unwrap();
     write_sequencer_token(&descriptor, &token).unwrap();

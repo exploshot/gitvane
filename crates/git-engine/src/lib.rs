@@ -202,6 +202,8 @@ pub use remotes::{
     push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
     remote_credential_identity, remove_remote, rename_remote, show_remote, ssh_login_user,
 };
+#[cfg(unix)]
+pub use repository::repository_metadata_with_common_pin;
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
     repository_identity, repository_metadata, status_relative_paths, with_repository_binding,

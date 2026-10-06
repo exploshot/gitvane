@@ -133,6 +133,21 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['agents/run_output'],
         )
 
+    def test_daemon_worker_binding_inventory_matches_source(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/daemon-binding/tests/worker_binding.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), 30)
+        self.assertIn(('daemon-binding', 'worker_binding', 30), module.ADDITIONAL_TESTS)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['daemon-binding/worker_binding'],
+        )
+
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
@@ -147,6 +162,9 @@ class LanePopulationTests(unittest.TestCase):
                 ('agents', 'process', 33),
                 ('agents', 'cli_driver', 25),
                 ('agents', 'run_output', 8),
+                ('daemon-binding', 'worker_binding', 30),
+                ('gitvane-daemon', 'daemon_unit', 29),
+                ('gitvane-daemon', 'owned_process', 17),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
@@ -185,6 +203,42 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 
+    def test_daemon_unit_inventory_matches_its_included_tests(self):
+        root = Path(__file__).resolve().parents[3]
+        target = root / 'crates/daemon/tests/daemon_unit.rs'
+        modules = re.findall(r'/tests/unit/([a-z_]+)\.rs', target.read_text())
+        self.assertEqual(len(modules), 6)
+        names = [
+            name
+            for module_name in modules
+            for name in re.findall(
+                r'#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)',
+                (target.parent / 'unit' / f'{module_name}.rs').read_text(),
+            )
+        ]
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), 29)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-daemon/daemon_unit'],
+        )
+
+    def test_owned_process_inventory_excludes_deferred_worker_lifecycle(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/daemon/tests/owned_process.rs'
+        body = source.read_text()
+        names = re.findall(
+            r'#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)', body,
+        )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertNotIn('#[ignore', body)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-daemon/owned_process'],
+        )
+
     def test_consolidated_population_uses_only_the_approved_targets(self):
         package, _, features, _ = module.FEATURE_TESTS
         identities = set(module.CONSOLIDATED_TESTS)
@@ -193,7 +247,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 18)
+        self.assertEqual(discovered.call_count, 21)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('git-engine', 'git_engine_integration', 1956),

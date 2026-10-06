@@ -1,3 +1,5 @@
+#[cfg(not(feature = "test-support"))]
+use agents::microvm::session::MicroVmWorkerBackend;
 use agents::{
     ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,
     WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
@@ -88,7 +90,6 @@ const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
 const WATCH_RETRY_HEALTHY_INTERVAL: Duration = Duration::from_secs(30);
-const WORKER_PROFILE_REFUSED: &str = "remote worker profile is not configured";
 const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
 const WORKER_FAILED: &str = "remote worker did not drain cleanly";
 const WORKER_SEQUENCE_EXHAUSTED: &str = "remote worker output sequence is exhausted";
@@ -183,6 +184,32 @@ struct WorkerEntry {
     grant: RemoteGrantId,
     process: Arc<WorkerExecution>,
     activation: Option<oneshot::Sender<()>>,
+    teardown: Arc<WorkerTeardown>,
+}
+
+struct WorkerTeardown {
+    result: Mutex<Option<Result<()>>>,
+    notified: Notify,
+}
+
+impl WorkerTeardown {
+    async fn wait(&self) -> Result<()> {
+        loop {
+            let notified = self.notified.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(result) = cleanup_lock(&self.result)?.as_ref() {
+                return result.clone();
+            }
+            notified.await;
+        }
+    }
+
+    fn complete(&self, result: Result<()>) -> Result<()> {
+        *cleanup_lock(&self.result)? = Some(result);
+        self.notified.notify_waiters();
+        Ok(())
+    }
 }
 
 pub struct WorkerHost {
@@ -207,12 +234,38 @@ impl WorkerHost {
             listed.push(profile);
         }
         let profiles = WorkerProfileList::try_from(listed)?;
-        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend: None })
+        #[cfg(feature = "test-support")]
+        let backend = None;
+        #[cfg(not(feature = "test-support"))]
+        let backend =
+            Some(Arc::new(MicroVmWorkerBackend::unavailable()) as Arc<dyn ContainedWorkerBackend>);
+        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend })
     }
 
     pub fn with_contained_backend(mut self, backend: Arc<dyn ContainedWorkerBackend>) -> Self {
         self.backend = Some(backend);
         self
+    }
+
+    fn supported_profiles(&self) -> Result<WorkerProfileList> {
+        let Some(backend) = &self.backend else { return Ok(self.profiles.clone()) };
+        let mut profiles = Vec::new();
+        for profile in self.profiles.profiles() {
+            let process =
+                self.processes.get(&profile.profile_id).ok_or_else(guest_profile_unavailable)?;
+            let task = GuestTask::new(WorkerProcessLaunch {
+                profile: Arc::clone(process),
+                input: None,
+                limits: self.limits,
+            })
+            .map_err(worker_error)?;
+            match backend.preflight(&task) {
+                Ok(()) => profiles.push(profile.clone()),
+                Err(WorkerError::Operation(Error::MicroVmRefused { .. })) => {}
+                Err(error) => return Err(worker_error(error)),
+            }
+        }
+        WorkerProfileList::try_from(profiles)
     }
 }
 
@@ -254,6 +307,7 @@ struct Forwarder {
     activation: oneshot::Receiver<()>,
     _registration: WorkerRegistration,
     repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
+    teardown: Arc<WorkerTeardown>,
 }
 
 enum WorkerExecution {
@@ -823,10 +877,20 @@ impl DaemonReadBinding {
             grant.revoked.request();
             grant
         };
-        let workers = cancel_workers(&session, Some(grant_id));
+        let workers = cancel_grant_workers(&session, grant_id)?;
         self.fence_history_owners(owner.key());
         grant.drain().await;
-        workers?;
+        let mut teardown_error = None;
+        for worker in workers {
+            if let Err(error) = worker.wait().await
+                && teardown_error.is_none()
+            {
+                teardown_error = Some(error);
+            }
+        }
+        if let Some(error) = teardown_error {
+            return Err(error);
+        }
         Ok(true)
     }
 
@@ -1002,7 +1066,7 @@ impl DaemonReadBinding {
         match operation {
             WorkerControlOperation::ListProfiles {} => {
                 let profiles = match &self.workers {
-                    Some(host) => host.profiles.clone(),
+                    Some(host) => host.supported_profiles()?,
                     None => WorkerProfileList::try_from(Vec::new())?,
                 };
                 Ok(WorkerControlResult::ProfilesListed { profiles })
@@ -1023,14 +1087,9 @@ impl DaemonReadBinding {
         input: WorkerTaskInput,
     ) -> Result<RemoteLeaseId> {
         let LaunchAuthority { bound, session_id, grant_id, key, stop } = authority;
-        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
-        let worktree = gate.admit_worktree(bound.admission())?;
-        let host = self.workers.as_ref().ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
-        let profile = host
-            .processes
-            .get(profile_id)
-            .cloned()
-            .ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
+        let host = self.workers.as_ref().ok_or_else(guest_profile_unavailable)?;
+        let profile =
+            host.processes.get(profile_id).cloned().ok_or_else(guest_profile_unavailable)?;
         let backend = host.backend.as_ref().cloned();
         if backend.is_none() && !cfg!(feature = "test-support") {
             return Err(missing_worker_vm());
@@ -1047,6 +1106,8 @@ impl DaemonReadBinding {
         } else {
             None
         };
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let worktree = gate.admit_worktree(bound.admission())?;
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
         let owner = worker_owner(&bound.session, &grant_id);
@@ -1100,6 +1161,8 @@ impl DaemonReadBinding {
         };
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let process = Arc::new(process);
+        let teardown =
+            Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
         let (activate, activation) = oneshot::channel();
         let stream = match &lease {
             Ok(lease) => Some(FrameStream {
@@ -1120,6 +1183,7 @@ impl DaemonReadBinding {
                 grant: grant_id.clone(),
                 process: Arc::clone(&process),
                 activation: stream.as_ref().map(|_| activate),
+                teardown: Arc::clone(&teardown),
             },
         );
         let readiness = Arc::clone(&process);
@@ -1136,6 +1200,7 @@ impl DaemonReadBinding {
             activation,
             _registration: WorkerRegistration::new(Arc::clone(&self.lifecycle)),
             repository_leases: Arc::clone(&self.worker_repository_leases),
+            teardown,
         };
         let lifecycle = Arc::clone(&self.lifecycle);
         runtime.spawn(forward(forwarder, lifecycle));
@@ -1230,7 +1295,7 @@ fn fence_worker_if_lease_revoked(
     repository_lease: &RepositoryLeaseHold,
     leases: &LeaseService,
     process: &WorkerExecution,
-) -> Result<()> {
+) -> Result<bool> {
     let inspection: Result<bool> = (|| {
         let current = inspect_repository_lease(Arc::clone(scope), bound.admission())?;
         let shared_active = current.is_some_and(|view| {
@@ -1246,7 +1311,7 @@ fn fence_worker_if_lease_revoked(
         }
         process.cancel();
     }
-    inspection.map(|_| ())
+    inspection
 }
 
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
@@ -1263,6 +1328,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         activation,
         _registration,
         repository_leases,
+        teardown,
     } = forwarder;
     let sink = bound.session.worker_output.clone();
     if activation.await.is_err() {
@@ -1301,11 +1367,20 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             loop {
                 tokio::select! {
                     biased;
+                    _ = bound.revoked() => {
+                        process.cancel();
+                        break Ok(());
+                    }
                     _ = lease_check.tick() => {
-                        if let Err(error) = fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process)
-                            && fence_error.is_none()
-                        {
-                            fence_error = Some(error);
+                        match fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process) {
+                            Ok(true) => {},
+                            Ok(false) => break Ok(()),
+                            Err(error) => {
+                                if fence_error.is_none() {
+                                    fence_error = Some(error);
+                                }
+                                break Ok(());
+                            }
                         }
                     }
                     result = &mut sending => break result,
@@ -1326,6 +1401,16 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         }
     }
     let waited = process.wait().await;
+    let missing_terminal = terminal.is_none();
+    if missing_terminal {
+        let outcome = match &waited {
+            Err(error) if agents::cancellation_refusal(&error.error) => {
+                shared_types::remote_workers::WorkerOutcome::Fenced {}
+            }
+            _ => shared_types::remote_workers::WorkerOutcome::LaunchFailed {},
+        };
+        terminal = Some(WorkerOutputUpdate::Finished { outcome });
+    }
     let released = finish_worker_repository_lease(
         &repository_leases,
         repository_lease,
@@ -1333,15 +1418,18 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         &scope,
         &bound,
     );
-    let failed = fence_error.is_some()
-        || worker_completion_failed(terminal.as_ref(), &waited)
-        || repository_lease_release_failed(&released);
-    if let Some(error) = fence_error {
+    let missing_terminal_failed = missing_terminal
+        && !matches!(&waited, Err(error) if agents::cancellation_refusal(&error.error));
+    let completion_failed = worker_completion_failed(terminal.as_ref(), &waited);
+    let release_failed = repository_lease_release_failed(&released);
+    let failed =
+        fence_error.is_some() || missing_terminal_failed || completion_failed || release_failed;
+    if let Some(error) = &fence_error {
         eprintln!("remote worker lease inspection: {error}");
         match cleanup_lock(&lifecycle.worker_failure_reason) {
             Ok(mut reason) => {
                 if reason.is_none() {
-                    *reason = Some(error);
+                    *reason = Some(error.clone());
                 }
             }
             Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
@@ -1350,11 +1438,30 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     if let Err(error) = &waited {
         eprintln!("remote worker completion: {error}");
     }
-    if let Err(error) = released {
+    if let Err(error) = &released {
         eprintln!("remote worker repository lease completion: {error}");
     }
     if failed {
         lifecycle.worker_failed.store(true, Ordering::Release);
+    }
+    let teardown_result = if let Some(error) = fence_error {
+        Err(error)
+    } else if completion_failed {
+        match waited {
+            Err(error) if !agents::cancellation_refusal(&error.error) => {
+                Err(worker_error(error.error))
+            }
+            _ => Err(refusal(WORKER_FAILED)),
+        }
+    } else if release_failed {
+        released
+    } else if missing_terminal_failed {
+        Err(refusal(WORKER_FAILED))
+    } else {
+        Ok(())
+    };
+    if teardown.complete(teardown_result).is_err() {
+        lifecycle.cleanup_failed.store(true, Ordering::Release);
     }
     let receipt = slot_release(Arc::clone(&bound.session), key, grant_id.clone());
     match (stream.as_mut(), terminal) {
@@ -1390,7 +1497,7 @@ fn finish_worker_repository_lease(
                 Arc::clone(&admission),
                 &repository_lease.view().lease_id,
             )?;
-            return Ok(true);
+            return Err(Error::RepositoryLeaseStateUnavailable);
         }
         let broken = inspect_repository_lease(Arc::clone(scope), Arc::clone(&admission))?
             .is_some_and(|view| {
@@ -1485,6 +1592,20 @@ fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) -> Result<()
     Ok(())
 }
 
+fn cancel_grant_workers(
+    session: &Session,
+    grant: &RemoteGrantId,
+) -> Result<Vec<Arc<WorkerTeardown>>> {
+    let mut workers = cleanup_lock(&session.workers)?;
+    let mut teardown = Vec::new();
+    for entry in workers.values_mut().filter(|entry| &entry.grant == grant) {
+        entry.activation = None;
+        entry.process.cancel();
+        teardown.push(Arc::clone(&entry.teardown));
+    }
+    Ok(teardown)
+}
+
 // see NGG-243
 fn worker_owner(session: &Session, grant: &RemoteGrantId) -> String {
     format!(
@@ -1516,6 +1637,13 @@ fn missing_worker_vm() -> Error {
     Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::InsufficientIsolation,
+    }
+}
+
+fn guest_profile_unavailable() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
     }
 }
 

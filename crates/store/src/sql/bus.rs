@@ -1136,8 +1136,8 @@ fn load_bus_page(
         .bind::<Text, _>(recipient_id)
         .bind::<BigInt, _>(after_seq)
         .bind::<Integer, _>(i32::from(held_only))
-        .bind::<Text, _>(GUI_PRINCIPAL_ID)
         .bind::<Integer, _>(i32::from(held_only))
+        .bind::<Text, _>(GUI_PRINCIPAL_ID)
         .bind::<BigInt, _>(i64::from(limit))
         .load::<PageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;

@@ -29,6 +29,7 @@ import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { useAgentBusStore } from '@/stores/agentBus'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -41,6 +42,7 @@ useLocalCloneWindow()
 useCredentialWarnings()
 useSessionPersistence()
 usePullRequestInboxAutoRefresh()
+const agentBus = useAgentBusStore()
 const dependencyInsights = useDependencyInsightsStore()
 dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
@@ -102,13 +104,17 @@ onMounted(async () => {
 
 onMounted(async () => {
   if (!isTauri()) return
-  const stop = await getCurrentWindow().onCloseRequested(() => { void flushWorktreeViewPatchesOnClose() })
+  const stop = await getCurrentWindow().onCloseRequested(() => {
+    agentBus.stop()
+    void flushWorktreeViewPatchesOnClose()
+  })
   if (mounted) stopCloseRequest = stop
   else stop()
 })
 
 onBeforeUnmount(() => {
   dependencyInsights.stopCorpusEvents()
+  agentBus.stop()
   mounted = false
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('contextmenu', onContextMenu)

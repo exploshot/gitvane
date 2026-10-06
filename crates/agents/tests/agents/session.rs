@@ -1720,6 +1720,34 @@ struct FakeGateway {
     log: Log,
 }
 
+struct PendingGateway {
+    started: Arc<Notify>,
+}
+
+impl SessionGateway for PendingGateway {
+    fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
+        Ok(b"pending capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        let started = Arc::clone(&self.started);
+        Box::pin(async move {
+            started.notify_one();
+            std::future::pending::<Result<GatewayEgressOutcome>>().await
+        })
+    }
+}
+
 impl SessionGateway for FakeGateway {
     fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
         self.log.lock().expect("log").push("issue");
@@ -3447,6 +3475,40 @@ async fn fake_vsock_egress_request_emits_denial_on_run_stream() {
         event,
         SessionEvent::EgressDenied { reason: EgressDenyReason::InvalidRequest, .. }
     ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"pending capability",
+        "account_id": "101",
+        "url": "https://api.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let fixture =
+        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), vec![payload]);
+    let started = Arc::new(Notify::new());
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(PendingGateway { started: Arc::clone(&started) }),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let exit_notify = Arc::clone(&fixture.exit_notify);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    tokio::time::timeout(Duration::from_secs(2), started.notified()).await.expect("egress started");
+    early_exit.store(true, Ordering::Release);
+    exit_notify.notify_one();
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

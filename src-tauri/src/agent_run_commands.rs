@@ -3,7 +3,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use agents::microvm::session::MicroVmRunner;
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
@@ -48,14 +48,7 @@ pub fn initialize(
     let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {
         match MicroVmBundle::locate(resource_dir, app_data_dir).and_then(|bundle| {
-            let profiles = store::list_provider_profiles(&store)?;
-            if !profiles.unavailable.is_empty() {
-                return Err(Error::MicroVmRefused {
-                    stage: MicroVmStage::Egress,
-                    reason: MicroVmRefusal::EgressDenied,
-                });
-            }
-            let gateway = ProviderSessionGateway::configured(&profiles.profiles)?;
+            let gateway = ProviderSessionGateway::configured(Arc::clone(&store));
             bundle.runner(store, Arc::new(gateway))
         }) {
             Ok(runner) => {

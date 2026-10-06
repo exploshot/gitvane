@@ -21,11 +21,11 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 68),
     'git-engine': ('git_engine_integration', 1956),
-    'agents': ('agents_integration', 153),
+    'agents': ('agents_integration', 154),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 746),
     'ngg': ('ngg_integration', 453),
-    'providers': ('providers_integration', 762),
+    'providers': ('providers_integration', 763),
     'shared-errors': ('shared_errors_integration', 21),
     'shared-types': ('shared_types_integration', 372),
     'workspace-runtime': ('workspace_runtime_integration', 454),
@@ -41,8 +41,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 17),
 )
-TOOLS_CI_TEST_COUNT = 200
-TOOLS_CI_TEST_DIGEST = 'f88c1076dbf20f7f368895804b3d493df5cb34e62cb0cc6f73be0cf8b88c1114'
+TOOLS_CI_TEST_COUNT = 201
+TOOLS_CI_TEST_DIGEST = '9ece62034d8976f38efcdac66947442e346c88bab83c6322df9aea752a003caf'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -64,7 +64,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '033d02f3fa1d3d53f96d60a83b379b799323814fe6a50c71aa82ff43a69fb809',
     'git-engine': '6a19c1bae1787b1637869c17e1570ea70745ca17e19b002413e07762fabb3ec4',
-    'agents': '1b5fe1af04c9c212d495fa994e920369924f8aecd4c8b18182f5efed7f7be0aa',
+    'agents': 'ba7fdd29ad814cbabd9a003137280221b38296d49f5692d56eed0e8abbd13c95',
     'ngg': '917c7cd571ec394a1ad0e94479b1850b8a94afd9fae67090fb2149a1f9f9613d',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
@@ -76,7 +76,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': '4f682ad7b013016918ca03c331ea6faaa192b7faa6043a26d6653cf1a4416c6c',
     'gitvane-daemon/owned_process': '6de7abf104108415b8a2c14115d2095900353cccae96269e733541439212d8d1',
     'store': '1bf8cf065fc9d5fb31bc432cfe202f9d199df8f4c120e69aa87109c9c28a2070',
-    'providers': 'c1ac96df93bbd0dd59248eefdf449b0910de6e4bb179ec21fa4b0726d00c376b',
+    'providers': 'cbb70ea24a989d2614ed17df9cfe1c6a0e59fb61b6d05e9e7ab893336756bdca',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',
     'shared-types': 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c',
     'workspace-runtime': '14020443f9474c469667bf6fd761e4122f70d572badf72250b66144baa64a921',

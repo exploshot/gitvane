@@ -9,7 +9,6 @@ use providers::egress::{
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{EgressDenyReason, EgressHost};
-use shared_types::provider::ProviderProfile;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -21,12 +20,18 @@ struct SessionCapability {
     nonce: [u8; SESSION_NONCE_BYTES],
     revision: u64,
     revoked: bool,
+    egress: Arc<SessionEgress>,
+}
+
+struct SessionEgress {
+    service: EgressService,
+    credentials: Arc<dyn CredentialAttachment>,
 }
 
 pub struct ProviderSessionGateway {
     sessions: Mutex<HashMap<MicroVmSessionId, SessionCapability>>,
-    service: EgressService,
-    credentials: Arc<dyn CredentialAttachment>,
+    default_egress: Arc<SessionEgress>,
+    profile_store: Option<Arc<store::SqlStore>>,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 }
@@ -41,14 +46,10 @@ impl ProviderSessionGateway {
         )
     }
 
-    pub fn configured(profiles: &[ProviderProfile]) -> Result<Self> {
-        let (policy, credentials) = ProfileCredentials::from_profiles(profiles)?;
-        Ok(Self::with_components(
-            policy,
-            Arc::new(credentials),
-            Arc::new(SystemResolver),
-            Arc::new(PinnedHttpsTransport),
-        ))
+    pub fn configured(store: Arc<store::SqlStore>) -> Self {
+        let mut gateway = Self::new();
+        gateway.profile_store = Some(store);
+        gateway
     }
 
     pub fn with_components(
@@ -59,8 +60,11 @@ impl ProviderSessionGateway {
     ) -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
-            service: EgressService::new(policy),
-            credentials,
+            default_egress: Arc::new(SessionEgress {
+                service: EgressService::new(policy),
+                credentials,
+            }),
+            profile_store: None,
             resolver,
             transport,
         }
@@ -96,6 +100,20 @@ impl SessionGateway for ProviderSessionGateway {
         if revision == 0 {
             return Err(denied());
         }
+        let egress = match &self.profile_store {
+            Some(store) => {
+                let profiles = store::list_provider_profiles(store)?;
+                if !profiles.unavailable.is_empty() {
+                    return Err(denied());
+                }
+                let (policy, credentials) = ProfileCredentials::from_profiles(&profiles.profiles)?;
+                Arc::new(SessionEgress {
+                    service: EgressService::new(policy),
+                    credentials: Arc::new(credentials),
+                })
+            }
+            None => Arc::clone(&self.default_egress),
+        };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         if sessions.contains_key(session) {
             return Err(denied());
@@ -105,7 +123,7 @@ impl SessionGateway for ProviderSessionGateway {
         let bytes = capability.as_bytes().to_vec();
         sessions.insert(
             session.clone(),
-            SessionCapability { gateway, nonce, revision, revoked: false },
+            SessionCapability { gateway, nonce, revision, revoked: false, egress },
         );
         Ok(bytes)
     }
@@ -142,15 +160,19 @@ impl SessionGateway for ProviderSessionGateway {
                 GatewayEgressMethod::Get => EgressMethod::Get,
                 GatewayEgressMethod::Post => EgressMethod::Post,
             };
-            let exchange = self
+            let egress = {
+                let sessions = self.sessions.lock().map_err(|_| denied())?;
+                Arc::clone(&sessions.get(&session).ok_or_else(denied)?.egress)
+            };
+            let exchange = egress
                 .service
                 .execute(
                     session,
-                    EgressRequest { url: request.url, method },
+                    EgressRequest { url: request.url, method, account_id: request.account_id },
                     &request.body,
                     self.resolver.as_ref(),
                     self.transport.as_ref(),
-                    self.credentials.as_ref(),
+                    egress.credentials.as_ref(),
                 )
                 .await?;
             let decisions = exchange

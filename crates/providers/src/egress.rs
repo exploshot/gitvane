@@ -156,6 +156,7 @@ impl EgressPolicy {
 pub struct EgressRequest {
     pub url: String,
     pub method: EgressMethod,
+    pub account_id: String,
 }
 
 pub struct EgressResponse {
@@ -241,13 +242,23 @@ pub struct EgressExchange {
 }
 
 pub trait CredentialAttachment: Send + Sync {
-    fn authorization(&self, host: &str, url: &Url) -> Result<Option<(HeaderName, HeaderValue)>>;
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>>;
 }
 
 pub struct NoCredentials;
 
 impl CredentialAttachment for NoCredentials {
-    fn authorization(&self, _host: &str, _url: &Url) -> Result<Option<(HeaderName, HeaderValue)>> {
+    fn authorization(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
         Ok(None)
     }
 }
@@ -272,7 +283,6 @@ impl ProfileCredentials {
             if api.port() != HTTPS_PORT
                 || profile.proxy.is_some()
                 || profile.trusted_root_pem.is_some()
-                || entries.iter().any(|entry: &ProfileCredential| entry.host == api.host())
             {
                 return Err(refused());
             }
@@ -285,7 +295,15 @@ impl ProfileCredentials {
                 ),
                 AccountId::new(&profile.account.account_id)?,
             );
-            hosts.push(AllowedHost::new(api.host(), vec![EgressMethod::Get])?);
+            if entries.iter().any(|entry: &ProfileCredential| {
+                entry.host == api.host()
+                    && entry.scope.account().as_str() == scope.account().as_str()
+            }) {
+                return Err(refused());
+            }
+            if !hosts.iter().any(|allowed: &AllowedHost| allowed.host() == api.host()) {
+                hosts.push(AllowedHost::new(api.host(), vec![EgressMethod::Get])?);
+            }
             entries.push(ProfileCredential {
                 host: api.host().to_owned(),
                 scope,
@@ -297,8 +315,17 @@ impl ProfileCredentials {
 }
 
 impl CredentialAttachment for ProfileCredentials {
-    fn authorization(&self, host: &str, url: &Url) -> Result<Option<(HeaderName, HeaderValue)>> {
-        let entry = self.entries.iter().find(|entry| entry.host == host).ok_or_else(refused)?;
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.host == host && entry.scope.account().as_str() == account_id)
+            .ok_or_else(refused)?;
         let token = match entry.token_kind {
             ProviderTokenKind::PersonalAccess => OsApiCredentialStore.load(&entry.scope)?,
             ProviderTokenKind::OAuth => {
@@ -421,16 +448,17 @@ impl EgressService {
                 proxy.authorize_redirect(session, nonce, &request, resolver)?
             };
             let url = Url::parse(&request.url).map_err(|_| refused())?;
-            let authorization = match credentials.authorization(pinned.tls_host(), &url) {
-                Ok(value) => value,
-                Err(_) => {
-                    proxy.record(
-                        pinned.tls_host(),
-                        EgressDecision::Refused(EgressRefusal::CredentialUnavailable),
-                    );
-                    return Err(refused());
-                }
-            };
+            let authorization =
+                match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        proxy.record(
+                            pinned.tls_host(),
+                            EgressDecision::Refused(EgressRefusal::CredentialUnavailable),
+                        );
+                        return Err(refused());
+                    }
+                };
             proxy.connect(&pinned, resolver, &ApprovedConnector)?;
             let reply = match transport.exchange(&pinned, &request, body, authorization).await {
                 Ok(reply) => reply,

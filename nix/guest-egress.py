@@ -3,6 +3,7 @@ import os
 import socket
 import struct
 import sys
+import time
 
 PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
@@ -13,11 +14,18 @@ CONTROL_CHANNEL = 4
 PROTOCOL_VERSION = 1
 STATUS_BYTES = 2
 MAX_BODY = 16384
+CLIENT_TIMEOUT_SECONDS = 2
+HOST_TIMEOUT_SECONDS = 25
 
 
-def exact(stream, length):
+def exact(stream, length, deadline=None):
     result = bytearray()
     while len(result) < length:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("egress client deadline elapsed")
+            stream.settimeout(remaining)
         chunk = stream.recv(length - len(result))
         if not chunk:
             raise ValueError("egress channel closed")
@@ -25,15 +33,43 @@ def exact(stream, length):
     return bytes(result)
 
 
-def read_message(stream):
-    length = struct.unpack(">I", exact(stream, 4))[0]
+def read_message(stream, deadline=None):
+    length = struct.unpack(">I", exact(stream, 4, deadline))[0]
     if length > MAX_PAYLOAD + HEADER_BYTES:
         raise ValueError("egress frame too large")
-    return exact(stream, length)
+    return exact(stream, length, deadline)
 
 
 def write_message(stream, payload):
     stream.sendall(struct.pack(">I", len(payload)) + payload)
+
+
+def serve_client(client, host, identity, capability, sequence):
+    client.settimeout(CLIENT_TIMEOUT_SECONDS)
+    try:
+        request = json.loads(read_message(client, time.monotonic() + CLIENT_TIMEOUT_SECONDS))
+        if not isinstance(request, dict) or set(request) != {"account_id", "url", "method", "body"}:
+            raise ValueError("invalid egress request")
+        request["capability"] = capability
+        encoded = json.dumps(request, separators=(",", ":")).encode()
+        if len(encoded) > MAX_PAYLOAD:
+            raise ValueError("egress request too large")
+    except (OSError, ValueError, json.JSONDecodeError):
+        return sequence
+    sequence += 1
+    frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + identity
+    frame += struct.pack(">Q", sequence) + encoded
+    write_message(host, frame)
+    reply = read_message(host)
+    if len(reply) < HEADER_BYTES + STATUS_BYTES:
+        raise ValueError("invalid egress response")
+    if reply[:2] != bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) or reply[2:66] != identity:
+        raise ValueError("invalid egress response")
+    try:
+        write_message(client, reply[HEADER_BYTES:])
+    except OSError:
+        pass
+    return sequence
 
 
 def serve():
@@ -47,6 +83,7 @@ def serve():
             os.chmod(SOCKET_PATH, 0o600)
             local.listen(8)
             with listener.accept()[0] as host:
+                host.settimeout(HOST_TIMEOUT_SECONDS)
                 bootstrap = read_message(host)
                 if len(bootstrap) < HEADER_BYTES:
                     raise ValueError("invalid egress bootstrap")
@@ -57,39 +94,25 @@ def serve():
                 sequence = 0
                 while True:
                     with local.accept()[0] as client:
-                        request = json.loads(read_message(client))
-                        if not isinstance(request, dict) or set(request) != {"url", "method", "body"}:
-                            raise ValueError("invalid egress request")
-                        request["capability"] = capability
-                        encoded = json.dumps(request, separators=(",", ":")).encode()
-                        if len(encoded) > MAX_PAYLOAD:
-                            raise ValueError("egress request too large")
-                        sequence += 1
-                        frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + identity
-                        frame += struct.pack(">Q", sequence) + encoded
-                        write_message(host, frame)
-                        reply = read_message(host)
-                        if len(reply) < HEADER_BYTES + STATUS_BYTES:
-                            raise ValueError("invalid egress response")
-                        if reply[:2] != bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) or reply[2:66] != identity:
-                            raise ValueError("invalid egress response")
-                        write_message(client, reply[HEADER_BYTES:])
+                        sequence = serve_client(client, host, identity, capability, sequence)
 
 
 def request():
-    if len(sys.argv) != 4 or sys.argv[2] not in ("GET", "POST"):
+    if len(sys.argv) != 5 or sys.argv[3] not in ("GET", "POST"):
         return 2
-    body = b"" if sys.argv[2] == "GET" else sys.stdin.buffer.read(MAX_BODY + 1)
+    body = b"" if sys.argv[3] == "GET" else sys.stdin.buffer.read(MAX_BODY + 1)
     if len(body) > MAX_BODY:
         return 2
     payload = json.dumps({
-        "url": sys.argv[3],
-        "method": sys.argv[2],
+        "account_id": sys.argv[2],
+        "url": sys.argv[4],
+        "method": sys.argv[3],
         "body": list(body),
     }, separators=(",", ":")).encode()
     if len(payload) > MAX_PAYLOAD:
         return 2
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+        channel.settimeout(HOST_TIMEOUT_SECONDS)
         channel.connect(SOCKET_PATH)
         write_message(channel, payload)
         reply = read_message(channel)

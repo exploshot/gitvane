@@ -74,6 +74,8 @@ const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
 const CONTROL_HELLO: &[u8] = b"hello";
@@ -897,6 +899,7 @@ pub struct GatewayEgressRequest {
     pub capability: Vec<u8>,
     pub url: String,
     pub method: GatewayEgressMethod,
+    pub account_id: String,
     pub body: Vec<u8>,
 }
 
@@ -1836,15 +1839,61 @@ impl SessionInner {
 async fn monitor(inner: Arc<SessionInner>) {
     let deadline = inner.services.clock.now() + inner.limits.runtime;
     let mut stopped = inner.stopped_tx.subscribe();
+    let mut requests = tokio::task::JoinSet::new();
+    let mut worktree_check = tokio::time::interval_at(
+        tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL,
+        WORKTREE_CHECK_INTERVAL,
+    );
     let _outcome = loop {
         if *stopped.borrow() {
             return;
         }
         tokio::select! {
+            biased;
             exit = inner.backend.wait() => break exit,
+            changed = stopped.changed() => {
+                if changed.is_ok() && *stopped.borrow() { return; }
+                break Err(failed(MicroVmStage::Stop, &inner.description.session_id));
+            }
+            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+                break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+            }
+            _ = worktree_check.tick() => {
+                let checked = lock(&inner.share, &inner.description.session_id)
+                    .and_then(|share| share.as_ref().ok_or_else(|| {
+                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
+                    })?.revalidate());
+                if let Err(error) = checked { break Err(error); }
+            }
+            result = requests.join_next(), if !requests.is_empty() => {
+                match result {
+                    Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                }
+            }
             frame = inner.services.transport.next() => {
                 let result = match frame {
-                    Ok(frame) if frame.channel() == GuestChannel::Egress => accept_egress(&inner, frame).await,
+                    Ok(frame) if frame.channel() == GuestChannel::Egress => {
+                        if requests.len() >= MAX_PENDING_EGRESS_REQUESTS {
+                            Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))
+                        } else {
+                            let validation = lock(&inner.event_lock, &inner.description.session_id)
+                                .and_then(|_guard| {
+                                    lock(&inner.validator, &inner.description.session_id)?
+                                        .accept(&frame)
+                                });
+                            if validation.is_ok() {
+                                let request_inner = Arc::clone(&inner);
+                                requests.spawn(async move {
+                                    tokio::time::timeout(EGRESS_REQUEST_TIMEOUT, accept_egress(&request_inner, frame))
+                                        .await
+                                        .map_err(|_| failed(MicroVmStage::Egress, &request_inner.description.session_id))?
+                                });
+                            }
+                            validation
+                        }
+                    }
                     Ok(frame) => accept_output(&inner, frame),
                     Err(error) => Err(error),
                 };
@@ -1854,20 +1903,6 @@ async fn monitor(inner: Arc<SessionInner>) {
                 }
             }
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
-            changed = stopped.changed() => {
-                if changed.is_ok() && *stopped.borrow() { return; }
-                break Err(failed(MicroVmStage::Stop, &inner.description.session_id));
-            }
-            _ = tokio::time::sleep(WORKTREE_CHECK_INTERVAL) => {
-                let checked = lock(&inner.share, &inner.description.session_id)
-                    .and_then(|share| share.as_ref().ok_or_else(|| {
-                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
-                    })?.revalidate());
-                if let Err(error) = checked { break Err(error); }
-            }
-            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
-                break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
-            }
         }
     };
     let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
@@ -1885,10 +1920,6 @@ async fn monitor(inner: Arc<SessionInner>) {
 }
 
 async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<()> {
-    {
-        let _guard = lock(&inner.event_lock, &inner.description.session_id)?;
-        lock(&inner.validator, &inner.description.session_id)?.accept(&frame)?;
-    }
     let outcome = match serde_json::from_slice::<GatewayEgressRequest>(frame.payload()) {
         Ok(request) => {
             inner

@@ -143,6 +143,10 @@ const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
 const WAITING_PROFILE_DIRECTORY: &str = "waiting-profiles";
+const WAITING_WORKER_SHUTDOWN_WAIT: Duration = Duration::from_millis(1100);
+const DELETE_MODEL_ACCOUNT_POOL: &str = "DELETE FROM model_account_pool_state";
+const CORRUPT_MODEL_ACCOUNT_POOL: &str = "UPDATE model_account_pool_state SET state_json = ?";
+const INVALID_MODEL_ACCOUNT_POOL: &str = "invalid pool state";
 
 struct FailingPoolClock {
     fail_next: AtomicBool,
@@ -2184,6 +2188,57 @@ async fn start_waiting_subscription(setup: &WaitingSubscriptionFixture) -> Agent
     started.run_id
 }
 
+fn restarted_waiting_services(setup: &WaitingSubscriptionFixture) -> RunServices {
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task reference");
+    RunServices::new(
+        Arc::clone(&setup.fixture.scope),
+        Arc::clone(&setup.fixture.store),
+        setup.fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("restart leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("restart services")
+}
+
+async fn replace_waiting_services(setup: &mut WaitingSubscriptionFixture, services: RunServices) {
+    setup.fixture.services = services;
+    tokio::time::sleep(WAITING_WORKER_SHUTDOWN_WAIT).await;
+}
+
+fn assert_waiting_failed(record: &store::AgentRunRecord, failure: RunFailure) {
+    assert_eq!(record.run.state, RunState::Failed);
+    assert_eq!(record.run.failure, Some(failure));
+    assert!(record.run.waiting_reset_at_ms.is_none());
+    assert!(record.resume_session_id.is_none());
+    assert!(record.owner_instance_id.is_none());
+    assert!(record.ended_at_ms.is_some());
+    assert_eq!(record.run.disposition, WorktreeDisposition::RetainedUnknown);
+}
+
+async fn wait_for_waiting_failure(
+    setup: &WaitingSubscriptionFixture,
+    run_id: AgentRunId,
+) -> store::AgentRunRecord {
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let record = setup.fixture.store.get_agent_run(run_id).await.expect("waiting run");
+            if record.run.state == RunState::Failed
+                && record.run.disposition == WorktreeDisposition::RetainedUnknown
+            {
+                break record;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("waiting failure deadline")
+}
+
 #[tokio::test]
 async fn all_exhausted_subscription_accounts_enter_durable_waiting() {
     let setup = waiting_subscription_fixture().await;
@@ -2255,6 +2310,109 @@ async fn restart_reconciliation_keeps_waiting_subscription() {
             .windows(2)
             .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
     );
+}
+
+#[tokio::test]
+async fn reconciliation_fails_waiting_run_when_repository_disappears() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup);
+    replace_waiting_services(&mut setup, restarted).await;
+    std::fs::remove_dir_all(&setup.fixture.path).expect("remove repository");
+    setup.fixture.services.reconcile().await.expect("reconcile missing repository");
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("settled run");
+    assert_waiting_failed(&record, RunFailure::WorktreeChanged);
+}
+
+#[tokio::test]
+async fn queue_fails_waiting_run_when_worktree_disappears() {
+    let setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let waiting = setup.fixture.store.get_agent_run(run_id).await.expect("waiting run");
+    let worktree = waiting.run.worktree_path.as_deref().expect("worktree path");
+    std::fs::remove_dir_all(worktree).expect("remove worktree");
+    let record = wait_for_waiting_failure(&setup, run_id).await;
+    assert_waiting_failed(&record, RunFailure::WorktreeChanged);
+}
+
+#[tokio::test]
+async fn cancellation_settles_unowned_waiting_run_without_repository_admission() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup);
+    replace_waiting_services(&mut setup, restarted).await;
+    std::fs::remove_dir_all(&setup.fixture.path).expect("remove repository");
+    let waiting = setup.fixture.store.get_agent_run(run_id).await.expect("waiting run");
+    let cancelled = setup
+        .fixture
+        .services
+        .cancel(run_id, waiting.run.revision)
+        .await
+        .expect("cancel unavailable run");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::RetainedUnknown);
+    assert!(cancelled.waiting_reset_at_ms.is_none());
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("cancelled run");
+    assert!(record.resume_session_id.is_none());
+}
+
+#[tokio::test]
+async fn reset_fails_waiting_run_when_pool_disappears() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup).with_no_accounts();
+    replace_waiting_services(&mut setup, restarted).await;
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(setup.fixture._scratch.path()))
+            .expect("SQL connection");
+    let removed =
+        diesel::sql_query(DELETE_MODEL_ACCOUNT_POOL).execute(&mut connection).expect("remove pool");
+    assert_eq!(removed, 1);
+    drop(connection);
+    setup.fixture.services.reconcile().await.expect("reconcile waiting run");
+    let record = wait_for_waiting_failure(&setup, run_id).await;
+    assert_waiting_failed(&record, RunFailure::Admission);
+}
+
+#[tokio::test]
+async fn reconciliation_fails_waiting_run_when_pool_is_invalid() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let restarted = restarted_waiting_services(&setup).with_no_accounts();
+    replace_waiting_services(&mut setup, restarted).await;
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(setup.fixture._scratch.path()))
+            .expect("SQL connection");
+    let changed = diesel::sql_query(CORRUPT_MODEL_ACCOUNT_POOL)
+        .bind::<Text, _>(INVALID_MODEL_ACCOUNT_POOL)
+        .execute(&mut connection)
+        .expect("invalidate pool");
+    assert_eq!(changed, 1);
+    drop(connection);
+    setup.fixture.services.reconcile().await.expect("reconcile invalid pool");
+    let record = setup.fixture.store.get_agent_run(run_id).await.expect("settled run");
+    assert_waiting_failed(&record, RunFailure::Admission);
+}
+
+#[tokio::test]
+async fn reset_fails_waiting_run_when_pool_acquisition_errors() {
+    let mut setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(true),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    let restarted = restarted_waiting_services(&setup).with_model_account_policy(
+        pool,
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    replace_waiting_services(&mut setup, restarted).await;
+    setup.fixture.services.reconcile().await.expect("reconcile waiting run");
+    let record = wait_for_waiting_failure(&setup, run_id).await;
+    assert!(clock.failed.load(Ordering::Acquire));
+    assert_waiting_failed(&record, RunFailure::Admission);
 }
 
 #[tokio::test]

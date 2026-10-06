@@ -11,8 +11,9 @@ use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
-    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    RunGroupId, RunKind, RunState, RunStepKind, WorktreeDisposition, WorktreeId,
 };
+use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,13 +23,14 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
-const STATE_COUNT: usize = 10;
+const STATE_COUNT: usize = 11;
 const EVENT_COUNT: usize = 14;
-const LEGAL_COUNT: usize = 34;
+const LEGAL_COUNT: usize = 36;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
 const TASK: &str = "task";
+const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const REPOSITORY_ID: &str = "/repository/common";
 const WORKTREE_PATH: &str = "/repository/runs/00000000000000000000000000000001";
 const WORKTREE_CHECKOUT_PATH: &str = "/repository/runs/00000000000000000000000000000001/checkout";
@@ -145,6 +147,7 @@ fn allowed(state: RunState, event: usize) -> bool {
     use RunState::*;
     match state {
         Queued => matches!(event, 0 | 6 | 9 | 10 | 11),
+        WaitingForAccount => matches!(event, 6 | 9),
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
         Running => matches!(event, 3 | 6 | 8 | 9 | 10),
         Pausing => matches!(event, 4 | 9 | 10),
@@ -159,6 +162,7 @@ fn allowed(state: RunState, event: usize) -> bool {
 fn transition_matrix_covers_every_state_and_event() {
     let states = [
         RunState::Queued,
+        RunState::WaitingForAccount,
         RunState::Preparing,
         RunState::Running,
         RunState::Pausing,
@@ -205,6 +209,25 @@ fn transition_matrix_covers_every_state_and_event() {
     assert_eq!(legal, LEGAL_COUNT);
     assert_eq!(illegal, ILLEGAL_COUNT);
     assert_eq!(legal + illegal, population);
+}
+
+#[test]
+fn waiting_run_failure_clears_reset_and_resume_session() {
+    let mut current = record(RunState::WaitingForAccount, REPOSITORY_ID, None);
+    current.run.waiting_reset_at_ms = Some(NEXT_TIME);
+    current.resume_session_id =
+        Some(CliSessionId::new(RESUME_SESSION_ID.to_owned()).expect("resume session"));
+    current.lease_id = None;
+    current.lease_fence = None;
+    current.owner_instance_id = None;
+    let (failed, step) =
+        apply_run_transition(&current, &RunTransition::Failed(RunFailure::Admission), NEXT_TIME)
+            .expect("waiting failure");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(RunFailure::Admission));
+    assert!(failed.run.waiting_reset_at_ms.is_none());
+    assert!(failed.resume_session_id.is_none());
+    assert_eq!(step.kind, RunStepKind::Reconcile);
 }
 
 struct TestPublication;

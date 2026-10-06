@@ -2278,9 +2278,7 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 };
-                let transition = if record.run.state == RunState::WaitingForAccount {
-                    None
-                } else if unavailable {
+                let transition = if unavailable {
                     match record.run.state {
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::WorktreeChanged) =>
@@ -2293,16 +2291,20 @@ impl RunServices {
                         RunState::Paused if record.owner_instance_id.is_some() => {
                             Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged))
                         }
-                        RunState::Queued | RunState::Paused => {
+                        RunState::Queued | RunState::Paused | RunState::WaitingForAccount => {
                             Some(RunTransition::Failed(RunFailure::WorktreeChanged))
                         }
                         _ => Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged)),
                     }
+                } else if record.run.state == RunState::WaitingForAccount
+                    && self.current_account_pool().is_err()
+                {
+                    Some(RunTransition::Failed(RunFailure::Admission))
                 } else if lost_local_handle {
                     Some(RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed))
                 } else {
                     match record.run.state {
-                        RunState::Queued | RunState::Paused => None,
+                        RunState::Queued | RunState::Paused | RunState::WaitingForAccount => None,
                         _ if owner_live => None,
                         RunState::RecoveryBlocked
                         | RunState::Preparing
@@ -2368,8 +2370,16 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    if let Some(pool) = self.current_account_pool()? {
-                        pool.reconcile(&live_agents)?;
+                    match self.current_account_pool() {
+                        Ok(Some(pool)) => {
+                            if let Err(error) = pool.reconcile(&live_agents) {
+                                eprintln!("agent run account reconciliation failed: {error}");
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            eprintln!("agent run account pool unavailable: {error}");
+                        }
                     }
                     self.reconciled.store(true, Ordering::Release);
                     if queued || waiting {
@@ -2421,14 +2431,24 @@ impl RunServices {
                     queued.push(record);
                 } else if record.run.state == RunState::WaitingForAccount {
                     let now = now_ms()?;
-                    if record.run.waiting_reset_at_ms.is_some_and(|reset| reset <= now)
-                        && self.admit_record(&record).is_ok()
-                        && !self.worktree_changed(&record)
-                    {
-                        if let Some(pool) = self.current_account_pool()? {
+                    if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
+                        self.fail_waiting(&record, RunFailure::WorktreeChanged).await?;
+                        continue;
+                    }
+                    if record.run.waiting_reset_at_ms.is_some_and(|reset| reset <= now) {
+                        let admission = self.current_account_pool().and_then(|pool| {
+                            let pool = pool.ok_or_else(persistence)?;
                             let package = self.account_package(&record)?.ok_or_else(persistence)?;
-                            if let PoolAdmission::Leased(lease) = pool.acquire(&package)? {
-                                pool.release(&lease)?;
+                            match pool.acquire(&package)? {
+                                PoolAdmission::Leased(lease) => {
+                                    pool.release(&lease)?;
+                                    Ok(true)
+                                }
+                                PoolAdmission::Queued => Ok(false),
+                            }
+                        });
+                        match admission {
+                            Ok(true) => {
                                 transition_record_async(
                                     self.store.as_ref(),
                                     &record,
@@ -2437,6 +2457,8 @@ impl RunServices {
                                 .await?;
                                 queued.push(self.store.get_agent_run(record.run.run_id).await?);
                             }
+                            Ok(false) => {}
+                            Err(_) => self.fail_waiting(&record, RunFailure::Admission).await?,
                         }
                     }
                 }
@@ -2494,6 +2516,22 @@ impl RunServices {
         if current.run.state == RunState::Queued {
             transition_record_async(self.store.as_ref(), &current, RunTransition::Failed(failure))
                 .await?;
+        }
+        Ok(())
+    }
+
+    async fn fail_waiting(&self, record: &AgentRunRecord, failure: RunFailure) -> Result<()> {
+        let failed =
+            transition_record_async(self.store.as_ref(), record, RunTransition::Failed(failure))
+                .await?;
+        if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
+            let current = self.store.get_agent_run(failed.run_id).await?;
+            transition_record_async(
+                self.store.as_ref(),
+                &current,
+                RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -2621,7 +2659,6 @@ impl RunServices {
         action: Control,
     ) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
-        self.admit_record(&record)?;
         if record.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
@@ -2641,6 +2678,41 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
+        if matches!(action, Control::Cancel)
+            && matches!(record.run.state, RunState::Queued | RunState::WaitingForAccount)
+            && record.owner_instance_id.is_none()
+            && (self.admit_record(&record).is_err() || self.worktree_changed(&record))
+        {
+            transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
+                .await?;
+            let intent = self.store.get_agent_run(run_id).await?;
+            let cancelled =
+                transition_record_async(self.store.as_ref(), &intent, RunTransition::Cancelled)
+                    .await?;
+            if record.run.state == RunState::WaitingForAccount {
+                let cleanup = self.current_account_pool().and_then(|pool| match pool {
+                    Some(pool) => pool.cancel(run_id),
+                    None => Ok(()),
+                });
+                if let Err(error) = cleanup {
+                    eprintln!("agent run account cancellation failed: {error}");
+                }
+            }
+            self.queue_notify.notify_one();
+            if cancelled.worktree_id.is_some()
+                && cancelled.disposition == WorktreeDisposition::Active
+            {
+                let current = self.store.get_agent_run(run_id).await?;
+                return transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await;
+            }
+            return Ok(cancelled);
+        }
+        self.admit_record(&record)?;
         if !matches!(
             record.run.state,
             RunState::Queued | RunState::Paused | RunState::WaitingForAccount

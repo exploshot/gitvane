@@ -196,6 +196,8 @@ pub enum IpcAgentRunRefusal {
     RevisionConflict,
     StepConflict,
     Capacity,
+    PoolCooling,
+    PoolNoAccounts,
     IsolationUnavailable,
     FilteredWorktreeUnavailable,
     SessionUnavailable,
@@ -223,6 +225,8 @@ impl IpcAgentRunRefusal {
             Self::RevisionConflict => "agent_run_revision_conflict",
             Self::StepConflict => "agent_run_step_conflict",
             Self::Capacity => "agent_run_capacity",
+            Self::PoolCooling => "agent_run_pool_cooling",
+            Self::PoolNoAccounts => "agent_run_pool_no_accounts",
             Self::IsolationUnavailable => "agent_run_isolation_unavailable",
             Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
             Self::SessionUnavailable => "agent_run_session_unavailable",
@@ -252,6 +256,8 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::RevisionConflict { .. } => Self::RevisionConflict,
             shared_errors::AgentRunError::StepConflict { .. } => Self::StepConflict,
             shared_errors::AgentRunError::Capacity => Self::Capacity,
+            shared_errors::AgentRunError::PoolCooling => Self::PoolCooling,
+            shared_errors::AgentRunError::PoolNoAccounts => Self::PoolNoAccounts,
             shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
             shared_errors::AgentRunError::FilteredWorktreeUnavailable { .. } => {
                 Self::FilteredWorktreeUnavailable

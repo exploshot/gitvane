@@ -252,13 +252,13 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 497))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 515))
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 374))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 375))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '6211832b5f1e32959543d0619b49a6651acf55cf30a3d8cb4ca53057cf336477')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 497))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 515))
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 497))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 515))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '6211832b5f1e32959543d0619b49a6651acf55cf30a3d8cb4ca53057cf336477')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
         root = Path(__file__).resolve().parents[3]

@@ -295,7 +295,7 @@ pub use sql::{
     StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusExisting, StoredBusPageRow,
     StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
     StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, SystemBusClock,
+    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,

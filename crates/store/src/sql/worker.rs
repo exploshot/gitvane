@@ -27,7 +27,7 @@ use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
     StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, SystemBusClock,
+    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -439,32 +439,14 @@ impl GuiBusStore {
 
     pub async fn send_validated<F>(
         &self,
-        sender_id: String,
-        thread_id: String,
-        recipient_ids: Vec<String>,
-        parent_id: Option<String>,
-        idempotency_key: String,
-        window_start_ms: i64,
-        now_ms: i64,
+        request: StoredBusSendRequest,
         decide: F,
     ) -> Result<StoredBusSendOutcome>
     where
         F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
     {
         self.store
-            .with_state(move |state| {
-                bus::send_validated(
-                    state.connection()?,
-                    &sender_id,
-                    &thread_id,
-                    &recipient_ids,
-                    parent_id.as_deref(),
-                    &idempotency_key,
-                    window_start_ms,
-                    now_ms,
-                    decide,
-                )
-            })
+            .with_state(move |state| bus::send_validated(state.connection()?, &request, decide))
             .await
     }
 

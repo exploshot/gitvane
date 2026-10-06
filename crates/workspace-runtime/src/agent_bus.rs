@@ -11,7 +11,7 @@ use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
     StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -67,11 +67,15 @@ pub struct BusService {
 
 impl BusService {
     pub fn new(store: GuiBusStore) -> Self {
-        Self::with_clock(store, Arc::new(SystemBusClock))
+        Self::clocked(store, Arc::new(SystemBusClock))
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
+        Self::clocked(store, clock)
+    }
+
+    fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
         let (overlap_changes, _) = watch::channel(None);
         Self {
             store: Arc::new(store),
@@ -102,13 +106,15 @@ impl BusService {
         let outcome = self
             .store
             .send_validated(
-                authenticated_sender.0.clone(),
-                request.thread_id.0.clone(),
-                recipient_ids,
-                request.parent_message_id.as_ref().map(|id| id.0.clone()),
-                request.idempotency_key.clone(),
-                window_start_ms,
-                now_ms,
+                StoredBusSendRequest {
+                    sender_id: authenticated_sender.0.clone(),
+                    thread_id: request.thread_id.0.clone(),
+                    recipient_ids,
+                    parent_id: request.parent_message_id.as_ref().map(|id| id.0.clone()),
+                    idempotency_key: request.idempotency_key.clone(),
+                    window_start_ms,
+                    now_ms,
+                },
                 move |context| prepare_send(context, authenticated_sender, request, now_ms),
             )
             .await?;
@@ -206,10 +212,10 @@ impl BusService {
         thread: shared_types::BusThreadId,
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
-        if let Some(expires_at_ms) = expires_at_ms {
-            if expires_at_ms <= self.clock.now_ms()? {
-                return Err(reject(AgentBusRejection::InvalidReference));
-            }
+        if let Some(expires_at_ms) = expires_at_ms
+            && expires_at_ms <= self.clock.now_ms()?
+        {
+            return Err(reject(AgentBusRejection::InvalidReference));
         }
         self.store.grant_bus_thread(human.0, sender.0, recipient.0, thread.0, expires_at_ms).await
     }
@@ -465,7 +471,7 @@ fn validate_page(request: &BusPageRequest) -> Result<()> {
 
 fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Result<BusPage> {
     let has_more = rows.len() > limit as usize;
-    let next_seq = match rows.iter().take(limit as usize).last() {
+    let next_seq = match rows.iter().take(limit as usize).next_back() {
         Some(row) => row.seq,
         None => after_seq,
     };

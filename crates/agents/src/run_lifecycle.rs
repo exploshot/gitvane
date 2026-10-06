@@ -780,6 +780,9 @@ pub enum RunTransition {
     CancelRequested,
     Cancelled,
     Completed,
+    Idle {
+        session_id: CliSessionId,
+    },
     Failed(RunFailure),
     RecoveryBlocked(RunFailure),
     Requeued,
@@ -813,19 +816,20 @@ pub fn apply_run_transition(
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
-        (Paused, RunTransition::Resume { .. }) => (Queued, RunStepKind::Admission),
+        (Paused | Idle, RunTransition::Resume { .. }) => (Queued, RunStepKind::Admission),
         (
-            Queued | Preparing | Running | Paused | RecoveryBlocked | WaitingForAccount,
+            Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
             RunTransition::CancelRequested,
         ) => (Cancelling, RunStepKind::Stop),
         (Cancelling, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
+        (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
         (
-            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked,
+            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked,
             RunTransition::Failed(_),
         ) => (Failed, RunStepKind::Reconcile),
         (
-            Queued | Preparing | Running | Pausing | Paused | Cancelling,
+            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling,
             RunTransition::RecoveryBlocked(_),
         ) => (RecoveryBlocked, RunStepKind::Reconcile),
         (RecoveryBlocked, RunTransition::RecoveryBlocked(_)) => {
@@ -946,6 +950,11 @@ pub fn apply_run_transition(
             next.lease_id = None;
             next.lease_fence = None;
             next.owner_instance_id = None;
+            next.run.failure = None;
+        }
+        RunTransition::Idle { session_id } => {
+            next.resume_session_id = Some(session_id.clone());
+            next.run.actual_isolation = None;
             next.run.failure = None;
         }
         RunTransition::CooldownElapsed => {
@@ -1497,7 +1506,7 @@ impl RunLifecycle {
         if current.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
-        if current.run.state != RunState::Paused {
+        if !matches!(current.run.state, RunState::Paused | RunState::Idle) {
             return Err(invalid_transition(
                 current.run.state,
                 &RunTransition::Resume {
@@ -1606,6 +1615,7 @@ impl RunLifecycle {
         let transition = match current.run.state {
             RunState::Cancelling => RunTransition::Cancelled,
             RunState::Queued
+            | RunState::Idle
             | RunState::Paused
             | RunState::RecoveryBlocked
             | RunState::WaitingForAccount => return Ok(current),
@@ -1813,6 +1823,7 @@ impl RunLifecycle {
             current.run.state,
             RunState::Pausing
                 | RunState::Running
+                | RunState::Idle
                 | RunState::Paused
                 | RunState::Cancelling
                 | RunState::Completed

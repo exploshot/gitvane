@@ -5,6 +5,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
+import type { AgentRun } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
@@ -43,6 +44,24 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
 }
 
 describe('GcAgentsView', () => {
+  it('shows an idle subscription agent waiting for inbox with a manual check action', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ state: 'idle' as AgentRun['state'] })], nextCursor: null })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-group="idle"]').text()).toContain(AGENT_RUN_COPY.groups.idle)
+    expect(wrapper.get('[data-run-id] button:first-child').text()).toBe(AGENT_RUN_COPY.checkInbox)
+    expect(wrapper.get('[data-run-id] button:last-child').text()).toBe(AGENT_RUN_COPY.cancel)
+  })
+
+  it('shows the typed unavailable reason for a missing CLI session', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({
+      rows: [agentRun({ state: 'failed', failure: 'sessionUnavailable' as AgentRun['failure'] })], nextCursor: null,
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-runs.unavailable-reason"]').text()).toBe(AGENT_RUN_COPY.sessionUnavailable)
+  })
+
   it('shows the durable account wait and reset time with cancel available', async () => {
     mocks.listAgentRuns.mockResolvedValueOnce({
       rows: [agentRun({ state: 'waitingForAccount', waitingResetAtMs: WAITING_RESET_AT_MS })], nextCursor: null,

@@ -138,6 +138,27 @@ pub fn limited_session_from_cli_output(
     stream.expected_session.ok_or_else(stream_rejected)
 }
 
+pub fn completed_session_from_cli_output(
+    tool: shared_types::account_registry::AccountToolKind,
+    model: &ModelField,
+    bytes: &[u8],
+) -> Result<CliSessionId> {
+    let driver: Box<dyn AgentCliDriver> = match tool {
+        shared_types::account_registry::AccountToolKind::ClaudeCode => {
+            Box::new(ClaudeCodeDriver::new(model.clone()))
+        }
+        shared_types::account_registry::AccountToolKind::Codex => {
+            Box::new(CodexDriver::new(model.clone(), None))
+        }
+    };
+    let mut stream = AgentCliStream::new(driver.as_ref(), None);
+    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        stream.push_line(line)?;
+    }
+    stream.finish()?;
+    stream.expected_session.ok_or_else(stream_rejected)
+}
+
 fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {
     let is_error = value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
     let session = CliSessionId::new(field(value, "session_id")?.to_owned())?;

@@ -174,7 +174,8 @@ fn validate_record(record: &AgentRunRecord) -> Result<()> {
         input.validate()?;
     }
     if record.task_ref.trim().is_empty()
-        || (run.state == RunState::WaitingForAccount && record.resume_session_id.is_none())
+        || (matches!(run.state, RunState::WaitingForAccount | RunState::Idle)
+            && record.resume_session_id.is_none())
         || record.task_ref.len() > MAX_TASK_REF_BYTES
         || record.task_ref.chars().any(char::is_control)
         || run.worktree_id.is_some() != record.worktree_admin_identity.is_some()
@@ -350,6 +351,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
                 matches!(step, RunStepKind::Pause | RunStepKind::Stop | RunStepKind::Reconcile)
             }
             Paused => matches!(step, RunStepKind::Pause | RunStepKind::Reconcile),
+            Idle => step == RunStepKind::Reconcile,
             WaitingForAccount => step == RunStepKind::Reconcile,
             Cancelling => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
             RecoveryBlocked => step == RunStepKind::Reconcile,
@@ -362,7 +364,8 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
         (Preparing, Running) => step == RunStepKind::RunnerStart,
         (Running, Pausing) => step == RunStepKind::Pause,
         (Pausing, Paused) => matches!(step, RunStepKind::Pause | RunStepKind::Stop),
-        (Paused | RecoveryBlocked, Queued) => {
+        (Running, Idle) => step == RunStepKind::GuestExit,
+        (Idle | Paused | RecoveryBlocked, Queued) => {
             matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
         }
         (Running, Queued) => step == RunStepKind::Reconcile,
@@ -370,17 +373,19 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
             step == RunStepKind::Reconcile
         }
         (
-            Queued | Preparing | Running | Paused | RecoveryBlocked | WaitingForAccount,
+            Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
             Cancelling,
         ) => step == RunStepKind::Stop,
         (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
         (Running, Completed) => step == RunStepKind::GuestExit,
         (
-            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked
+            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
             | WaitingForAccount,
             Failed,
         )
-        | (Queued | Preparing | Running | Pausing | Paused | Cancelling, RecoveryBlocked) => true,
+        | (Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling, RecoveryBlocked) => {
+            true
+        }
         _ => false,
     }
 }
@@ -692,14 +697,18 @@ impl AgentRunRepository {
                     && !matches!(
                         (current.run.state, next.run.state),
                         (RunState::Queued, RunState::Preparing)
-                            | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                            | (
+                                RunState::Idle | RunState::Paused | RunState::RecoveryBlocked,
+                                RunState::Queued
+                            )
                             | (RunState::Running, RunState::Queued)
                             | (RunState::WaitingForAccount, RunState::Queued)
                     )
                 || matches!(
                     (current.run.state, next.run.state),
                     (
-                        RunState::Paused
+                        RunState::Idle
+                            | RunState::Paused
                             | RunState::RecoveryBlocked
                             | RunState::Running
                             | RunState::WaitingForAccount,
@@ -750,7 +759,7 @@ impl AgentRunRepository {
                     .map_err(|_| persistence())?;
             }
             if let Some(capacity) = capacity {
-                if current.run.state != RunState::Paused
+                if !matches!(current.run.state, RunState::Paused | RunState::Idle)
                     || next.run.state != RunState::Queued
                     || step.kind != RunStepKind::Admission
                 {

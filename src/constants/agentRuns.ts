@@ -10,16 +10,17 @@ export const AGENT_HISTORY_INVALID_ARTIFACT = 'Invalid artifact read'
 export const AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE = 'Invalid artifact response'
 export const AGENT_HISTORY_WORKTREE_AVAILABILITY = ['none', 'available', 'removed', 'missing', 'unavailable'] as const
 
-export const AGENT_RUN_GROUPS = ['queued', 'waiting', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
+export const AGENT_RUN_GROUPS = ['queued', 'waiting', 'running', 'idle', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
 
-export function agentRunGroup(state: AgentRun['state']): AgentRunGroup {
+export function agentRunGroup(state: AgentRun['state'] | 'idle'): AgentRunGroup {
   switch (state) {
     case 'queued': return 'queued'
     case 'waitingForAccount': return 'waiting'
     case 'preparing':
     case 'running':
     case 'pausing': return 'running'
+    case 'idle': return 'idle'
     case 'paused': return 'paused'
     case 'completed': return 'completed'
     case 'failed': return 'failed'
@@ -39,6 +40,8 @@ export const AGENT_RUN_COPY = {
   empty: 'No agent runs for this repository.',
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
+  runSourceUnavailable: 'Repository or worktree unavailable',
+  sessionUnavailable: 'CLI session unavailable',
   noOwner: 'Unowned',
   history: 'Run history',
   openRun: 'Open agent run',
@@ -60,9 +63,18 @@ export const AGENT_RUN_COPY = {
   resume: 'Resume',
   cancel: 'Cancel',
   waitingForAccount: 'Waiting for an account',
+  checkInbox: 'Check inbox',
   resetAt: 'Next account reset',
   groups: {
-    queued: 'Queued', waiting: 'Waiting', running: 'Running', paused: 'Paused', completed: 'Completed',
+    queued: 'Queued', waiting: 'Waiting', running: 'Running', idle: 'Waiting for inbox', paused: 'Paused', completed: 'Completed',
     failed: 'Failed', cancelled: 'Cancelled', blocked: 'Blocked',
   },
 } as const
+
+export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
+  switch (String(failure)) {
+    case 'worktreeChanged': return AGENT_RUN_COPY.runSourceUnavailable
+    case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
+    default: return null
+  }
+}

@@ -13,6 +13,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
     RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
+use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,9 +23,9 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
-const STATE_COUNT: usize = 10;
-const EVENT_COUNT: usize = 14;
-const LEGAL_COUNT: usize = 34;
+const STATE_COUNT: usize = 11;
+const EVENT_COUNT: usize = 15;
+const LEGAL_COUNT: usize = 39;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -33,6 +34,7 @@ const REPOSITORY_ID: &str = "/repository/common";
 const WORKTREE_PATH: &str = "/repository/runs/00000000000000000000000000000001";
 const WORKTREE_CHECKOUT_PATH: &str = "/repository/runs/00000000000000000000000000000001/checkout";
 const CHECKOUT_DIRECTORY: &str = "checkout";
+const CLI_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const FILTERED_FILE: &str = "payload.bin";
 const FILTER_ATTRIBUTES: &str = "*.bin filter=fixture\n";
@@ -84,7 +86,11 @@ fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> 
             created_at_ms: FIRST_TIME,
             updated_at_ms: FIRST_TIME,
         },
-        resume_session_id: None,
+        resume_session_id: if state == RunState::Idle {
+            Some(CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"))
+        } else {
+            None
+        },
         source_worktree_path: None,
         task_ref: TASK.to_owned(),
         input: None,
@@ -138,6 +144,9 @@ fn events() -> Vec<RunTransition> {
             fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
             owner_instance_id: OWNER.to_owned(),
         },
+        RunTransition::Idle {
+            session_id: CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"),
+        },
     ]
 }
 
@@ -146,7 +155,8 @@ fn allowed(state: RunState, event: usize) -> bool {
     match state {
         Queued => matches!(event, 0 | 6 | 9 | 10 | 11),
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
-        Running => matches!(event, 3 | 6 | 8 | 9 | 10),
+        Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14),
+        Idle => matches!(event, 5 | 6 | 9 | 10),
         Pausing => matches!(event, 4 | 9 | 10),
         Paused => matches!(event, 5 | 6 | 9 | 10),
         Cancelling => matches!(event, 7 | 9 | 10),
@@ -161,6 +171,7 @@ fn transition_matrix_covers_every_state_and_event() {
         RunState::Queued,
         RunState::Preparing,
         RunState::Running,
+        RunState::Idle,
         RunState::Pausing,
         RunState::Paused,
         RunState::Cancelling,

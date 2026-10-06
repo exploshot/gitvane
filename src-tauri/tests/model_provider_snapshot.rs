@@ -1,4 +1,4 @@
-use workspace_runtime::model_providers::{
+use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
 };
 

@@ -4,6 +4,8 @@ pub enum ConflictAgentRefusal {
     InvalidBundle,
     #[error("conflict agent proposal touches a path outside the conflict set")]
     OutsideConflictSet,
+    #[error("conflict agent proposal has no resolutions")]
+    EmptyResolutions,
     #[error("conflict agent proposal requires explicit user acceptance")]
     AcceptanceRequired,
     #[error("conflict agent proposal does not match the paused node")]

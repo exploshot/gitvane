@@ -117,6 +117,7 @@ impl IpcRefusal {
 pub enum IpcConflictAgentRefusal {
     InvalidBundle,
     OutsideConflictSet,
+    EmptyResolutions,
     AcceptanceRequired,
     NodeMismatch,
     Unavailable,
@@ -127,6 +128,7 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
         match reason {
             shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
             shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
+            shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
             shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
             shared_errors::ConflictAgentRefusal::NodeMismatch => Self::NodeMismatch,
             shared_errors::ConflictAgentRefusal::Unavailable => Self::Unavailable,

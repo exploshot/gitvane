@@ -103,6 +103,9 @@ pub fn validate_conflict_agent_proposal(
     if bundle.node() != &proposal.node {
         return Err(refused(ConflictAgentRefusal::NodeMismatch));
     }
+    if proposal.resolutions.is_empty() {
+        return Err(refused(ConflictAgentRefusal::EmptyResolutions));
+    }
     let allowed: BTreeSet<&str> = bundle.paths().iter().map(|entry| entry.path.as_str()).collect();
     let mut proposed = BTreeSet::new();
     if proposal.resolutions.iter().any(|resolution| {

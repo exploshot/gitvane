@@ -20,6 +20,10 @@ const draft = {
   node: { stackId: 'stack-a', operationId: 'operation-a', branchName: 'feature/a' },
   resolutions: [{ path: 'src/lib.rs', choice: { kind: 'ours' } }],
 }
+const unavailable = {
+  status: 'error',
+  error: { code: 'conflict_agent_refused', refusal: { kind: 'conflictAgent', reason: 'unavailable' } },
+}
 
 async function mountReady() {
   const wrapper = mount(GcStackConflictAgentHook, { props })
@@ -85,6 +89,34 @@ describe('GcStackConflictAgentHook', () => {
     await wrapper.get('[data-stack-conflict-agent-reject]').trigger('click')
     expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(false)
     expect(commands.acceptConflictAgentProposal).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('hides the hook when the repository vanishes before dispatch', async () => {
+    commands.dispatchConflictAgent.mockResolvedValue(unavailable)
+    const wrapper = await mountReady()
+    await wrapper.get('[data-stack-conflict-agent-start]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-conflict-agent]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('hides the hook when the repository vanishes before proposal retrieval', async () => {
+    commands.getConflictAgentProposal.mockResolvedValue(unavailable)
+    const wrapper = await mountReady()
+    await produceDraft(wrapper)
+    expect(wrapper.find('[data-stack-conflict-agent]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('hides the hook when the repository vanishes before acceptance', async () => {
+    commands.acceptConflictAgentProposal.mockResolvedValue(unavailable)
+    const wrapper = await mountReady()
+    await produceDraft(wrapper)
+    await wrapper.get('[data-stack-conflict-agent-accept]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-conflict-agent]').exists()).toBe(false)
+    expect(wrapper.emitted('applied')).toBeUndefined()
     wrapper.unmount()
   })
 })

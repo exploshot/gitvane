@@ -24,6 +24,8 @@ mod commit_identity;
 mod commit_outcome_binding_contract;
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../conflict_agent_commands.rs"]
+mod conflict_agent_commands;
 #[path = "../context_menu_commands.rs"]
 mod context_menu_commands;
 #[path = "../core_commands.rs"]

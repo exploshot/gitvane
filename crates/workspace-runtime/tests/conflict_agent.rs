@@ -103,6 +103,19 @@ fn refuses_proposal_outside_conflict_set() {
 }
 
 #[test]
+fn refuses_proposal_without_resolutions() {
+    let empty = ConflictAgentProposal { node: node(), resolutions: Vec::new() };
+    assert!(matches!(
+        validate_conflict_agent_proposal(&bundle(), &empty),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::EmptyResolutions })
+    ));
+    assert!(matches!(
+        accept_conflict_agent_proposal(&bundle(), empty, true),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::EmptyResolutions })
+    ));
+}
+
+#[test]
 fn proposal_requires_explicit_acceptance() {
     let error = accept_conflict_agent_proposal(&bundle(), proposal("src/lib.rs"), false);
     assert!(matches!(

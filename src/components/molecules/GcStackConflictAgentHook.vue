@@ -86,7 +86,15 @@ async function poll(current: number): Promise<void> {
         props.repoPath, props.operationId, props.branchName, id,
       )
       if (current !== generation) return
-      if (proposal.status === 'error') { error.value = copy.failed; busy.value = false; return }
+      if (proposal.status === 'error') {
+        busy.value = false
+        if (proposal.error.refusal?.kind === 'conflictAgent' && proposal.error.refusal.reason === 'unavailable') {
+          available.value = false
+          return
+        }
+        error.value = copy.failed
+        return
+      }
       draft.value = proposal.data
       busy.value = false
       return
@@ -114,7 +122,15 @@ async function start(): Promise<void> {
       props.repoPath, props.operationId, props.branchName, selected.id, selected.model,
     )
     if (current !== generation) return
-    if (result.status === 'error') { busy.value = false; error.value = copy.failed; return }
+    if (result.status === 'error') {
+      busy.value = false
+      if (result.error.refusal?.kind === 'conflictAgent' && result.error.refusal.reason === 'unavailable') {
+        available.value = false
+        return
+      }
+      error.value = copy.failed
+      return
+    }
     runId.value = result.data.runId
     schedulePoll(current)
   } catch {
@@ -134,7 +150,14 @@ async function accept(): Promise<void> {
     )
     if (current !== generation) return
     busy.value = false
-    if (result.status === 'error') { error.value = copy.failed; return }
+    if (result.status === 'error') {
+      if (result.error.refusal?.kind === 'conflictAgent' && result.error.refusal.reason === 'unavailable') {
+        available.value = false
+        return
+      }
+      error.value = copy.failed
+      return
+    }
     draft.value = null
     runId.value = null
     notice.value = copy.applied

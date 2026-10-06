@@ -32,7 +32,7 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   repository.repoPath = path
-  const wrapper = mount(GcAgentsView, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
   return { wrapper, repository }
 }
 

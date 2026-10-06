@@ -3,10 +3,22 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
   BusChanged, BusDelivery, BusDeliveryId, BusMessage, BusPage, BusPageRequest,
-  BusPrincipalId, BusSubscription, MailboxMode, SendBusMessageRequest,
+  BusPrincipalId, BusReviewBridge, BusSubscription, MailboxMode, SendBusMessageRequest,
 } from '@/types/generated/bindings'
 
 export class AgentBusApiError extends IpcApiError {}
+
+export async function getGuiBusPrincipal(): Promise<BusPrincipalId> {
+  return unwrapIpc(await commands.getGuiBusPrincipal(), AgentBusApiError)
+}
+
+export async function getBusMailboxMode(): Promise<MailboxMode> {
+  return unwrapIpc(await commands.getBusMailboxMode(), AgentBusApiError)
+}
+
+export async function bridgeReviewBusComment(reviewRef: string, commentId: string, body: string): Promise<BusReviewBridge> {
+  return unwrapIpc(await commands.bridgeReviewBusComment(reviewRef, commentId, body), AgentBusApiError)
+}
 
 export async function listBusInbox(request: BusPageRequest): Promise<BusPage> {
   return unwrapIpc(await commands.listBusInbox(request), AgentBusApiError)
@@ -22,6 +34,10 @@ export async function sendBusMessage(request: SendBusMessageRequest): Promise<Bu
 
 export async function setBusMailboxMode(principalId: BusPrincipalId, mode: MailboxMode): Promise<void> {
   unwrapIpc(await commands.setBusMailboxMode(principalId, mode), AgentBusApiError)
+}
+
+export async function releaseHeldBusDelivery(deliveryId: BusDeliveryId): Promise<void> {
+  unwrapIpc(await commands.releaseHeldBusDelivery(deliveryId), AgentBusApiError)
 }
 
 export async function subscribeBusChanges(

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
@@ -32,6 +32,8 @@ import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_S
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
+import { getGuiBusPrincipal } from '@/api/agentBus'
+import type { BusPrincipalId } from '@/types/generated/bindings'
 
 useRepositoryAutoRefresh()
 useRemoteConnectionsWindow()
@@ -46,6 +48,7 @@ const shell = useShellStore()
 const settings = useSettingsStore()
 const recentRepositories = useRecentRepositories()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)
+const busPrincipalId = ref<BusPrincipalId | null>(null)
 const views = {
   home: GcDashboardView,
   repository: GcRepositoryView,
@@ -88,6 +91,10 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('contextmenu', onContextMenu)
   await recentRepositories.load()
+  if (isTauri()) {
+    try { busPrincipalId.value = await getGuiBusPrincipal() }
+    catch (reason) { console.error(reason) }
+  }
   await factRefreshReady
   void bootstrapProviderAccounts()
   if (await settings.load()) await restoreSession()
@@ -114,7 +121,10 @@ onBeforeUnmount(() => {
   <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'">
     <template #rail><GcNavigationRail /></template>
     <template #topbar><GcTopBar /></template>
-    <GcIssueHoverWorkspace :view="activeView"><component :is="views[activeView]" /></GcIssueHoverWorkspace>
+    <GcIssueHoverWorkspace :view="activeView">
+      <GcAgentsView v-if="activeView === 'agents'" :bus-principal-id="busPrincipalId" />
+      <component :is="views[activeView]" v-else />
+    </GcIssueHoverWorkspace>
     <template #statusbar><GcStatusBar /></template>
   </GcAppShell>
   <GcToastHost />

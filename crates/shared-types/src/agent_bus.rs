@@ -196,6 +196,14 @@ pub struct BusSubscription {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusReviewBridge {
+    pub principal_id: BusPrincipalId,
+    pub thread_id: BusThreadId,
+    pub review_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BusLimits {
     pub max_body_bytes: u32,
     pub max_recipients: u32,

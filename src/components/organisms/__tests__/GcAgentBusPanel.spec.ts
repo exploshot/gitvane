@@ -6,7 +6,7 @@ import { AGENT_BUS_COPY } from '@/constants/agentBus'
 
 const mocks = vi.hoisted(() => ({
   listBusInbox: vi.fn(), readBusMessage: vi.fn(), sendBusMessage: vi.fn(),
-  setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
+  getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
 
 vi.mock('@/api/agentBus', () => ({
@@ -33,6 +33,9 @@ beforeEach(() => {
       provenance: 'agent', kind: 'question', body, sentAtMs: 1 },
   })
   mocks.setBusMailboxMode.mockResolvedValue(undefined)
+  mocks.getBusMailboxMode.mockResolvedValue('accept')
+  mocks.sendBusMessage.mockResolvedValue({ seq: 2, id: 'sent-message', threadId: 'thread', sender: principal,
+    provenance: 'human', kind: 'answer', body: 'my reply', sentAtMs: 2 })
   mocks.subscribeBusChanges.mockResolvedValue(vi.fn().mockResolvedValue(undefined))
 })
 
@@ -55,6 +58,17 @@ describe('GcAgentBusPanel', () => {
     await wrapper.get('[data-ui="agent-bus.mode"]').setValue('refuse')
     await flushPromises()
     expect(mocks.setBusMailboxMode).toHaveBeenCalledWith(principal, 'refuse')
+  })
+
+  it('shows a sent reply in the open thread', async () => {
+    const wrapper = mount(GcAgentBusPanel, { props: { principalId: principal }, global: { plugins: [createPinia()] } })
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-bus.thread.thread"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('textarea').setValue('my reply')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="agent-bus.body"]').map(item => item.text())).toEqual([body, 'my reply'])
   })
 
   it('shows an unavailable state when no mailbox was supplied', async () => {

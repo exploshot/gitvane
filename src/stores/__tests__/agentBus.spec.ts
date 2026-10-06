@@ -5,7 +5,7 @@ import { useAgentBusStore } from '@/stores/agentBus'
 
 const mocks = vi.hoisted(() => ({
   listBusInbox: vi.fn(), readBusMessage: vi.fn(), sendBusMessage: vi.fn(),
-  setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
+  getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
 
 vi.mock('@/api/agentBus', () => ({
@@ -35,6 +35,8 @@ beforeEach(() => {
   mocks.listBusInbox.mockResolvedValue({ rows: [summary], nextSeq: 1, hasMore: false })
   mocks.readBusMessage.mockResolvedValue(delivery)
   mocks.sendBusMessage.mockResolvedValue(delivery.message)
+  mocks.getBusMailboxMode.mockResolvedValue('accept')
+  mocks.releaseHeldBusDelivery.mockResolvedValue(undefined)
   mocks.setBusMailboxMode.mockResolvedValue(undefined)
   mocks.subscribeBusChanges.mockResolvedValue(vi.fn().mockResolvedValue(undefined))
 })
@@ -65,6 +67,7 @@ describe('agent bus store', () => {
     })
     await bus.open(principal)
     expect(bus.phase).toBe('ready')
+    expect(bus.mailboxMode).toBe('accept')
     expect(bus.threads).toHaveLength(1)
     expect(mocks.subscribeBusChanges).toHaveBeenCalledTimes(1)
     mocks.listBusInbox.mockResolvedValueOnce({ rows: [summary], nextSeq: 1, hasMore: false })
@@ -101,10 +104,22 @@ describe('agent bus store', () => {
     expect(bus.phase).toBe('error')
   })
 
+  it('releases a held delivery and updates its visible state', async () => {
+    const bus = useAgentBusStore()
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [{ ...summary, state: 'held' }], nextSeq: 1, hasMore: false })
+    await bus.open(principal)
+    await bus.selectThread(summary.threadId)
+    await bus.releaseHeld(summary.id)
+    expect(mocks.releaseHeldBusDelivery).toHaveBeenCalledWith(summary.id)
+    expect(bus.rows[0]?.state).toBe('pending')
+    expect(bus.deliveries[summary.id]?.state).toBe('pending')
+  })
+
   it('replies on the same bus thread and stops the subscription', async () => {
     const bus = useAgentBusStore()
     const unsubscribe = vi.fn().mockResolvedValue(undefined)
     mocks.subscribeBusChanges.mockResolvedValueOnce(unsubscribe)
+    mocks.sendBusMessage.mockResolvedValueOnce({ ...delivery.message, id: 'sent-message-1', seq: 2, sender: principal, body: 'answer' })
     await bus.open(principal)
     await bus.selectThread(summary.threadId)
     await bus.reply('answer')
@@ -112,8 +127,26 @@ describe('agent bus store', () => {
       threadId: summary.threadId, recipients: [summary.sender], body: 'answer',
       parentMessageId: summary.messageId,
     }))
+    expect(bus.selectedMessages.map(message => message.id)).toEqual([delivery.message.id, 'sent-message-1'])
     bus.stop()
     expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('unsubscribes only the subscription acquired by a stale open', async () => {
+    const bus = useAgentBusStore()
+    let releaseFirst: ((value: () => Promise<void>) => void) | undefined
+    const firstUnsubscribe = vi.fn().mockResolvedValue(undefined)
+    const secondUnsubscribe = vi.fn().mockResolvedValue(undefined)
+    mocks.subscribeBusChanges.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = resolve }))
+      .mockResolvedValueOnce(secondUnsubscribe)
+    const first = bus.open(principal)
+    await bus.open(principal)
+    releaseFirst?.(firstUnsubscribe)
+    await first
+    expect(firstUnsubscribe).toHaveBeenCalledTimes(1)
+    expect(secondUnsubscribe).not.toHaveBeenCalled()
+    bus.stop()
+    expect(secondUnsubscribe).toHaveBeenCalledTimes(1)
   })
 
   it('uses a review reply for messages on a review thread', async () => {

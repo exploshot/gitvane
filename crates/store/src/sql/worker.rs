@@ -389,6 +389,74 @@ impl Drop for SqlStore {
 }
 
 impl GuiBusStore {
+    pub async fn register_gui_human(&self) -> Result<String> {
+        let now_ms = self.clock.now_ms()?;
+        self.store
+            .with_state(move |state| bus::register_gui_human(state.connection()?, now_ms))
+            .await
+    }
+
+    pub async fn review_bridge(
+        &self,
+        human_id: String,
+        review_ref: String,
+    ) -> Result<(String, String)> {
+        let now_ms = self.clock.now_ms()?;
+        self.store
+            .with_state(move |state| {
+                bus::review_bridge(state.connection()?, &human_id, &review_ref, now_ms)
+            })
+            .await
+    }
+
+    pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
+        self.store.with_state(move |state| bus::mailbox_mode(state.connection()?, &human_id)).await
+    }
+
+    pub async fn ack_gui_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+        claim_generation: u64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::ack_gui_delivery(
+                    state.connection()?,
+                    &human_id,
+                    &delivery_id,
+                    claim_generation,
+                    now_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn read_bus_delivery(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<(StoredBusDelivery, Option<String>)> {
+        self.store
+            .with_state(move |state| {
+                bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn sent_bus_message(
+        &self,
+        sender_id: String,
+        message_id: String,
+    ) -> Result<shared_types::agent_bus::BusMessage> {
+        self.store
+            .with_state(move |state| {
+                bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
+            })
+            .await
+    }
+
     pub async fn bus_delivery_body_bytes(
         &self,
         recipient_id: String,

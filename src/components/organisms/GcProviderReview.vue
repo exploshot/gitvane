@@ -8,6 +8,10 @@ import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
+import { bridgeReviewBusComment } from '@/api/agentBus'
+import { AGENT_BUS_COPY } from '@/constants/agentBus'
+import { useAgentBusStore } from '@/stores/agentBus'
+import { useShellStore } from '@/stores/shell'
 import { PROVIDER_COPY as copy, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
 import { REVIEW_DIFF_COPY, reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
@@ -16,7 +20,7 @@ import type { PendingCommentSummary, SelectableVerdict } from '@/constants/revie
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { ReviewTabSection } from '@/stores/reviewTabs'
-import type { ProviderCheck, ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
+import type { BusReviewBridge, ProviderCheck, ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
@@ -31,6 +35,23 @@ const drafts = useReviewDraftsStore()
 const reviews = useReviewTabsStore()
 const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
+const agentBus = useAgentBusStore()
+const shell = useShellStore()
+const reviewBridgeError = ref<string | null>(null)
+async function openAgentThread(group: { key: string; comments: readonly ProviderReviewComment[] }): Promise<void> {
+  reviewBridgeError.value = null
+  const reviewRef = `${props.detail.request.webUrl}#thread=${group.key}`
+  try {
+    let bridge: BusReviewBridge | null = null
+    for (const comment of group.comments) {
+      bridge = await bridgeReviewBusComment(reviewRef, comment.id, comment.body)
+    }
+    if (bridge !== null) agentBus.focusBridge(bridge)
+    shell.navigate({ view: 'agents', surface: shell.repositorySurface })
+  } catch (reason) {
+    reviewBridgeError.value = reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed
+  }
+}
 const finishReviewOpen = ref(false)
 const finishReviewUnavailable = ref<string | null>(null)
 // see NGG-232 C3/round3: keep the legacy submit form visible until
@@ -181,10 +202,14 @@ function updateAction(event: Event): void {
         @clear-stack-scope="emit('clearStackScope')" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
-      <GcPrCommentThread v-for="group in commentGroups" :key="group.key" :comments="group.comments.map(toReviewThreadComment)"
+      <p v-if="reviewBridgeError" role="alert">{{ reviewBridgeError }}</p>
+      <div v-for="group in commentGroups" :key="group.key">
+      <GcPrCommentThread :comments="group.comments.map(toReviewThreadComment)"
         :pr-author="detail.request.author" :resolved="group.comments.some(comment => comment.resolved === true)"
         resolve-disabled :resolve-disabled-reason="draftCopy.resolveUnsupported"
         reply-disabled :reply-disabled-reason="draftCopy.replyRequiresDiff" />
+      <GcButton size="row" :data-ui="`review-bus.open.${group.key}`" @click="openAgentThread(group)">{{ AGENT_BUS_COPY.openReviewThread }}</GcButton>
+      </div>
       <GcButton v-if="detail.comments.nextCursor" :disabled="busy" @click="emit('more', 'comments')">{{ copy.more }}</GcButton>
       <p v-if="!detail.comments.items.length" class="review-empty">{{ copy.noComments }}</p>
     </div>

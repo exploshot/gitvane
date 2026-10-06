@@ -15,7 +15,7 @@ import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
 const agentRuns = useAgentRunsStore()
-defineProps<{ busPrincipalId?: BusPrincipalId | null }>()
+defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const selectedRunId = ref<AgentRunId | null>(null)
 
 watch(() => repository.repoPath, path => {

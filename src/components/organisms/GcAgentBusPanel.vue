@@ -10,7 +10,7 @@ import type { BusPrincipalId, MailboxMode } from '@/types/generated/bindings'
 const props = defineProps<{ principalId: BusPrincipalId | null }>()
 const bus = useAgentBusStore()
 const draft = ref('')
-const selected = computed(() => bus.selectedRows.map(row => ({ summary: row, delivery: bus.deliveries[row.id] })))
+const selected = computed(() => bus.selectedMessages)
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 
 watch(() => props.principalId, principal => { void bus.open(principal) }, { immediate: true })
@@ -60,20 +60,24 @@ async function reply(): Promise<void> {
           <GcButton v-if="bus.hasMore" size="row" data-ui="agent-bus.more" @click="bus.loadMore">{{ AGENT_BUS_COPY.more }}</GcButton>
         </nav>
         <section data-ui="agent-bus.thread" :aria-label="AGENT_BUS_COPY.selectThread">
+          <p v-if="bus.reviewBridge?.threadId === bus.selectedThreadId" data-ui="agent-bus.review-ref">
+            {{ bus.reviewBridge.reviewRef }} · {{ bus.reviewBridge.principalId }}
+          </p>
           <p v-if="bus.selectedThreadId === null">{{ AGENT_BUS_COPY.selectThread }}</p>
           <template v-else>
             <ol class="grid gap-gc-8">
-              <li v-for="item in selected" :key="item.summary.id" class="rounded border border-bd p-gc-8">
-                <strong class="text-gc-11_5 text-tx3">{{ item.summary.sender }}</strong>
-                <pre v-if="item.delivery" class="whitespace-pre-wrap break-words font-sans text-gc-12" data-ui="agent-bus.body">{{ item.delivery.message.body }}</pre>
-                <p v-else>{{ AGENT_BUS_COPY.messageUnavailable }}</p>
+              <li v-for="item in selected" :key="item.id" class="rounded border border-bd p-gc-8">
+                <strong class="text-gc-11_5 text-tx3">{{ item.sender }}</strong>
+                <pre class="whitespace-pre-wrap break-words font-sans text-gc-12" data-ui="agent-bus.body">{{ item.body }}</pre>
               </li>
             </ol>
+            <GcButton v-for="row in bus.selectedRows.filter(item => item.state === 'held')" :key="row.id"
+              size="row" :disabled="bus.pending" @click="bus.releaseHeld(row.id)">{{ AGENT_BUS_COPY.releaseHeld }}</GcButton>
             <form class="mt-gc-12" @submit.prevent="reply">
               <label class="block text-gc-12">{{ AGENT_BUS_COPY.reply }}
                 <textarea v-model="draft" class="block w-full" :placeholder="AGENT_BUS_COPY.replyPlaceholder" :disabled="bus.pending" />
               </label>
-              <GcButton variant="primary" :disabled="bus.pending || draft.trim().length === 0" @click="reply">
+              <GcButton type="submit" variant="primary" :disabled="bus.pending || draft.trim().length === 0">
                 {{ bus.pending ? AGENT_BUS_COPY.sending : AGENT_BUS_COPY.send }}
               </GcButton>
             </form>

@@ -1,5 +1,6 @@
 export const AGENT_BUS_PAGE_LIMIT = 50
 export const AGENT_BUS_INITIAL_SEQUENCE = 0
+export const AGENT_BUS_FOCUS_PAGE_BUDGET = 20
 export const AGENT_BUS_UNAVAILABLE_CODES = new Set([
   'agent_bus_storage_unavailable', 'agent_bus_unknown_principal', 'ipc',
 ])
@@ -23,5 +24,7 @@ export const AGENT_BUS_COPY = {
   refuse: 'Refuse',
   unknownMode: 'Choose a mode',
   retry: 'Retry',
-  messageUnavailable: 'This message could not be loaded.',
+  openReviewThread: 'Open in agent messages',
+  reviewBridgeFailed: 'Review thread could not be opened in agent messages.',
+  releaseHeld: 'Release held message',
 } as const

@@ -88,6 +88,7 @@ class LanePopulationTests(unittest.TestCase):
                 name
                 for test_attributes, name in declarations.findall(source)
                 if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', test_attributes)
+                and '#[cfg(feature = "mcp-bridge")]' not in test_attributes
             )
         self.assertGreater(len(names), 0)
         self.assertEqual(len(names), len(set(names)))
@@ -219,8 +220,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 745))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 454))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'a0d72cf62105f30859db670f7c1809f20a20097f5d2238977e65fcff8179808f')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 453))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '917c7cd571ec394a1ad0e94479b1850b8a94afd9fae67090fb2149a1f9f9613d')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 759))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))

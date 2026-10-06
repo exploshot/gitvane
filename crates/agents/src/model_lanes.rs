@@ -364,6 +364,11 @@ impl LaneDispatcher {
         let PoolAdmission::Leased(lease) = self.pool.acquire(package)? else { return Ok(None) };
         let prepared = (|| {
             let account = self.pool.leased_account(&lease)?;
+            if model.as_str() != package.model_family
+                || !account.model_families.iter().any(|family| family == model.as_str())
+            {
+                return Err(rejected(AgentToolingRejection::ModelRejected));
+            }
             let profile = self
                 .registry
                 .accounts()

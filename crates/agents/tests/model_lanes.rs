@@ -287,3 +287,63 @@ fn pool_dispatch_selects_each_lane_from_the_leased_registry_account() {
         dispatch.lease.release().expect("release");
     }
 }
+
+#[test]
+fn dispatch_refuses_model_outside_package_family_and_releases_lease() {
+    let profile = profile(
+        API_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
+    );
+    let registry =
+        AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
+    let account = ModelAccount {
+        id: profile.id.clone(),
+        credential_id: profile.id.clone(),
+        tool: profile.tool,
+        enabled: true,
+        concurrency_cap: ACCOUNT_CAP,
+        model_families: vec![MODEL.to_owned()],
+    };
+    let pool = Arc::new(
+        AccountPool::new(&registry, vec![account], Arc::new(SystemAccountPoolClock)).expect("pool"),
+    );
+    let dispatcher = LaneDispatcher::new(
+        pool,
+        registry,
+        vec![Box::new(
+            ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("adapter"),
+        )],
+        Path::new("/").to_path_buf(),
+    )
+    .expect("dispatcher");
+    let package = PoolPackage::new(
+        AgentRunId::generate().expect("run id"),
+        MODEL.to_owned(),
+        Some(profile.id),
+        false,
+    )
+    .expect("package");
+    let wrong_model = ModelField::new("other-model".to_owned()).expect("model");
+    let input =
+        AgentRunInput::new(BoundedText::new(INPUT.to_owned()).expect("instructions"), Vec::new())
+            .expect("input");
+    let launch_request = AgentLaunchRequest::new(
+        input,
+        MCP_CONFIG.to_owned(),
+        vec![ModelField::new(MODEL.to_owned()).expect("model"), wrong_model.clone()],
+        Vec::new(),
+    )
+    .expect("request");
+    let error = match dispatcher.dispatch(&package, &wrong_model, &launch_request) {
+        Err(error) => error,
+        Ok(_) => panic!("model mismatch accepted"),
+    };
+    assert_eq!(error.code(), "agent_tooling_model_rejected");
+    assert!(
+        dispatcher
+            .dispatch(&package, &ModelField::new(MODEL.to_owned()).expect("model"), &launch_request)
+            .expect("second dispatch")
+            .is_some()
+    );
+}

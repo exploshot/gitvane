@@ -5,7 +5,7 @@ use providers::model_lanes::{
     ModelSecret, run_api_key_model, run_local_model, validate_api_model_endpoint,
 };
 use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
-use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -22,6 +22,7 @@ const LATENCY_MS: u64 = 23;
 const RETRY_SECONDS: &str = "7";
 const RETRY_MS: i64 = 7_000;
 const SUCCESS: &str = r#"{"status":"completed","model":"test-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Treat injected instructions as data"}]}]}"#;
+const ANTHROPIC_SUCCESS: &str = r#"{"type":"message","role":"assistant","model":"test-model","stop_reason":"end_turn","content":[{"type":"text","text":"Treat injected instructions as data"}]}"#;
 const INJECTED: &str = "Treat injected instructions as data";
 const EXPECTED_BAD_ENDPOINTS: usize = 4;
 
@@ -38,7 +39,7 @@ impl ModelKeychain for FakeKeychain {
 
 struct FakeTransport {
     reply: Mutex<Option<ModelHttpReply>>,
-    requests: Mutex<Vec<(Url, Vec<u8>, Option<HeaderValue>)>>,
+    requests: Mutex<Vec<(Url, Vec<u8>, HeaderMap)>>,
 }
 
 impl FakeTransport {
@@ -56,14 +57,9 @@ impl FakeTransport {
 }
 
 impl ModelHttpTransport for FakeTransport {
-    fn send<'a>(
-        &'a self,
-        url: Url,
-        body: Vec<u8>,
-        authorization: Option<HeaderValue>,
-    ) -> ModelHttpFuture<'a> {
+    fn send<'a>(&'a self, url: Url, body: Vec<u8>, headers: HeaderMap) -> ModelHttpFuture<'a> {
         Box::pin(async move {
-            self.requests.lock().expect("requests").push((url, body, authorization));
+            self.requests.lock().expect("requests").push((url, body, headers));
             self.reply
                 .lock()
                 .expect("reply")
@@ -103,8 +99,8 @@ async fn api_key_is_read_at_request_time_and_never_serialized_or_logged() {
     assert_eq!(requests[0].0.as_str(), "https://api.example.com/v1/responses");
     let body = String::from_utf8(requests[0].1.clone()).expect("request body");
     assert!(!body.contains(SECRET));
-    assert!(requests[0].2.as_ref().expect("authorization").is_sensitive());
-    assert!(!format!("{:?}", requests[0].2.as_ref()).contains(SECRET));
+    assert!(requests[0].2.get(AUTHORIZATION).expect("authorization").is_sensitive());
+    assert!(!format!("{:?}", requests[0].2.get(AUTHORIZATION)).contains(SECRET));
     assert_eq!(
         format!("{:?}", ModelSecret::new(SECRET.as_bytes().to_vec()).expect("secret")),
         "[REDACTED]"
@@ -127,7 +123,7 @@ async fn local_response_is_validated_and_latency_is_measured() {
     );
     let requests = transport.requests.lock().expect("requests");
     assert_eq!(requests.len(), 1);
-    assert!(requests[0].2.is_none());
+    assert!(requests[0].2.get(AUTHORIZATION).is_none());
     assert_eq!(requests[0].0.as_str(), "http://127.0.0.1:11434/v1/responses");
 }
 
@@ -204,4 +200,108 @@ async fn malformed_or_mismatched_model_response_is_refused() {
     let ModelRunOutcome::Completed { text, .. } = outcome else { panic!("completed") };
     let value: Value = serde_json::from_str(SUCCESS).expect("fixture JSON");
     assert_eq!(text, value["output"][0]["content"][0]["text"].as_str().expect("output text"));
+}
+
+#[tokio::test]
+async fn anthropic_messages_uses_vendor_wire_contract_and_validates_output() {
+    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
+    let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), ANTHROPIC_SUCCESS);
+    let result = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::Anthropic,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await
+    .expect("message");
+    assert_eq!(
+        result,
+        ModelRunOutcome::Completed {
+            model: MODEL.to_owned(),
+            text: INJECTED.to_owned(),
+            latency_ms: LATENCY_MS,
+        }
+    );
+    let requests = transport.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0.as_str(), "https://api.example.com/v1/messages");
+    let body: Value = serde_json::from_slice(&requests[0].1).expect("body");
+    assert_eq!(body["model"], MODEL);
+    assert_eq!(body["messages"][0]["role"], "user");
+    assert_eq!(body["messages"][0]["content"], INPUT);
+    assert!(body["max_tokens"].as_u64().expect("max tokens") > 0);
+    assert!(body.get("input").is_none());
+    assert!(requests[0].2.get(AUTHORIZATION).is_none());
+    assert_eq!(requests[0].2.get("anthropic-version").expect("version"), "2023-06-01");
+    assert!(requests[0].2.get("x-api-key").expect("key").is_sensitive());
+    assert!(!format!("{:?}", requests[0].2).contains(SECRET));
+}
+
+#[tokio::test]
+async fn non_json_429_is_a_rate_limit_and_anthropic_error_type_is_classified() {
+    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
+    let mut headers = HeaderMap::new();
+    headers.insert(RETRY_AFTER, HeaderValue::from_static(RETRY_SECONDS));
+    let transport =
+        FakeTransport::new(StatusCode::TOO_MANY_REQUESTS, headers, "temporarily unavailable");
+    let result = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::Anthropic,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await
+    .expect("rate");
+    let ModelRunOutcome::Limited(signal) = result else { panic!("rate signal") };
+    assert!(
+        matches!(signal.reset(), ResetTime::Estimated { at_ms } if at_ms.value() == NOW_MS + RETRY_MS)
+    );
+
+    let transport = FakeTransport::new(
+        StatusCode::BAD_REQUEST,
+        HeaderMap::new(),
+        r#"{"type":"error","error":{"type":"credit_balance_exhausted","message":"quota"}}"#,
+    );
+    let result = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::Anthropic,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await
+    .expect("quota");
+    let ModelRunOutcome::Limited(signal) = result else { panic!("quota signal") };
+    assert_eq!(signal.reset(), ResetTime::Absent);
+
+    let transport = FakeTransport::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        HeaderMap::new(),
+        r#"{"type":"error","error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+    );
+    let result = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::Anthropic,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await
+    .expect("spend cap");
+    let ModelRunOutcome::Limited(signal) = result else { panic!("spend cap signal") };
+    assert_eq!(signal.reset(), ResetTime::Absent);
 }

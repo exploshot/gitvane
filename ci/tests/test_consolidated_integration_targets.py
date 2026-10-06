@@ -12,7 +12,7 @@ EXPECTED_MODULES = {
     'crates/git-engine': ('git-engine', 145),
     'crates/store': ('store', 95),
     'src-tauri': ('ngg', 74),
-    'crates/providers': ('providers', 47),
+    'crates/providers': ('providers', 48),
     'crates/shared-types': ('shared-types', 54),
     'crates/workspace-runtime': ('workspace-runtime', 45),
     'crates/cli': ('cli', 37),
@@ -64,7 +64,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertEqual(len(names), 17)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
-        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 155)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 162)
         self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 744)
         self.assertEqual(len(set(names)), len(names))
 

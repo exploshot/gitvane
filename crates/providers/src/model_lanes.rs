@@ -14,6 +14,14 @@ use crate::model_tooling::{LimitEvent, LocalModelEndpoint, ModelVendor, classify
 
 const MODEL_KEYCHAIN_SERVICE: &str = "com.gitvane.model.credentials.v1";
 const RESPONSE_PATH: &str = "v1/responses";
+const MESSAGES_PATH: &str = "v1/messages";
+const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
+const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const ANTHROPIC_MAX_TOKENS: u32 = 4_096;
+const ANTHROPIC_TEXT_TYPE: &str = "text";
+const ANTHROPIC_END_TURN: &str = "end_turn";
+const USER_ROLE: &str = "user";
 const CONTENT_TYPE_JSON: &str = "application/json";
 const BEARER_PREFIX: &[u8] = b"Bearer ";
 const MAX_MODEL_RESPONSE_BYTES: usize = 1_048_576;
@@ -43,9 +51,9 @@ impl ModelSecret {
         Ok(secret)
     }
 
-    fn authorization(&self) -> Result<HeaderValue> {
-        let mut value = Vec::with_capacity(BEARER_PREFIX.len() + self.0.len());
-        value.extend_from_slice(BEARER_PREFIX);
+    fn header(&self, prefix: &[u8]) -> Result<HeaderValue> {
+        let mut value = Vec::with_capacity(prefix.len() + self.0.len());
+        value.extend_from_slice(prefix);
         value.extend_from_slice(&self.0);
         let parsed = HeaderValue::from_bytes(&value);
         value.fill(0);
@@ -99,12 +107,7 @@ pub struct ModelHttpReply {
 pub type ModelHttpFuture<'a> = Pin<Box<dyn Future<Output = Result<ModelHttpReply>> + Send + 'a>>;
 
 pub trait ModelHttpTransport: Send + Sync {
-    fn send<'a>(
-        &'a self,
-        url: Url,
-        body: Vec<u8>,
-        authorization: Option<HeaderValue>,
-    ) -> ModelHttpFuture<'a>;
+    fn send<'a>(&'a self, url: Url, body: Vec<u8>, headers: HeaderMap) -> ModelHttpFuture<'a>;
 }
 
 pub struct ReqwestModelHttpTransport {
@@ -133,19 +136,10 @@ fn transport_error(error: reqwest::Error) -> Error {
 }
 
 impl ModelHttpTransport for ReqwestModelHttpTransport {
-    fn send<'a>(
-        &'a self,
-        url: Url,
-        body: Vec<u8>,
-        authorization: Option<HeaderValue>,
-    ) -> ModelHttpFuture<'a> {
+    fn send<'a>(&'a self, url: Url, body: Vec<u8>, headers: HeaderMap) -> ModelHttpFuture<'a> {
         Box::pin(async move {
             let started = Instant::now();
-            let mut request =
-                self.client.post(url).header(CONTENT_TYPE, CONTENT_TYPE_JSON).body(body);
-            if let Some(header) = authorization {
-                request = request.header(AUTHORIZATION, header);
-            }
+            let request = self.client.post(url).headers(headers).body(body);
             let mut response = request.send().await.map_err(transport_error)?;
             if response
                 .content_length()
@@ -246,6 +240,60 @@ fn parse_response(reply: ModelHttpReply, requested_model: &str) -> Result<ModelR
     })
 }
 
+fn parse_anthropic_response(
+    reply: ModelHttpReply,
+    requested_model: &str,
+) -> Result<ModelRunOutcome> {
+    let value: Value = serde_json::from_slice(&reply.body)
+        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    if value.get("type").and_then(Value::as_str) != Some(MESSAGE_TYPE)
+        || value.get("role").and_then(Value::as_str) != Some(ASSISTANT_ROLE)
+        || value.get("model").and_then(Value::as_str) != Some(requested_model)
+        || value.get("stop_reason").and_then(Value::as_str) != Some(ANTHROPIC_END_TURN)
+    {
+        return Err(rejected(AgentToolingRejection::ProtocolRejected));
+    }
+    let parts = value
+        .get("content")
+        .and_then(Value::as_array)
+        .filter(|parts| !parts.is_empty())
+        .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+    let mut text = String::new();
+    for part in parts {
+        if part.get("type").and_then(Value::as_str) != Some(ANTHROPIC_TEXT_TYPE) {
+            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+        }
+        let content = part
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+        if content.len() > MAX_MODEL_OUTPUT_BYTES.saturating_sub(text.len()) {
+            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+        }
+        text.push_str(content);
+    }
+    if text.is_empty() {
+        return Err(rejected(AgentToolingRejection::ProtocolRejected));
+    }
+    Ok(ModelRunOutcome::Completed {
+        model: requested_model.to_owned(),
+        text,
+        latency_ms: reply.latency_ms,
+    })
+}
+
+fn error_code(value: &Value, vendor: ModelVendor) -> Option<&str> {
+    let error = value.get("error")?;
+    match vendor {
+        ModelVendor::Anthropic => error
+            .get("details")
+            .and_then(|details| details.get("error_code"))
+            .and_then(Value::as_str)
+            .or_else(|| error.get("type").and_then(Value::as_str)),
+        ModelVendor::OpenAi | ModelVendor::Other => error.get("code").and_then(Value::as_str),
+    }
+}
+
 async fn send_model(
     origin: Url,
     model: &ModelField,
@@ -255,26 +303,59 @@ async fn send_model(
     observed_at_ms: i64,
     transport: &dyn ModelHttpTransport,
 ) -> Result<ModelRunOutcome> {
-    let url =
-        origin.join(RESPONSE_PATH).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
-    let body = serde_json::to_vec(&json!({"model": model.as_str(), "input": input}))
+    let anthropic = vendor == ModelVendor::Anthropic;
+    let path = if anthropic { MESSAGES_PATH } else { RESPONSE_PATH };
+    let url = origin.join(path).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
+    let payload = if anthropic {
+        json!({"model": model.as_str(), "max_tokens": ANTHROPIC_MAX_TOKENS,
+            "messages": [{"role": USER_ROLE, "content": input}]})
+    } else {
+        json!({"model": model.as_str(), "input": input})
+    };
+    let body = serde_json::to_vec(&payload)
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-    let authorization = secret.map(ModelSecret::authorization).transpose()?;
-    let reply = transport.send(url, body, authorization).await?;
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE_JSON));
+    if let Some(secret) = secret {
+        if anthropic {
+            headers.insert(ANTHROPIC_KEY_HEADER, secret.header(b"")?);
+            headers.insert(ANTHROPIC_VERSION_HEADER, HeaderValue::from_static(ANTHROPIC_VERSION));
+        } else {
+            headers.insert(AUTHORIZATION, secret.header(BEARER_PREFIX)?);
+        }
+    }
+    let reply = transport.send(url, body, headers).await?;
     if reply.body.len() > MAX_MODEL_RESPONSE_BYTES {
         return Err(rejected(AgentToolingRejection::ProtocolRejected));
     }
     if !reply.status.is_success() {
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            let rate = classify_limit(
+                vendor,
+                &reply.headers,
+                LimitEvent { status: reply.status, code: None, observed_at_ms },
+            )?
+            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+            let code = serde_json::from_slice::<Value>(&reply.body)
+                .ok()
+                .and_then(|value| error_code(&value, vendor).map(str::to_owned));
+            let classified = match code {
+                Some(code) => classify_limit(
+                    vendor,
+                    &reply.headers,
+                    LimitEvent { status: reply.status, code: Some(&code), observed_at_ms },
+                )?
+                .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?,
+                None => rate,
+            };
+            return Ok(ModelRunOutcome::Limited(classified));
+        }
         let code = if reply.body.is_empty() {
             None
         } else {
             let value: Value = serde_json::from_slice(&reply.body)
                 .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-            value
-                .get("error")
-                .and_then(|error| error.get("code"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
+            error_code(&value, vendor).map(str::to_owned)
         };
         if let Some(signal) = classify_limit(
             vendor,
@@ -284,7 +365,11 @@ async fn send_model(
             return Ok(ModelRunOutcome::Limited(signal));
         }
     }
-    parse_response(reply, model.as_str())
+    if anthropic {
+        parse_anthropic_response(reply, model.as_str())
+    } else {
+        parse_response(reply, model.as_str())
+    }
 }
 
 pub async fn run_api_key_model(

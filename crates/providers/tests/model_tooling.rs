@@ -631,3 +631,20 @@ fn malformed_limit_header_is_rejected_and_non_limit_is_absent() {
             .is_none()
     );
 }
+
+#[test]
+fn quota_retry_after_is_preserved_as_estimated_reset() {
+    let cases = [ModelVendor::OpenAi, ModelVendor::Anthropic];
+    assert_eq!(cases.len(), 2);
+    for vendor in cases {
+        let signal = classify_limit(
+            vendor,
+            &headers(&[("retry-after", "5")]),
+            event(StatusCode::BAD_REQUEST, Some("insufficient_quota")),
+        )
+        .expect("classification")
+        .expect("quota");
+        assert_eq!(signal.kind(), LimitKind::Quota);
+        assert_eq!(signal.reset(), estimated_reset(NOW_MS + 5_000));
+    }
+}

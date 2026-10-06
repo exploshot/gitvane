@@ -2,7 +2,7 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
   AgentRunId, GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview,
-  ToolApprovalScope, ToolCallRecord,
+  ToolApprovalScope, ToolCallRecord, ToolingConfigurationStatus,
 } from '@/types/generated/bindings'
 
 export class AgentToolingApiError extends IpcApiError {}
@@ -23,6 +23,12 @@ export async function setMcpServerActivation(
   repositoryPath: string, serverId: string, definitionDigest: string, active: boolean,
 ): Promise<McpServerActivation> {
   return unwrapIpc(await commands.setMcpServerActivation(repositoryPath, serverId, definitionDigest, active), AgentToolingApiError)
+}
+
+export async function getToolingConfigurationStatus(
+  repositoryPath: string, runId: AgentRunId | null,
+): Promise<ToolingConfigurationStatus> {
+  return unwrapIpc(await commands.getToolingConfigurationStatus(repositoryPath, runId), AgentToolingApiError)
 }
 
 export async function getToolApprovalScope(): Promise<ToolApprovalScope> {

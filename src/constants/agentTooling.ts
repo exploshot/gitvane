@@ -1,9 +1,5 @@
 import type { GitVaneTool, IpcAgentToolingRefusal, ToolApprovalScope, ToolDecision, ToolDecisionSource } from '@/types/generated/bindings'
 
-export const AGENT_TOOLING_DIGEST_LENGTH = 64
-export const AGENT_TOOLING_DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${AGENT_TOOLING_DIGEST_LENGTH}}$`)
-export const AGENT_TOOLING_SERVER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-export const AGENT_TOOLING_SERVER_ID_MAX_LENGTH = 128
 export const AGENT_TOOLING_MAX_TIMEOUT_MS = 2_147_483_647
 
 export const AGENT_TOOLING_SCOPE_OPTIONS: readonly ToolApprovalScope[] = ['global', 'per_repository', 'per_run']
@@ -70,17 +66,21 @@ export const AGENT_TOOLING_COPY = {
     runFence: 'Run fence', validation: 'Validation',
   } satisfies Record<ToolDecisionSource, string>,
   activation: 'MCP server activation',
-  activationDetail: 'Enter the exact server definition digest. A changed definition needs a new activation.',
+  activationDetail: 'Choose a configured server. A changed definition needs a new activation.',
   serverId: 'Server ID',
+  selectServer: 'Select a configured server',
+  noServers: 'No configured tool servers are available.',
+  orphanedActivations: 'Activations without a configured server',
+  orphanedActive: 'Recorded active; server no longer configured',
+  orphanedInactive: 'Recorded inactive; server no longer configured',
   definitionDigest: 'Definition SHA-256',
   recordedDefinitionDigest: 'Last accepted definition SHA-256',
   activate: 'Activate',
   deactivate: 'Deactivate',
-  activationCurrent: 'Last activation request accepted for this digest',
+  activationCurrent: 'Active for this definition',
   activationInactive: 'Server deactivated for this definition',
   activationStale: 'Definition changed; activate this digest again.',
-  activationUnknown: 'No activation confirmed in this session.',
-  invalidActivation: 'Enter a valid server ID and lowercase 64-character SHA-256 digest.',
+  activationUnknown: 'No activation recorded.',
   audit: 'Tool call audit',
   auditEmpty: 'No tool calls recorded for this run.',
   auditRefresh: 'Refresh calls',

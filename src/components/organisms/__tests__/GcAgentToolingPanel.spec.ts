@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
 import { AGENT_TOOLING_COPY as copy, AGENT_TOOLING_REFUSAL_COPY } from '@/constants/agentTooling'
 import { useAgentToolingStore } from '@/stores/agentTooling'
-import type { IpcError, IpcAgentToolingRefusal, RunToolGrantPreview, ToolCallRecord } from '@/types/generated/bindings'
+import type { IpcError, IpcAgentToolingRefusal, McpServerActivation, RunToolGrantPreview, ToolCallRecord } from '@/types/generated/bindings'
 
 const ipc = vi.hoisted(() => ({
   AgentToolingApiError: class extends Error {
@@ -13,6 +13,7 @@ const ipc = vi.hoisted(() => ({
   },
   previewRunToolGrant: vi.fn(), approveRunToolGrant: vi.fn(), listRunToolCalls: vi.fn(),
   setMcpServerActivation: vi.fn(), getToolApprovalScope: vi.fn(), setToolApprovalScope: vi.fn(),
+  getToolingConfigurationStatus: vi.fn(),
 }))
 vi.mock('@/api/agentTooling', () => ipc)
 
@@ -20,6 +21,9 @@ const repositoryPath = '/repos/example'
 const runId = 'a'.repeat(32)
 const digestA = 'a'.repeat(64)
 const digestB = 'b'.repeat(64)
+const serverId = 'server.one'
+let recordedActivation: McpServerActivation | null = null
+let effectiveDigest = digestA
 const futureExpiryMs = 60_000
 const expiryStartMs = 1_000_000
 const preview: RunToolGrantPreview = {
@@ -46,15 +50,23 @@ function toolingRefusal(reason: IpcAgentToolingRefusal): Error {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  recordedActivation = null
+  effectiveDigest = digestA
   ipc.getToolApprovalScope.mockResolvedValue('global')
   ipc.previewRunToolGrant.mockResolvedValue(preview)
   ipc.listRunToolCalls.mockResolvedValue([])
   ipc.setToolApprovalScope.mockImplementation(async scope => scope)
   ipc.approveRunToolGrant.mockResolvedValue({ runId, fence: 1, configurationDigest: digestA,
     approvedTools: ['repository_status'], expiresAtMs: Date.now() + futureExpiryMs })
-  ipc.setMcpServerActivation.mockImplementation(async (_path, serverId, definitionDigest, active) => ({
-    repositoryIdentity: 'repository', serverId, definitionDigest, active, updatedAtMs: Date.now(),
+  ipc.getToolingConfigurationStatus.mockImplementation(async () => ({
+    servers: [{ serverId, effectiveDigest, definition: { id: serverId, transport: 'guestStdio', executable: '/bin/server', workdir: null },
+      activation: recordedActivation }],
+    approvalScope: 'global', approvedTools: [],
   }))
+  ipc.setMcpServerActivation.mockImplementation(async (_path, selectedId, definitionDigest, active) => {
+    recordedActivation = { repositoryIdentity: 'repository', serverId: selectedId, definitionDigest, active, updatedAtMs: Date.now() }
+    return recordedActivation
+  })
 })
 
 afterEach(() => { vi.useRealTimers() })
@@ -139,23 +151,77 @@ describe('agent tooling panel', () => {
     wrapper.unmount()
   })
 
-  it('requires another activation after the entered definition digest changes', async () => {
-    const { wrapper } = panel()
+  it('loads configured definitions and uses the listed digest for activation', async () => {
+    const { wrapper, store } = panel()
     await flushPromises()
-    await wrapper.get('[data-ui="agent-tooling.server-id"]').setValue('server.one')
-    await wrapper.get('[data-ui="agent-tooling.definition-digest"]').setValue(digestA)
+    expect(ipc.getToolingConfigurationStatus).toHaveBeenCalledWith(repositoryPath, runId)
+    expect(store.configuration?.servers).toHaveLength(1)
+    expect(wrapper.get('[data-ui="agent-tooling.server-select"]').text()).toContain(serverId)
+    await wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(serverId)
+    expect(wrapper.get('[data-ui="agent-tooling.effective-digest"]').text()).toContain(digestA)
     await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
     await flushPromises()
-    expect(ipc.setMcpServerActivation).toHaveBeenCalledWith(repositoryPath, 'server.one', digestA, true)
+    expect(ipc.setMcpServerActivation).toHaveBeenCalledWith(repositoryPath, serverId, digestA, true)
+    expect(ipc.getToolingConfigurationStatus).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationCurrent)
     expect(wrapper.get('[data-ui="agent-tooling.recorded-digest"]').text()).toContain(digestA)
-    await wrapper.get('[data-ui="agent-tooling.definition-digest"]').setValue(digestB)
+    effectiveDigest = digestB
+    await store.refreshConfiguration()
+    await flushPromises()
     expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationStale)
     expect(wrapper.get('[data-ui="agent-tooling.recorded-digest"]').text()).toContain(digestA)
     await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
     await flushPromises()
-    expect(ipc.setMcpServerActivation).toHaveBeenLastCalledWith(repositoryPath, 'server.one', digestB, true)
+    expect(ipc.setMcpServerActivation).toHaveBeenLastCalledWith(repositoryPath, serverId, digestB, true)
     expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationCurrent)
+    wrapper.unmount()
+  })
+
+  it('shows persisted and orphaned activations after reopening', async () => {
+    const first = panel()
+    await flushPromises()
+    await first.wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(serverId)
+    await first.wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
+    await flushPromises()
+    first.wrapper.unmount()
+    const orphan = { repositoryIdentity: 'repository', serverId: 'removed.server', definitionDigest: digestB,
+      active: true, updatedAtMs: Date.now() }
+    ipc.getToolingConfigurationStatus.mockImplementation(async () => ({
+      servers: [{ serverId, effectiveDigest, definition: { id: serverId, transport: 'guestStdio', executable: '/bin/server', workdir: null },
+        activation: recordedActivation },
+      { serverId: orphan.serverId, effectiveDigest: digestB, definition: null, activation: orphan }],
+      approvalScope: 'global', approvedTools: [],
+    }))
+    const second = panel()
+    await flushPromises()
+    expect(second.wrapper.get('[data-ui="agent-tooling.activations"]').text()).toContain(`${serverId}: ${copy.activationCurrent}`)
+    expect(second.wrapper.get('[data-ui="agent-tooling.orphaned-activations"]').text()).toContain(orphan.serverId)
+    await second.wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(serverId)
+    expect(second.wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationCurrent)
+    second.wrapper.unmount()
+  })
+
+  it('keeps typed refusal when listing activation is rejected', async () => {
+    ipc.getToolingConfigurationStatus.mockRejectedValueOnce(toolingRefusal('serverActivationRejected'))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    expect(store.configurationError?.refusal).toBe('serverActivationRejected')
+    expect(wrapper.get('[data-ui="agent-tooling.configuration-error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
+    expect(wrapper.get('[data-ui="agent-tooling.activate"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('keeps the listed activation and typed refusal when a change is rejected', async () => {
+    ipc.setMcpServerActivation.mockRejectedValueOnce(toolingRefusal('serverActivationRejected'))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(serverId)
+    await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
+    await flushPromises()
+    expect(store.error?.refusal).toBe('serverActivationRejected')
+    expect(wrapper.get('[data-ui="agent-tooling.error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
+    expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationUnknown)
+    expect(ipc.getToolingConfigurationStatus).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

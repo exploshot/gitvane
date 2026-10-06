@@ -1,15 +1,15 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
-  approveRunToolGrant, getToolApprovalScope, listRunToolCalls, previewRunToolGrant,
+  approveRunToolGrant, getToolApprovalScope, getToolingConfigurationStatus, listRunToolCalls, previewRunToolGrant,
   setMcpServerActivation, setToolApprovalScope,
   AgentToolingApiError,
 } from '@/api/agentTooling'
 import { AGENT_TOOLING_COPY, AGENT_TOOLING_MAX_TIMEOUT_MS } from '@/constants/agentTooling'
 import type { AgentToolingFailure } from '@/constants/agentTooling'
 import type {
-  AgentRunId, GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview,
-  ToolApprovalScope, ToolCallRecord,
+  AgentRunId, GitVaneTool, RunToolGrant, RunToolGrantPreview,
+  ToolApprovalScope, ToolCallRecord, ToolingConfigurationStatus,
 } from '@/types/generated/bindings'
 
 function failure(reason: unknown): AgentToolingFailure {
@@ -27,18 +27,20 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
   const grant = ref<RunToolGrant | null>(null)
   const grantExpired = ref(false)
   const calls = ref<ToolCallRecord[]>([])
-  const activation = ref<McpServerActivation | null>(null)
+  const configuration = ref<ToolingConfigurationStatus | null>(null)
   const busy = ref(false)
   const loading = ref(false)
   const error = ref<AgentToolingFailure | null>(null)
   const previewError = ref<AgentToolingFailure | null>(null)
   const auditError = ref<AgentToolingFailure | null>(null)
   const scopeError = ref<AgentToolingFailure | null>(null)
+  const configurationError = ref<AgentToolingFailure | null>(null)
   let expiryTimer: ReturnType<typeof setTimeout> | null = null
   let generation = 0
   let previewRequest = 0
   let auditRequest = 0
   let scopeRequest = 0
+  let configurationRequest = 0
 
   const grantState = computed<'absent' | 'stale' | 'expired' | 'current'>(() => {
     if (grant.value === null) return 'absent'
@@ -77,19 +79,21 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     previewRequest += 1
     auditRequest += 1
     scopeRequest += 1
+    configurationRequest += 1
     repositoryPath.value = null
     runId.value = null
     scope.value = null
     preview.value = null
     setGrant(null)
     calls.value = []
-    activation.value = null
+    configuration.value = null
     busy.value = false
     loading.value = false
     error.value = null
     previewError.value = null
     auditError.value = null
     scopeError.value = null
+    configurationError.value = null
   }
 
   async function refreshPreview(): Promise<void> {
@@ -141,6 +145,22 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     }
   }
 
+  async function refreshConfiguration(): Promise<void> {
+    const path = repositoryPath.value
+    const selectedRun = runId.value
+    if (path === null) return
+    const epoch = generation
+    const request = ++configurationRequest
+    configuration.value = null
+    configurationError.value = null
+    try {
+      const result = await getToolingConfigurationStatus(path, selectedRun)
+      if (current(path, selectedRun, epoch) && request === configurationRequest) configuration.value = result
+    } catch (reason) {
+      if (current(path, selectedRun, epoch) && request === configurationRequest) configurationError.value = failure(reason)
+    }
+  }
+
   async function open(path: string | null, selectedRun: AgentRunId | null): Promise<void> {
     if (repositoryPath.value === path && runId.value === selectedRun) return
     reset()
@@ -149,7 +169,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     runId.value = selectedRun
     const epoch = generation
     loading.value = true
-    await Promise.all([refreshScope(), refreshPreview(), refreshCalls()])
+    await Promise.all([refreshScope(), refreshPreview(), refreshCalls(), refreshConfiguration()])
     if (current(path, selectedRun, epoch)) loading.value = false
   }
 
@@ -191,24 +211,24 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     }
   }
 
-  async function setActivation(serverId: string, definitionDigest: string, active: boolean): Promise<void> {
+  async function setActivation(serverId: string, active: boolean): Promise<void> {
     const path = repositoryPath.value
-    if (busy.value || path === null) return
+    const server = configuration.value?.servers.find(row => row.serverId === serverId && row.definition !== null)
+    if (busy.value || path === null || server === undefined) return
+    const definitionDigest = server.effectiveDigest
     const epoch = generation
     const selectedRun = runId.value
     busy.value = true
     error.value = null
-    activation.value = null
     try {
       const result = await setMcpServerActivation(path, serverId, definitionDigest, active)
       if (!current(path, selectedRun, epoch)) return
       if (result.serverId !== serverId || result.definitionDigest !== definitionDigest || result.active !== active) {
         throw new Error(AGENT_TOOLING_COPY.failed)
       }
-      activation.value = result
       preview.value = null
       setGrant(null)
-      await refreshPreview()
+      await Promise.all([refreshPreview(), refreshConfiguration()])
     } catch (reason) {
       if (generation === epoch) error.value = failure(reason)
     } finally {
@@ -217,8 +237,8 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
   }
 
   return {
-    repositoryPath, runId, scope, preview, grant, grantState, calls, activation,
-    busy, loading, error, previewError, auditError, scopeError,
-    open, reset, refreshScope, refreshPreview, refreshCalls, changeScope, approve, setActivation,
+    repositoryPath, runId, scope, preview, grant, grantState, calls, configuration,
+    busy, loading, error, previewError, auditError, scopeError, configurationError,
+    open, reset, refreshScope, refreshPreview, refreshCalls, refreshConfiguration, changeScope, approve, setActivation,
   }
 })

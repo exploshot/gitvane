@@ -103,14 +103,13 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     if (ongoing !== null) await ongoing
     if (!current(principal, epoch)) return
     const request = (async () => {
-      const through = nextSeq.value
       const refreshed: BusConversationEntry[] = []
       let cursor = AGENT_BUS_INITIAL_SEQUENCE
       while (current(principal, epoch)) {
         const page = await listBusInbox({ recipient: principal, afterSeq: cursor, limit: AGENT_BUS_PAGE_LIMIT })
         if (!current(principal, epoch)) return
         refreshed.push(...page.rows)
-        if (!page.hasMore || page.nextSeq <= cursor || page.nextSeq > through) {
+        if (!page.hasMore || page.nextSeq <= cursor) {
           rows.value = refreshed
           nextSeq.value = page.nextSeq
           hasMore.value = page.hasMore

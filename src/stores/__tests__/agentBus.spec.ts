@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentBusApiError } from '@/api/agentBus'
+import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +30,22 @@ const outgoing = {
     provenance: 'human', kind: 'answer', body: 'answer', sentAtMs: 2 },
   delivery: null,
   receipts: [{ id: 'sent-delivery', recipient: incoming.message.sender, state: 'pending', ackedAtMs: null, refusalReason: null }],
+}
+
+function incomingAt(seq: number) {
+  return {
+    ...incoming,
+    message: { ...incoming.message, seq, id: `message-${seq}`, sentAtMs: seq },
+    delivery: { ...incoming.delivery, id: `delivery-${seq}` },
+  }
+}
+
+function mockPagedHistory<T extends { message: { seq: number } }>(history: T[]) {
+  mocks.listBusInbox.mockImplementation(async ({ afterSeq, limit }: { afterSeq: number; limit: number }) => {
+    const following = history.filter(row => row.message.seq > afterSeq)
+    const page = following.slice(0, limit)
+    return { rows: page, nextSeq: page.at(-1)?.message.seq ?? afterSeq, hasMore: following.length > limit }
+  })
 }
 
 beforeEach(() => {
@@ -96,6 +113,45 @@ describe('agent bus store', () => {
     expect(bus.selectedConversation[1]?.receipts[0]?.state).toBe('pending')
     changed?.()
     await vi.waitFor(() => expect(bus.selectedConversation[1]?.receipts[0]?.state).toBe('acked'))
+  })
+
+  it('refreshes through multiple unread pages after a change signal', async () => {
+    const bus = useAgentBusStore()
+    const history = Array.from({ length: AGENT_BUS_PAGE_LIMIT }, (_, index) => incomingAt(index + 1))
+    mockPagedHistory(history)
+    let changed: (() => void) | undefined
+    mocks.subscribeBusChanges.mockImplementation(async (_principal: string, _seq: number, onChange: () => void) => {
+      changed = onChange
+      return vi.fn().mockResolvedValue(undefined)
+    })
+    await bus.open(principal)
+    history.push(...Array.from({ length: AGENT_BUS_PAGE_LIMIT * 2 + 1 }, (_, index) => incomingAt(AGENT_BUS_PAGE_LIMIT + index + 1)))
+    changed?.()
+    await vi.waitFor(() => expect(bus.rows.at(-1)?.message.seq).toBe(history.length))
+    expect(bus.rows).toHaveLength(history.length)
+    expect(bus.hasMore).toBe(false)
+    expect(mocks.listBusInbox.mock.calls.map(([request]) => request.afterSeq)).toEqual([
+      0, 0, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PAGE_LIMIT * 2, AGENT_BUS_PAGE_LIMIT * 3,
+    ])
+  })
+
+  it('shows a sent reply beyond multiple unread pages', async () => {
+    const bus = useAgentBusStore()
+    const history: Array<ReturnType<typeof incomingAt> | typeof outgoing> =
+      Array.from({ length: AGENT_BUS_PAGE_LIMIT }, (_, index) => incomingAt(index + 1))
+    mockPagedHistory(history)
+    await bus.open(principal)
+    await bus.selectThread(incoming.message.threadId)
+    mocks.sendBusMessage.mockImplementation(async () => {
+      history.push(...Array.from({ length: AGENT_BUS_PAGE_LIMIT * 2 + 1 }, (_, index) => incomingAt(AGENT_BUS_PAGE_LIMIT + index + 1)))
+      const reply = { ...outgoing, message: { ...outgoing.message, seq: history.length + 1, sentAtMs: history.length + 1 } }
+      history.push(reply)
+      return reply.message
+    })
+    await bus.reply('answer')
+    expect(bus.selectedConversation.at(-1)?.message.id).toBe(outgoing.message.id)
+    expect(bus.selectedConversation).toHaveLength(history.length)
+    expect(bus.hasMore).toBe(false)
   })
 
   it('loads one bounded page at a time', async () => {

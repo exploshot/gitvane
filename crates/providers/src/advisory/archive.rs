@@ -14,6 +14,8 @@ pub const MAX_ADVISORY_COMPRESSION_RATIO: u64 = 200;
 pub const MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_CENTRAL_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_REJECTION_SAMPLES: usize = 32;
+const MAX_REJECTED_RECORDS_PERMILLE: u64 = 20;
+const PERMILLE_DENOMINATOR: u64 = 1_000;
 const ZIP_END_BYTES: usize = 22;
 const ZIP64_LOCATOR_BYTES: usize = 20;
 const ZIP64_LOCATOR_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
@@ -45,6 +47,14 @@ pub struct ArchiveInspection {
     pub rejected_records: u64,
     pub rejection_samples: Vec<DependencyInsightsRejection>,
     pub uncompressed_bytes: u64,
+}
+
+impl ArchiveInspection {
+    pub fn invalid_ratio(&self) -> bool {
+        let total = self.accepted_records + self.rejected_records;
+        total == 0
+            || self.rejected_records * PERMILLE_DENOMINATOR > total * MAX_REJECTED_RECORDS_PERMILLE
+    }
 }
 
 pub fn inspect_archive<R: Read + Seek>(
@@ -269,7 +279,7 @@ pub struct AdvisoryPackages<R: Read + Seek> {
 impl<R: Read + Seek> AdvisoryPackages<R> {
     pub(super) fn verified(mut reader: R, ecosystem: Ecosystem) -> Result<Self> {
         let inspection = inspect_archive(&mut reader, ecosystem)?;
-        if inspection.rejected_records != 0 {
+        if inspection.invalid_ratio() {
             return Err(invalid(ZIP_IDENTIFIER, "invalid records prevent corpus publication"));
         }
         let archive =
@@ -289,7 +299,13 @@ impl<R: Read + Seek> AdvisoryPackages<R> {
             .read_to_end(&mut bytes)
             .map_err(|error| invalid(&name, error))?;
         check_entry_size(&name, bytes.len() as u64)?;
-        self.pending = super::record::normalize_record(&name, &bytes, self.ecosystem)?.into_iter();
+        self.pending = match super::record::normalize_record(&name, &bytes, self.ecosystem) {
+            Ok(packages) => packages.into_iter(),
+            Err(Error::DependencyInsights {
+                reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
+            }) => Vec::new().into_iter(),
+            Err(error) => return Err(error),
+        };
         Ok(())
     }
 }

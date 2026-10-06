@@ -111,7 +111,7 @@ pub fn match_insight(
     }
     validate_provenance(provenance)?;
     let resolved = input.resolved.as_ref().ok_or_else(|| invalid(INVALID_INPUT))?;
-    let version = parse_version(&resolved.version)?;
+    let version = parse_version(&resolved.version, AdvisoryRangeKind::Semver)?;
     for record in records {
         validate_finding(record)?;
         if record.withdrawn {
@@ -129,7 +129,9 @@ pub fn match_insight(
                 },
                 Ecosystem::CratesIo => exact.as_str(),
             };
-            affected |= parse_version(canonical)?.cmp_precedence(&version).is_eq();
+            affected |= parse_version(canonical, AdvisoryRangeKind::Ecosystem)?
+                .cmp_precedence(&version)
+                .is_eq();
         }
         for range in &record.affected_ranges {
             affected |= range_contains(range, &version)?;
@@ -154,13 +156,14 @@ fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<boo
     let introduced = if range.introduced == OSV_ALL_VERSIONS {
         None
     } else {
-        Some(parse_version(&range.introduced)?)
+        Some(parse_version(&range.introduced, range.kind)?)
     };
-    let fixed = range.fixed.as_deref().map(parse_version).transpose()?;
-    let last = range.last_affected.as_deref().map(parse_version).transpose()?;
+    let fixed = range.fixed.as_deref().map(|raw| parse_version(raw, range.kind)).transpose()?;
+    let last =
+        range.last_affected.as_deref().map(|raw| parse_version(raw, range.kind)).transpose()?;
     let limit = match range.limit.as_deref() {
         None | Some(OSV_UNBOUNDED_LIMIT) => None,
-        Some(value) => Some(parse_version(value)?),
+        Some(value) => Some(parse_version(value, range.kind)?),
     };
     if let Some(start) = &introduced
         && (fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
@@ -256,9 +259,9 @@ fn text(value: &str, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-fn parse_version(raw: &str) -> Result<Version> {
+fn parse_version(raw: &str, kind: AdvisoryRangeKind) -> Result<Version> {
     text(raw, MAX_DEPENDENCY_VERSION_BYTES)?;
-    Version::parse(raw).map_err(|_| invalid(INVALID_RANGE))
+    parse_advisory_version(raw, kind).map_err(|_| invalid(INVALID_RANGE))
 }
 
 pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
@@ -289,7 +292,7 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
         text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
     }
     for version in &finding.fixed_versions {
-        parse_version(version)?;
+        parse_version(version, AdvisoryRangeKind::Semver)?;
     }
     if let AdvisorySeverity::Known { vector, .. } = &finding.severity {
         text(vector, MAX_MATCH_TEXT_BYTES)?;

@@ -6,6 +6,7 @@ use shared_types::agent_bus::{
     SendBusMessageRequest,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
@@ -29,6 +30,7 @@ fn bus_rejection_maps_to_ipc() {
         (Reason::MailboxRefused, IpcErrorCode::AgentBusMailboxRefused),
         (Reason::MailboxHeld, IpcErrorCode::AgentBusMailboxHeld),
         (Reason::QueueFull, IpcErrorCode::AgentBusQueueFull),
+        (Reason::SubscriptionCapacity, IpcErrorCode::AgentBusSubscriptionCapacity),
         (Reason::DuplicateKeyConflict, IpcErrorCode::AgentBusDuplicateKeyConflict),
         (Reason::BodyTooLarge, IpcErrorCode::AgentBusBodyTooLarge),
         (Reason::InvalidBody, IpcErrorCode::AgentBusInvalidBody),
@@ -117,4 +119,21 @@ async fn registered_bus_commands_remain_unavailable_until_ipc_wiring() {
     let rejected =
         agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state).await;
     assert!(matches!(rejected, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
+}
+
+#[tokio::test]
+async fn retention_task_stops_and_joins_on_shutdown() {
+    let joined = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&joined);
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let handle = tokio::spawn(async move {
+        while !*stopped.borrow() {
+            if stopped.changed().await.is_err() {
+                return;
+            }
+        }
+        observed.store(true, Ordering::SeqCst);
+    });
+    agent_bus_commands::BusRetentionTask::new(handle, stop).stop().await;
+    assert!(joined.load(Ordering::SeqCst));
 }

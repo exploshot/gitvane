@@ -26,8 +26,8 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
-    StoredBusSend, StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome,
-    SystemBusClock,
+    StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
+    StoredBusSendOutcome, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -499,7 +499,7 @@ impl GuiBusStore {
         &self,
         human_id: String,
         delivery_id: String,
-    ) -> Result<bool> {
+    ) -> Result<Option<String>> {
         self.store
             .with_state(move |state| {
                 bus::release_held_bus_delivery(state.connection()?, &human_id, &delivery_id)
@@ -507,7 +507,7 @@ impl GuiBusStore {
             .await
     }
 
-    pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<u32> {
+    pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<StoredBusRetentionOutcome> {
         self.store
             .with_state(move |state| bus::sweep_bus_retention(state.connection()?, cutoff_ms))
             .await

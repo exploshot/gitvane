@@ -12,6 +12,8 @@ pub enum AgentBusRejection {
     MailboxHeld,
     #[error("bus mailbox is full")]
     QueueFull,
+    #[error("bus subscription capacity is exhausted")]
+    SubscriptionCapacity,
     #[error("bus idempotency key conflicts with an existing message")]
     DuplicateKeyConflict,
     #[error("bus message body is too large")]

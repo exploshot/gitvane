@@ -73,6 +73,24 @@ pub struct StoredBusSendOutcome {
     pub message_id: BusMessageId,
     pub seq: i64,
     pub duplicate: bool,
+    pub refusals: Vec<StoredBusRefusalReceipt>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredBusRefusalKind {
+    MailboxRefused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredBusRefusalReceipt {
+    pub recipient: String,
+    pub kind: StoredBusRefusalKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredBusRetentionOutcome {
+    pub deleted: u32,
+    pub recipients: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +310,29 @@ struct RecipientIdRow {
 }
 
 #[derive(QueryableByName)]
+struct RefusalRow {
+    #[diesel(sql_type = Text)]
+    recipient_id: String,
+}
+
+fn refusal_receipts(
+    connection: &mut SqliteConnection,
+    message_id: &str,
+) -> Result<Vec<StoredBusRefusalReceipt>> {
+    let rows = diesel::sql_query("SELECT recipient_id FROM bus_deliveries WHERE message_id = ? AND state = 'refused' ORDER BY recipient_id")
+        .bind::<Text, _>(message_id)
+        .load::<RefusalRow>(connection)
+        .map_err(sql_err(SEND_OPERATION, SQL_DATABASE_SUBJECT))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| StoredBusRefusalReceipt {
+            recipient: row.recipient_id,
+            kind: StoredBusRefusalKind::MailboxRefused,
+        })
+        .collect())
+}
+
+#[derive(QueryableByName)]
 struct PageRow {
     #[diesel(sql_type = Text)]
     delivery_id: String,
@@ -348,6 +389,8 @@ fn insert_bus_outbox_in_transaction(
                 );
             }
             return Ok(StoredBusSendOutcome {
+                refusals: refusal_receipts(connection, &message.id)
+                    .map_err(SqlTransactionError::Domain)?,
                 message_id: BusMessageId(message.id),
                 seq: message.seq,
                 duplicate: true,
@@ -393,6 +436,8 @@ fn insert_bus_outbox_in_transaction(
             message_id: BusMessageId(row.id),
             seq: row.seq,
             duplicate: false,
+            refusals: refusal_receipts(connection, &send.id.0)
+                .map_err(SqlTransactionError::Domain)?,
         })
     })();
     unwrap_transaction(SEND_OPERATION, SQL_DATABASE_SUBJECT, outcome)
@@ -659,6 +704,7 @@ pub(crate) fn send_context(
                 .map_err(sql_err(CONTEXT_OPERATION, SQL_DATABASE_SUBJECT))?;
             Some(StoredBusExisting {
                 outcome: StoredBusSendOutcome {
+                    refusals: refusal_receipts(connection, &row.id)?,
                     message_id: BusMessageId(row.id),
                     seq: row.seq,
                     duplicate: true,
@@ -813,15 +859,31 @@ pub(crate) fn release_held_bus_delivery(
     connection: &mut SqliteConnection,
     human_id: &str,
     delivery_id: &str,
-) -> Result<bool> {
-    require_human(connection, human_id)?;
-    let changed = diesel::sql_query(
-        "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held'",
-    )
-    .bind::<Text, _>(delivery_id)
-    .execute(connection)
-    .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
-    Ok(changed == 1)
+) -> Result<Option<String>> {
+    write_transaction(connection, RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        require_human(connection, human_id)?;
+        let recipient = diesel::sql_query(
+            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held'",
+        )
+        .bind::<Text, _>(delivery_id)
+        .get_result::<RecipientIdRow>(connection)
+        .optional()
+        .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if recipient.is_none() {
+            return Ok(None);
+        }
+        let changed = diesel::sql_query(
+            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held'",
+        )
+        .bind::<Text, _>(delivery_id)
+        .execute(connection)
+        .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if changed == 1 {
+            Ok(recipient.map(|row| row.recipient_id))
+        } else {
+            Err(bus_storage_error("held delivery changed before release"))
+        }
+    })
 }
 
 fn require_human(connection: &mut SqliteConnection, human_id: &str) -> Result<()> {
@@ -905,14 +967,25 @@ pub(crate) fn grant_bus_thread(
 pub(crate) fn sweep_bus_retention(
     connection: &mut SqliteConnection,
     cutoff_ms: i64,
-) -> Result<u32> {
-    let changed = diesel::sql_query("DELETE FROM bus_messages WHERE seq IN (SELECT m.seq FROM bus_messages m WHERE m.sent_at_ms < ? AND EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND (d.state IN ('pending', 'held', 'leased', 'dead') OR (d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms >= ?)))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) ORDER BY m.seq LIMIT ?)")
+) -> Result<StoredBusRetentionOutcome> {
+    write_transaction(connection, RETENTION_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        let recipients = diesel::sql_query("SELECT DISTINCT recipient_id FROM bus_deliveries WHERE message_id IN (SELECT m.id FROM bus_messages m WHERE m.sent_at_ms < ? AND EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND (d.state IN ('pending', 'held', 'leased', 'dead') OR (d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms >= ?)))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) ORDER BY m.seq LIMIT ?)")
+        .bind::<BigInt, _>(cutoff_ms)
+        .bind::<BigInt, _>(cutoff_ms)
+        .bind::<BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))
+        .load::<RecipientIdRow>(connection)
+        .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        let changed = diesel::sql_query("DELETE FROM bus_messages WHERE seq IN (SELECT m.seq FROM bus_messages m WHERE m.sent_at_ms < ? AND EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND (d.state IN ('pending', 'held', 'leased', 'dead') OR (d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms >= ?)))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) ORDER BY m.seq LIMIT ?)")
         .bind::<BigInt, _>(cutoff_ms)
         .bind::<BigInt, _>(cutoff_ms)
         .bind::<BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))
         .execute(connection)
         .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
-    u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))
+        Ok(StoredBusRetentionOutcome {
+            deleted: u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?,
+            recipients: recipients.into_iter().map(|row| row.recipient_id).collect(),
+        })
+    })
 }
 
 fn expire_in_transaction(

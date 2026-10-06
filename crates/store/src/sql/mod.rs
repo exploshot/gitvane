@@ -43,8 +43,9 @@ mod sql_error_tests;
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusExisting, StoredBusPageRow,
-    StoredBusRecipient, StoredBusRecipientContext, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+    StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
+    StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
+    StoredBusSendOutcome, SystemBusClock,
 };
 pub use conditional_validators::{
     DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,

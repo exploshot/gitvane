@@ -8,6 +8,36 @@ use tauri::State;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
 
+const BUS_RETENTION_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub struct BusRetentionTask {
+    handle: tauri::async_runtime::JoinHandle<()>,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+impl BusRetentionTask {
+    pub fn new(
+        handle: tauri::async_runtime::JoinHandle<()>,
+        stop: tokio::sync::watch::Sender<bool>,
+    ) -> Self {
+        Self { handle, stop }
+    }
+
+    pub async fn stop(mut self) {
+        if let Err(error) = self.stop.send(true) {
+            eprintln!("agent bus retention cancellation failed: {error}");
+        }
+        match tokio::time::timeout(BUS_RETENTION_SHUTDOWN_DEADLINE, &mut self.handle).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => eprintln!("agent bus retention task failed: {error}"),
+            Err(error) => {
+                eprintln!("agent bus retention shutdown timed out: {error}");
+                self.handle.abort();
+            }
+        }
+    }
+}
+
 fn unavailable<T>() -> Result<T, IpcError> {
     Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable }.into())
 }

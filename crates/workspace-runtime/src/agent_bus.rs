@@ -14,6 +14,7 @@ use store::{
 use tokio::sync::watch;
 
 pub const BUS_MAX_RECIPIENTS: usize = 16;
+pub const BUS_MAX_SIGNAL_RECIPIENTS: usize = 1_024;
 pub const BUS_DEFAULT_PENDING_CAP: u32 = 50;
 pub const BUS_MAX_HOPS_PER_THREAD: u32 = 16;
 pub const BUS_MAX_SENDS_PER_WINDOW: u32 = 30;
@@ -31,8 +32,18 @@ const INITIAL_SUBSCRIPTION_ID: u64 = 0;
 
 struct BusSignals {
     next_subscription_id: u64,
-    recipients: HashMap<String, watch::Sender<u64>>,
-    subscriptions: HashMap<u64, watch::Sender<bool>>,
+    recipients: HashMap<String, RecipientSignal>,
+    subscriptions: HashMap<u64, SubscriptionSignal>,
+}
+
+struct RecipientSignal {
+    revision: watch::Sender<u64>,
+    subscribers: usize,
+}
+
+struct SubscriptionSignal {
+    recipient: String,
+    stop: watch::Sender<bool>,
 }
 
 #[derive(Clone)]
@@ -136,10 +147,10 @@ impl BusService {
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
         let released = self.store.release_held_bus_delivery(human.0, delivery_id.0).await?;
-        if released {
-            self.notify_all()?;
+        if let Some(recipient) = &released {
+            self.notify(recipient)?;
         }
-        Ok(released)
+        Ok(released.is_some())
     }
 
     pub async fn set_mailbox_mode_by_human(
@@ -212,21 +223,32 @@ impl BusService {
         let cutoff_ms =
             self.clock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
         let swept = self.store.sweep_bus_retention(cutoff_ms).await?;
-        if swept > 0 {
-            self.notify_all()?;
+        for recipient in &swept.recipients {
+            self.notify(recipient)?;
         }
-        Ok(swept)
+        Ok(swept.deleted)
     }
 
-    pub async fn run_retention_sweeps(&self, interval: Duration) -> Result<()> {
+    pub async fn run_retention_sweeps(
+        &self,
+        interval: Duration,
+        mut stopped: watch::Receiver<bool>,
+    ) -> Result<()> {
         if interval.is_zero() {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
         let mut ticks = tokio::time::interval(interval);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            ticks.tick().await;
-            self.sweep_retention().await?;
+            if *stopped.borrow() {
+                return Ok(());
+            }
+            tokio::select! {
+                _ = ticks.tick() => { self.sweep_retention().await?; }
+                changed = stopped.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+            }
         }
     }
 
@@ -239,49 +261,50 @@ impl BusService {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        if !signals.recipients.contains_key(&recipient.0)
+            && signals.recipients.len() >= BUS_MAX_SIGNAL_RECIPIENTS
+        {
+            return Err(reject(AgentBusRejection::SubscriptionCapacity));
+        }
         signals.next_subscription_id =
             signals.next_subscription_id.checked_add(1).ok_or_else(storage_error)?;
         let subscription_id = signals.next_subscription_id;
-        let changes = signals
-            .recipients
-            .entry(recipient.0)
-            .or_insert_with(|| watch::channel(INITIAL_REVISION).0)
-            .subscribe();
+        let entry = signals.recipients.entry(recipient.0.clone()).or_insert_with(|| {
+            RecipientSignal { revision: watch::channel(INITIAL_REVISION).0, subscribers: 0 }
+        });
+        entry.subscribers = entry.subscribers.checked_add(1).ok_or_else(storage_error)?;
+        let changes = entry.revision.subscribe();
         let (stop, stopped) = watch::channel(false);
-        signals.subscriptions.insert(subscription_id, stop);
+        signals
+            .subscriptions
+            .insert(subscription_id, SubscriptionSignal { recipient: recipient.0, stop });
         Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
     }
 
     pub fn unsubscribe(&self, subscription_id: u64) -> Result<()> {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
-        let stop = signals
+        let subscription = signals
             .subscriptions
             .remove(&subscription_id)
             .ok_or_else(|| reject(AgentBusRejection::InvalidReference))?;
-        stop.send_replace(true);
+        subscription.stop.send_replace(true);
+        signals.release_recipient(&subscription.recipient)?;
         Ok(())
     }
 
     pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
-        signals.subscriptions.remove(&subscription_id);
+        if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
+            signals.release_recipient(&subscription.recipient)?;
+        }
         Ok(())
     }
 
     fn notify(&self, recipient: &str) -> Result<()> {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
-        if let Some(revision) = signals.recipients.get_mut(recipient) {
-            let next = revision.borrow().checked_add(1).ok_or_else(storage_error)?;
-            revision.send_replace(next);
-        }
-        Ok(())
-    }
-
-    fn notify_all(&self) -> Result<()> {
-        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
-        for revision in signals.recipients.values_mut() {
-            let next = revision.borrow().checked_add(1).ok_or_else(storage_error)?;
-            revision.send_replace(next);
+        if let Some(signal) = signals.recipients.get_mut(recipient) {
+            let next = signal.revision.borrow().checked_add(1).ok_or_else(storage_error)?;
+            signal.revision.send_replace(next);
         }
         Ok(())
     }
@@ -305,6 +328,15 @@ impl BusSignals {
             recipients: HashMap::new(),
             subscriptions: HashMap::new(),
         }
+    }
+
+    fn release_recipient(&mut self, recipient: &str) -> Result<()> {
+        let signal = self.recipients.get_mut(recipient).ok_or_else(storage_error)?;
+        signal.subscribers = signal.subscribers.checked_sub(1).ok_or_else(storage_error)?;
+        if signal.subscribers == 0 {
+            self.recipients.remove(recipient);
+        }
+        Ok(())
     }
 }
 

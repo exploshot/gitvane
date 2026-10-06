@@ -17,8 +17,8 @@ use shared_types::repository_configuration::{
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use workspace_runtime::agent_tooling::{
-    HOST_TOOL_SERVER, RunTooling, ToolConfigurationSource, ToolingContext, ToolingSource,
-    WorkspaceToolingSource,
+    AgentToolingService, HOST_TOOL_SERVER, RunTooling, ToolConfigurationSource, ToolingContext,
+    ToolingSource, WorkspaceToolingSource,
 };
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseHold, break_repository_lease, hold_repository_lease,
@@ -80,7 +80,7 @@ struct WorkspaceFixture {
     _scratch: tempfile::TempDir,
 }
 
-async fn workspace_fixture() -> WorkspaceFixture {
+async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     let scratch = tempfile::tempdir().expect("temporary root");
     let root = scratch.path().canonicalize().expect("canonical temporary root");
     let main = root.join(MAIN_DIRECTORY);
@@ -147,27 +147,35 @@ async fn workspace_fixture() -> WorkspaceFixture {
         RunTransition::Started(IsolationClass::DirectProcess),
     ];
     let mut current = queued;
-    for transition in transitions {
-        let (next, step) =
-            apply_run_transition(&current, &transition, RUN_CREATED_AT_MS).expect("transition");
-        store
-            .transition_agent_run(run_id(), current.run.revision, next.clone(), step)
-            .await
-            .expect("persist transition");
-        current = next;
+    if started {
+        for transition in transitions {
+            let (next, step) =
+                apply_run_transition(&current, &transition, RUN_CREATED_AT_MS).expect("transition");
+            store
+                .transition_agent_run(run_id(), current.run.revision, next.clone(), step)
+                .await
+                .expect("persist transition");
+            current = next;
+        }
+        assert_eq!(current.run.state, RunState::Running);
+        let digest = effective_configuration_digest(&effective(&[DIFF_NAME])).expect("tool digest");
+        store::set_tool_approval_policy_digest(
+            store.as_ref(),
+            repository_identity_from_directory(scope.admit(&linked).expect("admission").common())
+                .expect("repository identity")
+                .as_str(),
+            &digest,
+        )
+        .await
+        .expect("activate tool policy");
+    } else {
+        assert_eq!(current.run.state, RunState::Queued);
     }
-    assert_eq!(current.run.state, RunState::Running);
-    let digest = effective_configuration_digest(&effective(&[DIFF_NAME])).expect("tool digest");
-    store::set_tool_approval_policy_digest(
-        store.as_ref(),
-        repository_identity_from_directory(scope.admit(&linked).expect("admission").common())
-            .expect("repository identity")
-            .as_str(),
-        &digest,
-    )
-    .await
-    .expect("activate tool policy");
     WorkspaceFixture { _hold: hold, scope, store, main, linked, _scratch: scratch }
+}
+
+async fn workspace_fixture() -> WorkspaceFixture {
+    workspace_fixture_with_state(true).await
 }
 
 fn workspace_source(fixture: &WorkspaceFixture) -> WorkspaceToolingSource {
@@ -180,6 +188,47 @@ fn workspace_source(fixture: &WorkspaceFixture) -> WorkspaceToolingSource {
     )
 }
 
+#[tokio::test]
+async fn queued_run_accepts_digest_bound_approval_before_start() {
+    let fixture = workspace_fixture_with_state(false).await;
+    store::set_tool_approval_scope(fixture.store.as_ref(), ToolApprovalScope::PerRun)
+        .await
+        .expect("per run approval scope");
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let path = fixture.main.to_str().expect("main path");
+    let preview = service.preview_run_tool_grant(path, run_id()).await.expect("queued preview");
+    let grant = service
+        .approve_run_tool_grant(path, run_id(), &[GitVaneTool::RepositoryStatus])
+        .await
+        .expect("queued approval");
+    assert_eq!(grant.configuration_digest(), preview.configuration_digest());
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::RepositoryStatus]);
+    let repository_identity =
+        repository_identity_from_directory(&fixture.main).expect("repository identity");
+    let matching = store::matching_tool_approvals(
+        fixture.store.as_ref(),
+        run_id(),
+        repository_identity.as_str(),
+        preview.configuration_digest(),
+    )
+    .await
+    .expect("queued approval lookup");
+    assert_eq!(matching, vec![GitVaneTool::RepositoryStatus]);
+    let other_run = store::matching_tool_approvals(
+        fixture.store.as_ref(),
+        AgentRunId::from_bytes([WORKTREE_SEED; 16]),
+        repository_identity.as_str(),
+        preview.configuration_digest(),
+    )
+    .await
+    .expect("other run approval lookup");
+    assert!(other_run.is_empty());
+}
+
 struct LeaseBreakingSource {
     inner: WorkspaceToolingSource,
     scope: Arc<RepositoryScope>,
@@ -188,6 +237,14 @@ struct LeaseBreakingSource {
 }
 
 impl ToolingSource for LeaseBreakingSource {
+    async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        repository_path: &std::path::Path,
+    ) -> Result<ToolingContext> {
+        self.inner.approval_context(run_id, repository_path).await
+    }
+
     async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         self.inner.context(run_id).await
     }
@@ -229,6 +286,14 @@ struct FakeState {
 struct FakeSource(Arc<Mutex<FakeState>>);
 
 impl ToolingSource for FakeSource {
+    async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        _repository_path: &std::path::Path,
+    ) -> Result<ToolingContext> {
+        self.context(run_id).await
+    }
+
     async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         let state = self.0.lock().expect("state");
         if run_id != state.run_id {

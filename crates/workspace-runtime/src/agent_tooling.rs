@@ -24,12 +24,13 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
     SqlStore, get_tool_approval_scope, list_tool_calls, matching_tool_approvals, put_tool_approval,
-    set_server_activation, set_tool_approval_scope,
+    set_server_activation, set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 use tokio::sync::Mutex;
 
 pub const HOST_TOOL_SERVER: &str = "gitvane-mcp-server";
 pub const RUN_TOOL_GRANT_LIFETIME_MS: i64 = 3_600_000;
+const QUEUED_APPROVAL_FENCE: u64 = 1;
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -90,6 +91,11 @@ pub struct ToolingContext {
 
 pub trait ToolingSource: Send + Sync {
     fn context(&self, run_id: AgentRunId) -> impl Future<Output = Result<ToolingContext>> + Send;
+    fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        repository_path: &Path,
+    ) -> impl Future<Output = Result<ToolingContext>> + Send;
     fn approval_scope(&self) -> impl Future<Output = Result<ToolApprovalScope>> + Send;
     fn put_approval(
         &self,
@@ -168,6 +174,41 @@ impl WorkspaceToolingSource {
 }
 
 impl ToolingSource for WorkspaceToolingSource {
+    async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        repository_path: &Path,
+    ) -> Result<ToolingContext> {
+        let record = self.store.get_agent_run(run_id).await?;
+        if record.run.state != RunState::Queued {
+            return self.context(run_id).await;
+        }
+        let admission = self
+            .scope
+            .admit(repository_path)
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        self.scope
+            .validate_repository_admission(&admission)
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        if admission.canonical() != repository_path
+            || admission.common() != Path::new(&record.run.repository_id)
+        {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        let repository_identity =
+            repository_identity_from_directory(admission.common())?.as_str().to_owned();
+        let effective = self.configuration.resolve(&admission).await?;
+        Ok(ToolingContext {
+            run_id,
+            fence: RepositoryLeaseFence::new(QUEUED_APPROVAL_FENCE)
+                .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?,
+            role: role(record.run.kind)?,
+            repository_identity,
+            worktree_path: admission.canonical().to_path_buf(),
+            effective,
+        })
+    }
+
     async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.state != RunState::Running {
@@ -224,6 +265,12 @@ impl ToolingSource for WorkspaceToolingSource {
     }
 
     async fn put_approval(&self, repository_identity: &str, approval: &ToolApproval) -> Result<()> {
+        set_tool_approval_policy_digest(
+            &self.store,
+            repository_identity,
+            approval.configuration_digest(),
+        )
+        .await?;
         put_tool_approval(&self.store, repository_identity, approval).await
     }
 
@@ -258,8 +305,24 @@ impl<S: ToolingSource> RunTooling<S> {
         self.source.context(run_id).await
     }
 
+    pub async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        repository_path: &Path,
+    ) -> Result<ToolingContext> {
+        self.source.approval_context(run_id, repository_path).await
+    }
+
     pub async fn preview_run_tool_grant(&self, run_id: AgentRunId) -> Result<RunToolGrantPreview> {
         let context = self.source.context(run_id).await?;
+        self.preview_with_context(context, run_id).await
+    }
+
+    pub async fn preview_with_context(
+        &self,
+        context: ToolingContext,
+        run_id: AgentRunId,
+    ) -> Result<RunToolGrantPreview> {
         if context.run_id != run_id {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
@@ -292,12 +355,21 @@ impl<S: ToolingSource> RunTooling<S> {
         run_id: AgentRunId,
         tools: &[GitVaneTool],
     ) -> Result<RunToolGrant> {
+        let context = self.source.context(run_id).await?;
+        self.approve_with_context(context, run_id, tools).await
+    }
+
+    pub async fn approve_with_context(
+        &self,
+        context: ToolingContext,
+        run_id: AgentRunId,
+        tools: &[GitVaneTool],
+    ) -> Result<RunToolGrant> {
         if tools.len() > MAX_ROLE_TOOLS
             || tools.iter().enumerate().any(|(index, tool)| tools[..index].contains(tool))
         {
             return Err(rejected(AgentToolingRejection::Denied));
         }
-        let context = self.source.context(run_id).await?;
         if context.run_id != run_id {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
@@ -449,7 +521,7 @@ impl<S: ToolingSource> AgentToolingService<S> {
         run_id: AgentRunId,
     ) -> Result<ToolingContext> {
         let admission = self.admit_path(repository_path)?;
-        let context = self.tooling.context(run_id).await?;
+        let context = self.tooling.approval_context(run_id, admission.canonical()).await?;
         let identity = repository_identity_from_directory(admission.common())
             .map_err(|_| rejected(AgentToolingRejection::Denied))?;
         if identity.as_str() != context.repository_identity {
@@ -480,8 +552,8 @@ impl<S: ToolingSource> AgentToolingService<S> {
         repository_path: &str,
         run_id: AgentRunId,
     ) -> Result<RunToolGrantPreview> {
-        self.admit_run_path(repository_path, run_id).await?;
-        self.tooling.preview_run_tool_grant(run_id).await
+        let context = self.admit_run_path(repository_path, run_id).await?;
+        self.tooling.preview_with_context(context, run_id).await
     }
 
     pub async fn approve_run_tool_grant(
@@ -490,8 +562,8 @@ impl<S: ToolingSource> AgentToolingService<S> {
         run_id: AgentRunId,
         tools: &[GitVaneTool],
     ) -> Result<RunToolGrant> {
-        self.admit_run_path(repository_path, run_id).await?;
-        self.tooling.approve_run_tool_grant(run_id, tools).await
+        let context = self.admit_run_path(repository_path, run_id).await?;
+        self.tooling.approve_with_context(context, run_id, tools).await
     }
 
     pub async fn list_run_tool_calls(

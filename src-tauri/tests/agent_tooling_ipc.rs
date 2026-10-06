@@ -22,6 +22,8 @@ const UNGRANTED_REPOSITORY: &str = "ungranted";
 const INVALID_DIGEST: &str = "invalid-digest";
 const SERVER_ID: &str = "example-server";
 const SECRET_MARKER: &str = "example-private-token";
+#[cfg(feature = "mcp-bridge")]
+const BRIDGE_DENIED_COMMAND_COUNT: usize = 6;
 
 #[derive(Clone)]
 struct FakeSource {
@@ -30,6 +32,14 @@ struct FakeSource {
 }
 
 impl ToolingSource for FakeSource {
+    async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        _repository_path: &std::path::Path,
+    ) -> Result<ToolingContext> {
+        self.context(run_id).await
+    }
+
     async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         if run_id != AgentRunId::from_bytes([RUN_SEED; 16]) {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
@@ -228,12 +238,57 @@ fn tooling_errors_and_bindings_expose_only_safe_metadata() {
     assert!(!tool_call_type.contains("raw"));
 }
 
+#[cfg(feature = "mcp-bridge")]
+#[tokio::test]
+async fn bridge_executed_js_cannot_invoke_agent_tooling_commands() {
+    use tauri::Manager;
+
+    let scratch = tempfile::tempdir().expect("temporary store");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let app = tauri::test::mock_app();
+    assert!(app.manage(ngg::agent_tooling_commands::initialize(store)));
+    let service = app.state::<Arc<ngg::agent_tooling_commands::DesktopToolingService>>();
+    let errors = [
+        ngg::agent_tooling_commands::preview_run_tool_grant(
+            String::new(),
+            run_id(),
+            service.clone(),
+        )
+        .await
+        .expect_err("preview denied"),
+        ngg::agent_tooling_commands::approve_run_tool_grant(
+            String::new(),
+            run_id(),
+            Vec::new(),
+            service.clone(),
+        )
+        .await
+        .expect_err("approval denied"),
+        ngg::agent_tooling_commands::list_run_tool_calls(String::new(), run_id(), service.clone())
+            .await
+            .expect_err("audit denied"),
+        ngg::agent_tooling_commands::set_mcp_server_activation(
+            String::new(),
+            SERVER_ID.to_owned(),
+            INVALID_DIGEST.to_owned(),
+            true,
+            service.clone(),
+        )
+        .await
+        .expect_err("activation denied"),
+        ngg::agent_tooling_commands::get_tool_approval_scope(service.clone())
+            .await
+            .expect_err("scope read denied"),
+        ngg::agent_tooling_commands::set_tool_approval_scope(ToolApprovalScope::Global, service)
+            .await
+            .expect_err("scope write denied"),
+    ];
+    assert_eq!(errors.len(), BRIDGE_DENIED_COMMAND_COUNT);
+    assert!(errors.iter().all(|error| error.code == IpcErrorCode::AgentToolingDenied));
+}
+
+#[cfg(not(feature = "mcp-bridge"))]
 #[test]
-fn debug_bridge_does_not_register_agent_tools() {
-    let source = include_str!("../src/main.rs");
-    let module = source.split("mod mcp {").nth(1).expect("development bridge module");
-    let module = module.split("const NORMAL_EXIT_CODE").next().expect("bridge boundary");
-    assert!(module.contains("tauri_plugin_mcp_bridge::Builder"));
-    assert!(!module.contains("agent_tooling_commands"));
-    assert!(!module.contains("AgentToolingService"));
+fn normal_webview_agent_tooling_ipc_is_available() {
+    assert!(ngg::agent_tooling_commands::require_tooling_ipc().is_ok());
 }

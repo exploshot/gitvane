@@ -400,6 +400,22 @@ fn activation_definition_change_revokes_approval_in_the_same_transaction() {
 }
 
 #[test]
+fn first_activation_preserves_approval_for_the_active_policy_digest() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    activate(&runtime, &store, DIGEST);
+    let stored = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
+    runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
+    let first = activation(REPOSITORY, DIGEST, UPDATED_AT_MS);
+    runtime.block_on(set_server_activation(&store, &first)).expect("first activation");
+    let matching = runtime
+        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
+        .expect("approval after first activation");
+    assert_eq!(matching, vec![GitVaneTool::CommitDiff]);
+}
+
+#[test]
 fn policy_digest_change_prunes_only_its_repository_approvals() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");

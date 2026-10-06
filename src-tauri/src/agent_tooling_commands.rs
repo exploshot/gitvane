@@ -14,6 +14,13 @@ use workspace_runtime::agent_tooling::{
 
 pub type DesktopToolingService = AgentToolingService<WorkspaceToolingSource>;
 
+pub fn require_tooling_ipc() -> Result<(), IpcError> {
+    if cfg!(feature = "mcp-bridge") {
+        return Err(IpcError::from(Error::AgentTooling { reason: AgentToolingRejection::Denied }));
+    }
+    Ok(())
+}
+
 pub fn initialize(store: Arc<store::SqlStore>) -> Arc<DesktopToolingService> {
     let scope = dispatch::repository_scope_handle();
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
@@ -35,6 +42,7 @@ pub async fn preview_run_tool_grant(
     run_id: AgentRunId,
     service: State<'_, Arc<DesktopToolingService>>,
 ) -> Result<RunToolGrantPreview, IpcError> {
+    require_tooling_ipc()?;
     service.preview_run_tool_grant(&repository_path, run_id).await.map_err(safe_error)
 }
 
@@ -46,6 +54,7 @@ pub async fn approve_run_tool_grant(
     tools: Vec<GitVaneTool>,
     service: State<'_, Arc<DesktopToolingService>>,
 ) -> Result<RunToolGrant, IpcError> {
+    require_tooling_ipc()?;
     service.approve_run_tool_grant(&repository_path, run_id, &tools).await.map_err(safe_error)
 }
 
@@ -56,6 +65,7 @@ pub async fn list_run_tool_calls(
     run_id: AgentRunId,
     service: State<'_, Arc<DesktopToolingService>>,
 ) -> Result<Vec<ToolCallRecord>, IpcError> {
+    require_tooling_ipc()?;
     service.list_run_tool_calls(&repository_path, run_id).await.map_err(safe_error)
 }
 
@@ -68,6 +78,7 @@ pub async fn set_mcp_server_activation(
     active: bool,
     service: State<'_, Arc<DesktopToolingService>>,
 ) -> Result<McpServerActivation, IpcError> {
+    require_tooling_ipc()?;
     service
         .set_mcp_server_activation(&repository_path, server_id, definition_digest, active)
         .await
@@ -79,6 +90,7 @@ pub async fn set_mcp_server_activation(
 pub async fn get_tool_approval_scope(
     service: State<'_, Arc<DesktopToolingService>>,
 ) -> Result<ToolApprovalScope, IpcError> {
+    require_tooling_ipc()?;
     service.get_tool_approval_scope().await.map_err(safe_error)
 }
 
@@ -88,5 +100,6 @@ pub async fn set_tool_approval_scope(
     scope: ToolApprovalScope,
     service: State<'_, Arc<DesktopToolingService>>,
 ) -> Result<ToolApprovalScope, IpcError> {
+    require_tooling_ipc()?;
     service.set_tool_approval_scope(scope).await.map_err(safe_error)
 }

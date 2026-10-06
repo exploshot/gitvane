@@ -170,10 +170,11 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
                         in_params: false,
                     })?;
                     ambiguous |= value.ambiguous;
-                    if self.in_params && key == "name" {
-                        if let Some(name) = value.value.as_str() {
-                            self.observation.borrow_mut().names.push(name.to_owned());
-                        }
+                    if self.in_params
+                        && key == "name"
+                        && let Some(name) = value.value.as_str()
+                    {
+                        self.observation.borrow_mut().names.push(name.to_owned());
                     }
                     values.insert(key, value.value);
                 }
@@ -500,10 +501,8 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
             let tool_call = observed.methods.iter().any(|method| method == TOOL_CALL_METHOD);
             if raw.ambiguous {
                 let result = handler.audit_malformed(None, &line, true).await?;
-                if tool_call {
-                    if let Some(id) = raw.id {
-                        send_rejection(&request_sender, id, result).await?;
-                    }
+                if tool_call && let Some(id) = raw.id {
+                    send_rejection(&request_sender, id, result).await?;
                 }
                 continue;
             }
@@ -869,46 +868,42 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         Cow::Borrowed(&[ProtocolVersion::V_2025_06_18])
     }
 
-    fn initialize(
+    async fn initialize(
         &self,
         request: InitializeRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = std::result::Result<InitializeResult, ErrorData>> + Send + '_ {
-        async move {
-            if request.protocol_version != ProtocolVersion::V_2025_06_18 {
-                return Err(ErrorData::invalid_params("unsupported protocol version", None));
-            }
-            context.peer.set_peer_info(request.clone());
-            self.negotiate_initialize(&request)
+    ) -> std::result::Result<InitializeResult, ErrorData> {
+        if request.protocol_version != ProtocolVersion::V_2025_06_18 {
+            return Err(ErrorData::invalid_params("unsupported protocol version", None));
         }
+        context.peer.set_peer_info(request.clone());
+        self.negotiate_initialize(&request)
     }
 
-    fn list_tools(
+    async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = std::result::Result<ListToolsResult, ErrorData>> + Send + '_ {
-        async move {
-            let mut tools = Vec::new();
-            for tool in self.grant.approved_tools().iter().copied() {
-                let decision = self
-                    .authority
-                    .authorize(&self.grant, self.fence, tool, now_ms().map_err(mcp_error)?)
-                    .await
-                    .map_err(mcp_error)?;
-                if decision == ToolDecision::Allowed {
-                    tools.push(Tool::new(tool_name(tool), "GitVane tool", schema(tool)));
-                }
+    ) -> std::result::Result<ListToolsResult, ErrorData> {
+        let mut tools = Vec::new();
+        for tool in self.grant.approved_tools().iter().copied() {
+            let decision = self
+                .authority
+                .authorize(&self.grant, self.fence, tool, now_ms().map_err(mcp_error)?)
+                .await
+                .map_err(mcp_error)?;
+            if decision == ToolDecision::Allowed {
+                tools.push(Tool::new(tool_name(tool), "GitVane tool", schema(tool)));
             }
-            Ok(ListToolsResult::with_all_items(tools))
         }
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
-    fn call_tool(
+    async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = std::result::Result<CallToolResponse, ErrorData>> + Send + '_ {
-        async move { self.call(request, &context.id).await.map(Into::into).map_err(mcp_error) }
+    ) -> std::result::Result<CallToolResponse, ErrorData> {
+        self.call(request, &context.id).await.map(Into::into).map_err(mcp_error)
     }
 }

@@ -568,8 +568,7 @@ async fn store_guest_mcp_configuration_with_definition(
 
 fn repository_configuration_key(repository_identity: &str) -> String {
     format!(
-        "{}{SCOPE_KEY_SEPARATOR}{}",
-        repository_identity,
+        "{repository_identity}{SCOPE_KEY_SEPARATOR}{}",
         ConfigurationScope::Repository.scope_key()
     )
 }

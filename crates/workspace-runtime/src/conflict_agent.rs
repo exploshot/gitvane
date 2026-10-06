@@ -135,7 +135,7 @@ impl VerifiedPausedConflict<'_> {
         proposal: ConflictAgentProposal,
         accepted: bool,
     ) -> Result<()> {
-        self.accept_with(bundle, proposal, accepted, git_engine::resolve_merge_conflicts)
+        self.accept_with(bundle, proposal, accepted, git_engine::resolve_merge_conflicts_pinned)
     }
 
     pub fn accept_with(
@@ -143,7 +143,7 @@ impl VerifiedPausedConflict<'_> {
         bundle: &ConflictAgentBundle,
         proposal: ConflictAgentProposal,
         accepted: bool,
-        resolve: impl FnOnce(&str, &[ConflictResolution]) -> Result<()>,
+        resolve: impl FnOnce(&str, &File, &[ConflictResolution]) -> Result<()>,
     ) -> Result<()> {
         if self.bundle()? != *bundle {
             return Err(refused(ConflictAgentRefusal::NodeMismatch));
@@ -155,7 +155,7 @@ impl VerifiedPausedConflict<'_> {
             .to_str()
             .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
         git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
-            resolve(path, &resolutions)
+            resolve(path, &self.worktree_pin, &resolutions)
         })
         .map_err(|_| refused(ConflictAgentRefusal::Unavailable))
     }

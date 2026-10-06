@@ -66,10 +66,39 @@ fn bound_repository_refuses_resolved_path_mismatch() {
     let checkout = root.path().join("checkout");
     let original = git2::Repository::init(&checkout).expect("original repository");
     let admitted = repository_directories(&original).expect("admitted metadata");
+    let displaced = root.path().join("displaced");
     let foreign = root.path().join("foreign");
     git2::Repository::init(&foreign).expect("foreign repository");
+    std::fs::rename(&checkout, &displaced).expect("move admitted checkout");
+    std::os::unix::fs::symlink(&foreign, &checkout).expect("swap checkout path");
     let result = with_repository_binding(&checkout, &admitted, || {
-        super::open_repository(foreign.to_str().expect("foreign path"))
+        super::open_repository(checkout.to_str().expect("checkout path"))
     });
     assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_repository_admits_registered_linked_worktree() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("empty tree");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    let commit = repository
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("commit");
+    let commit = repository.find_commit(commit).expect("commit lookup");
+    let branch = repository.branch("linked", &commit, false).expect("branch");
+    let linked = root.path().join("linked");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repository.worktree("linked", &linked, Some(&options)).expect("linked worktree");
+    let admitted = repository_directories(&repository).expect("admitted metadata");
+    let opened = with_repository_binding(&checkout, &admitted, || {
+        super::open_admitted_linked_worktree(&linked, OPERATION)
+    })
+    .expect("registered worktree");
+    assert_eq!(opened.workdir(), Some(linked.as_path()));
 }

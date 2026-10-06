@@ -314,6 +314,12 @@ pub fn configure_repository_selection(
 
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        if binding.borrow().as_ref().is_some_and(|bound| bound.workdir != path) {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
+        Ok(())
+    })?;
     let selection = REPOSITORY_SELECTION.get().filter(|selection| selection.root == path);
     let open_path = match selection.and_then(|selection| selection.git_dir.as_ref()) {
         Some(git_dir) => git_dir,
@@ -326,7 +332,10 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     })?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref().filter(|binding| binding.workdir == path) {
+        if let Some(binding) = binding.as_ref() {
+            if binding.workdir != path {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
             let metadata = repository_directories(&repository)?;
             if metadata != binding.metadata {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
@@ -397,6 +406,61 @@ pub(crate) fn open_repository_worktree(
     let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
     verify_worktree_binding(path, &repository)?;
     Ok(repository)
+}
+
+pub(crate) fn open_admitted_linked_worktree(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let outer = REPOSITORY_BINDING.with(|binding| binding.borrow().clone());
+    let Some(outer) = outer else {
+        return open_repository_worktree(path, operation);
+    };
+    let requested = path.canonicalize().map_err(|error| Error::Repo {
+        operation,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    if requested == outer.workdir {
+        return open_repository_worktree(path, operation);
+    }
+    let parent = open_repository_directory(&outer.metadata.common, operation)?;
+    let names = parent.worktrees().map_err(|error| git_err(operation, error))?;
+    let mut registered_metadata = None;
+    for name in names.iter().flatten() {
+        let worktree = parent.find_worktree(name).map_err(|error| git_err(operation, error))?;
+        let registered = match worktree.path().canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation,
+                    path: Some(worktree.path().to_path_buf()),
+                    detail: error.to_string(),
+                });
+            }
+        };
+        if registered == requested {
+            let repository = Repository::open_from_worktree(&worktree)
+                .map_err(|error| git_err(operation, error))?;
+            registered_metadata = Some(repository_directories(&repository)?);
+            break;
+        }
+    }
+    let Some(registered_metadata) = registered_metadata else {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    };
+    let repository = Repository::open(&requested).map_err(|error| git_err(operation, error))?;
+    let metadata = repository_directories(&repository)?;
+    if metadata != registered_metadata
+        || metadata.common_identity != outer.metadata.common_identity
+        || metadata.common != outer.metadata.common
+    {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    with_repository_binding(&requested, &metadata, || {
+        open_repository_worktree(&requested, operation)
+    })
 }
 
 pub(crate) fn open_repository_from_worktree(

@@ -327,6 +327,18 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
+    #[cfg(feature = "test-support")]
+    pub fn fence_publication_after_stop_for_test(&mut self) {
+        let (publication_sender, publication) = watch::channel(PublicationState::Active);
+        let (stop_proven, mut stopped) = watch::channel(false);
+        self.publication = publication;
+        self.stop_proven = Some(stop_proven);
+        tokio::spawn(async move {
+            if stopped.changed().await.is_ok() && *stopped.borrow() {
+                publication_sender.send_replace(PublicationState::Fenced);
+            }
+        });
+    }
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
     }
@@ -1450,7 +1462,39 @@ impl RunLifecycle {
         } else {
             self.transition(run_id, revision, RunTransition::CancelRequested, now_ms).await?
         };
-        let stopped = self.runner.stop(handle).await;
+        let publication_state = *handle.publication.borrow();
+        let stopped = match publication_state {
+            PublicationState::Active => {
+                let mut report = self.runner.stop(handle).await;
+                if let Ok(confirmed) = &mut report
+                    && confirmed.confirmed()
+                {
+                    if let Some(stop_proven) = &handle.stop_proven {
+                        stop_proven.send_replace(true);
+                    }
+                    if self.wait_publication(&intent, handle).await.is_err() {
+                        return self
+                            .transition(
+                                run_id,
+                                intent.run.revision,
+                                RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                                now_ms,
+                            )
+                            .await;
+                    }
+                    confirmed.publication_settled = true;
+                    if handle.isolation() == IsolationClass::MicroVm {
+                        *handle.settled_stop.lock().await = Some(confirmed.clone());
+                    }
+                }
+                report
+            }
+            PublicationState::Inactive => self.runner.stop(handle).await.map(|mut report| {
+                report.publication_settled = true;
+                report
+            }),
+            PublicationState::Fenced => Err(fenced(&intent.run)),
+        };
         if !matches!(stopped, Ok(report) if report.confirmed()) {
             return self
                 .transition(

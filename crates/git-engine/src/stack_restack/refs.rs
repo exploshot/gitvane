@@ -565,7 +565,7 @@ fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Erro
         CheckoutPresence::Prunable => Ok(None),
         CheckoutPresence::Missing => Err(missing_checkout_rejection(checkout)),
         CheckoutPresence::Present => {
-            crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)
+            crate::repository::open_admitted_linked_worktree(&checkout.worktree_path, OPERATION)
                 .map(Some)
         }
     }
@@ -627,7 +627,7 @@ pub(super) fn stale_checkouts(
             continue;
         }
         let repository =
-            crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)?;
+            crate::repository::open_admitted_linked_worktree(&checkout.worktree_path, OPERATION)?;
         if !holds_tree_of(&repository, *stale_oid)? {
             continue;
         }
@@ -666,8 +666,10 @@ fn refreshable_checkout(
     caller_path: &Path,
     checkout: &StackRefreshedCheckout,
 ) -> Result<Option<(Repository, PathBuf)>, Error> {
-    let repository =
-        crate::repository::open_repository_worktree(Path::new(&checkout.worktree_path), OPERATION)?;
+    let repository = crate::repository::open_admitted_linked_worktree(
+        Path::new(&checkout.worktree_path),
+        OPERATION,
+    )?;
     let target_path = canonical_input_path(&checkout.worktree_path)?;
     if !repository.is_worktree() || target_path == caller_path {
         return Ok(None);

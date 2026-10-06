@@ -7,6 +7,7 @@ pub(crate) use index_paths::{
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -98,8 +99,40 @@ pub fn resolve_merge_conflicts(
     repo_path: &str,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
+    resolve_merge_conflicts_with_root(repo_path, resolutions, None)
+}
+
+pub fn resolve_merge_conflicts_pinned(
+    repo_path: &str,
+    worktree_pin: &std::fs::File,
+    resolutions: &[ConflictResolution],
+) -> Result<(), Error> {
+    resolve_merge_conflicts_with_root(repo_path, resolutions, Some(worktree_pin))
+}
+
+fn resolve_merge_conflicts_with_root(
+    repo_path: &str,
+    resolutions: &[ConflictResolution],
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<(), Error> {
     validate_conflict_resolutions(resolutions)?;
     let repo = open_repository(repo_path)?;
+    if let Some(pin) = worktree_pin {
+        let workdir = repo.workdir().ok_or_else(|| Error::Validation {
+            reason: "repository has no working directory".to_string(),
+        })?;
+        let current = std::fs::metadata(workdir)
+            .map_err(|error| conflict_io_err(repo_path, "inspect_conflict_root", error))?;
+        let pinned = pin
+            .metadata()
+            .map_err(|error| conflict_io_err(repo_path, "inspect_conflict_root", error))?;
+        use std::os::unix::fs::MetadataExt;
+        if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+            return Err(Error::Validation {
+                reason: "repository worktree changed during conflict resolution".to_owned(),
+            });
+        }
+    }
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
@@ -118,7 +151,7 @@ pub fn resolve_merge_conflicts(
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
-        conflict_workdir_file(&repo, &resolution.path)?;
+        conflict_workdir_file(&repo, &resolution.path, worktree_pin)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
 
@@ -134,9 +167,14 @@ pub fn resolve_merge_conflicts(
     }
 
     if prepared.iter().any(|resolution| resolution.content.is_some()) {
-        let root = repo.workdir().ok_or_else(|| Error::Validation {
-            reason: "repository has no working directory".to_string(),
-        })?;
+        let pinned_path =
+            worktree_pin.map(|pin| PathBuf::from(format!("/dev/fd/{}", pin.as_raw_fd())));
+        let root = match pinned_path.as_deref() {
+            Some(root) => root,
+            None => repo.workdir().ok_or_else(|| Error::Validation {
+                reason: "repository has no working directory".to_string(),
+            })?,
+        };
         let checkout_directory = tempfile::Builder::new()
             .prefix(CONFLICT_CHECKOUT_PREFIX)
             .tempdir_in(root)
@@ -157,14 +195,14 @@ pub fn resolve_merge_conflicts(
         }
         for resolution in &prepared {
             if resolution.content.is_some() {
-                publish_conflict_path(&repo, &checkout_root, &resolution.path)?;
+                publish_conflict_path(&repo, &checkout_root, &resolution.path, worktree_pin)?;
             }
         }
     }
 
     for resolution in &prepared {
         if resolution.content.is_none() {
-            remove_conflict_path(&repo, &resolution.path)?;
+            remove_conflict_path(&repo, &resolution.path, worktree_pin)?;
         }
     }
 
@@ -376,7 +414,7 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
 }
 
 fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let Some(file) = conflict_workdir_file(repo, path)? else {
+    let Some(file) = conflict_workdir_file(repo, path, None)? else {
         return Ok(Vec::new());
     };
     if file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.len()
@@ -394,8 +432,12 @@ fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictH
     parse_conflict_hunks(&content, path)
 }
 
-fn conflict_workdir_file(repo: &Repository, path: &str) -> Result<Option<std::fs::File>, Error> {
-    let Some((parent, name)) = conflict_parent(repo, path)? else {
+fn conflict_workdir_file(
+    repo: &Repository,
+    path: &str,
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<Option<std::fs::File>, Error> {
+    let Some((parent, name)) = conflict_parent(repo, path, worktree_pin)? else {
         return Ok(None);
     };
     let info = match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -480,9 +522,18 @@ fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
     }
 }
 
-fn conflict_parent(repo: &Repository, path: &str) -> Result<Option<(OwnedFd, OsString)>, Error> {
+fn conflict_parent(
+    repo: &Repository,
+    path: &str,
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<Option<(OwnedFd, OsString)>, Error> {
     validated_index_entry_path(repo, path)?;
     let relative = validated_path(path)?;
+    if let Some(pin) = worktree_pin {
+        let root =
+            dup(pin).map_err(|err| conflict_io_err(path, "duplicate_conflict_root", err.into()))?;
+        return anchored_conflict_parent_fd(&root, &relative, path, false);
+    }
     let root = repo.workdir().ok_or_else(|| Error::Validation {
         reason: "repository has no working directory".to_string(),
     })?;
@@ -538,23 +589,37 @@ fn publish_conflict_path(
     repo: &Repository,
     checkout_root: &OwnedFd,
     path: &str,
+    worktree_pin: Option<&std::fs::File>,
 ) -> Result<(), Error> {
     let relative = validated_path(path)?;
     let (source_parent, source_name) =
         anchored_conflict_parent_fd(checkout_root, &relative, path, false)?
             .ok_or_else(|| conflict_error(path, "checkout did not create a parent directory"))?;
-    let destination_root = repo.workdir().ok_or_else(|| Error::Validation {
-        reason: "repository has no working directory".to_string(),
-    })?;
+    let destination = match worktree_pin {
+        Some(pin) => {
+            let root = dup(pin)
+                .map_err(|err| conflict_io_err(path, "duplicate_conflict_root", err.into()))?;
+            anchored_conflict_parent_fd(&root, &relative, path, true)?
+        }
+        None => {
+            let root = repo.workdir().ok_or_else(|| Error::Validation {
+                reason: "repository has no working directory".to_string(),
+            })?;
+            anchored_conflict_parent(root, &relative, path, true)?
+        }
+    };
     let (destination_parent, destination_name) =
-        anchored_conflict_parent(destination_root, &relative, path, true)?
-            .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
+        destination.ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
     renameat(&source_parent, &source_name, &destination_parent, &destination_name)
         .map_err(|err| conflict_io_err(path, "publish_conflict", err.into()))
 }
 
-fn remove_conflict_path(repo: &Repository, path: &str) -> Result<(), Error> {
-    let Some((parent, name)) = conflict_parent(repo, path)? else {
+fn remove_conflict_path(
+    repo: &Repository,
+    path: &str,
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<(), Error> {
+    let Some((parent, name)) = conflict_parent(repo, path, worktree_pin)? else {
         return Ok(());
     };
     match unlinkat(&parent, &name, AtFlags::empty()) {

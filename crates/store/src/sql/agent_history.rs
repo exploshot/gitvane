@@ -66,6 +66,13 @@ struct RetainedRun {
 struct ArtifactDirectory(*mut libc::DIR);
 
 #[cfg(unix)]
+struct ArtifactScan {
+    names: Vec<String>,
+    next_offset: libc::c_long,
+    more: bool,
+}
+
+#[cfg(unix)]
 impl ArtifactDirectory {
     fn open(root: &Path, offset: libc::c_long) -> Result<Self> {
         let path =
@@ -96,6 +103,25 @@ impl Drop for ArtifactDirectory {
     fn drop(&mut self) {
         unsafe { libc::closedir(self.0) };
     }
+}
+
+#[cfg(unix)]
+fn scan_artifact_names(
+    root: &Path,
+    offset: libc::c_long,
+    batch_limit: u32,
+) -> Result<ArtifactScan> {
+    let mut directory = ArtifactDirectory::open(root, offset)?;
+    let mut next_offset = offset;
+    let mut names = Vec::new();
+    for _ in 0..batch_limit {
+        let Some((filename, position)) = directory.next() else {
+            return Ok(ArtifactScan { names, next_offset: 0, more: false });
+        };
+        next_offset = position;
+        names.push(filename.into_string().map_err(|_| unavailable())?);
+    }
+    Ok(ArtifactScan { names, next_offset, more: true })
 }
 
 fn history_error(reason: AgentHistoryRejection) -> Error {
@@ -186,21 +212,8 @@ impl SqlStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
             Err(_) => return Err(unavailable()),
         };
-        let mut directory = ArtifactDirectory::open(root, offset)?;
-        let mut examined = 0_u32;
-        let mut next_offset = offset;
-        let mut names = Vec::new();
-        while examined < batch_limit {
-            let Some((filename, position)) = directory.next() else {
-                next_offset = 0;
-                break;
-            };
-            examined += 1;
-            next_offset = position;
-            let name = filename.into_string().map_err(|_| unavailable())?;
-            names.push(name);
-        }
-        drop(directory);
+        let ArtifactScan { names, next_offset, more } =
+            scan_artifact_names(root, offset, batch_limit)?;
         let staging = cursor_root.join(format!("{ORPHAN_CURSOR_FILE}{STAGING_SUFFIX}"));
         match fs::remove_file(&staging) {
             Ok(()) => {}
@@ -259,7 +272,7 @@ impl SqlStore {
                 Err(_) => return Err(unavailable()),
             }
         }
-        Ok(examined >= batch_limit)
+        Ok(more)
     }
 
     pub async fn get_agent_run_detail(

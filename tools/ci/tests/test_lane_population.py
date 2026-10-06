@@ -24,7 +24,7 @@ class LanePopulationTests(unittest.TestCase):
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 11)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:
@@ -37,6 +37,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertGreater(len(names), 0)
         self.assertIn('accounts_times_cap_run_and_next_queues', names)
         self.assertIn('crash_reconciliation_releases_only_stale_leases', names)
+        self.assertIn('pool_dispatch_selects_each_lane_from_the_leased_registry_account', names)
         self.assertIn('protocol_backend_requires_ack_before_execution', names)
         self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', names)
         self.assertNotIn('native_guest_task_requires_ack_before_execution', names)
@@ -154,7 +155,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 155))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 161))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -197,8 +198,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 759))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 765))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '4dc2d36e30c8178e188e7aa17baa43b7d59662d332b6968cde6608276c585eab')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 444))
@@ -265,7 +266,7 @@ class LanePopulationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
-            ('providers', 'crates/providers/tests/providers/main.rs', 47),
+            ('providers', 'crates/providers/tests/providers/main.rs', 48),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path

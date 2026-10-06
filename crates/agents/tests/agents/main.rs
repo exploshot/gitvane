@@ -10,6 +10,8 @@ mod linux_backend;
 mod measurement;
 #[path = "../../../../tools/benchmarks/microvm/harness.rs"]
 mod measurement_harness;
+#[path = "../model_lanes.rs"]
+mod model_lanes;
 #[path = "overlay.rs"]
 mod overlay;
 #[path = "protocol.rs"]

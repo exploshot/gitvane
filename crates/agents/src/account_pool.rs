@@ -346,6 +346,17 @@ impl AccountPool {
         })
     }
 
+    pub fn leased_account(&self, lease: &AccountLease) -> Result<ModelAccount> {
+        let state = self.state.lock().map_err(|_| unavailable())?;
+        state.check_lease(lease)?;
+        state
+            .accounts
+            .iter()
+            .find(|entry| entry.account.id == lease.account_id)
+            .map(|entry| entry.account.clone())
+            .ok_or_else(unavailable)
+    }
+
     pub fn limited(
         &self,
         lease: &AccountLease,

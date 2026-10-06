@@ -28,7 +28,10 @@ const CODEX_BUILTIN_SERVER: &str = "codex";
 const RATE_LIMIT_STATUS: u64 = 429;
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
-const GUEST_ENVIRONMENT_KEYS: &[&str] = &[CLAUDE_ENV_KEY, CODEX_ENV_KEY];
+pub const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
+pub const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const GUEST_ENVIRONMENT_KEYS: &[&str] =
+    &[CLAUDE_ENV_KEY, CODEX_ENV_KEY, CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY];
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -255,6 +258,19 @@ impl AgentLaunchRequest {
     pub fn input(&self) -> &AgentRunInput {
         &self.input
     }
+
+    pub fn with_environment(&self, environment: Vec<(String, String)>) -> Result<Self> {
+        Self::new(
+            self.input.clone(),
+            self.mcp_config_path.clone(),
+            self.available_models.clone(),
+            environment,
+        )
+    }
+
+    pub fn supports_model(&self, model: &ModelField) -> bool {
+        self.available_models.contains(model)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -291,14 +307,19 @@ pub trait AgentCliDriver: Send + Sync {
 }
 
 fn checked_model(model_id: &ModelField, request: &AgentLaunchRequest) -> Result<()> {
-    if !request.available_models.contains(model_id) {
+    if !request.supports_model(model_id) {
         return Err(rejected(AgentToolingRejection::ModelUnavailable));
     }
     Ok(())
 }
 
 fn checked_environment(request: &AgentLaunchRequest, allowed_key: &str) -> Result<()> {
-    if request.environment.iter().any(|(key, _)| key != allowed_key) {
+    let config_key = match allowed_key {
+        CLAUDE_ENV_KEY => CLAUDE_CONFIG_DIR_KEY,
+        CODEX_ENV_KEY => CODEX_HOME_KEY,
+        _ => return Err(rejected(AgentToolingRejection::ProtocolRejected)),
+    };
+    if request.environment.iter().any(|(key, _)| key != allowed_key && key != config_key) {
         return Err(rejected(AgentToolingRejection::ProtocolRejected));
     }
     Ok(())

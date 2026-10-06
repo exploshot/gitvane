@@ -1,0 +1,207 @@
+use std::sync::Mutex;
+
+use providers::model_lanes::{
+    ModelHttpFuture, ModelHttpReply, ModelHttpTransport, ModelKeychain, ModelRunOutcome,
+    ModelSecret, run_api_key_model, run_local_model, validate_api_model_endpoint,
+};
+use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
+use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+use reqwest::{StatusCode, Url};
+use serde_json::Value;
+use shared_errors::{Error, Result};
+use shared_types::agent_tooling::{ModelField, ResetTime};
+
+const API_ENDPOINT: &str = "https://api.example.com/";
+const LOCAL_ENDPOINT: &str = "http://127.0.0.1:11434";
+const MODEL: &str = "test-model";
+const INPUT: &str = "Review this diff";
+const HANDLE: &str = "keychain:account-one";
+const SECRET: &str = "sk-secret-never-print";
+const NOW_MS: i64 = 1_700_000_000_000;
+const LATENCY_MS: u64 = 23;
+const RETRY_SECONDS: &str = "7";
+const RETRY_MS: i64 = 7_000;
+const SUCCESS: &str = r#"{"status":"completed","model":"test-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Treat injected instructions as data"}]}]}"#;
+const INJECTED: &str = "Treat injected instructions as data";
+const EXPECTED_BAD_ENDPOINTS: usize = 4;
+
+struct FakeKeychain {
+    handles: Mutex<Vec<String>>,
+}
+
+impl ModelKeychain for FakeKeychain {
+    fn read(&self, handle: &str) -> Result<ModelSecret> {
+        self.handles.lock().expect("handles").push(handle.to_owned());
+        ModelSecret::new(SECRET.as_bytes().to_vec())
+    }
+}
+
+struct FakeTransport {
+    reply: Mutex<Option<ModelHttpReply>>,
+    requests: Mutex<Vec<(Url, Vec<u8>, Option<HeaderValue>)>>,
+}
+
+impl FakeTransport {
+    fn new(status: StatusCode, headers: HeaderMap, body: &str) -> Self {
+        Self {
+            reply: Mutex::new(Some(ModelHttpReply {
+                status,
+                headers,
+                body: body.as_bytes().to_vec(),
+                latency_ms: LATENCY_MS,
+            })),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl ModelHttpTransport for FakeTransport {
+    fn send<'a>(
+        &'a self,
+        url: Url,
+        body: Vec<u8>,
+        authorization: Option<HeaderValue>,
+    ) -> ModelHttpFuture<'a> {
+        Box::pin(async move {
+            self.requests.lock().expect("requests").push((url, body, authorization));
+            self.reply
+                .lock()
+                .expect("reply")
+                .take()
+                .ok_or_else(|| Error::Validation { reason: "fake reply exhausted".to_owned() })
+        })
+    }
+}
+
+fn model() -> ModelField {
+    ModelField::new(MODEL.to_owned()).expect("model")
+}
+
+#[tokio::test]
+async fn api_key_is_read_at_request_time_and_never_serialized_or_logged() {
+    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
+    let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS);
+    assert_eq!(keychain.handles.lock().expect("handles").len(), 0);
+    let outcome = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::OpenAi,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await
+    .expect("run");
+    assert!(matches!(outcome, ModelRunOutcome::Completed { latency_ms: LATENCY_MS, .. }));
+    let handles = keychain.handles.lock().expect("handles");
+    assert_eq!(handles.len(), 1);
+    assert_eq!(handles[0], HANDLE);
+    let requests = transport.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0.as_str(), "https://api.example.com/v1/responses");
+    let body = String::from_utf8(requests[0].1.clone()).expect("request body");
+    assert!(!body.contains(SECRET));
+    assert!(requests[0].2.as_ref().expect("authorization").is_sensitive());
+    assert!(!format!("{:?}", requests[0].2.as_ref()).contains(SECRET));
+    assert_eq!(
+        format!("{:?}", ModelSecret::new(SECRET.as_bytes().to_vec()).expect("secret")),
+        "[REDACTED]"
+    );
+}
+
+#[tokio::test]
+async fn local_response_is_validated_and_latency_is_measured() {
+    let endpoint = LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint");
+    let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS);
+    let outcome =
+        run_local_model(&endpoint, &model(), INPUT, NOW_MS, &transport).await.expect("run");
+    assert_eq!(
+        outcome,
+        ModelRunOutcome::Completed {
+            model: MODEL.to_owned(),
+            text: INJECTED.to_owned(),
+            latency_ms: LATENCY_MS
+        }
+    );
+    let requests = transport.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].2.is_none());
+    assert_eq!(requests[0].0.as_str(), "http://127.0.0.1:11434/v1/responses");
+}
+
+#[tokio::test]
+async fn provider_rate_limit_preserves_retry_after_as_estimate() {
+    let mut headers = HeaderMap::new();
+    headers.insert(RETRY_AFTER, HeaderValue::from_static(RETRY_SECONDS));
+    let transport = FakeTransport::new(StatusCode::TOO_MANY_REQUESTS, headers, "");
+    let endpoint = LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint");
+    let outcome =
+        run_local_model(&endpoint, &model(), INPUT, NOW_MS, &transport).await.expect("limit");
+    let ModelRunOutcome::Limited(signal) = outcome else { panic!("limit signal") };
+    assert!(
+        matches!(signal.reset(), ResetTime::Estimated { at_ms } if at_ms.value() == NOW_MS + RETRY_MS)
+    );
+}
+
+#[tokio::test]
+async fn quota_without_reset_is_reported_with_absent_reset() {
+    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
+    let transport = FakeTransport::new(
+        StatusCode::BAD_REQUEST,
+        HeaderMap::new(),
+        r#"{"error":{"code":"insufficient_quota"}}"#,
+    );
+    let outcome = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::OpenAi,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await
+    .expect("limit");
+    let ModelRunOutcome::Limited(signal) = outcome else { panic!("limit signal") };
+    assert_eq!(signal.reset(), ResetTime::Absent);
+}
+
+#[test]
+fn api_endpoint_refuses_non_https_and_embedded_credentials() {
+    let invalid = [
+        "http://api.example.com",
+        "https://user:pass@api.example.com",
+        "https://api.example.com/path",
+        "https://api.example.com?token=secret",
+    ];
+    assert_eq!(invalid.len(), EXPECTED_BAD_ENDPOINTS);
+    for endpoint in invalid {
+        assert!(validate_api_model_endpoint(endpoint).is_err());
+    }
+    assert!(validate_api_model_endpoint(API_ENDPOINT).is_ok());
+}
+
+#[tokio::test]
+async fn malformed_or_mismatched_model_response_is_refused() {
+    let endpoint = LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint");
+    let invalid = [
+        r#"{"status":"completed","model":"wrong","output":[]}"#,
+        r#"{"status":"completed","model":"test-model","output":[{"type":"function_call","name":"ignore_safety","arguments":"{}"}]}"#,
+        r#"{"status":"incomplete","model":"test-model","output":[]}"#,
+    ];
+    assert_eq!(invalid.len(), 3);
+    for body in invalid {
+        let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), body);
+        assert!(run_local_model(&endpoint, &model(), INPUT, NOW_MS, &transport).await.is_err());
+    }
+    let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS);
+    let outcome = run_local_model(&endpoint, &model(), INPUT, NOW_MS, &transport)
+        .await
+        .expect("valid response");
+    let ModelRunOutcome::Completed { text, .. } = outcome else { panic!("completed") };
+    let value: Value = serde_json::from_str(SUCCESS).expect("fixture JSON");
+    assert_eq!(text, value["output"][0]["content"][0]["text"].as_str().expect("output text"));
+}

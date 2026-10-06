@@ -44,11 +44,16 @@ pub use cli_driver::{
 mod account_pool;
 pub mod guest_mcp;
 pub mod microvm;
+mod model_lanes;
 mod run_lifecycle;
 pub use account_pool::{
     AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
     DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount,
     PoolAdmission, PoolPackage, SystemAccountPoolClock,
+};
+pub use model_lanes::{
+    ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneObservation,
+    LaneProvenance, LocalInferenceLane, ModelLaneAdapter, SubscriptionLane,
 };
 pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MicroVmBackendHandle,

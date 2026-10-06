@@ -790,7 +790,18 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeError = null
           ++settled.handles.worktreeGeneration
           ++settled.handles.statusGeneration
-          settled.state.worktreeConfirmation = null
+          const confirmation = settled.state.worktreeConfirmation
+          if (confirmation !== null && confirmation.kind === 'remove' && confirmation.repoPath === repoPath) {
+            const [path] = confirmation.paths
+            if (path === undefined) {
+              settled.state.worktreeConfirmation = null
+              settled.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+            } else {
+              this.requestWorktreeRemoval(path, scope)
+            }
+          } else {
+            settled.state.worktreeConfirmation = null
+          }
           settled.state.discardConfirmation = null
           settled.state.refreshState = 'ready'
           ++settled.state.refreshRevision
@@ -1076,7 +1087,9 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab.state.worktreeMutationPending) return
       const repoPath = tab.state.repoPath
       const generation = ++tab.handles.worktreeGeneration
-      tab.state.worktreeConfirmation = null
+      const confirmation = tab.state.worktreeConfirmation?.kind === 'remove'
+        && tab.state.worktreeConfirmation.repoPath === repoPath ? tab.state.worktreeConfirmation : null
+      tab.state.worktreeConfirmation = confirmation
       tab.state.worktreeError = null
       if (repoPath === null) {
         this.resetWorktrees(scope)
@@ -1088,12 +1101,14 @@ export const useRepositoryStore = defineStore('repository', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
         if (result.status === 'error') {
+          if (live.state.worktreeConfirmation === confirmation) live.state.worktreeConfirmation = null
           live.state.worktreeError = result.error
           if (!live.state.worktreeMutationPending) live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
           return
         }
         if (!isWorktreeList(result.data)) {
+          if (live.state.worktreeConfirmation === confirmation) live.state.worktreeConfirmation = null
           live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
           if (!live.state.worktreeMutationPending) live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
@@ -1115,9 +1130,19 @@ export const useRepositoryStore = defineStore('repository', {
           || repoPath !== settled.state.repoPath) return
         settled.state.worktreeRows = rows
         settled.state.worktreeLoadState = 'ready'
+        if (confirmation !== null && settled.state.worktreeConfirmation === confirmation) {
+          const [path] = confirmation.paths
+          if (path === undefined) {
+            settled.state.worktreeConfirmation = null
+            settled.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+          } else {
+            this.requestWorktreeRemoval(path, scope)
+          }
+        }
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
+        if (live.state.worktreeConfirmation === confirmation) live.state.worktreeConfirmation = null
         live.state.worktreeError = worktreeError(reason)
         live.state.worktreeLoadState = 'error'
       }

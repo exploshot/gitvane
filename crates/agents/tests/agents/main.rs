@@ -16,3 +16,5 @@ mod protocol;
 mod session;
 #[path = "share.rs"]
 mod share;
+#[path = "task_protocol.rs"]
+mod task_protocol;

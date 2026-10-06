@@ -1,3 +1,4 @@
+use crate::microvm::task_protocol::FRAME_DRAIN;
 use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerTiming, spawn_owned,
 };
@@ -483,12 +484,14 @@ fn contained_events(
 ) -> WorkerResult<WorkerOutcome> {
     let started = Instant::now();
     let mut last_sequence = None;
+    let mut emitted_updates = 0;
+    let update_limit = task.limits().output_updates - 1;
     loop {
         context.checkpoint()?;
-        if started.elapsed() >= task.limits().max_runtime {
+        if started.elapsed() >= task.limits().max_runtime.saturating_add(FRAME_DRAIN) {
             return Err(WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Stream,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
+                reason: MicroVmRefusal::GuestTaskTimedOut,
             }));
         }
         let event = runtime.block_on(async {
@@ -519,6 +522,8 @@ fn contained_events(
                     WorkerStream::Stdout,
                     bytes.as_slice(),
                     task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
                 )?;
             }
             SessionEvent::Stderr { bytes, .. } => {
@@ -528,6 +533,8 @@ fn contained_events(
                     WorkerStream::Stderr,
                     bytes.as_slice(),
                     task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
                 )?;
             }
             SessionEvent::OutputTruncated { dropped_bytes, .. } => {
@@ -538,6 +545,8 @@ fn contained_events(
                     sender,
                     WorkerOutputUpdate::Truncated { dropped_bytes },
                     task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
                 )?;
             }
             SessionEvent::OutputFrameLimitExceeded { .. } => {
@@ -546,6 +555,8 @@ fn contained_events(
                     sender,
                     WorkerOutputUpdate::FrameLimitExceeded {},
                     task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
                 )?;
             }
             SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
@@ -560,6 +571,8 @@ fn contained_output(
     stream: WorkerStream,
     bytes: &[u8],
     deadline: Duration,
+    emitted_updates: &mut usize,
+    update_limit: usize,
 ) -> WorkerResult<()> {
     let output = String::from_utf8_lossy(bytes);
     let mut text = output.as_ref();
@@ -575,6 +588,8 @@ fn contained_output(
             sender,
             WorkerOutputUpdate::Chunk { stream, text: chunk },
             deadline,
+            emitted_updates,
+            update_limit,
         )?;
         text = &text[end..];
     }
@@ -586,11 +601,18 @@ fn send_contained_update(
     sender: &Sender<WorkerOutputUpdate>,
     update: WorkerOutputUpdate,
     deadline: Duration,
+    emitted_updates: &mut usize,
+    update_limit: usize,
 ) -> WorkerResult<()> {
+    if *emitted_updates >= update_limit {
+        return Err(protocol_refusal());
+    }
     runtime
         .block_on(async { tokio::time::timeout(deadline, sender.send(update)).await })
         .map_err(|_| protocol_refusal())?
-        .map_err(|_| protocol_refusal())
+        .map_err(|_| protocol_refusal())?;
+    *emitted_updates += 1;
+    Ok(())
 }
 
 fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
@@ -935,7 +957,7 @@ impl Stop {
     }
 }
 
-// Group containment only; setsid escapees are unfenced, see NGG-68.
+// see NGG-68
 fn settle(
     context: &WorkerContext,
     permit: MutationPermit,

@@ -1,0 +1,9 @@
+[
+  {"path":"/bin/cat","package":"busybox","target":"bin/cat"},
+  {"path":"/bin/claude","package":"claude-code","target":"bin/claude"},
+  {"path":"/bin/codex","package":"codex","target":"bin/codex"},
+  {"path":"/bin/git","package":"git","target":"bin/git"},
+  {"path":"/bin/node","package":"nodejs","target":"bin/node"},
+  {"path":"/bin/python3","package":"python3","target":"bin/python3"},
+  {"path":"/bin/sh","package":"busybox","target":"bin/sh"}
+]

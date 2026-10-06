@@ -44,7 +44,7 @@ class LanePopulationTests(unittest.TestCase):
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 9)
+        self.assertEqual(len(files), 10)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:
@@ -57,6 +57,12 @@ class LanePopulationTests(unittest.TestCase):
         self.assertGreater(len(names), 0)
         self.assertIn('protocol_backend_requires_ack_before_execution', names)
         self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', names)
+        self.assertIn('timeout_terminal_decodes_as_typed_timeout', names)
+        self.assertIn('terminal_eof_after_deadline_maps_to_timeout', names)
+        self.assertIn('completed_read_after_deadline_is_runtime_timeout', names)
+        self.assertIn('contained_completion_accepts_timeout_frame_during_guest_frame_drain', names)
+        self.assertIn('contained_completion_accepts_exit_during_guest_frame_drain', names)
+        self.assertIn('contained_completion_returns_timeout_after_guest_frame_drain_expires', names)
         self.assertNotIn('native_guest_task_requires_ack_before_execution', names)
         self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
@@ -171,7 +177,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 139))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 151))
         self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 68))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))

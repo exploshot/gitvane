@@ -67,6 +67,8 @@ describe('author artifact validation', () => {
     ['different run', { kind: 'New', data: { ...valid.data, id: 'local-other' } }],
     ['invalid head', { kind: 'New', data: { ...valid.data, head_oid: 'not-an-oid' } }],
     ['empty title', { kind: 'New', data: { ...valid.data, title: ' ' } }],
+    ['control character title', { kind: 'New', data: { ...valid.data, title: 'Change\u001fsummary' } }],
+    ['delete character title', { kind: 'New', data: { ...valid.data, title: 'Change\u007fsummary' } }],
     ['oversized title', { kind: 'New', data: { ...valid.data, title: 'x'.repeat(LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH + 1) } }],
     ['invalid revision', { kind: 'Revision', data: {
       id: 'local-review', expected_revision_oid: 'broken', head_oid: 'b'.repeat(40),

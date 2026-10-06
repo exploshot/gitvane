@@ -134,6 +134,8 @@ struct PromptDiffLine<'a> {
     content: &'a str,
 }
 
+type AnchorContent<'a> = (Option<&'a str>, Option<&'a str>, DiffLineOrigin, &'a [u8]);
+
 fn prompt_diff(files: &[DiffFile]) -> Vec<PromptDiffFile<'_>> {
     files
         .iter()
@@ -179,7 +181,7 @@ fn anchored(item: &UntrustedSuggestion, files: &[DiffFile]) -> bool {
 fn anchor_content<'a>(
     item: &LocalAgentSuggestion,
     files: &'a [DiffFile],
-) -> Option<(Option<&'a str>, Option<&'a str>, DiffLineOrigin, &'a [u8])> {
+) -> Option<AnchorContent<'a>> {
     files.iter().filter(|file| !file.binary).find_map(|file| {
         let matches_path = match item.side {
             DiffSide::Old => file.old_path.as_deref() == Some(item.file_path.as_str()),
@@ -350,9 +352,10 @@ pub async fn start_local_agent_review(
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     }
     let created_at = now_ms()?;
-    let expires_at = created_at.checked_add(RETENTION_MILLIS).ok_or_else(|| {
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }
-    })?;
+    let expires_at =
+        created_at.checked_add(RETENTION_MILLIS).ok_or(shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::Persistence,
+        })?;
     store::save_local_agent_review(
         store,
         request.repository_path,

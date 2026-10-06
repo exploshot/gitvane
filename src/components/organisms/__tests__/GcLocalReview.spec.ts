@@ -282,7 +282,7 @@ describe('GcLocalReview', () => {
     agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [] } })
     const wrapper = mountReview(activeReview)
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.agent-start"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="local-review.agent-start"]').exists()).toBe(true)
     expect(wrapper.get('[data-ui="local-review.agent-start"]').attributes('disabled')).toBeDefined()
     expect(agentApi.startLocalAgentReview).not.toHaveBeenCalled()
   })

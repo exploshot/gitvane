@@ -75,6 +75,14 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('returns typed unavailable local agent review fixtures', async () => {
+    await expect(internals.invoke('get_local_agent_review_capability')).resolves.toBe(false)
+    await expect(internals.invoke('start_local_agent_review')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    await expect(internals.invoke('list_local_agent_reviews')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    await expect(internals.invoke('settle_local_agent_suggestion')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    await expect(internals.invoke('get_agent_author_artifact')).resolves.toEqual({ kind: 'Unavailable', data: { reason: 'WorktreeMissing' } })
+  })
+
   it('returns a typed advisory sync outcome for the requested ecosystem', async () => {
     const outcome = await internals.invoke('sync_advisory_corpus', {
       request: { ecosystems: ['npm'], budgetBytes: 1024, force: false },

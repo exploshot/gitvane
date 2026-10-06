@@ -416,7 +416,7 @@ impl LaneDispatcher {
             .accounts()
             .iter()
             .find(|profile| profile.id == account.credential_id)
-            .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
+            .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
         let adapter = self
             .adapters
             .iter()

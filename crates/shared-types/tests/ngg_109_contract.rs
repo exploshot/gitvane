@@ -696,6 +696,25 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         },
         ["branchName", "upstreamRef"]
     );
+    check!(
+        BranchFastForwardRequest,
+        BranchFastForwardRequest {
+            branch_name: "topic".into(),
+            target: Some("main".into()),
+            expected_tip_oid: Some("a".repeat(40)),
+        },
+        ["branchName", "expectedTipOid", "target"]
+    );
+    check!(
+        BranchFastForwardOutcome,
+        BranchFastForwardOutcome {
+            branch_name: "topic".into(),
+            previous_oid: "a".repeat(40),
+            target_oid: "b".repeat(40),
+            up_to_date: false,
+        },
+        ["branchName", "previousOid", "targetOid", "upToDate"]
+    );
     for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
         check!(CommitMoveDirection, direction, []);
     }

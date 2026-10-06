@@ -73,6 +73,7 @@ const EMPTY_FRAME_OUTPUT_LIMIT: u64 = 64;
 const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
 const REVISION: u64 = 1;
+const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
 const MANIFEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_BYTES: &[u8] = b"fake immutable guest base";
 const INITIAL_COMMIT: &str = "initial";
@@ -1461,6 +1462,7 @@ struct FakeBackend {
     worktree_path: PathBuf,
     checkout_path: PathBuf,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 impl SessionBackend for FakeBackend {
@@ -1524,6 +1526,7 @@ impl SessionBackend for FakeBackend {
             stop_fails: Arc::clone(&self.stop_fails),
             early_exit: Arc::clone(&self.early_exit),
             exit_notify: Arc::clone(&self.exit_notify),
+            doorbell_requests: Arc::clone(&self.doorbell_requests),
             identity: self.failure == Some(Failure::Identity),
             binding: if matches!(
                 self.failure,
@@ -1563,6 +1566,7 @@ struct FakeDriver {
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     identity: bool,
     binding: ShareBinding,
 }
@@ -1595,7 +1599,42 @@ impl BackendDriver for FakeDriver {
     }
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
-        Ok(Box::new(Cursor::new(Vec::new())))
+        Ok(Box::new(FakeDoorbellStream {
+            reply: Cursor::new(DOORBELL_REPLY.to_vec()),
+            requests: Arc::clone(&self.doorbell_requests),
+        }))
+    }
+}
+
+struct FakeDoorbellStream {
+    reply: Cursor<Vec<u8>>,
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Read for FakeDoorbellStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.reply.read(bytes)
+    }
+}
+
+impl Write for FakeDoorbellStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.requests.lock().expect("requests").push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for FakeDoorbellStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Self { reply: self.reply.clone(), requests: Arc::clone(&self.requests) }))
     }
 }
 
@@ -2057,6 +2096,7 @@ struct Fixture {
     log: Log,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     frames_drained: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -2158,6 +2198,7 @@ impl Fixture {
         let log = Arc::new(Mutex::new(Vec::new()));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
+        let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -2177,6 +2218,7 @@ impl Fixture {
             worktree_path: worktree.canonical_path.clone(),
             checkout_path: checkout.clone(),
             mounted_root: Arc::clone(&mounted_root),
+            doorbell_requests: Arc::clone(&doorbell_requests),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -2212,6 +2254,7 @@ impl Fixture {
             log,
             records,
             profile_frames,
+            doorbell_requests,
             frames_drained,
             launch_gate,
             resume_record,
@@ -3214,6 +3257,42 @@ async fn dropping_session_revokes_registered_guest_server() {
     })
     .await
     .expect("guest revocation");
+}
+
+#[tokio::test]
+async fn live_guest_receives_body_free_inbox_doorbell_with_run_fence() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    session.send_inbox_doorbell(run_id, fence, REVISION).await.expect("doorbell");
+    let recorded = requests.lock().expect("requests").clone();
+    assert_eq!(recorded.len(), 1);
+    let request = &recorded[0];
+    assert_eq!(
+        request,
+        &agents::microvm::task_protocol::encode_inbox_doorbell(REVISION).expect("wire request")
+    );
+    assert!(!request.windows(CONTAINED_TASK.len()).any(|bytes| bytes == CONTAINED_TASK.as_bytes()));
+    let refused = [
+        session.send_inbox_doorbell(AgentRunId::from_bytes([0; 16]), fence, REVISION).await,
+        session
+            .send_inbox_doorbell(
+                run_id,
+                RepositoryLeaseFence::new(FENCE + 1).expect("other fence"),
+                REVISION,
+            )
+            .await,
+    ];
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(|result| matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    )));
+    assert_eq!(requests.lock().expect("requests").len(), recorded.len());
+    session.stop(STOP_GRACE).await.expect("stop");
 }
 
 #[tokio::test]

@@ -1,13 +1,18 @@
 use crate::broker::{ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_tool_call};
+use crate::inbox::{BusDoorbell, BusInbox};
 use crate::server::ToolExecutor;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
     AgentProposalDraftRef, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput, ToolCallOutput,
     ToolPatch, ToolResult,
 };
 use shared_types::{DiffFile, DiffFileStatus, DiffLineOrigin, DiffTarget, RepositoryStatus};
 use std::sync::Arc;
+use store::StoredBusRunPrincipal;
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::reads::ReadOperation;
 
 const NO_HEAD: &str = "repository has no HEAD commit";
@@ -169,16 +174,52 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
 
 pub struct GrantedToolExecutor<S> {
     broker: Arc<ToolBroker<S>>,
+    bus: Option<BusInbox<S>>,
 }
 
 impl<S: ToolReadSource> GrantedToolExecutor<S> {
     pub fn new(broker: Arc<ToolBroker<S>>) -> Self {
-        Self { broker }
+        Self { broker, bus: None }
+    }
+
+    pub fn with_bus(
+        broker: Arc<ToolBroker<S>>,
+        bus: BusService,
+        binding: StoredBusRunPrincipal,
+    ) -> Self {
+        let inbox = BusInbox::new(Arc::clone(&broker), bus, binding);
+        Self { broker, bus: Some(inbox) }
     }
 }
 
 impl<S: ToolReadSource> ToolExecutor for GrantedToolExecutor<S> {
     async fn execute(&self, grant: &RunToolGrant, input: ToolCallInput) -> Result<ToolCallOutput> {
         dispatch_tool_call(&self.broker, grant, input).await
+    }
+
+    async fn authorize_bus(&self, grant: &RunToolGrant, _tool: BusMcpTool) -> Result<bool> {
+        match &self.bus {
+            Some(bus) => bus.authorize(grant).await,
+            None => Ok(false),
+        }
+    }
+
+    async fn execute_bus(
+        &self,
+        grant: &RunToolGrant,
+        tool: BusMcpTool,
+        arguments: Value,
+    ) -> Result<Value> {
+        match &self.bus {
+            Some(bus) => bus.execute(grant, tool, arguments).await,
+            None => Err(rejected(AgentToolingRejection::Denied)),
+        }
+    }
+
+    async fn bus_doorbell(&self, grant: &RunToolGrant) -> Result<Option<BusDoorbell>> {
+        match &self.bus {
+            Some(bus) => bus.doorbell(grant).await.map(Some),
+            None => Ok(None),
+        }
     }
 }

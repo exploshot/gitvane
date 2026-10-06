@@ -13,21 +13,24 @@ let
     claude-code = claudeCode;
     codex = codex;
     git = git;
+    gitvane-task-service = taskService;
     nodejs = nodejs;
     python3 = python3;
   };
   guestCommands = builtins.fromJSON (builtins.readFile ./guest-commands.json);
+  doorbellCommands = builtins.filter (command: command ? doorbell_prefix) guestCommands;
+  doorbellCommand = if builtins.length doorbellCommands == 1 then builtins.head doorbellCommands else throw "expected one inbox doorbell command";
   commandHeader = pkgs.writeText "gitvane-guest-commands.h" (
     "static const char *const commands[] = { 0, "
     + lib.concatMapStringsSep ", " (command: builtins.toJSON command.path) guestCommands
-    + " };\n"
+    + " };\n#define INBOX_DOORBELL_PROGRAM ${builtins.toJSON doorbellCommand.path}\n#define INBOX_DOORBELL_COMMAND ${builtins.toJSON doorbellCommand.doorbell_prefix}\n"
   );
   mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
     pname = "gitvane-mcp-relay";
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static ${./guest-mcp-relay.c} -o gitvane-mcp-relay
+      $CC -O2 -Wall -Wextra -Werror -static -include ${./guest-inbox.h} ${./guest-mcp-relay.c} -o gitvane-mcp-relay
     '';
     installPhase = ''
       mkdir -p "$out/bin"
@@ -39,7 +42,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
     '';
     installPhase = ''
       mkdir -p "$out/bin"

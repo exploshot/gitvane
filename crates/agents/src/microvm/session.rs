@@ -1601,6 +1601,49 @@ impl MicroVmSession {
         })
     }
 
+    pub async fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> Result<()> {
+        if run_id != self.inner.description.run_id || fence != self.inner.fence {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::StaleFence));
+        }
+        let _traffic = self.inner.traffic_lock.lock().await;
+        if self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
+            .revalidate()?;
+        let request = task_protocol::encode_inbox_doorbell(revision)?;
+        let backend = Arc::clone(&self.inner.backend);
+        let id = self.inner.description.session_id.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut stream = backend.connect_vsock(RELAY_PORT)?;
+            let deadline = Instant::now() + task_protocol::DOORBELL_DEADLINE;
+            stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+            let mut protocol = GuestTaskProtocol::new();
+            protocol.acknowledge_until(&mut stream, deadline)?;
+            let (event, residue) = protocol.next(&mut stream, deadline)?;
+            if residue
+                || !matches!(
+                    event,
+                    SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. }
+                )
+            {
+                return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
+    }
+
     pub(crate) fn install_guest_mcp_server(
         &self,
         run_id: AgentRunId,
@@ -2697,6 +2740,16 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let session = Arc::clone(&self.session);
+        Box::pin(async move { session.send_inbox_doorbell(run_id, fence, revision).await })
+    }
+
     fn open_host_mcp_channel(
         &self,
         run_id: AgentRunId,

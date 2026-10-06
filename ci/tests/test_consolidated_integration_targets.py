@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/agent-mcp': ('agent-mcp', 2),
+    'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 147),
     'crates/store': ('store', 95),
     'src-tauri': ('ngg', 76),
@@ -37,6 +37,10 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('tools/tauri-wdio/README.md', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertEqual(len(EXPECTED_MODULES), 8)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agent-mcp'][1], 76)
+        self.assertEqual(population.CONSOLIDATED_TESTS['git-engine'][1], 1977)
+        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 504)
+        self.assertEqual(population.FEATURE_TESTS[3], 522)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)
@@ -65,8 +69,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertEqual(len(names), 17)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
-        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 168)
-        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 758)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 170)
+        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 759)
         self.assertEqual(len(set(names)), len(names))
 
     def test_self_spawning_workers_use_their_discovered_names(self):

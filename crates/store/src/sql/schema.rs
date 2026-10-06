@@ -106,7 +106,7 @@ diesel::table! {
 
 diesel::table! {
     model_account_pool_state (record_key) {
-        record_key -> Integer,
+        record_key -> Nullable<Integer>,
         state_json -> Text,
     }
 }

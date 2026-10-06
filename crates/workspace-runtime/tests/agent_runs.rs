@@ -4,19 +4,22 @@ use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
     AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService,
-    MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
-    RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    MAX_POOL_BACKOFF_MS, MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage,
+    RepositoryLeaseFence, RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness,
+    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
 };
 use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
+use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
     remove_clean_agent_worktree,
 };
-use shared_errors::{AgentRunError, AgentToolingRejection, Error};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_bus::{
+    BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, SendBusMessageRequest,
 };
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
@@ -27,6 +30,7 @@ use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, PositiveTimestamp,
     ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
+use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
@@ -39,9 +43,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
+use tokio::sync::{mpsc, watch};
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunMcpHost, RunProvenance,
@@ -113,6 +120,14 @@ const MODEL_ACCOUNT_CAP: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
 const FAKE_VENDOR: &str = "fake_vendor";
+const INBOX_TEST_BODY: &str = "untrusted guest inbox body";
+const INBOX_TEST_THREAD: &str = "run-doorbell-thread";
+const INBOX_TEST_SENDER: &str = "run-doorbell-human";
+const INBOX_TEST_KEY: &str = "run-doorbell-send";
+const INBOX_TEST_PAGE_LIMIT: u32 = 1;
+const INBOX_TEST_EXPECTED_ROWS: usize = 1;
+const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
+const INBOX_TEST_CREATED_AT_MS: i64 = 1;
 
 fn model_account_pool() -> Arc<AccountPool> {
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
@@ -181,6 +196,128 @@ struct ProvenDeadRunner {
     direct: DirectProcessRunner,
     run_id: AgentRunId,
     attempt: shared_types::agent_runtime::RunAttempt,
+}
+
+struct DoorbellGuest {
+    run_id: AgentRunId,
+    fence: RepositoryLeaseFence,
+    status: watch::Sender<RunnerLiveness>,
+    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
+    _event_sender: mpsc::Sender<SessionEvent>,
+    revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+impl MicroVmBackendHandle for DoorbellGuest {
+    fn session_id(&self) -> MicroVmSessionId {
+        MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn take_events(&self) -> shared_errors::Result<mpsc::Receiver<SessionEvent>> {
+        self.events
+            .lock()
+            .expect("guest events")
+            .take()
+            .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id();
+        Box::pin(async move {
+            Ok(TeardownReport {
+                session_id,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let accepted = run_id == self.run_id && fence == self.fence;
+        let revisions = self.revisions.clone();
+        let fail_first = self
+            .first_send_failure
+            .as_ref()
+            .is_some_and(|attempts| attempts.fetch_add(1, Ordering::AcqRel) == 0);
+        Box::pin(async move {
+            if !accepted {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+            }
+            if fail_first {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                });
+            }
+            revisions.send(revision).await.map_err(|_| Error::AgentTooling {
+                reason: AgentToolingRejection::ProtocolRejected,
+            })
+        })
+    }
+}
+
+struct DoorbellRunner {
+    revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+impl AgentRunner for DoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let revisions = self.revisions.clone();
+        let first_send_failure = self.first_send_failure.clone();
+        Box::pin(async move {
+            assert!(context.guest_mcp.is_some());
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let guest = DoorbellGuest {
+                run_id: context.run_id,
+                fence: context.lease_fence,
+                status,
+                events: Mutex::new(Some(events)),
+                _event_sender: event_sender,
+                revisions,
+                first_send_failure,
+            };
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 struct AdmissionProbeRunner {
@@ -746,6 +883,227 @@ async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
         .await
         .expect("admission");
     assert!(admission.is_some());
+}
+
+#[tokio::test]
+async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let host = Arc::new(RecordingMcpHost::default());
+    let host_service: Arc<dyn RunMcpHost> = host.clone();
+    let services = fixture.services.with_mcp_host(host_service);
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admitted = services
+        .guest_mcp_admission_for_test(
+            run_id,
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission")
+        .expect("inbox host");
+    assert!(admitted.activations.is_empty());
+    assert!(admitted.grant.approved_tools().is_empty());
+    let registrations = host.0.lock().expect("MCP registrations");
+    assert_eq!(registrations.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(registrations[0].0.run_id(), run_id);
+    assert_eq!(registrations[0].1, AgentRole::Reviewer);
+}
+
+#[tokio::test]
+async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
+    let fence = stored.lease_fence.expect("run fence");
+    let binding = bus.bind_run(running.run_id, fence).await.expect("run principal");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query(
+        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
+    )
+    .bind::<Text, _>(INBOX_TEST_SENDER)
+    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+    .execute(&mut connection)
+    .expect("human principal");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    let recipient = BusPrincipalId(running.run_id.to_hex());
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("subscription readiness");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let mode_revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("mailbox mode deadline")
+        .expect("mailbox mode doorbell");
+    assert!(mode_revision > 0);
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("send inbox message");
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("delivery deadline")
+        .expect("delivery doorbell");
+    assert!(revision > mode_revision);
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+    assert!(!serde_json::to_string(&page).expect("page JSON").contains(INBOX_TEST_BODY));
+    let fetched = bus
+        .claim(
+            BusPrincipalId(running.run_id.to_hex()),
+            binding.owner_instance,
+            fence,
+            Some(page.rows[0].id.clone()),
+        )
+        .await
+        .expect("inbox read")
+        .expect("delivery body");
+    assert_eq!(fetched.body, INBOX_TEST_BODY);
+    assert!(!format!("{revision}").contains(INBOX_TEST_BODY));
+}
+
+#[tokio::test]
+async fn queued_guest_mail_wakes_after_subscription_starts() {
+    queued_guest_mail_reaches_guest(None).await;
+}
+
+#[tokio::test]
+async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(Some(Arc::clone(&attempts))).await;
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+}
+
+async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUsize>>) {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let queued = services.admit_queued_for_test(reviewer.clone()).await.expect("queued guest");
+    let recipient = BusPrincipalId(queued.run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?), (?, 'human', NULL, ?)")
+        .bind::<Text, _>(&recipient.0)
+        .bind::<Text, _>(&recipient.0)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .bind::<Text, _>(INBOX_TEST_SENDER)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("bus principals");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("queue inbox message");
+    assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("initial delivery deadline")
+        .expect("initial delivery doorbell");
+    assert!(revision > 0);
+    assert!(bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
 }
 
 #[tokio::test]

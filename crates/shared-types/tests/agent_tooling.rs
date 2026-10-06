@@ -235,9 +235,9 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
     let outputs = [
         json!({"kind": "repository_status", "data": {"clean": true}}),
         json!({"kind": "commit_diff", "data": {"patch": "diff"}}),
-        json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft"}}),
-        json!({"kind": "commit_proposal", "data": {"proposalId": "proposal"}}),
-        json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal"}}),
+        json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}}),
+        json!({"kind": "commit_proposal", "data": {"proposalId": "proposal", "preview": {"expectedBaseOid": BASE_OID, "message": "message"}}}),
+        json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());
@@ -442,14 +442,27 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
     ];
     assert!(invalid_ids.len() >= 4);
     let variants = [
-        ("review_suggestion_draft", "draftId"),
-        ("commit_proposal", "proposalId"),
-        ("conflict_proposal", "proposalId"),
+        (
+            "review_suggestion_draft",
+            "draftId",
+            json!({"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}),
+        ),
+        (
+            "commit_proposal",
+            "proposalId",
+            json!({"expectedBaseOid": BASE_OID, "message": "message"}),
+        ),
+        (
+            "conflict_proposal",
+            "proposalId",
+            json!({"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}),
+        ),
     ];
     let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
-    for (kind, field) in variants {
-        let mut wire = json!({"content": {"kind": kind, "data": {}}, "isError": false});
+    for (kind, field, preview) in variants {
+        let mut wire =
+            json!({"content": {"kind": kind, "data": {"preview": preview}}, "isError": false});
         wire["content"]["data"][field] = json!(valid_id);
         let parsed: ToolCallOutput = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), wire);

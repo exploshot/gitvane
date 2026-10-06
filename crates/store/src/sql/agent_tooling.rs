@@ -624,21 +624,11 @@ fn set_activation(
                 .map_err(|error| {
                     map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
                 })?;
-            let prior_approval = mcp_tool_approvals::table
-                .filter(mcp_tool_approvals::origin_repository_identity.eq(&row.repository_identity))
-                .select(mcp_tool_approvals::id)
-                .first::<i64>(connection)
-                .optional()
-                .map_err(|error| {
-                    map_backend_error(ACTIVATION_OPERATION, MCP_TOOL_APPROVALS_TABLE, error)
-                })?;
-            let changed_definition = match prior_digest.as_deref() {
-                Some(digest) => digest != row.definition_digest.as_str(),
-                None => {
-                    read_active_digest(connection, &row.repository_identity)?.is_some()
-                        || prior_approval.is_some()
-                }
-            };
+            let active_digest = read_active_digest(connection, &row.repository_identity)?;
+            let changed_definition = prior_digest
+                .as_deref()
+                .or(active_digest.as_deref())
+                .is_some_and(|digest| digest != row.definition_digest.as_str());
             if changed_definition {
                 invalidate_global_approvals(
                     connection,

@@ -57,7 +57,25 @@ pub fn match_pair(
             } else {
                 Vec::new()
             };
-            rows.push(match_insight(row, &findings, evidence)?);
+            let mut matched_row = match_insight(row, &findings, evidence)?;
+            if row.identity.source == PackageSource::Registry
+                && evidence.freshness == AdvisoryFreshness::Fresh
+            {
+                let identifiers = store.rejected_identifiers(
+                    state,
+                    row.identity.ecosystem,
+                    &row.identity.name,
+                    now_millis,
+                )?;
+                if !identifiers.is_empty() {
+                    matched_row.status = DependencyInsightStatus::Failed;
+                    matched_row.failure_reason =
+                        Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
+                            identifiers,
+                        });
+                }
+            }
+            rows.push(matched_row);
         }
         matched.push(rows);
     }
@@ -84,6 +102,7 @@ pub fn match_insight(
     }
     let mut output = input.clone();
     output.findings.clear();
+    output.failure_reason = None;
     output.provenance = provenance.clone();
     if input.identity.source != PackageSource::Registry {
         output.status = DependencyInsightStatus::Unsupported;
@@ -224,6 +243,19 @@ fn validate_input(input: &DependencyInsight) -> Result<()> {
     }
     for finding in &input.findings {
         validate_finding(finding)?;
+    }
+    if let Some(DependencyInsightFailureReason::RejectedAdvisoryRecords { identifiers }) =
+        &input.failure_reason
+    {
+        if input.status != DependencyInsightStatus::Failed
+            || identifiers.is_empty()
+            || identifiers.len() > MAX_ADVISORY_FINDINGS
+        {
+            return Err(invalid(INVALID_INPUT));
+        }
+        for identifier in identifiers {
+            text(identifier, MAX_DEPENDENCY_NAME_BYTES)?;
+        }
     }
     Ok(())
 }

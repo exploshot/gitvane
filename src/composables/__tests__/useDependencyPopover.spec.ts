@@ -8,7 +8,7 @@ import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bi
 const identity: DependencyIdentity = { ecosystem: 'npm', name: 'example', aliasOf: null, source: 'registry', manifestPath: 'package.json', workspaceRoot: '' }
 const insight: DependencyInsight = {
   identity, declared: { raw: '^1.0.0', span: null, kind: 'caret' },
-  resolved: { version: '1.0.0', span: null, lockfilePath: 'pnpm-lock.yaml' }, resolutionState: 'resolved', unsupportedReason: null,
+  resolved: { version: '1.0.0', span: null, lockfilePath: 'pnpm-lock.yaml' }, resolutionState: 'resolved', unsupportedReason: null, failureReason: null,
   findings: [], releases: { state: 'offline', latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false },
   provenance: { source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent' }, status: 'offline',
 }

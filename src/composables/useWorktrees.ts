@@ -7,6 +7,7 @@ import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, Repo
 export const IPC_ERROR_CODES = [
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
+  'agent_bus_subscription_capacity',
   'agent_bus_duplicate_key_conflict', 'agent_bus_body_too_large', 'agent_bus_invalid_body',
   'agent_bus_invalid_reference', 'agent_bus_rate_limited', 'agent_bus_hop_limit',
   'agent_bus_lease_lost', 'agent_bus_claim_expired', 'agent_bus_clock_regression', 'agent_bus_cursor_expired',
@@ -37,7 +38,7 @@ export const IPC_ERROR_CODES = [
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
-  'reset_refused', 'branch_rename_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
+  'reset_refused', 'branch_rename_refused', 'branch_fast_forward_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
   'revert_refused', 'revert_mainline_required', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',

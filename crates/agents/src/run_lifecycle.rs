@@ -1,3 +1,4 @@
+use crate::microvm::session::McpHostChannel;
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
     RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
@@ -260,6 +261,14 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
+    fn open_host_mcp_channel(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        let _ = (run_id, fence);
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
+    }
 }
 
 impl RunHandleKind {
@@ -287,6 +296,20 @@ impl Drop for RunHandle {
 impl RunHandle {
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
+    }
+
+    pub fn open_host_mcp_channel(
+        &self,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => {
+                backend.open_host_mcp_channel(self.run_id, fence)
+            }
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+            }),
+        }
     }
 
     pub fn micro_vm(

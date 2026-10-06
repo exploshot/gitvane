@@ -21,10 +21,10 @@ pub use agent_runtime::{
 };
 pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
-    LimitSignal, McpServerActivation, ModelLane, ModelProvenance, PositiveTimestamp, ResetTime,
-    RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApproval, ToolApprovalScope,
-    ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource,
-    ToolGrantPreviewDecision,
+    LimitSignal, McpServerActivation, McpServerStatus, ModelLane, ModelProvenance,
+    PositiveTimestamp, ResetTime, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
+    ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
+    ToolDecisionSource, ToolGrantPreviewDecision, ToolingConfigurationStatus,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
@@ -41,6 +41,11 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
+pub mod overlap;
+pub use overlap::{
+    ChangedFileRanges, ChangedLineRange, OverlapRelation, OverlapTruncated, OverlapUnavailable,
+    OverlapUnavailableReason, WorktreeChangedRanges, WorktreeOverlap, WorktreeOverlapReport,
+};
 
 pub mod ipc_refusal;
 pub mod pull_request_change_size;
@@ -169,20 +174,22 @@ pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRe
 pub use dependency_insights::{
     ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryBundleProvenance,
     AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
-    AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
-    AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
-    DEFAULT_ADVISORY_SYNC_CADENCE_HOURS, DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT,
-    DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
+    AdvisoryProvenance, AdvisoryRangeKind, AdvisoryRejectionCode, AdvisorySeverity,
+    AdvisorySeverityScale, AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind,
+    DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
+    DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT, DEPENDENCY_ECOSYSTEMS,
+    DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
-    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
-    DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
-    DependencyRepositoryTarget, Ecosystem, EcosystemAdvisoryCount, MAX_ADVISORY_AFFECTED_VERSIONS,
-    MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
-    MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS,
-    MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS,
-    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES,
-    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
-    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource,
+    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightFailureReason,
+    DependencyInsightReport, DependencyInsightSelector, DependencyInsightSettings,
+    DependencyInsightStatus, DependencyRepositoryTarget, Ecosystem, EcosystemAdvisoryCount,
+    MAX_ADVISORY_AFFECTED_VERSIONS, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
+    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
+    MAX_ADVISORY_LINKS, MAX_ADVISORY_REJECTED_PACKAGES, MAX_ADVISORY_SUMMARY_BYTES,
+    MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
+    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME,
+    PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource, RejectedAdvisoryPackage,
     ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
     SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
 };
@@ -1154,6 +1161,23 @@ pub struct ResetRequest {
 pub struct BranchUpstreamRequest {
     pub branch_name: String,
     pub upstream_ref: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchFastForwardRequest {
+    pub branch_name: String,
+    pub target: Option<String>,
+    pub expected_tip_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchFastForwardOutcome {
+    pub branch_name: String,
+    pub previous_oid: String,
+    pub target_oid: String,
+    pub up_to_date: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "e978ac588110b5149cb45663ef87d9f120c71abb",
-  "commandCount": 277,
+  "baselineCommit": "0a30d18d45d16f6cdf652a963e3df8c4b81f36f4",
+  "commandCount": 284,
   "commands": [
     "send_bus_message",
     "list_bus_inbox",
@@ -21,6 +21,13 @@
     "pause_agent_run",
     "resume_agent_run",
     "subscribe_agent_runs",
+    "preview_run_tool_grant",
+    "approve_run_tool_grant",
+    "list_run_tool_calls",
+    "set_mcp_server_activation",
+    "get_tooling_configuration_status",
+    "get_tool_approval_scope",
+    "set_tool_approval_scope",
     "load_recent_repositories",
     "replace_recent_repositories",
     "list_issue_tracker_connections",
@@ -281,6 +288,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 200449,
-  "sha256": "8729a0c0dd260df51b9bbefa1dadd2a0c112c2fdadd4b4e8908276ad827a1da1"
+  "byteLength": 204767,
+  "sha256": "bee9a17fa4c9e50490501517f9a2683d00220a12bd5b4cf4028ae3594d25973f"
 }

@@ -101,6 +101,7 @@ const NO_REPLY_DELAY: Duration = Duration::from_secs(3);
 const CONTAINED_OUTPUT_CAPACITY: usize = 8;
 const CONTAINED_WAIT: Duration = Duration::from_secs(2);
 const CONTAINED_TIMEOUT_WAIT: Duration = Duration::from_millis(200);
+const CONTAINED_DRAIN_EVENT_DELAY: Duration = Duration::from_millis(100);
 const CONTAINED_HEARTBEAT: Duration = Duration::from_millis(10);
 const CONTAINED_RUNTIME: Duration = Duration::from_secs(60);
 const CONTAINED_PROFILE: &str = "/bin/sh";
@@ -128,6 +129,11 @@ const DESCENDANT_SECONDS: &str = "30";
 const PROC_START_FIELD_INDEX: usize = 19;
 
 type Log = Arc<Mutex<Vec<&'static str>>>;
+const BLOCKING_MCP_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const BLOCKING_MCP_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+const BLOCKING_MCP_READ_BYTES: usize = 1;
+const BLOCKING_MCP_REQUEST: &[u8] = b"?";
+const BLOCKING_MCP_RESPONSE: &[u8] = b"!";
 
 struct ContainedAuthority {
     path: PathBuf,
@@ -289,6 +295,14 @@ fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
 }
 
 fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) -> GuestTask {
+    contained_task_with_output_updates(max_runtime, drain_deadline, CONTAINED_OUTPUT_CAPACITY)
+}
+
+fn contained_task_with_output_updates(
+    max_runtime: Duration,
+    drain_deadline: Duration,
+    output_updates: usize,
+) -> GuestTask {
     let profile =
         WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
             .expect("profile");
@@ -299,7 +313,7 @@ fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) ->
             max_runtime,
             termination_grace: CONTAINED_WAIT,
             drain_deadline,
-            output_updates: CONTAINED_OUTPUT_CAPACITY,
+            output_updates,
         },
     })
     .expect("task")
@@ -361,6 +375,7 @@ fn contained_timing() -> WorkerTiming {
 
 const GUEST_ACK: &[u8] = b"ACK1";
 const GUEST_EXIT_WITH_RESIDUE: [u8; 6] = [3, 0, 0, 0, 0, 1];
+const GUEST_TIMEOUT_FRAME: &[u8] = &[5];
 
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut frame =
@@ -369,9 +384,9 @@ fn guest_frame(payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn guest_channel() -> Cursor<Vec<u8>> {
+fn guest_channel(terminal: &[u8]) -> Cursor<Vec<u8>> {
     let mut frames = guest_frame(GUEST_ACK);
-    frames.extend_from_slice(&guest_frame(&GUEST_EXIT_WITH_RESIDUE));
+    frames.extend_from_slice(&guest_frame(terminal));
     Cursor::new(frames)
 }
 
@@ -379,6 +394,8 @@ struct ProtocolContainedSession {
     protocol: GuestTaskProtocol,
     channel: Cursor<Vec<u8>>,
     request: Vec<u8>,
+    event_delay: Option<Duration>,
+    event_ready_at: Option<Instant>,
     ack_gate: Option<Arc<Notify>>,
     stop_gate: Option<Arc<Notify>>,
     acknowledging: Arc<AtomicBool>,
@@ -395,20 +412,29 @@ impl ContainedWorkerSession for ProtocolContainedSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
+        let max_runtime = task.limits().max_runtime;
         Box::pin(async move {
             written?;
             self.acknowledging.store(true, Ordering::Release);
             if let Some(gate) = &self.ack_gate {
                 gate.notified().await;
             }
-            self.protocol.acknowledge(&mut self.channel)
+            self.protocol.acknowledge(&mut self.channel)?;
+            self.event_ready_at =
+                self.event_delay.map(|delay| Instant::now() + max_runtime + delay);
+            Ok(())
         })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
             self.executing.store(true, Ordering::Release);
-            let (event, residue) = self.protocol.next(&mut self.channel)?;
+            if let Some(ready_at) = self.event_ready_at {
+                tokio::time::sleep_until(tokio::time::Instant::from_std(ready_at)).await;
+            }
+            let deadline =
+                Instant::now() + CONTAINED_RUNTIME + agents::microvm::task_protocol::FRAME_DRAIN;
+            let (event, residue) = self.protocol.next(&mut self.channel, deadline)?;
             assert!(residue);
             Ok(Some(event))
         })
@@ -474,14 +500,34 @@ fn protocol_backend(
     descendant: Option<Arc<FakeDescendant>>,
     report: TeardownReport,
 ) -> (Arc<dyn ContainedWorkerBackend>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) {
+    protocol_backend_with_terminal(
+        ack_gate,
+        stop_gate,
+        descendant,
+        report,
+        &GUEST_EXIT_WITH_RESIDUE,
+        None,
+    )
+}
+
+fn protocol_backend_with_terminal(
+    ack_gate: Option<Arc<Notify>>,
+    stop_gate: Option<Arc<Notify>>,
+    descendant: Option<Arc<FakeDescendant>>,
+    report: TeardownReport,
+    terminal: &[u8],
+    event_delay: Option<Duration>,
+) -> (Arc<dyn ContainedWorkerBackend>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) {
     let acknowledging = Arc::new(AtomicBool::new(false));
     let executing = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
     let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(ProtocolContainedBackend {
         session: Mutex::new(Some(ProtocolContainedSession {
             protocol: GuestTaskProtocol::new(),
-            channel: guest_channel(),
+            channel: guest_channel(terminal),
             request: Vec::new(),
+            event_delay,
+            event_ready_at: None,
             ack_gate,
             stop_gate,
             acknowledging: Arc::clone(&acknowledging),
@@ -694,7 +740,11 @@ async fn unavailable_vm_refuses_before_spawn() {
     assert!(matches!(result, Err(WorkerError::Operation(Error::MicroVmRefused { .. }))));
     assert!(!started.load(Ordering::Acquire));
     assert_eq!(service.snapshot().expect("leases").len(), 0);
-    let native: Arc<dyn ContainedWorkerBackend> = Arc::new(MicroVmWorkerBackend::unavailable());
+    let native: Arc<dyn ContainedWorkerBackend> =
+        Arc::new(MicroVmWorkerBackend::unavailable(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        }));
     assert!(matches!(
         native.preflight(&contained_task()),
         Err(WorkerError::Operation(Error::MicroVmRefused {
@@ -779,6 +829,156 @@ async fn guest_output_and_exit_map_without_loss() {
         completion.outcome.expect("wait"),
         WorkerOutcome::Exited { code: TEST_EXIT_CODE as u8 }
     );
+}
+
+#[tokio::test]
+async fn contained_completion_returns_timeout_after_guest_frame_drain_expires() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, _output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        backend,
+    )
+    .expect("start");
+    worker.wait_started(CONTAINED_WAIT).expect("guest started");
+    let completion = tokio::time::timeout(
+        CONTAINED_TIMEOUT_WAIT + agents::microvm::task_protocol::FRAME_DRAIN + CONTAINED_WAIT,
+        worker.wait(),
+    )
+    .await
+    .expect("frame drain deadline");
+    assert!(completion.teardown_confirmed);
+    assert!(matches!(
+        completion.outcome,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::GuestTaskTimedOut,
+            }),
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn contained_completion_accepts_timeout_frame_during_guest_frame_drain() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (backend, _, _, _) = protocol_backend_with_terminal(
+        None,
+        None,
+        None,
+        clean_contained_report(),
+        GUEST_TIMEOUT_FRAME,
+        Some(CONTAINED_DRAIN_EVENT_DELAY),
+    );
+    let (worker, _output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        backend,
+    )
+    .expect("start");
+    worker.wait_started(CONTAINED_WAIT).expect("guest started");
+    let completion =
+        tokio::time::timeout(CONTAINED_WAIT, worker.wait()).await.expect("timeout frame deadline");
+    assert!(completion.teardown_confirmed);
+    assert!(matches!(
+        completion.outcome,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::GuestTaskTimedOut,
+            }),
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn contained_completion_accepts_exit_during_guest_frame_drain() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (backend, _, _, _) = protocol_backend_with_terminal(
+        None,
+        None,
+        None,
+        clean_contained_report(),
+        &GUEST_EXIT_WITH_RESIDUE,
+        Some(CONTAINED_DRAIN_EVENT_DELAY),
+    );
+    let (worker, _output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        backend,
+    )
+    .expect("start");
+    worker.wait_started(CONTAINED_WAIT).expect("guest started");
+    let completion =
+        tokio::time::timeout(CONTAINED_WAIT, worker.wait()).await.expect("exit frame deadline");
+    assert!(completion.teardown_confirmed);
+    assert_eq!(
+        completion.outcome.expect("exit"),
+        WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
+    );
+}
+
+#[tokio::test]
+async fn contained_completion_refuses_output_expansion_beyond_profile_updates() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: FIRST_EVENT_SEQUENCE,
+            bytes: EventBytes::try_from(
+                vec![b'\xff'; shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES],
+            )
+            .expect("guest output"),
+        })
+        .await
+        .expect("send output");
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, mut output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_output_updates(CONTAINED_RUNTIME, CONTAINED_WAIT, 3),
+        backend,
+    )
+    .expect("start");
+    let completion =
+        tokio::time::timeout(CONTAINED_WAIT, worker.wait()).await.expect("bounded completion");
+    assert!(completion.teardown_confirmed);
+    assert!(matches!(
+        completion.outcome,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            }),
+            ..
+        })
+    ));
+    assert!(matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { .. })));
+    assert!(matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { .. })));
+    assert!(output.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -1237,6 +1437,7 @@ enum Failure {
     SlowStdin,
     SlowMcp,
     SlowGuestMcp,
+    BlockingMcp,
     BadProfileAck,
     StaleProfileAck,
     NoRevokeReply,
@@ -1726,6 +1927,10 @@ impl GuestTransport for FakeTransport {
         self.exchange(frame)
     }
 
+    fn abort_exchange(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         Box::pin(async move {
             tokio::task::yield_now().await;
@@ -1746,6 +1951,12 @@ impl GuestTransport for FakeTransport {
     }
 
     fn open_mcp(&self, _backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+        if self.failure == Some(Failure::BlockingMcp) {
+            return Ok(Box::new(BlockingMcpStream {
+                signal: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+                log: Arc::clone(&self.log),
+            }));
+        }
         if self.failure == Some(Failure::SlowMcp) {
             self.log.lock().expect("log").push("slow_mcp");
             std::thread::sleep(Duration::from_millis(150));
@@ -1757,6 +1968,60 @@ impl GuestTransport for FakeTransport {
 
 struct SlowMcpStream {
     log: Log,
+}
+
+struct BlockingMcpStream {
+    signal: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    log: Log,
+}
+
+impl VmStream for BlockingMcpStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Self { signal: Arc::clone(&self.signal), log: Arc::clone(&self.log) }))
+    }
+}
+
+impl Read for BlockingMcpStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.log.lock().expect("log").push("mcp_read_pending");
+        let (lock, condition) = &*self.signal;
+        let ready = lock.lock().expect("signal");
+        let (ready, _) = condition
+            .wait_timeout_while(ready, BLOCKING_MCP_READ_TIMEOUT, |ready| !*ready)
+            .expect("signal wait");
+        if !*ready {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "guest read"));
+        }
+        bytes[..BLOCKING_MCP_READ_BYTES].copy_from_slice(BLOCKING_MCP_RESPONSE);
+        Ok(BLOCKING_MCP_READ_BYTES)
+    }
+}
+
+impl Write for BlockingMcpStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let (lock, condition) = &*self.signal;
+        *lock.lock().expect("signal") = true;
+        condition.notify_one();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for SlowMcpStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Self { log: Arc::clone(&self.log) }))
+    }
 }
 
 impl Read for SlowMcpStream {
@@ -3013,6 +3278,50 @@ async fn guest_mcp_exchange_times_out_and_closes_session() {
                 b"mcp-revoked:server",
             )
             .is_err()
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_mcp_write_completes_while_guest_read_is_pending() {
+    let fixture = Fixture::new(Some(Failure::BlockingMcp));
+    let log = Arc::clone(&fixture.log);
+    let run_id = fixture.spec.description().run_id;
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let channel = Arc::new(
+        session
+            .open_host_mcp_channel(
+                run_id,
+                RepositoryLeaseFence::new(FENCE).expect("fence"),
+                agents::microvm::backend::RELAY_PORT,
+            )
+            .await
+            .expect("mcp channel"),
+    );
+    let reader = Arc::clone(&channel);
+    let read = tokio::spawn(async move { reader.read(BLOCKING_MCP_READ_BYTES).await });
+    tokio::time::timeout(BLOCKING_MCP_WRITE_TIMEOUT, async {
+        loop {
+            if log.lock().expect("log").contains(&"mcp_read_pending") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("read pending");
+    tokio::time::timeout(BLOCKING_MCP_WRITE_TIMEOUT, channel.write(BLOCKING_MCP_REQUEST))
+        .await
+        .expect("write while reading")
+        .expect("write");
+    assert_eq!(
+        tokio::time::timeout(BLOCKING_MCP_WRITE_TIMEOUT, read)
+            .await
+            .expect("read completed")
+            .expect("read task")
+            .expect("read"),
+        BLOCKING_MCP_RESPONSE
     );
     session.stop(STOP_GRACE).await.expect("stop");
 }

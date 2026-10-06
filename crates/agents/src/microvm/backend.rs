@@ -312,10 +312,36 @@ fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
 
 pub trait VmStream: Read + Write + Send + std::any::Any {
     fn as_any(&self) -> &dyn std::any::Any;
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>>;
 }
-impl<T: Read + Write + Send + std::any::Any> VmStream for T {
+
+impl VmStream for std::fs::File {
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        self.try_clone().map(|stream| Box::new(stream) as Box<dyn VmStream>)
+    }
+}
+
+impl VmStream for std::os::unix::net::UnixStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        self.try_clone().map(|stream| Box::new(stream) as Box<dyn VmStream>)
+    }
+}
+
+impl VmStream for std::io::Cursor<Vec<u8>> {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(self.clone()))
     }
 }
 

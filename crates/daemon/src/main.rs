@@ -45,18 +45,16 @@ const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
-const WORKER_IMAGE_UNAVAILABLE: &str = "worker microVM unavailable";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
+const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
+const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 
 fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBackend> {
     let configured = worker_bundle(config_directory).and_then(|bundle| bundle.worker_backend());
     match configured {
         Ok(backend) => backend,
-        Err(error) => {
-            eprintln!("{WORKER_IMAGE_UNAVAILABLE}: {error}");
-            Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable())
-        }
+        Err(error) => Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(error)),
     }
 }
 
@@ -76,10 +74,15 @@ fn worker_bundle(
     match std::fs::DirBuilder::new().mode(APP_DATA_MODE).create(&data) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(shared_errors::Error::Ipc { detail: error.to_string() }),
+        Err(error) => {
+            return Err(shared_errors::Error::Ipc {
+                detail: format!("{APP_DATA_CREATE_FAILED} {}: {error}", data.display()),
+            });
+        }
     }
-    let metadata = std::fs::symlink_metadata(&data)
-        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
+    let metadata = std::fs::symlink_metadata(&data).map_err(|error| shared_errors::Error::Ipc {
+        detail: format!("{APP_DATA_METADATA_FAILED} {}: {error}", data.display()),
+    })?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
         || metadata.uid() != rustix::process::geteuid().as_raw()

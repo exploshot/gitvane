@@ -349,7 +349,7 @@ async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cl
     assert_eq!(outputs.len(), 2);
     for output in outputs {
         assert!(!output.truncated);
-        assert!(output.bytes.is_empty());
+        assert_eq!(String::from_utf8_lossy(&output.bytes), "");
     }
     assert!(!runtime.exists());
     assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
@@ -645,7 +645,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     assert_eq!(streams.len(), 2);
     for stream in streams {
         assert!(!stream.truncated);
-        assert!(stream.bytes.is_empty());
+        assert_eq!(String::from_utf8_lossy(&stream.bytes), "");
     }
     assert!(!runtime.exists());
     assert!(runtime_base.is_dir());

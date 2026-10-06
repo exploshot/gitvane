@@ -1,6 +1,6 @@
 use shared_errors::{AgentBusRejection, ERROR_CODES, Error, ErrorClass};
 
-const BUS_REJECTION_COUNT: usize = 19;
+const BUS_REJECTION_COUNT: usize = 20;
 
 #[test]
 fn bus_rejections_have_distinct_codes_and_classes() {
@@ -13,6 +13,7 @@ fn bus_rejections_have_distinct_codes_and_classes() {
         (Reason::MailboxRefused, "agent_bus_mailbox_refused", ErrorClass::Refused),
         (Reason::MailboxHeld, "agent_bus_mailbox_held", ErrorClass::Refused),
         (Reason::QueueFull, "agent_bus_queue_full", ErrorClass::Busy),
+        (Reason::SubscriptionCapacity, "agent_bus_subscription_capacity", ErrorClass::Busy),
         (Reason::DuplicateKeyConflict, "agent_bus_duplicate_key_conflict", ErrorClass::Conflict),
         (Reason::BodyTooLarge, "agent_bus_body_too_large", ErrorClass::InvalidInput),
         (Reason::InvalidBody, "agent_bus_invalid_body", ErrorClass::InvalidInput),

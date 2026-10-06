@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use workspace_runtime::local_checks::{
     LocalCheckGuest, WorktreeDirectoryIdentity, classify_wait, finish_check,
@@ -48,6 +48,7 @@ const GUEST_EXIT_WITH_RESIDUE: [u8; 6] = [3, 0, 0, 0, 0, 1];
 const DESCENDANT_PROGRAM: &str = "/bin/sleep";
 const DESCENDANT_SECONDS: &str = "30";
 const FAKE_STOP_WAIT: Duration = Duration::from_secs(5);
+const FAKE_EVENT_WAIT: Duration = Duration::from_secs(5);
 const SCRIPT_OPTION: &str = "-c";
 const ADVISORY_OPERATION: &str = shared_errors::AGENT_LEASE_ADVISORY_OPERATION;
 const NONZERO_EXIT: u8 = 7;
@@ -94,7 +95,8 @@ impl ContainedWorkerSession for DelayedCheckSession {
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
-            let (event, residue) = self.protocol.next(&mut self.channel)?;
+            let deadline = Instant::now() + FAKE_EVENT_WAIT;
+            let (event, residue) = self.protocol.next(&mut self.channel, deadline)?;
             assert!(residue);
             Ok(Some(event))
         })

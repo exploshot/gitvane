@@ -135,6 +135,7 @@ diesel::table! {
         updated_at_ms -> BigInt,
         ended_at_ms -> Nullable<BigInt>,
         input_json -> Nullable<Text>,
+        source_worktree_path -> Nullable<Text>,
     }
 }
 

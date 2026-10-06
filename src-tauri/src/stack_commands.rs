@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gitvane_core::stack_commands::{STACK_SERVICES, StackExecutionScope};
@@ -19,6 +19,7 @@ use shared_types::{
     StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
     StackOperation, StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
     StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
+    WorktreeOverlapReport,
 };
 use tauri::State;
 
@@ -33,6 +34,8 @@ use crate::remote_connections::service::RemoteConnectionService;
 
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading branch details";
+const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
+const OVERLAP_INDEX_UNAVAILABLE: &str = "overlap index is unavailable";
 const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
@@ -702,6 +705,40 @@ pub async fn list_stacks_for_repository(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<Stack>, IpcError> {
     list_stacks_for_repository_impl(store.inner(), repo_path).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_worktree_overlaps(
+    repo_path: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<WorktreeOverlapReport, IpcError> {
+    evaluate_worktree_overlaps(repo_path, Arc::clone(store.inner())).await
+}
+
+pub async fn evaluate_worktree_overlaps(
+    repo_path: String,
+    store: Arc<store::SqlStore>,
+) -> Result<WorktreeOverlapReport, IpcError> {
+    let stacks = list_stacks_for_repository_impl(store.as_ref(), repo_path.clone()).await?;
+    dispatch::run_repository_workdir_operation(
+        repo_path,
+        GitOperationKind::HeavyRead,
+        move |path| {
+            let path = path
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: OVERLAP_PATH_NOT_UTF8.to_owned() })?;
+            let worktrees = git_engine::list_worktrees(path)?;
+            static INDEX: OnceLock<Mutex<workspace_runtime::overlap::OverlapIndex>> =
+                OnceLock::new();
+            let mut index = INDEX
+                .get_or_init(|| Mutex::new(workspace_runtime::overlap::OverlapIndex::default()))
+                .lock()
+                .map_err(|_| Error::Ipc { detail: OVERLAP_INDEX_UNAVAILABLE.to_owned() })?;
+            index.evaluate(path, &worktrees, &stacks)
+        },
+    )
+    .await
 }
 
 #[tauri::command]

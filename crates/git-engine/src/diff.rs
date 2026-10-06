@@ -489,7 +489,7 @@ pub(crate) fn workdir_diff<'repo>(
     workdir_diff_with_untracked(repo, sha, false)
 }
 
-fn workdir_diff_with_untracked<'repo>(
+pub(crate) fn workdir_diff_with_untracked<'repo>(
     repo: &'repo Repository,
     sha: &str,
     include_untracked: bool,

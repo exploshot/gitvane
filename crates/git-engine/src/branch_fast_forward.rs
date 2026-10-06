@@ -1,0 +1,168 @@
+use git2::{BranchType, ErrorCode, Oid};
+use shared_errors::Error;
+use shared_types::{BranchFastForwardOutcome, BranchFastForwardRequest};
+
+use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::repository::{git_err, open_repository};
+use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
+use crate::worktrees::list_worktrees;
+
+const OPERATION: &str = "fast_forward_branch";
+const REFLOG_MESSAGE: &str = "gitvane: fast-forward branch";
+const INVALID_BRANCH: &str = "the name is not a valid local branch";
+const MISSING_BRANCH: &str = "the local branch does not exist";
+const MISSING_UPSTREAM: &str = "no target was supplied and the branch has no upstream";
+const OPERATION_IN_PROGRESS: &str = "a repository operation is in progress";
+const NON_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
+const INVALID_TIP: &str = "the branch does not point to a commit";
+const UNKNOWN_WORKTREE_HEAD: &str = "worktree HEAD cannot be determined";
+const WORKTREE_SCAN_FAILED: &str = "worktree scan failed";
+const HEAD_REF: &str = "HEAD";
+
+pub fn fast_forward_branch(
+    repo_path: &str,
+    request: &BranchFastForwardRequest,
+) -> Result<BranchFastForwardOutcome, Error> {
+    let name = &request.branch_name;
+    if name.is_empty()
+        || name.as_bytes().contains(&0)
+        || !local_branch_name_is_valid(name).map_err(|error| git_err(OPERATION, error))?
+    {
+        return Err(refused(name, INVALID_BRANCH));
+    }
+    let repo = open_repository(repo_path)?;
+    if repository_operation_in_progress(&repo) {
+        return Err(refused(name, OPERATION_IN_PROGRESS));
+    }
+    let branch = repo.find_branch(name, BranchType::Local).map_err(|error| {
+        if error.code() == ErrorCode::NotFound {
+            refused(name, MISSING_BRANCH)
+        } else {
+            git_err(OPERATION, error)
+        }
+    })?;
+    refuse_occupied_worktree(repo_path, name)?;
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
+    let previous = branch.get().target().ok_or_else(|| refused(name, INVALID_TIP))?;
+    repo.find_commit(previous).map_err(|error| {
+        if error.code() == ErrorCode::NotFound || error.code() == ErrorCode::Invalid {
+            refused(name, INVALID_TIP)
+        } else {
+            git_err(OPERATION, error)
+        }
+    })?;
+    if let Some(expected) = &request.expected_tip_oid {
+        let expected = Oid::from_str(expected)
+            .map_err(|_| Error::RevisionInvalid { revision: expected.clone() })?;
+        if expected != previous {
+            return Err(refused(name, STALE_BRANCH));
+        }
+    }
+    let target = match &request.target {
+        Some(target) => {
+            let oid = crate::revision::resolve_revision(repo_path, target)?;
+            Oid::from_str(&oid).map_err(|_| Error::RevisionInvalid { revision: oid })?
+        }
+        None => {
+            let upstream = branch.upstream().map_err(|error| {
+                if error.code() == ErrorCode::NotFound {
+                    refused(name, MISSING_UPSTREAM)
+                } else {
+                    git_err(OPERATION, error)
+                }
+            })?;
+            upstream.get().peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id()
+        }
+    };
+    let up_to_date = previous == target;
+    if !up_to_date
+        && !repo.graph_descendant_of(target, previous).map_err(|error| git_err(OPERATION, error))?
+    {
+        return Err(refused(name, NON_FAST_FORWARD));
+    }
+    if up_to_date {
+        confirm_up_to_date(&repo, &branch_ref, name, target)?;
+    } else {
+        refuse_occupied_worktree(repo_path, name)?;
+        repo.reference_matching(&branch_ref, target, true, previous, REFLOG_MESSAGE).map_err(
+            |error| {
+                if error.code() == ErrorCode::Modified || error.code() == ErrorCode::Locked {
+                    refused(name, STALE_BRANCH)
+                } else {
+                    git_err(OPERATION, error)
+                }
+            },
+        )?;
+    }
+    Ok(BranchFastForwardOutcome {
+        branch_name: name.clone(),
+        previous_oid: previous.to_string(),
+        target_oid: target.to_string(),
+        up_to_date,
+    })
+}
+
+fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<(), Error> {
+    let worktrees = list_worktrees(repo_path)
+        .map_err(|error| refused(branch_name, &format!("{WORKTREE_SCAN_FAILED}: {error}")))?;
+    for worktree in worktrees {
+        if worktree.unavailable_reason.is_some() {
+            return Err(refused(
+                branch_name,
+                &format!("{UNKNOWN_WORKTREE_HEAD}: {}", worktree.path),
+            ));
+        }
+        if worktree.branch_name.as_deref() == Some(branch_name) {
+            return Err(refused(
+                branch_name,
+                &format!("branch is checked out in worktree {}", worktree.path),
+            ));
+        }
+        if worktree.branch_name.is_none()
+            && worktree.head_oid.is_none()
+            && !unborn_main_head_points_elsewhere(&worktree.path, branch_name)?
+        {
+            return Err(refused(
+                branch_name,
+                &format!("{UNKNOWN_WORKTREE_HEAD}: {}", worktree.path),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unborn_main_head_points_elsewhere(path: &str, branch_name: &str) -> Result<bool, Error> {
+    let repo = open_repository(path).map_err(|error| {
+        refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}"))
+    })?;
+    if repo.is_worktree() {
+        return Ok(false);
+    }
+    let symbolic_target = repo
+        .find_reference(HEAD_REF)
+        .and_then(|head| head.symbolic_target().map(|target| target.map(str::to_owned)))
+        .map_err(|error| {
+            refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}"))
+        })?;
+    let Some(target) = symbolic_target else {
+        return Ok(false);
+    };
+    if target == format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}") {
+        return Ok(false);
+    }
+    match repo.find_reference(&target) {
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        Ok(_) => Ok(false),
+        Err(error) => {
+            Err(refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}")))
+        }
+    }
+}
+
+fn refused(branch_name: &str, detail: &str) -> Error {
+    Error::BranchFastForwardRefused {
+        branch_name: branch_name.to_owned(),
+        detail: detail.to_owned(),
+    }
+}

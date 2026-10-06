@@ -53,6 +53,7 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
   if (name === 'list_stashes') args = { repoPath: STASH_REPO, job: STASH_JOB }
   if (name === 'canonicalize_repository_path') args = { path: STASH_REPO }
   if (name === 'save_stash') args = { repoPath: STASH_REPO, request: STASH_SAVE }
+  if (name === 'set_tool_approval_scope') args = { scope: 'global' }
   if (name === 'update_stack') args = { repoPath: QA_STACK_REPO, stack: await internals.invoke('get_stack') }
   if (name === 'set_review_nodes_expanded') args = { request: { nodeIds: [{ kind: 'file', fileId: 'qa-file' }], expanded: true } }
   if (name === 'apply_stash' || name === 'pop_stash' || name === 'drop_stash') {

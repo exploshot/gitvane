@@ -134,11 +134,13 @@ impl AdvisoryCorpusSync {
                             .ok_or_else(|| invalid(INVALID_INSTALL))?;
                         let fetched =
                             provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_INSTALL))?;
+                        let markers = staged.inspection.rejected_packages.clone();
                         corpus.replace_ecosystem(
                             ecosystem,
                             revision,
                             fetched,
                             staged.packages()?,
+                            &markers,
                         )?;
                         (provenance, Some(staged.pending_validator))
                     }

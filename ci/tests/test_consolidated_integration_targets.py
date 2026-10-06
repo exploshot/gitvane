@@ -9,12 +9,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/git-engine': ('git-engine', 145),
+    'crates/agent-mcp': ('agent-mcp', 2),
+    'crates/git-engine': ('git-engine', 147),
     'crates/store': ('store', 95),
-    'src-tauri': ('ngg', 74),
+    'src-tauri': ('ngg', 76),
     'crates/providers': ('providers', 48),
     'crates/shared-types': ('shared-types', 54),
-    'crates/workspace-runtime': ('workspace-runtime', 45),
+    'crates/workspace-runtime': ('workspace-runtime', 47),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
@@ -35,7 +36,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('Cargo.lock', includes)
         self.assertIn('tools/tauri-wdio/README.md', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
-        self.assertEqual(len(EXPECTED_MODULES), 7)
+        self.assertEqual(len(EXPECTED_MODULES), 8)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)
@@ -43,7 +44,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertIn(f'{crate}/tests/{directory}/main.rs', includes)
 
     def test_every_former_crate_root_is_in_the_single_target(self):
-        self.assertEqual(len(EXPECTED_MODULES), 7)
+        self.assertEqual(len(EXPECTED_MODULES), 8)
         for crate, (directory, expected) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 tests = ROOT / crate / 'tests'
@@ -64,8 +65,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertEqual(len(names), 17)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
-        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 162)
-        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 744)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 175)
+        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 758)
         self.assertEqual(len(set(names)), len(names))
 
     def test_self_spawning_workers_use_their_discovered_names(self):

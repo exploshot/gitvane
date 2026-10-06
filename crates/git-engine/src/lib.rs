@@ -2,6 +2,8 @@ mod agent_snapshot;
 mod agent_worktrees;
 mod anchor_source;
 mod atomic_write;
+mod branch_fast_forward;
+mod branch_fast_forward_tip;
 mod branch_integration;
 mod branch_rename;
 mod branch_upstream;
@@ -34,6 +36,7 @@ mod merge;
 mod merge_cleanup;
 mod native_rebase;
 pub mod network_timeouts;
+mod overlap;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
@@ -78,6 +81,7 @@ pub use agent_worktrees::{
     create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
     inspect_agent_worktree_pinned, remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
+pub use branch_fast_forward::fast_forward_branch;
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,
@@ -176,6 +180,10 @@ pub use merge_cleanup::{
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
+};
+pub use overlap::{
+    BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges,
+    changed_ranges_bounded,
 };
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use pull::{

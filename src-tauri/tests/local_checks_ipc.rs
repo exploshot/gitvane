@@ -35,7 +35,12 @@ impl LocalCheckGuest for UnsupportedGuest {
         &self,
         _worktree_directory: Arc<File>,
     ) -> Result<Arc<dyn ContainedWorkerBackend>, shared_errors::Error> {
-        Ok(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable()))
+        Ok(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(
+            shared_errors::Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Preflight,
+                reason: shared_errors::MicroVmRefusal::InsufficientIsolation,
+            },
+        )))
     }
 }
 
@@ -52,7 +57,12 @@ impl LocalCheckGuest for ChangingGuest {
         &self,
         _worktree_directory: Arc<File>,
     ) -> Result<Arc<dyn ContainedWorkerBackend>, shared_errors::Error> {
-        Ok(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable()))
+        Ok(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(
+            shared_errors::Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Preflight,
+                reason: shared_errors::MicroVmRefusal::InsufficientIsolation,
+            },
+        )))
     }
 }
 

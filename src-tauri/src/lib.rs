@@ -1,5 +1,6 @@
 pub mod agent_bus_commands;
 pub mod agent_run_commands;
+pub mod agent_tooling_commands;
 pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
 pub mod dependency_insights_commands;
@@ -137,6 +138,13 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_run_commands::pause_agent_run,
             agent_run_commands::resume_agent_run,
             agent_run_commands::subscribe_agent_runs,
+            agent_tooling_commands::preview_run_tool_grant,
+            agent_tooling_commands::approve_run_tool_grant,
+            agent_tooling_commands::list_run_tool_calls,
+            agent_tooling_commands::set_mcp_server_activation,
+            agent_tooling_commands::get_tooling_configuration_status,
+            agent_tooling_commands::get_tool_approval_scope,
+            agent_tooling_commands::set_tool_approval_scope,
             recent_repository_commands::load_recent_repositories,
             recent_repository_commands::replace_recent_repositories,
             issue_tracker_commands::list_issue_tracker_connections,
@@ -347,6 +355,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             remote_consent::revoke_remote_deployment_consent,
             remote_consent::list_remote_deployment_consent,
             stack_commands::list_stacks_for_repository,
+            stack_commands::get_worktree_overlaps,
             stack_commands::stack_revision,
             stack_commands::list_dropped_entity_changes,
             stack_commands::mark_dropped_entity_change_reviewed,

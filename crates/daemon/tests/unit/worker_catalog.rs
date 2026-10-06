@@ -328,10 +328,14 @@ fn missing_vm_bundle_refuses_launch() {
     })
     .unwrap();
     assert!(matches!(
-        MicroVmWorkerBackend::unavailable().preflight(&task),
+        MicroVmWorkerBackend::unavailable(shared_errors::Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+        .preflight(&task),
         Err(WorkerError::Operation(shared_errors::Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation,
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
         }))
     ));
 }

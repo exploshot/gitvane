@@ -13,6 +13,7 @@ pub const MAX_ADVISORY_JSON_NODES: usize = 50_000;
 const MAX_RECORD_COLLECTION_ITEMS: usize = 4_096;
 const MAX_RECORD_STRING_BYTES: usize = 1024 * 1024;
 const MAX_IDENTIFIER_BYTES: usize = 256;
+const UNKNOWN_ADVISORY_IDENTIFIER: &str = "rejected-advisory-record";
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_REFERENCE_BYTES: usize = 8_192;
 const MAX_SEVERITY_BYTES: usize = 512;
@@ -298,6 +299,60 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
     };
     text(name, &licence, MAX_LICENCE_BYTES)?;
     Ok(licence)
+}
+
+pub(super) fn rejected_packages(
+    bytes: &[u8],
+    ecosystem: Ecosystem,
+) -> Vec<shared_types::dependency_insights::RejectedAdvisoryPackage> {
+    use shared_types::dependency_insights::{AdvisoryRejectionCode, RejectedAdvisoryPackage};
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let identifier = match value.get("id").and_then(serde_json::Value::as_str) {
+        Some(value)
+            if !value.is_empty()
+                && value.len() <= MAX_IDENTIFIER_BYTES
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                }) =>
+        {
+            value
+        }
+        _ => UNKNOWN_ADVISORY_IDENTIFIER,
+    };
+    let Some(affected) = value.get("affected").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let expected = match ecosystem {
+        Ecosystem::Npm => "npm",
+        Ecosystem::CratesIo => "crates.io",
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for item in affected {
+        let Some(package) = item.get("package") else { continue };
+        if package.get("ecosystem").and_then(serde_json::Value::as_str) != Some(expected) {
+            continue;
+        }
+        let Some(name) = package.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !name.is_empty()
+            && name.len() <= MAX_DEPENDENCY_NAME_BYTES
+            && !name.chars().any(char::is_control)
+        {
+            names.insert(name.to_owned());
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| RejectedAdvisoryPackage {
+            ecosystem,
+            name,
+            identifier: identifier.to_owned(),
+            reason_code: AdvisoryRejectionCode::AdvisoryRecordInvalid,
+        })
+        .collect()
 }
 
 pub(super) fn normalize_record(

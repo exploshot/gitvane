@@ -1,10 +1,14 @@
 mod pointer;
 mod queries;
 mod records;
+mod schema;
 mod status;
 
 pub use records::{AdvisoryPackage, MAX_CORPUS_PACKAGES, MAX_PACKAGE_RANGES};
+pub use shared_types::MAX_ADVISORY_REJECTED_PACKAGES as MAX_CORPUS_REJECTED_PACKAGES;
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
 use diesel::connection::SimpleConnection;
@@ -79,6 +83,7 @@ impl AdvisoryStore {
         revision: &str,
         fetched_at_millis: i64,
         packages: I,
+        markers: &[shared_types::RejectedAdvisoryPackage],
     ) -> Result<()>
     where
         I: IntoIterator<Item = Result<AdvisoryPackage>>,
@@ -87,6 +92,7 @@ impl AdvisoryStore {
         if fetched_at_millis < 0 {
             return Err(invalid(INVALID_STATE));
         }
+        records::validate_markers(ecosystem, markers)?;
         let budget = self.budget_bytes;
         write_transaction(
             &mut self.connection,
@@ -96,6 +102,8 @@ impl AdvisoryStore {
                 queries::delete_ecosystem(connection, ecosystem)?;
                 queries::insert_provenance(connection, ecosystem, revision, fetched_at_millis)?;
                 let mut population = 0;
+                let mut grouped = BTreeMap::new();
+                let mut grouped_bytes = 0u64;
                 for package in packages {
                     population += 1;
                     if population > MAX_CORPUS_PACKAGES {
@@ -103,16 +111,73 @@ impl AdvisoryStore {
                     }
                     let package = package?;
                     records::validate(&package)?;
-                    queries::insert_package(connection, ecosystem, &package)?;
-                    check_budget(queries::occupied_bytes(connection)?, budget)?;
+                    let key = (
+                        package.finding.identifier.primary.clone(),
+                        records::normalized_package_name(ecosystem, &package.name),
+                    );
+                    match grouped.entry(key) {
+                        Entry::Vacant(entry) => {
+                            grouped_bytes = grouped_bytes
+                                .checked_add(records::grouped_package_bytes(&package)?)
+                                .ok_or_else(|| invalid(records::COUNT_EXCEEDED))?;
+                            check_budget(grouped_bytes, budget)?;
+                            entry.insert(package);
+                        }
+                        Entry::Occupied(mut entry) => {
+                            let before = records::grouped_package_bytes(entry.get())?;
+                            records::merge(entry.get_mut(), package)?;
+                            let after = records::grouped_package_bytes(entry.get())?;
+                            grouped_bytes = grouped_bytes
+                                .checked_sub(before)
+                                .and_then(|bytes| bytes.checked_add(after))
+                                .ok_or_else(|| invalid(records::COUNT_EXCEEDED))?;
+                            check_budget(grouped_bytes, budget)?;
+                        }
+                    }
                 }
                 if population == 0 {
                     return Err(invalid(records::EMPTY_CORPUS));
+                }
+                for package in grouped.values() {
+                    queries::insert_package(connection, ecosystem, package)?;
+                    check_budget(queries::occupied_bytes(connection)?, budget)?;
+                }
+                let mut inserted_markers = std::collections::BTreeSet::new();
+                for marker in markers {
+                    let key = (
+                        marker.ecosystem.name(),
+                        records::normalized_package_name(marker.ecosystem, &marker.name),
+                        marker.identifier.as_str(),
+                    );
+                    if !inserted_markers.insert(key) {
+                        continue;
+                    }
+                    queries::insert_marker(connection, marker)?;
+                    check_budget(queries::occupied_bytes(connection)?, budget)?;
                 }
                 connection.batch_execute(VACUUM).map_err(database_error)?;
                 check_budget(queries::occupied_bytes(connection)?, budget)
             },
         )
+    }
+
+    pub fn rejected_identifiers(
+        &mut self,
+        state: &mut StateConnection,
+        ecosystem: Ecosystem,
+        name: &str,
+        now_millis: i64,
+    ) -> Result<Vec<String>> {
+        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        let path = self.path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
+        transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
+            pointer::validate_pointer(connection, &mut state.0, path)?;
+            let provenance = read_provenance(connection, ecosystem, now_millis)?;
+            if provenance.freshness != AdvisoryFreshness::Fresh {
+                return Err(invalid(INVALID_STATE));
+            }
+            queries::rejected_identifiers(connection, ecosystem, name)
+        })
     }
 
     pub fn revalidate_ecosystem(

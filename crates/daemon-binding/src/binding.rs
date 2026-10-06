@@ -237,8 +237,8 @@ impl WorkerHost {
         #[cfg(feature = "test-support")]
         let backend = None;
         #[cfg(not(feature = "test-support"))]
-        let backend =
-            Some(Arc::new(MicroVmWorkerBackend::unavailable()) as Arc<dyn ContainedWorkerBackend>);
+        let backend = Some(Arc::new(MicroVmWorkerBackend::unavailable(missing_worker_vm()))
+            as Arc<dyn ContainedWorkerBackend>);
         Ok(Self { profiles, processes, limits, ttl, heartbeat, backend })
     }
 

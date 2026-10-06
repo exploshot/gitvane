@@ -237,6 +237,7 @@ fn both_sides_report_the_same_bundle_revision() {
                 name: PACKAGE.into(),
                 finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
             })],
+            &[],
         )
         .expect("install");
     corpus.update_pointer(&mut state, NOW).expect("publish");
@@ -658,4 +659,101 @@ fn invalid_exact_advisory_version_is_refused_instead_of_clear() {
     record.affected_versions = vec!["not-a-version".to_owned()];
     match_insight(&dependency(PACKAGE, BASE_VERSION), &[record], &provenance())
         .expect_err("invalid evidence cannot become clear");
+}
+
+#[test]
+fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
+    let dir = tempfile::tempdir().expect("directory");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
+    let digest = provenance().bundle_revision_sha256.expect("digest");
+    let rejected_name = "only-rejected";
+    let clean_name = "unrelated";
+    let rejected_id = "OSV-rejected";
+    corpus
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &digest,
+            NOW,
+            [Ok(AdvisoryPackage {
+                name: PACKAGE.into(),
+                finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
+            })],
+            &[shared_types::RejectedAdvisoryPackage {
+                ecosystem: Ecosystem::CratesIo,
+                name: rejected_name.into(),
+                identifier: rejected_id.into(),
+                reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+            }],
+        )
+        .expect("install");
+    corpus.update_pointer(&mut state, NOW).expect("publish");
+    let (base, head) = match_pair(
+        &mut corpus,
+        &mut state,
+        &[dependency(rejected_name, BASE_VERSION)],
+        &[dependency(clean_name, HEAD_VERSION)],
+        NOW,
+    )
+    .expect("match pair");
+    assert_eq!(base.len(), 1);
+    assert_eq!(head.len(), 1);
+    assert_eq!(base[0].status, DependencyInsightStatus::Failed);
+    assert_eq!(
+        base[0].failure_reason,
+        Some(shared_types::DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec![rejected_id.into()],
+        }),
+    );
+    assert_eq!(head[0].status, DependencyInsightStatus::Clear);
+    assert_eq!(head[0].failure_reason, None);
+}
+
+#[test]
+fn rejected_package_marker_fails_unresolved_registry_dependency() {
+    let dir = tempfile::tempdir().expect("directory");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
+    let digest = provenance().bundle_revision_sha256.expect("digest");
+    let rejected_name = "only-rejected";
+    let rejected_id = "OSV-rejected";
+    corpus
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &digest,
+            NOW,
+            [Ok(AdvisoryPackage {
+                name: PACKAGE.into(),
+                finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
+            })],
+            &[shared_types::RejectedAdvisoryPackage {
+                ecosystem: Ecosystem::CratesIo,
+                name: rejected_name.into(),
+                identifier: rejected_id.into(),
+                reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+            }],
+        )
+        .expect("install");
+    corpus.update_pointer(&mut state, NOW).expect("publish");
+    let mut rejected = dependency(rejected_name, BASE_VERSION);
+    rejected.resolved = None;
+    rejected.resolution_state = ResolutionState::Unresolved;
+    let mut unrelated = dependency("unrelated", BASE_VERSION);
+    unrelated.resolved = None;
+    unrelated.resolution_state = ResolutionState::Unresolved;
+    let (base, head) = match_pair(&mut corpus, &mut state, &[rejected], &[unrelated], NOW)
+        .expect("match unresolved pair");
+    assert_eq!(base.len(), 1);
+    assert_eq!(head.len(), 1);
+    assert_eq!(base[0].status, DependencyInsightStatus::Failed);
+    assert_eq!(
+        base[0].failure_reason,
+        Some(shared_types::DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec![rejected_id.into()],
+        }),
+    );
+    assert_eq!(head[0].status, DependencyInsightStatus::Unknown);
+    assert_eq!(head[0].failure_reason, None);
 }

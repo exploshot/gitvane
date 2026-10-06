@@ -1,1 +1,555 @@
-pub struct BusService;
+use serde::Serialize;
+use shared_errors::{AgentBusRejection, Error, Result};
+use shared_types::agent_bus::{
+    BusDeliveryId, BusDeliverySummary, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
+    BusProvenance, BusSubscription, DeliveryState, MailboxMode, SendBusMessageRequest,
+};
+use specta::Type;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use store::{
+    BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
+    StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+};
+use tokio::sync::watch;
+
+pub const BUS_MAX_RECIPIENTS: usize = 16;
+pub const BUS_MAX_SIGNAL_RECIPIENTS: usize = 1_024;
+pub const BUS_MAX_LIVE_SUBSCRIPTIONS: usize = 2_048;
+pub const BUS_DEFAULT_PENDING_CAP: u32 = 50;
+pub const BUS_MAX_HOPS_PER_THREAD: u32 = 16;
+pub const BUS_MAX_SENDS_PER_WINDOW: u32 = 30;
+pub const BUS_SEND_WINDOW_MS: i64 = 60_000;
+pub const BUS_LEASE_MS: u64 = 60_000;
+pub const BUS_MAX_PAGE: u32 = 100;
+pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
+pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
+pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
+const BUS_ID_BYTES: usize = 16;
+const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
+const INITIAL_REVISION: u64 = 0;
+const INITIAL_SUBSCRIPTION_ID: u64 = 0;
+
+struct BusSignals {
+    next_subscription_id: u64,
+    recipients: HashMap<String, RecipientSignal>,
+    subscriptions: HashMap<u64, SubscriptionSignal>,
+}
+
+struct RecipientSignal {
+    revision: watch::Sender<u64>,
+    subscribers: usize,
+}
+
+struct SubscriptionSignal {
+    recipient: String,
+    stop: watch::Sender<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlapGenerationChanged {
+    pub repo_path: String,
+    pub generation: String,
+}
+
+#[derive(Clone)]
+pub struct BusService {
+    store: Arc<GuiBusStore>,
+    clock: Arc<dyn BusClock>,
+    signals: Arc<Mutex<BusSignals>>,
+    overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
+}
+
+impl BusService {
+    pub fn new(store: GuiBusStore) -> Self {
+        Self::with_clock(store, Arc::new(SystemBusClock))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
+        let (overlap_changes, _) = watch::channel(None);
+        Self {
+            store: Arc::new(store),
+            clock,
+            signals: Arc::new(Mutex::new(BusSignals::new())),
+            overlap_changes: Arc::new(overlap_changes),
+        }
+    }
+
+    pub fn publish_overlap(&self, event: OverlapGenerationChanged) {
+        self.overlap_changes.send_replace(Some(event));
+    }
+
+    pub fn subscribe_overlaps(&self) -> watch::Receiver<Option<OverlapGenerationChanged>> {
+        self.overlap_changes.subscribe()
+    }
+
+    pub async fn send(
+        &self,
+        authenticated_sender: BusPrincipalId,
+        request: SendBusMessageRequest,
+    ) -> Result<StoredBusSendOutcome> {
+        validate_request(&request)?;
+        let now_ms = self.clock.now_ms()?;
+        let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
+        let recipient_ids: Vec<String> = request.recipients.iter().map(|id| id.0.clone()).collect();
+        let notified = recipient_ids.clone();
+        let outcome = self
+            .store
+            .send_validated(
+                authenticated_sender.0.clone(),
+                request.thread_id.0.clone(),
+                recipient_ids,
+                request.parent_message_id.as_ref().map(|id| id.0.clone()),
+                request.idempotency_key.clone(),
+                window_start_ms,
+                now_ms,
+                move |context| prepare_send(context, authenticated_sender, request, now_ms),
+            )
+            .await?;
+        if !outcome.duplicate {
+            for recipient in notified {
+                self.notify(&recipient)?;
+            }
+        }
+        Ok(outcome)
+    }
+
+    pub async fn claim(
+        &self,
+        recipient: BusPrincipalId,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: Option<BusDeliveryId>,
+    ) -> Result<Option<StoredBusDelivery>> {
+        let claimed = self
+            .store
+            .claim_bus_delivery(StoredBusClaim {
+                recipient_id: recipient.0.clone(),
+                delivery_id: delivery_id.map(|id| id.0),
+                owner_instance,
+                fence,
+                lease_ms: BUS_LEASE_MS,
+            })
+            .await?;
+        if claimed.is_some() {
+            self.notify(&recipient.0)?;
+        }
+        Ok(claimed)
+    }
+
+    pub async fn ack(
+        &self,
+        recipient: BusPrincipalId,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: BusDeliveryId,
+        claim_generation: u64,
+    ) -> Result<()> {
+        self.store
+            .ack_bus_delivery(StoredBusAck {
+                delivery_id: delivery_id.0,
+                recipient_id: recipient.0.clone(),
+                owner_instance,
+                fence,
+                claim_generation,
+            })
+            .await?;
+        self.notify(&recipient.0)
+    }
+
+    pub async fn release_held_by_human(
+        &self,
+        human: BusPrincipalId,
+        delivery_id: BusDeliveryId,
+    ) -> Result<bool> {
+        let released = self.store.release_held_bus_delivery(human.0, delivery_id.0).await?;
+        if let Some(recipient) = &released {
+            self.notify(recipient)?;
+        }
+        Ok(released.is_some())
+    }
+
+    pub async fn set_mailbox_mode_by_human(
+        &self,
+        human: BusPrincipalId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+    ) -> Result<()> {
+        let mode = match mode {
+            MailboxMode::Accept => "accept",
+            MailboxMode::Hold => "hold",
+            MailboxMode::Refuse => "refuse",
+        };
+        self.store
+            .set_bus_mailbox_mode(
+                human.0,
+                principal.0.clone(),
+                mode.to_owned(),
+                BUS_DEFAULT_PENDING_CAP,
+                self.clock.now_ms()?,
+            )
+            .await?;
+        self.notify(&principal.0)
+    }
+
+    pub async fn grant_thread_by_human(
+        &self,
+        human: BusPrincipalId,
+        sender: BusPrincipalId,
+        recipient: BusPrincipalId,
+        thread: shared_types::BusThreadId,
+        expires_at_ms: Option<i64>,
+    ) -> Result<()> {
+        if let Some(expires_at_ms) = expires_at_ms {
+            if expires_at_ms <= self.clock.now_ms()? {
+                return Err(reject(AgentBusRejection::InvalidReference));
+            }
+        }
+        self.store.grant_bus_thread(human.0, sender.0, recipient.0, thread.0, expires_at_ms).await
+    }
+
+    pub async fn page(
+        &self,
+        authenticated_recipient: BusPrincipalId,
+        request: BusPageRequest,
+    ) -> Result<BusPage> {
+        if authenticated_recipient != request.recipient {
+            return Err(reject(AgentBusRejection::GrantDenied));
+        }
+        validate_page(&request)?;
+        let rows =
+            self.store.bus_page(request.recipient.0, request.after_seq, request.limit + 1).await?;
+        page_from_rows(rows, request.after_seq, request.limit)
+    }
+
+    pub async fn held_page_by_human(
+        &self,
+        human: BusPrincipalId,
+        request: BusPageRequest,
+    ) -> Result<BusPage> {
+        validate_page(&request)?;
+        let rows = self
+            .store
+            .held_bus_page(human.0, request.recipient.0, request.after_seq, request.limit + 1)
+            .await?;
+        page_from_rows(rows, request.after_seq, request.limit)
+    }
+
+    pub async fn sweep_retention(&self) -> Result<u32> {
+        let cutoff_ms =
+            self.clock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
+        let swept = self.store.sweep_bus_retention(cutoff_ms).await?;
+        for recipient in &swept.recipients {
+            self.notify(recipient)?;
+        }
+        Ok(swept.deleted)
+    }
+
+    pub async fn run_retention_sweeps(
+        &self,
+        interval: Duration,
+        mut stopped: watch::Receiver<bool>,
+    ) -> Result<()> {
+        if interval.is_zero() {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let mut ticks = tokio::time::interval(interval);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            if *stopped.borrow() {
+                return Ok(());
+            }
+            tokio::select! {
+                _ = ticks.tick() => { self.sweep_retention().await?; }
+                changed = stopped.changed() => {
+                    changed.map_err(|_| storage_error())?;
+                }
+            }
+        }
+    }
+
+    pub fn subscribe(
+        &self,
+        recipient: BusPrincipalId,
+        after_seq: i64,
+    ) -> Result<(BusSubscription, watch::Receiver<u64>, watch::Receiver<bool>)> {
+        if recipient.0.is_empty() || after_seq < 0 {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        if signals.subscriptions.len() >= BUS_MAX_LIVE_SUBSCRIPTIONS {
+            return Err(reject(AgentBusRejection::SubscriptionCapacity));
+        }
+        if !signals.recipients.contains_key(&recipient.0)
+            && signals.recipients.len() >= BUS_MAX_SIGNAL_RECIPIENTS
+        {
+            return Err(reject(AgentBusRejection::SubscriptionCapacity));
+        }
+        signals.next_subscription_id =
+            signals.next_subscription_id.checked_add(1).ok_or_else(storage_error)?;
+        let subscription_id = signals.next_subscription_id;
+        let entry = signals.recipients.entry(recipient.0.clone()).or_insert_with(|| {
+            RecipientSignal { revision: watch::channel(INITIAL_REVISION).0, subscribers: 0 }
+        });
+        entry.subscribers = entry.subscribers.checked_add(1).ok_or_else(storage_error)?;
+        let changes = entry.revision.subscribe();
+        let (stop, stopped) = watch::channel(false);
+        signals
+            .subscriptions
+            .insert(subscription_id, SubscriptionSignal { recipient: recipient.0, stop });
+        Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
+    }
+
+    pub fn unsubscribe(&self, subscription_id: u64) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        let subscription = signals
+            .subscriptions
+            .remove(&subscription_id)
+            .ok_or_else(|| reject(AgentBusRejection::InvalidReference))?;
+        subscription.stop.send_replace(true);
+        signals.release_recipient(&subscription.recipient)?;
+        Ok(())
+    }
+
+    pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
+            signals.release_recipient(&subscription.recipient)?;
+        }
+        Ok(())
+    }
+
+    fn notify(&self, recipient: &str) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        if let Some(signal) = signals.recipients.get_mut(recipient) {
+            let next = signal.revision.borrow().checked_add(1).ok_or_else(storage_error)?;
+            signal.revision.send_replace(next);
+        }
+        Ok(())
+    }
+
+    pub async fn reconcile_startup(&self) -> Result<u32> {
+        let mut total = 0_u32;
+        loop {
+            let expired = self.store.expire_bus_leases(BUS_STARTUP_EXPIRY_BATCH).await?;
+            total = total.checked_add(expired).ok_or_else(storage_error)?;
+            if expired < BUS_STARTUP_EXPIRY_BATCH {
+                return Ok(total);
+            }
+        }
+    }
+}
+
+impl BusSignals {
+    fn new() -> Self {
+        Self {
+            next_subscription_id: INITIAL_SUBSCRIPTION_ID,
+            recipients: HashMap::new(),
+            subscriptions: HashMap::new(),
+        }
+    }
+
+    fn release_recipient(&mut self, recipient: &str) -> Result<()> {
+        let signal = self.recipients.get_mut(recipient).ok_or_else(storage_error)?;
+        signal.subscribers = signal.subscribers.checked_sub(1).ok_or_else(storage_error)?;
+        if signal.subscribers == 0 {
+            self.recipients.remove(recipient);
+        }
+        Ok(())
+    }
+}
+
+fn prepare_send(
+    context: StoredBusSendContext,
+    authenticated_sender: BusPrincipalId,
+    request: SendBusMessageRequest,
+    now_ms: i64,
+) -> Result<StoredBusSendDecision> {
+    if let Some(existing) = context.existing {
+        let requested: BTreeSet<&str> = request.recipients.iter().map(|id| id.0.as_str()).collect();
+        let stored: BTreeSet<&str> = existing.recipient_ids.iter().map(String::as_str).collect();
+        if existing.thread_id != request.thread_id.0
+            || existing.kind != request.kind
+            || existing.body != request.body
+            || existing.parent_message_id != request.parent_message_id.map(|id| id.0)
+            || requested != stored
+        {
+            return Err(reject(AgentBusRejection::DuplicateKeyConflict));
+        }
+        return Ok(StoredBusSendDecision::Existing(existing.outcome));
+    }
+    validate_kind(&context.thread_kind, request.kind)?;
+    if context.recent_sends >= BUS_MAX_SENDS_PER_WINDOW {
+        return Err(reject(AgentBusRejection::RateLimited));
+    }
+    let hop_count = match context.parent_hops {
+        Some(parent_hops) => {
+            parent_hops.checked_add(1).ok_or_else(|| reject(AgentBusRejection::HopLimit))?
+        }
+        None => 0,
+    };
+    if hop_count > BUS_MAX_HOPS_PER_THREAD {
+        return Err(reject(AgentBusRejection::HopLimit));
+    }
+    let provenance = match context.sender_kind.as_str() {
+        "human" => BusProvenance::Human,
+        "review_thread" => BusProvenance::ReviewBridge,
+        "agent_run" | "agent_session" => BusProvenance::Agent,
+        _ => return Err(reject(AgentBusRejection::StorageUnavailable)),
+    };
+    let mut recipients = Vec::with_capacity(context.recipients.len());
+    for recipient in context.recipients {
+        let same_group =
+            context.sender_run_group.is_some() && context.sender_run_group == recipient.run_group;
+        if !same_group
+            && context.sender_kind != "human"
+            && recipient.kind != "human"
+            && !recipient.granted
+        {
+            return Err(reject(AgentBusRejection::GrantDenied));
+        }
+        let mode = match recipient.mailbox_mode.as_deref() {
+            Some("accept") => "accept",
+            Some("hold") => "hold",
+            Some("refuse") => "refuse",
+            None if same_group => "accept",
+            None => "hold",
+            Some(_) => return Err(reject(AgentBusRejection::StorageUnavailable)),
+        };
+        let pending_cap = match recipient.pending_cap {
+            Some(cap) => cap,
+            None => BUS_DEFAULT_PENDING_CAP,
+        };
+        if mode != "refuse" && recipient.queued >= pending_cap {
+            return Err(reject(AgentBusRejection::QueueFull));
+        }
+        recipients.push(StoredBusRecipient {
+            principal_id: recipient.principal_id,
+            state: match mode {
+                "hold" => "held",
+                "refuse" => "refused",
+                _ => "pending",
+            }
+            .to_owned(),
+            refusal_reason: (mode == "refuse").then(|| MAILBOX_REFUSAL_REASON.to_owned()),
+        });
+    }
+    Ok(StoredBusSendDecision::Send(StoredBusSend {
+        id: shared_types::BusMessageId(new_id()?),
+        thread_id: request.thread_id,
+        sender_id: authenticated_sender.0,
+        provenance,
+        kind: request.kind,
+        body: request.body,
+        idempotency_key: request.idempotency_key,
+        parent_message_id: request.parent_message_id,
+        hop_count,
+        sent_at_ms: now_ms,
+        recipients,
+    }))
+}
+
+fn validate_page(request: &BusPageRequest) -> Result<()> {
+    if request.after_seq < 0 || request.limit == 0 || request.limit > BUS_MAX_PAGE {
+        Err(reject(AgentBusRejection::InvalidReference))
+    } else {
+        Ok(())
+    }
+}
+
+fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Result<BusPage> {
+    let has_more = rows.len() > limit as usize;
+    let next_seq = match rows.iter().take(limit as usize).last() {
+        Some(row) => row.seq,
+        None => after_seq,
+    };
+    let rows: Vec<BusDeliverySummary> = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|row| {
+            Ok(BusDeliverySummary {
+                id: BusDeliveryId(row.delivery_id),
+                message_id: shared_types::BusMessageId(row.message_id),
+                thread_id: shared_types::BusThreadId(row.thread_id),
+                sender: BusPrincipalId(row.sender_id),
+                kind: row.kind,
+                state: delivery_state(&row.state)?,
+                sent_at_ms: row.sent_at_ms,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(BusPage { rows, next_seq, has_more })
+}
+
+fn validate_request(request: &SendBusMessageRequest) -> Result<()> {
+    if request.body.len() > BUS_MESSAGE_MAX_BODY_BYTES {
+        return Err(reject(AgentBusRejection::BodyTooLarge));
+    }
+    if request.body.is_empty()
+        || request
+            .body
+            .chars()
+            .any(|character| character.is_control() && character != '\n' && character != '\t')
+    {
+        return Err(reject(AgentBusRejection::InvalidBody));
+    }
+    let distinct_recipients: BTreeSet<&str> =
+        request.recipients.iter().map(|id| id.0.as_str()).collect();
+    if request.recipients.is_empty()
+        || request.recipients.len() > BUS_MAX_RECIPIENTS
+        || distinct_recipients.len() != request.recipients.len()
+        || request.recipients.iter().any(|id| id.0.is_empty())
+        || request.thread_id.0.is_empty()
+        || request.idempotency_key.is_empty()
+        || request.idempotency_key.len() > BUS_MAX_IDEMPOTENCY_KEY_BYTES
+    {
+        return Err(reject(AgentBusRejection::InvalidReference));
+    }
+    Ok(())
+}
+
+fn validate_kind(thread_kind: &str, message_kind: BusMessageKind) -> Result<()> {
+    let valid = matches!(
+        (thread_kind, message_kind),
+        ("note", BusMessageKind::Note)
+            | ("question", BusMessageKind::Question | BusMessageKind::Answer)
+            | ("handoff", BusMessageKind::Handoff | BusMessageKind::Note)
+            | (
+                "review",
+                BusMessageKind::ReviewRequest | BusMessageKind::ReviewReply | BusMessageKind::Note
+            )
+    );
+    if valid { Ok(()) } else { Err(reject(AgentBusRejection::InvalidBody)) }
+}
+
+fn delivery_state(state: &str) -> Result<DeliveryState> {
+    match state {
+        "pending" => Ok(DeliveryState::Pending),
+        "held" => Ok(DeliveryState::Held),
+        "leased" => Ok(DeliveryState::Leased),
+        "acked" => Ok(DeliveryState::Acked),
+        "dead" => Ok(DeliveryState::Dead),
+        "refused" => Ok(DeliveryState::Refused),
+        _ => Err(reject(AgentBusRejection::StorageUnavailable)),
+    }
+}
+
+fn new_id() -> Result<String> {
+    let mut bytes = [0_u8; BUS_ID_BYTES];
+    getrandom::fill(&mut bytes).map_err(|_| storage_error())?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn reject(reason: AgentBusRejection) -> Error {
+    Error::AgentBus { reason }
+}
+
+fn storage_error() -> Error {
+    reject(AgentBusRejection::StorageUnavailable)
+}

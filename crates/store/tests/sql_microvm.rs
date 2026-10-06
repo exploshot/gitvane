@@ -21,6 +21,10 @@ const EXPECTED_UNSETTLED: usize = 2;
 const EXPECTED_COLUMNS: usize = 14;
 const MICROVM_MIGRATION_VERSION: &str = "00000000000063";
 const OAUTH_MIGRATION_VERSION: &str = "00000000000064";
+const SOURCE_WORKTREE_MIGRATION_VERSION: &str = "00000000000075";
+const SOURCE_WORKTREE: &str = "/scratch/source-worktree";
+const SET_SOURCE_WORKTREE: &str = "UPDATE agent_runs SET source_worktree_path = ? WHERE run_id = ?";
+const EXPECTED_UPDATED_RUNS: usize = 1;
 const SESSION_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_sessions') ORDER BY cid";
 const RESIDUE_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_residue') ORDER BY cid";
 const ROLLED_BACK_RUN: &str = "SELECT task_ref FROM agent_runs WHERE run_id = ?";
@@ -57,6 +61,7 @@ fn agent_run(seed: u8) -> AgentRunRecord {
             created_at_ms: 1,
             updated_at_ms: 1,
         },
+        source_worktree_path: None,
         task_ref: format!("microvm-{seed}"),
         input: None,
         worktree_admin_identity: None,
@@ -94,7 +99,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     assert!(!full_tables.is_empty());
     revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let run = agent_run(8);
-    crate::sql_agent_runs::seed_run_before_input(&mut connection, &run);
+    crate::sql_agent_runs::seed_run_without_source_worktree(&mut connection, &run);
     let new = NewMicroVmRecord {
         session: SessionDescription::new(
             run.run.run_id,
@@ -150,7 +155,21 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
     let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
     assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
+    loop {
+        let applied = connection.run_next_migration(MIGRATIONS).expect("restore later migration");
+        if applied.to_string() == SOURCE_WORKTREE_MIGRATION_VERSION {
+            break;
+        }
+    }
+    let updated = diesel::sql_query(SET_SOURCE_WORKTREE)
+        .bind::<Text, _>(SOURCE_WORKTREE)
+        .bind::<Text, _>(run.run.run_id.to_hex())
+        .execute(&mut connection)
+        .expect("source worktree restored");
+    assert_eq!(updated, EXPECTED_UPDATED_RUNS);
     connection.run_pending_migrations(MIGRATIONS).expect("restore later migrations");
+    let mut run = run;
+    run.source_worktree_path = Some(SOURCE_WORKTREE.to_owned());
     assert_eq!(
         AgentRunRepository::get(&mut connection, run.run.run_id).expect("run after migration"),
         run

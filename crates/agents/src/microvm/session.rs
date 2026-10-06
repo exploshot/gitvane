@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
-use std::io::Read;
 use std::io::Write;
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -133,13 +133,13 @@ struct WorkerVmState {
 }
 
 pub struct MicroVmWorkerBackend {
-    config: Option<WorkerVmConfig>,
+    config: Result<WorkerVmConfig>,
     sessions: Arc<Mutex<BTreeMap<MicroVmSessionId, Arc<Mutex<WorkerVmState>>>>>,
 }
 
 impl MicroVmWorkerBackend {
-    pub fn unavailable() -> Self {
-        Self { config: None, sessions: Arc::new(Mutex::new(BTreeMap::new())) }
+    pub fn unavailable(refusal: Error) -> Self {
+        Self { config: Err(refusal), sessions: Arc::new(Mutex::new(BTreeMap::new())) }
     }
 
     pub fn new(
@@ -151,7 +151,7 @@ impl MicroVmWorkerBackend {
     ) -> Result<Self> {
         artifacts.verify(architecture, &manifest_digest)?;
         Ok(Self {
-            config: Some(WorkerVmConfig {
+            config: Ok(WorkerVmConfig {
                 architecture,
                 manifest_digest,
                 artifacts,
@@ -163,9 +163,7 @@ impl MicroVmWorkerBackend {
     }
 
     fn config(&self) -> Result<&WorkerVmConfig> {
-        self.config
-            .as_ref()
-            .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
+        self.config.as_ref().map_err(Clone::clone)
     }
 }
 
@@ -185,34 +183,51 @@ impl ContainedWorkerSession for NativeWorkerSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let stream = Arc::clone(&self.stream);
+        let reader_stream = Arc::clone(&stream);
+        let state = Arc::clone(&self.state);
         let id = self.id.clone();
+        let acknowledge_id = id.clone();
+        let events = &mut self.events;
         let request = task_protocol::encode_request(task);
+        let output_updates = task.limits().output_updates;
+        let runtime = task.limits().max_runtime;
         Box::pin(async move {
             let request = request?;
             tokio::task::spawn_blocking(move || {
-                let mut stream = lock(&stream, &id)?;
-                stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                let mut stream = lock(&stream, &acknowledge_id)?;
+                stream
+                    .write_all(&request)
+                    .map_err(|_| failed(MicroVmStage::Stream, &acknowledge_id))?;
                 GuestTaskProtocol::new().acknowledge(&mut *stream)
             })
             .await
-            .map_err(|_| failed(MicroVmStage::Handshake, &self.id))??;
-            let stream = Arc::clone(&self.stream);
-            let id = self.id.clone();
-            let state = Arc::clone(&self.state);
+            .map_err(|_| failed(MicroVmStage::Handshake, &id))??;
+            let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;
             let (sender, receiver) = mpsc::channel(EVENT_QUEUE_CAPACITY);
+            let reader_id = id.clone();
             let _reader = std::thread::Builder::new()
                 .name(TASK_READER_NAME.to_owned())
-                .spawn(move || read_worker_events(stream, state, id, sender))
-                .map_err(|_| failed(MicroVmStage::Stream, &self.id))?;
-            self.events = Some(receiver);
+                .spawn(move || {
+                    read_worker_events(
+                        reader_stream,
+                        state,
+                        reader_id,
+                        output_updates,
+                        deadline,
+                        sender,
+                    )
+                })
+                .map_err(|_| failed(MicroVmStage::Stream, &id))?;
+            *events = Some(receiver);
             Ok(())
         })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        let id = self.id.clone();
+        let events = &mut self.events;
         Box::pin(async move {
-            let id = self.id.clone();
-            let receiver = self.events.as_mut().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+            let receiver = events.as_mut().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
             receiver.recv().await.transpose()
         })
     }
@@ -221,15 +236,17 @@ impl ContainedWorkerSession for NativeWorkerSession {
         let state = Arc::clone(&self.state);
         let sessions = Arc::clone(&self.sessions);
         let id = self.id.clone();
+        let stop_id = id.clone();
         let grace = self.grace;
         Box::pin(async move {
-            let report = tokio::task::spawn_blocking(move || stop_worker_state(&state, &id, grace))
-                .await
-                .map_err(|_| failed(MicroVmStage::Stop, &self.id))??;
+            let report =
+                tokio::task::spawn_blocking(move || stop_worker_state(&state, &stop_id, grace))
+                    .await
+                    .map_err(|_| failed(MicroVmStage::Stop, &id))??;
             if clean(&report) {
-                let _removed = lock(&sessions, &self.id)?
-                    .remove(&self.id)
-                    .ok_or_else(|| failed(MicroVmStage::Stop, &self.id))?;
+                let _removed = lock(&sessions, &id)?
+                    .remove(&id)
+                    .ok_or_else(|| failed(MicroVmStage::Stop, &id))?;
             }
             Ok(report)
         })
@@ -240,14 +257,24 @@ fn read_worker_events(
     stream: Arc<Mutex<Box<dyn VmStream>>>,
     state: Arc<Mutex<WorkerVmState>>,
     id: MicroVmSessionId,
+    output_updates: usize,
+    deadline: std::time::Instant,
     sender: mpsc::Sender<Result<SessionEvent>>,
 ) {
-    let mut protocol = GuestTaskProtocol::new();
+    let mut protocol = match GuestTaskProtocol::with_output_updates(output_updates) {
+        Ok(protocol) => protocol,
+        Err(error) => {
+            let _sent = sender.blocking_send(Err(error));
+            return;
+        }
+    };
     forward_worker_events(
         || {
-            let frame = lock(&stream, &id)
-                .and_then(|mut stream| task_protocol::read_event_frame(&mut *stream))?;
-            protocol.decode_event(&frame)
+            let mut stream = lock(&stream, &id)?;
+            let descriptor = guest_stream_descriptor(&**stream)
+                .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+            let mut reader = DeadlineVmReader { stream: &mut **stream, descriptor, deadline };
+            protocol.next(&mut reader, deadline)
         },
         || {
             lock(&state, &id)?.guest_residue = true;
@@ -255,6 +282,38 @@ fn read_worker_events(
         },
         sender,
     );
+}
+
+struct DeadlineVmReader<'a> {
+    stream: &'a mut dyn VmStream,
+    descriptor: RawFd,
+    deadline: Instant,
+}
+
+impl Read for DeadlineVmReader<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let timeout = libc::timeval {
+            tv_sec: timeval_field(remaining.as_secs())?,
+            tv_usec: timeval_field(remaining.subsec_micros().max(1))?,
+        };
+        let configured = unsafe {
+            libc::setsockopt(
+                self.descriptor,
+                libc::SOL_SOCKET,
+                libc::SO_RCVTIMEO,
+                (&raw const timeout).cast(),
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            )
+        };
+        if configured != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.stream.read(bytes)
+    }
 }
 
 pub fn forward_worker_events(
@@ -880,7 +939,9 @@ impl SessionServices {
 pub struct McpHostChannel {
     peer_session_id: MicroVmSessionId,
     peer_run_id: AgentRunId,
-    stream: Arc<Mutex<Box<dyn VmStream>>>,
+    peer_nonce: [u8; HOST_NONCE_BYTES],
+    reader: Arc<Mutex<Box<dyn VmStream>>>,
+    writer: Arc<Mutex<Box<dyn VmStream>>>,
 }
 
 impl McpHostChannel {
@@ -892,12 +953,16 @@ impl McpHostChannel {
         self.peer_run_id
     }
 
+    pub fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES] {
+        self.peer_nonce
+    }
+
     pub async fn write(&self, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() || bytes.len() > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let payload = bytes.to_vec();
-        let stream = Arc::clone(&self.stream);
+        let stream = Arc::clone(&self.writer);
         let id = self.peer_session_id.clone();
         tokio::task::spawn_blocking(move || {
             stream
@@ -914,7 +979,7 @@ impl McpHostChannel {
         if max_bytes == 0 || max_bytes > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
-        let stream = Arc::clone(&self.stream);
+        let stream = Arc::clone(&self.reader);
         let id = self.peer_session_id.clone();
         tokio::task::spawn_blocking(move || {
             let mut bytes = vec![0_u8; max_bytes];
@@ -1524,10 +1589,15 @@ impl MicroVmSession {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
+        let writer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
         Ok(McpHostChannel {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
-            stream: Arc::new(Mutex::new(stream)),
+            peer_nonce: self.inner.nonce,
+            reader: Arc::new(Mutex::new(stream)),
+            writer: Arc::new(Mutex::new(writer)),
         })
     }
 
@@ -2627,6 +2697,14 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn open_host_mcp_channel(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        let session = Arc::clone(&self.session);
+        Box::pin(async move { session.open_host_mcp_channel(run_id, fence, RELAY_PORT).await })
+    }
     fn session_id(&self) -> MicroVmSessionId {
         self.session.description().session_id.clone()
     }
@@ -3064,4 +3142,8 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Stream, &id))?;
         Ok(stream)
     }
+}
+
+fn timeval_field<Source, Target: TryFrom<Source>>(value: Source) -> io::Result<Target> {
+    Target::try_from(value).map_err(|_| io::ErrorKind::InvalidInput.into())
 }

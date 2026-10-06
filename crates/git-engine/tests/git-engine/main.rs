@@ -12,6 +12,8 @@ mod atomic_publication_contract;
 mod bare_remote_fixture;
 #[path = "../batched_revision_reader.rs"]
 mod batched_revision_reader;
+#[path = "../branch_fast_forward.rs"]
+mod branch_fast_forward;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../branch_integration.rs"]
@@ -148,6 +150,8 @@ mod merge_structural;
 mod mode_evidence;
 #[path = "../network_timeouts.rs"]
 mod network_timeouts;
+#[path = "../overlap.rs"]
+mod overlap;
 #[path = "../patch_apply.rs"]
 mod patch_apply;
 #[path = "../../src/path_identity.rs"]

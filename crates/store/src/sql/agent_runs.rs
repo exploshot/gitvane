@@ -34,6 +34,7 @@ const OUTPUT_UNREAD: &str = "unread";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRecord {
     pub run: AgentRun,
+    pub source_worktree_path: Option<String>,
     pub task_ref: String,
     pub input: Option<AgentRunInput>,
     pub worktree_admin_identity: Option<String>,
@@ -74,6 +75,7 @@ struct DbAgentRun {
     updated_at_ms: i64,
     ended_at_ms: Option<i64>,
     input_json: Option<String>,
+    source_worktree_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable)]
@@ -157,6 +159,13 @@ fn positive_u64(value: i64) -> Result<u64> {
 fn validate_record(record: &AgentRunRecord) -> Result<()> {
     let run = &record.run;
     run.validate()?;
+    if record.source_worktree_path.as_ref().is_some_and(|path| {
+        path.is_empty()
+            || !std::path::Path::new(path).is_absolute()
+            || path.chars().any(char::is_control)
+    }) {
+        return Err(invalid_request());
+    }
     if let Some(input) = &record.input {
         input.validate()?;
     }
@@ -199,6 +208,7 @@ impl DbAgentRun {
             repository_id: run.repository_id.clone(),
             worktree_id: run.worktree_id.map(WorktreeId::to_hex),
             worktree_path: run.worktree_path.clone(),
+            source_worktree_path: record.source_worktree_path.clone(),
             worktree_admin_identity: record.worktree_admin_identity.clone(),
             kind: encode(&run.kind)?,
             task_ref: record.task_ref.clone(),
@@ -248,6 +258,7 @@ impl DbAgentRun {
         };
         let record = AgentRunRecord {
             run,
+            source_worktree_path: self.source_worktree_path,
             task_ref: self.task_ref,
             input: self
                 .input_json

@@ -6,6 +6,7 @@ from pathlib import Path
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 PACKAGES = {
+    'agent-mcp': ('crates/agent-mcp', 'agent-mcp', 'agent_mcp_integration'),
     'git-engine': ('crates/git-engine', 'git-engine', 'git_engine_integration'),
     'store': ('crates/store', 'store', 'store_integration'),
     'ngg': ('src-tauri', 'ngg', 'ngg_integration'),

@@ -379,6 +379,33 @@ impl AccountPool {
         })
     }
 
+    pub fn earliest_reset(&self, package: &PoolPackage) -> Result<Option<CoolingUntil>> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            let eligible: Vec<_> = state
+                .accounts
+                .iter()
+                .filter(|entry| {
+                    entry.enabled
+                        && entry
+                            .account
+                            .model_families
+                            .iter()
+                            .any(|family| family == &package.model_family)
+                        && package.pin.as_ref().is_none_or(|pin| pin == &entry.account.id)
+                })
+                .collect();
+            if eligible.is_empty() {
+                return Err(invalid());
+            }
+            if eligible.iter().any(|entry| entry.cooling.is_none()) {
+                return Ok(None);
+            }
+            Ok(eligible.iter().filter_map(|entry| entry.cooling).min_by_key(|reset| reset.at_ms()))
+        })
+    }
+
     pub fn acquire(&self, package: &PoolPackage) -> Result<PoolAdmission> {
         let now = self.clock.now_ms()?;
         self.change(|state| {

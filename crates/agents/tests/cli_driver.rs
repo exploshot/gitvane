@@ -5,7 +5,8 @@ use agents::{
     AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
     CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec,
     MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount,
-    PoolAdmission, PoolPackage, PoolSwitchOutcome, terminal_limit_signal_from_cli_output,
+    PoolAdmission, PoolPackage, PoolSwitchOutcome, limited_session_from_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
@@ -254,6 +255,33 @@ fn events(driver: &dyn AgentCliDriver, fixture: &str) -> Result<Vec<AgentStreamE
     }
     stream.finish()?;
     Ok(events)
+}
+
+#[test]
+fn limited_cli_output_identifies_the_session_to_resume() -> Result<()> {
+    let started = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
+    assert!(!started.is_empty());
+    let output = format!(
+        "{started}\n{}",
+        std::str::from_utf8(CLAUDE_TERMINAL_RATE_LIMIT).expect("terminal record")
+    );
+    assert_eq!(
+        limited_session_from_cli_output(
+            AccountToolKind::ClaudeCode,
+            &model(CLAUDE_MODEL)?,
+            output.as_bytes(),
+        )?,
+        CliSessionId::new(CLAUDE_SESSION.to_owned())?
+    );
+    assert!(
+        limited_session_from_cli_output(
+            AccountToolKind::ClaudeCode,
+            &model(CLAUDE_MODEL)?,
+            CLAUDE_FIXTURE.as_bytes(),
+        )
+        .is_err()
+    );
+    Ok(())
 }
 
 fn padded_turn_started(length: usize) -> String {

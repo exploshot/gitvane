@@ -63,7 +63,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), 19)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
         self.assertEqual(len(set(names)), len(names))
 

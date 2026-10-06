@@ -441,6 +441,45 @@ fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
 }
 
 #[test]
+fn earliest_reset_tracks_the_next_eligible_account() {
+    let (pool, clock) = fixture();
+    let accounts = [FIRST_ACCOUNT, SECOND_ACCOUNT];
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    let resets = [RESET_MS + MIN_POOL_BACKOFF_MS, RESET_MS];
+    assert_eq!(resets.len(), ACCOUNT_COUNT);
+    for (index, account) in accounts.iter().enumerate() {
+        let package = package(RUN_IDS[index], Some(account), true);
+        let first = lease(pool.acquire(&package).expect("lease"));
+        let signal = LimitSignal::new(
+            LimitKind::Rate,
+            ResetTime::Stated { at_ms: PositiveTimestamp::new(resets[index]).expect("reset") },
+            "fake_vendor".to_owned(),
+        )
+        .expect("signal");
+        assert_eq!(pool.limited(&first, &package, &signal).expect("cool"), PoolAdmission::Queued);
+    }
+    let unpinned = package(QUEUED_ID, None, true);
+    assert_eq!(
+        pool.earliest_reset(&unpinned).expect("earliest"),
+        Some(CoolingUntil::Stated(PositiveTimestamp::new(RESET_MS).expect("reset")))
+    );
+    assert_eq!(
+        pool.earliest_reset(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("pinned reset"),
+        Some(CoolingUntil::Stated(
+            PositiveTimestamp::new(RESET_MS + MIN_POOL_BACKOFF_MS).expect("reset")
+        ))
+    );
+    clock.set(RESET_MS);
+    assert_eq!(pool.earliest_reset(&unpinned).expect("refreshed"), None);
+    assert_eq!(
+        pool.earliest_reset(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("pinned reset"),
+        Some(CoolingUntil::Stated(
+            PositiveTimestamp::new(RESET_MS + MIN_POOL_BACKOFF_MS).expect("reset")
+        ))
+    );
+}
+
+#[test]
 fn durable_instances_admit_one_last_slot_once() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));

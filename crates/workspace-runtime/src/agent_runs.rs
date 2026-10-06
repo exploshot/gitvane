@@ -861,8 +861,8 @@ impl RunServices {
                             let delivery = async {
                                 bus.wake_pending_delivery(BusPrincipalId(run_id.to_hex())).await?;
                                 let initial_revision = *changes.borrow_and_update();
-                                if initial_revision > 0 {
-                                    if matches!(
+                                if initial_revision > 0
+                                    && matches!(
                                         send_inbox_doorbell_live(
                                             &inbox_handle,
                                             fence,
@@ -870,9 +870,9 @@ impl RunServices {
                                         )
                                         .await?,
                                         DoorbellOutcome::RunEnded
-                                    ) {
-                                        return Ok(());
-                                    }
+                                    )
+                                {
+                                    return Ok(());
                                 }
                                 loop {
                                     let revision = tokio::select! {

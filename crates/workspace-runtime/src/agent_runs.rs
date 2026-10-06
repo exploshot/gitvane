@@ -595,6 +595,7 @@ impl RunServices {
         .map_err(|_| Error::AgentTooling {
             reason: AgentToolingRejection::ServerActivationRejected,
         })?;
+        validate_active_server_definitions(&effective, &activations, &path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
         let approvals = matching_tool_approvals(
             self.store.as_ref(),

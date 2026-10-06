@@ -39,7 +39,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} ${./guest-task-service.c} -o gitvane-task-service
     '';
     installPhase = ''
       mkdir -p "$out/bin"

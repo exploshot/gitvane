@@ -308,6 +308,12 @@ static int execute(int channel, const struct task *task)
         close(input[1]); close(standard[0]); close(error[0]);
         return -1;
     }
+    if (configure_input_nonblocking(input[1]) != 0) {
+        close(input[1]); close(standard[0]); close(error[0]);
+        if (kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
+        if (waitpid(child, NULL, 0) < 0) { return -1; }
+        return -1;
+    }
     uint32_t input_offset = 0, sent = 0;
     uint16_t frames = 0;
     uint16_t frame_limit = task->output_updates - RESERVED_OUTPUT_UPDATES;
@@ -357,12 +363,11 @@ static int execute(int channel, const struct task *task)
         if (ready < 0) { return -1; }
         if (input_open && input_offset < task->input_length
             && streams[0].revents & POLLOUT) {
-            ssize_t count = write(input[1], task->input + input_offset,
-                task->input_length - input_offset);
-            if (count > 0) { input_offset += (uint32_t)count; }
-            else if (count < 0 && errno == EPIPE) {
+            int result = write_input_chunk(input[1], task->input,
+                task->input_length, &input_offset);
+            if (result == 1) {
                 close(input[1]); input_open = 0;
-            } else if (count < 0 && errno != EINTR) { return -1; }
+            } else if (result < 0) { return -1; }
         }
         if (input_open && input_offset == task->input_length) {
             close(input[1]); input_open = 0;

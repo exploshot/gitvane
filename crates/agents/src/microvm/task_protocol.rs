@@ -165,7 +165,7 @@ pub fn supported_executable(executable: &std::path::Path) -> Result<u8> {
         {
             return Err(invalid(MicroVmStage::Preflight));
         }
-        if path == executable {
+        if path.as_os_str() == executable.as_os_str() {
             selected = Some(u8::try_from(index + 1).map_err(|_| invalid(MicroVmStage::Preflight))?);
         }
     }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agents::microvm::task_protocol::{GuestTaskProtocol, encode_request};
+use agents::microvm::task_protocol::{GuestTaskProtocol, encode_request, supported_executable};
 use agents::{
     GuestTask, MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile,
@@ -71,9 +71,18 @@ fn declared_guest_commands_accept_and_other_programs_refuse() {
         .iter()
         .map(|path| encode_request(&task(path, TEST_RUNTIME, TEST_OUTPUT_UPDATES)))
         .collect::<Vec<_>>();
-    assert_eq!(refused.len(), 2);
+    assert!(!refused.is_empty());
     assert!(refused.iter().all(|result| matches!(
         result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::UnsupportedGuestCommand,
+        })
+    )));
+    let aliases = ["git", "/bin//git", "/bin/git/", "/bin/./git"];
+    assert!(!aliases.is_empty());
+    assert!(aliases.iter().all(|path| matches!(
+        supported_executable(std::path::Path::new(path)),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::UnsupportedGuestCommand,

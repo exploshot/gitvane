@@ -12,6 +12,7 @@ const RUNTIME_SOURCE_ROOT: &str = "../crates/workspace-runtime/src";
 const RUNTIME_CRATE: &str = "workspace_runtime";
 const MODULE_FILE_SUFFIX: &str = ".rs";
 const MODULE_DIRECTORY_FILE: &str = "mod.rs";
+const CRATE_ROOT_FILE: &str = "lib.rs";
 const BINARY_ROOT: &str = "src/main.rs";
 const BINARY_DIRECTORY: &str = "src/bin";
 const QUALIFIER_SEPARATOR: &str = "::";
@@ -2175,6 +2176,28 @@ fn imported_engine_helpers(
     imports
 }
 
+fn qualified_engine_helper(
+    root: &str,
+    path: &[String],
+    sites: &BTreeSet<(String, String)>,
+) -> Option<String> {
+    let root_site = (format!("{root}/{CRATE_ROOT_FILE}"), path.join(QUALIFIER_SEPARATOR));
+    if sites.contains(&root_site) {
+        return Some(root_site.1);
+    }
+    (1..path.len()).find_map(|module_count| {
+        let module = path[..module_count].join("/");
+        let function = path[module_count..].join(QUALIFIER_SEPARATOR);
+        [
+            format!("{root}/{module}{MODULE_FILE_SUFFIX}"),
+            format!("{root}/{module}/{MODULE_DIRECTORY_FILE}"),
+        ]
+        .into_iter()
+        .find(|file| sites.contains(&(file.clone(), function.clone())))
+        .map(|_| function)
+    })
+}
+
 fn called_engine_helper(
     command_file: &str,
     call: &[String],
@@ -2185,6 +2208,12 @@ fn called_engine_helper(
     let location = match call {
         [_] => {
             imports.get(name).cloned().unwrap_or_else(|| (command_file.to_owned(), name.clone()))
+        }
+        [root, path @ ..] if root == "crate" => {
+            return qualified_engine_helper(SOURCE_ROOT, path, sites);
+        }
+        [root, path @ ..] if root == RUNTIME_CRATE => {
+            return qualified_engine_helper(RUNTIME_SOURCE_ROOT, path, sites);
         }
         [module, _] => {
             if let Some((file, owner)) = imports.get(module) {
@@ -2197,16 +2226,6 @@ fn called_engine_helper(
                     (command_file.to_owned(), format!("{module}{QUALIFIER_SEPARATOR}{name}"))
                 }
             }
-        }
-        [root, module, _] if root == "crate" => {
-            (format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"), name.clone())
-        }
-        [root, module, owner, _] if root == "crate" => (
-            format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"),
-            format!("{owner}{QUALIFIER_SEPARATOR}{name}"),
-        ),
-        [root, module, _] if root == RUNTIME_CRATE => {
-            (format!("{RUNTIME_SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"), name.clone())
         }
         _ => return None,
     };
@@ -2906,6 +2925,70 @@ fn fully_qualified_runtime_helper_bypass_is_detected() {
         called_engine_helper("src/agent_run_commands.rs", call, &BTreeMap::new(), &sites).as_deref()
             == Some(helper)
     }));
+}
+
+#[test]
+fn fully_qualified_runtime_associated_helper_bypass_fails_audit() {
+    let helper = "RepositoryScope::admit";
+    let sites = engine_helper_sites();
+    let source: File = syn::parse_quote! {
+        fn command(scope: &workspace_runtime::repository_scope::RepositoryScope, path: &std::path::Path) {
+            let _ = workspace_runtime::repository_scope::RepositoryScope::admit(scope, path);
+        }
+    };
+    let function = free_functions(&source).remove("command").expect("fixture command");
+    let scan = EngineScan::of_block(&function.block);
+    assert!(!scan.dispatches);
+    let bypasses: Vec<_> = scan
+        .call_paths
+        .iter()
+        .filter_map(|call| {
+            called_engine_helper("src/agent_run_commands.rs", call, &BTreeMap::new(), &sites)
+        })
+        .collect();
+    assert_eq!(bypasses, vec![helper.to_owned()]);
+}
+
+#[test]
+fn nested_fully_qualified_engine_helpers_are_detected() {
+    let sites = BTreeSet::from([
+        (
+            format!("{RUNTIME_SOURCE_ROOT}/outer/inner/deep{MODULE_FILE_SUFFIX}"),
+            "Scope::admit".to_owned(),
+        ),
+        (format!("{SOURCE_ROOT}/outer/inner/{MODULE_DIRECTORY_FILE}"), "Scope::run".to_owned()),
+        (
+            format!("{RUNTIME_SOURCE_ROOT}/outer/inner/deep{MODULE_FILE_SUFFIX}"),
+            "inspect".to_owned(),
+        ),
+        (format!("{RUNTIME_SOURCE_ROOT}/{CRATE_ROOT_FILE}"), "runtime_root".to_owned()),
+        (format!("{SOURCE_ROOT}/{CRATE_ROOT_FILE}"), "crate_root".to_owned()),
+    ]);
+    let source: File = syn::parse_quote! {
+        fn command() {
+            workspace_runtime::outer::inner::deep::Scope::admit();
+            crate::outer::inner::Scope::run();
+            workspace_runtime::outer::inner::deep::inspect();
+            workspace_runtime::runtime_root();
+            crate::crate_root();
+        }
+    };
+    let function = free_functions(&source).remove("command").expect("fixture command");
+    let scan = EngineScan::of_block(&function.block);
+    let bypasses: BTreeSet<_> = scan
+        .call_paths
+        .iter()
+        .filter_map(|call| {
+            called_engine_helper("src/agent_run_commands.rs", call, &BTreeMap::new(), &sites)
+        })
+        .collect();
+    assert_eq!(
+        bypasses,
+        BTreeSet::from(
+            ["Scope::admit", "Scope::run", "inspect", "runtime_root", "crate_root"]
+                .map(str::to_owned)
+        )
+    );
 }
 
 #[test]

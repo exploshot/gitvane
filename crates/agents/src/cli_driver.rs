@@ -277,6 +277,26 @@ pub struct GuestCommandSpec {
     pub input: AgentRunInput,
 }
 
+pub enum PoolSwitchOutcome {
+    Continue(Vec<AgentStreamEvent>),
+    Resume { events: Vec<AgentStreamEvent>, account_id: AccountId, command: GuestCommandSpec },
+    Waiting(Vec<AgentStreamEvent>),
+}
+
+fn credential_unavailable() -> Error {
+    Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable }
+}
+
+async fn resume_for_account(
+    driver: &dyn AgentCliDriver,
+    session_id: &CliSessionId,
+    account_id: &AccountId,
+    request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
+) -> Result<GuestCommandSpec> {
+    let request = request_for_account(account_id).map_err(|_| credential_unavailable())?;
+    driver.resume_session(session_id, &request).await
+}
+
 pub trait AgentCliDriver: Send + Sync {
     fn guest_launch(&self, request: &AgentLaunchRequest) -> Result<GuestCommandSpec>;
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent>;
@@ -483,6 +503,7 @@ pub struct AgentCliStream<'a> {
     successful: bool,
     cancelled: bool,
     failed: bool,
+    waiting_for_account: bool,
     record_count: usize,
     byte_count: usize,
 }
@@ -497,6 +518,7 @@ impl<'a> AgentCliStream<'a> {
             successful: false,
             cancelled: false,
             failed: false,
+            waiting_for_account: false,
             record_count: 0,
             byte_count: 0,
         }
@@ -506,7 +528,7 @@ impl<'a> AgentCliStream<'a> {
         if self.cancelled {
             return Err(rejected(AgentToolingRejection::Cancelled));
         }
-        if self.terminal || self.failed {
+        if self.terminal || self.failed || self.waiting_for_account {
             return Err(stream_rejected());
         }
         let result = (|| {
@@ -571,23 +593,68 @@ impl<'a> AgentCliStream<'a> {
         lease: &mut AccountLeaseGuard,
         package: &PoolPackage,
         request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
-    ) -> Result<(Vec<AgentStreamEvent>, Option<(AccountId, GuestCommandSpec)>)> {
+    ) -> Result<PoolSwitchOutcome> {
         let events = self.push_line(bytes)?;
         let Some(signal) = events.iter().find_map(|event| match event {
             AgentStreamEvent::Limit(signal) => Some(signal),
             _ => None,
         }) else {
-            return Ok((events, None));
+            return Ok(PoolSwitchOutcome::Continue(events));
         };
         let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
         let admission = lease.limited(package, signal)?;
         let PoolAdmission::Leased(next) = admission else {
-            return Err(Error::AgentRun { reason: AgentRunError::PoolCooling });
+            self.waiting_for_account = true;
+            return Ok(PoolSwitchOutcome::Waiting(events));
         };
-        let request = request_for_account(&next.account_id)?;
-        let command = self.driver.resume_session(&session_id, &request).await?;
+        let command = match resume_for_account(
+            self.driver,
+            &session_id,
+            &next.account_id,
+            request_for_account,
+        )
+        .await
+        {
+            Ok(command) => command,
+            Err(error) => {
+                lease.release()?;
+                self.waiting_for_account = true;
+                return Err(error);
+            }
+        };
         *self = Self::new(self.driver, Some(session_id));
-        Ok((events, Some((next.account_id, command))))
+        Ok(PoolSwitchOutcome::Resume { events, account_id: next.account_id, command })
+    }
+
+    pub async fn resume_after_cooldown(
+        &mut self,
+        lease: &mut AccountLeaseGuard,
+        package: &PoolPackage,
+        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
+    ) -> Result<PoolSwitchOutcome> {
+        if !self.waiting_for_account {
+            return Err(stream_rejected());
+        }
+        let PoolAdmission::Leased(next) = lease.resume(package)? else {
+            return Ok(PoolSwitchOutcome::Waiting(Vec::new()));
+        };
+        let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
+        let command = match resume_for_account(
+            self.driver,
+            &session_id,
+            &next.account_id,
+            request_for_account,
+        )
+        .await
+        {
+            Ok(command) => command,
+            Err(error) => {
+                lease.release()?;
+                return Err(error);
+            }
+        };
+        *self = Self::new(self.driver, Some(session_id));
+        Ok(PoolSwitchOutcome::Resume { events: Vec::new(), account_id: next.account_id, command })
     }
 
     pub fn cancel(&mut self) {

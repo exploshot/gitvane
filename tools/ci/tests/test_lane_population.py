@@ -142,8 +142,8 @@ class LanePopulationTests(unittest.TestCase):
         )
         self.assertGreater(len(names), 0)
         self.assertIn('cli_limit_resumes_the_same_session_on_another_account', names)
-        self.assertEqual(len(names), 26)
-        self.assertIn(('agents', 'cli_driver', 26), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), 28)
+        self.assertIn(('agents', 'cli_driver', 28), module.ADDITIONAL_TESTS)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
@@ -191,7 +191,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('gitvane-core', 'stack_land', 27),
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 33),
-                ('agents', 'cli_driver', 26),
+                ('agents', 'cli_driver', 28),
                 ('agents', 'run_output', 8),
                 ('daemon-binding', 'worker_binding', 30),
                 ('gitvane-daemon', 'daemon_unit', 29),

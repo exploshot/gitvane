@@ -128,16 +128,28 @@ pub struct AccountPool {
 
 pub struct AccountLeaseGuard {
     pool: Arc<AccountPool>,
+    run_id: AgentRunId,
     lease: Option<AccountLease>,
 }
 
 impl AccountLeaseGuard {
     pub fn new(pool: Arc<AccountPool>, lease: AccountLease) -> Self {
-        Self { pool, lease: Some(lease) }
+        Self { pool, run_id: lease.run_id, lease: Some(lease) }
     }
 
     pub fn lease(&self) -> Result<&AccountLease> {
         self.lease.as_ref().ok_or_else(invalid)
+    }
+
+    pub fn resume(&mut self, package: &PoolPackage) -> Result<PoolAdmission> {
+        if self.lease.is_some() || package.run_id != self.run_id {
+            return Err(invalid());
+        }
+        let admission = self.pool.acquire(package)?;
+        if let PoolAdmission::Leased(lease) = &admission {
+            self.lease = Some(lease.clone());
+        }
+        Ok(admission)
     }
 
     pub fn complete(&mut self) -> Result<()> {

@@ -16,6 +16,8 @@ pub enum AgentRunError {
     PoolCooling,
     #[error("no model accounts are configured")]
     PoolNoAccounts,
+    #[error("model account credential is unavailable")]
+    AccountCredentialUnavailable,
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
     #[error("agent run {run_id} has no recorded microVM session")]

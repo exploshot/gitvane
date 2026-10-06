@@ -86,6 +86,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::Capacity } => "agent_run_capacity", Busy,
     Error::AgentRun { reason: AgentRunError::PoolCooling } => "agent_run_pool_cooling", Refused,
     Error::AgentRun { reason: AgentRunError::PoolNoAccounts } => "agent_run_pool_no_accounts", Refused,
+    Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable } => "agent_run_account_credential_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,
     Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } } => "agent_run_lease_occupied", Busy,

@@ -16,7 +16,6 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
 mod mcp {
     const ENABLED_ENV: &str = "GITVANE_MCP_ENABLED";

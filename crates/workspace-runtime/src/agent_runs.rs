@@ -682,9 +682,6 @@ impl RunServices {
                             }
                         }
                     }
-                    self.store
-                        .record_agent_run_inbox_wake(run_id, delivery_id, record.run.revision)
-                        .await?;
                     #[cfg(feature = "test-support")]
                     if let Some(gates) = &self.idle_wake_before_resume
                         && let Some(gate) = gates.lock().await.take()
@@ -692,6 +689,9 @@ impl RunServices {
                         gate.reached.notify_one();
                         gate.release.notified().await;
                     }
+                    self.store
+                        .record_agent_run_inbox_wake(run_id, delivery_id, record.run.revision)
+                        .await?;
                     match self.resume(run_id, record.run.revision).await {
                         Ok(_) => {
                             lease_conflicts = 0;
@@ -2620,6 +2620,12 @@ impl RunServices {
         if let Some(gate) = &self.resume_before_transition {
             gate.reached.notify_one();
             gate.release.notified().await;
+        }
+        if record.run.state == RunState::Idle
+            && let Some(delivery_id) =
+                self.store.pending_agent_run_inbox_wake(run_id, revision).await?
+        {
+            self.store.record_agent_run_inbox_wake(run_id, delivery_id, revision).await?;
         }
         let queued = self
             .lifecycle

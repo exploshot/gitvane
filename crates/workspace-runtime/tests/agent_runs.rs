@@ -452,6 +452,7 @@ enum WakeCheck {
     None,
     FastSecondTurn,
     ConcurrentManualResume,
+    ManualResumeBeforeListenerRecords,
     NonzeroStopVerdict,
     RetainedOutput,
     QueuedIntent,
@@ -1546,6 +1547,7 @@ async fn subscription_inbox_wake_reaches_driver(
         check,
         WakeCheck::FastSecondTurn
             | WakeCheck::ConcurrentManualResume
+            | WakeCheck::ManualResumeBeforeListenerRecords
             | WakeCheck::UnclaimedDelivery
             | WakeCheck::RestartUnclaimed
             | WakeCheck::ReleasedOlderHeld
@@ -1557,11 +1559,18 @@ async fn subscription_inbox_wake_reaches_driver(
     .then(|| Arc::new(Notify::new()));
     let wake_handoff = (check == WakeCheck::FastSecondTurn)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
-    let manual_wake = (check == WakeCheck::ConcurrentManualResume)
-        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
-    let duplicate_wake =
-        matches!(check, WakeCheck::FastSecondTurn | WakeCheck::ConcurrentManualResume)
-            .then(|| Arc::new(Notify::new()));
+    let manual_wake = matches!(
+        check,
+        WakeCheck::ConcurrentManualResume | WakeCheck::ManualResumeBeforeListenerRecords
+    )
+    .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
+    let duplicate_wake = matches!(
+        check,
+        WakeCheck::FastSecondTurn
+            | WakeCheck::ConcurrentManualResume
+            | WakeCheck::ManualResumeBeforeListenerRecords
+    )
+    .then(|| Arc::new(Notify::new()));
     let queued_gate = matches!(check, WakeCheck::QueuedIntent | WakeCheck::ReadDuringWake)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     let terminal_gate = (check == WakeCheck::ReadBeforeSettlement)
@@ -1844,29 +1853,65 @@ async fn subscription_inbox_wake_reaches_driver(
         let resumed =
             fixture.services.resume(running.run_id, idle.revision).await.expect("manual resume");
         assert_eq!(resumed.state, RunState::Running);
-        let current = fixture.store.get_agent_run(running.run_id).await.expect("resumed run");
-        let fence = current.lease_fence.expect("resumed fence");
-        let binding = bus.bind_run(running.run_id, fence).await.expect("resumed principal");
-        let delivery = bus
-            .claim(recipient.clone(), binding.owner_instance.clone(), fence, None)
+        if check == WakeCheck::ConcurrentManualResume {
+            let current = fixture.store.get_agent_run(running.run_id).await.expect("resumed run");
+            let fence = current.lease_fence.expect("resumed fence");
+            let binding = bus.bind_run(running.run_id, fence).await.expect("resumed principal");
+            let delivery = bus
+                .claim(recipient.clone(), binding.owner_instance.clone(), fence, None)
+                .await
+                .expect("claim first delivery")
+                .expect("first delivery");
+            bus.ack(
+                recipient.clone(),
+                binding.owner_instance,
+                fence,
+                BusDeliveryId(delivery.delivery_id),
+                delivery.claim_generation,
+            )
             .await
-            .expect("claim first delivery")
-            .expect("first delivery");
-        bus.ack(
-            recipient.clone(),
-            binding.owner_instance,
-            fence,
-            BusDeliveryId(delivery.delivery_id),
-            delivery.claim_generation,
-        )
-        .await
-        .expect("ack first delivery");
+            .expect("ack first delivery");
+        }
         second_release.notify_one();
         wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
         tokio::time::timeout(LIVE_STATE_DEADLINE, duplicate.notified())
             .await
             .expect("overlapping idle listener");
+        if check == WakeCheck::ManualResumeBeforeListenerRecords {
+            let page = bus
+                .page(
+                    recipient.clone(),
+                    BusPageRequest {
+                        recipient: recipient.clone(),
+                        after_seq: INBOX_TEST_START_SEQUENCE,
+                        limit: INBOX_TEST_PAGE_LIMIT,
+                    },
+                )
+                .await
+                .expect("unclaimed delivery page");
+            assert_eq!(page.rows.len(), EXPECTED_LANE_DISPATCHES);
+            assert_eq!(page.rows[0].state, shared_types::agent_bus::DeliveryState::Pending);
+            let current = fixture.store.get_agent_run(running.run_id).await.expect("idle run");
+            assert_eq!(
+                fixture
+                    .store
+                    .pending_agent_run_inbox_wake(running.run_id, current.run.revision)
+                    .await
+                    .expect("recorded delivery"),
+                None
+            );
+        }
         gate.release.notify_one();
+        if check == WakeCheck::ManualResumeBeforeListenerRecords {
+            let duplicate = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
+                while dispatches.lock().expect("wake dispatches").len() == EXPECTED_WAKE_DISPATCHES
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(duplicate.is_err());
+        }
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
             SendBusMessageRequest {
@@ -2369,6 +2414,18 @@ async fn concurrent_manual_resume_keeps_idle_inbox_listener_for_later_delivery()
         false,
         false,
         WakeCheck::ConcurrentManualResume,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn manual_inbox_check_records_pending_delivery_before_listener() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ManualResumeBeforeListenerRecords,
     )
     .await;
 }

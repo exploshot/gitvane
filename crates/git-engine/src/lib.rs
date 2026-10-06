@@ -178,7 +178,10 @@ pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
     run_native_rebase_onto, skip_native_rebase,
 };
-pub use overlap::{MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges};
+pub use overlap::{
+    BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges,
+    changed_ranges_bounded,
+};
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use pull::{
     configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,

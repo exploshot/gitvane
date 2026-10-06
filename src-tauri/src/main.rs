@@ -16,6 +16,8 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+mod overlap_watch;
+
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
 mod mcp {
     const ENABLED_ENV: &str = "GITVANE_MCP_ENABLED";
@@ -68,9 +70,7 @@ const E2E_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = true;";
 const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const OVERLAP_DEBOUNCE: Duration = Duration::from_millis(250);
-const OVERLAP_EPOCH_STEP: u64 = 1;
 const OVERLAP_STATE_UNAVAILABLE: &str = "overlap watch state is unavailable";
-const OVERLAP_EPOCH_EXHAUSTED: &str = "overlap watch epoch is exhausted";
 const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
 const STACK_RECOVERY_SCAN_PREFIX: &str = "stack operation recovery scan";
@@ -318,26 +318,17 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(workspace_runtime::agent_bus::BusService::default());
     let event_app = app.handle().clone();
     let overlap_store = Arc::clone(&sql_store);
-    let overlap_epochs = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+    let overlap_epochs = Arc::new(overlap_watch::OverlapWatchEpochs::default());
     let overlap_generations = Arc::new(Mutex::new(HashMap::<String, String>::new()));
     app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
+        let repo_path = event.repo_path.clone();
+        let epoch = overlap_epochs.advance(&repo_path)?;
         event_app
             .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, &event)
             .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
         if event.error.is_some() || event.unavailable_reason.is_some() {
             return Ok(());
         }
-        let repo_path = event.repo_path;
-        let epoch = {
-            let mut epochs = overlap_epochs.lock().map_err(|_| shared_errors::Error::Ipc {
-                detail: OVERLAP_STATE_UNAVAILABLE.to_owned(),
-            })?;
-            let current = epochs.entry(repo_path.clone()).or_insert(0);
-            *current = current.checked_add(OVERLAP_EPOCH_STEP).ok_or_else(|| {
-                shared_errors::Error::Ipc { detail: OVERLAP_EPOCH_EXHAUSTED.to_owned() }
-            })?;
-            *current
-        };
         let task_app = event_app.clone();
         let task_store = Arc::clone(&overlap_store);
         let task_epochs = Arc::clone(&overlap_epochs);
@@ -345,42 +336,36 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(OVERLAP_DEBOUNCE).await;
             let result = async {
-                let is_latest = {
-                    let current = task_epochs.lock().map_err(|_| shared_errors::Error::Ipc {
-                        detail: OVERLAP_STATE_UNAVAILABLE.to_owned(),
-                    })?;
-                    current.get(&repo_path) == Some(&epoch)
-                };
-                if !is_latest {
+                if !task_epochs.is_latest(&repo_path, epoch)? {
                     return Ok(());
                 }
                 let report =
                     ngg::stack_commands::evaluate_worktree_overlaps(repo_path.clone(), task_store)
                         .await
                         .map_err(ngg::error::IpcError::into_shared_error)?;
-                let current = task_epochs.lock().map_err(|_| shared_errors::Error::Ipc {
-                    detail: OVERLAP_STATE_UNAVAILABLE.to_owned(),
+                task_epochs.publish_if_latest(&repo_path, epoch, || {
+                    let mut generations = task_generations.lock().map_err(|_| {
+                        shared_errors::Error::Ipc { detail: OVERLAP_STATE_UNAVAILABLE.to_owned() }
+                    })?;
+                    if generations.get(&repo_path) == Some(&report.generation) {
+                        return Ok(());
+                    }
+                    generations.insert(repo_path.clone(), report.generation.clone());
+                    let change = workspace_runtime::agent_bus::OverlapGenerationChanged {
+                        repo_path: repo_path.clone(),
+                        generation: report.generation,
+                    };
+                    task_app
+                        .state::<workspace_runtime::agent_bus::BusService>()
+                        .publish_overlap(change.clone());
+                    task_app
+                        .emit(
+                            workspace_runtime::agent_bus::OVERLAP_GENERATION_CHANGED_EVENT,
+                            change,
+                        )
+                        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
                 })?;
-                if current.get(&repo_path) != Some(&epoch) {
-                    return Ok(());
-                }
-                let mut generations = task_generations.lock().map_err(|_| {
-                    shared_errors::Error::Ipc { detail: OVERLAP_STATE_UNAVAILABLE.to_owned() }
-                })?;
-                if generations.get(&repo_path) == Some(&report.generation) {
-                    return Ok(());
-                }
-                generations.insert(repo_path.clone(), report.generation.clone());
-                let change = workspace_runtime::agent_bus::OverlapGenerationChanged {
-                    repo_path,
-                    generation: report.generation,
-                };
-                task_app
-                    .state::<workspace_runtime::agent_bus::BusService>()
-                    .publish_overlap(change.clone());
-                task_app
-                    .emit(workspace_runtime::agent_bus::OVERLAP_GENERATION_CHANGED_EVENT, change)
-                    .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+                Ok(())
             }
             .await;
             if let Err(error) = result {

@@ -76,6 +76,7 @@ impl OverlapIndex {
             }
         }
         let mut truncated = BTreeMap::<String, OverlapTruncated>::new();
+        let mut cached_diffs = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let mut ordered: Vec<_> = worktrees.iter().collect();
         ordered.sort_by(|left, right| left.path.cmp(&right.path));
@@ -95,10 +96,22 @@ impl OverlapIndex {
                     continue;
                 };
                 let base = git_engine::resolve_merge_base(repo_path, left_head, right_head)?;
-                let left_files =
-                    load(pair.0, &base, &mut change_digests, &mut unavailable, &mut truncated)?;
-                let right_files =
-                    load(pair.1, &base, &mut change_digests, &mut unavailable, &mut truncated)?;
+                let left_files = load(
+                    pair.0,
+                    &base,
+                    &mut cached_diffs,
+                    &mut change_digests,
+                    &mut unavailable,
+                    &mut truncated,
+                )?;
+                let right_files = load(
+                    pair.1,
+                    &base,
+                    &mut cached_diffs,
+                    &mut change_digests,
+                    &mut unavailable,
+                    &mut truncated,
+                )?;
                 let (Some((left_files, left_bytes)), Some((right_files, right_bytes))) =
                     (left_files, right_files)
                 else {
@@ -194,11 +207,18 @@ fn relation(left: &Worktree, right: &Worktree, stacks: &[Stack]) -> OverlapRelat
 fn load(
     owner: &Worktree,
     base: &str,
+    cached_diffs: &mut BTreeMap<
+        (String, String),
+        Option<(shared_types::WorktreeChangedRanges, usize)>,
+    >,
     change_digests: &mut BTreeMap<(String, String), String>,
     unavailable: &mut Vec<OverlapUnavailable>,
     truncated: &mut BTreeMap<String, OverlapTruncated>,
 ) -> Result<Option<(shared_types::WorktreeChangedRanges, usize)>, Error> {
     let key = (owner.path.clone(), base.to_owned());
+    if let Some(cached) = cached_diffs.get(&key) {
+        return Ok(cached.clone());
+    }
     if unavailable.iter().any(|entry| entry.owner == owner.path) {
         return Ok(None);
     }
@@ -209,25 +229,29 @@ fn load(
         });
         return Ok(None);
     }
-    match git_engine::changed_ranges(&owner.path, base) {
-        Ok(files) => {
+    match git_engine::changed_ranges_bounded(&owner.path, base, MAX_CACHED_DIFF_BYTES) {
+        Ok(git_engine::BoundedChangedRanges::Complete { files, bytes: byte_count }) => {
             record_truncation(&owner.path, &files, truncated);
             let bytes = serde_json::to_vec(&files)
                 .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
             change_digests.insert(key, format!("{:x}", Sha256::digest(&bytes)));
-            let byte_count = bytes.len();
-            if byte_count > MAX_CACHED_DIFF_BYTES {
-                mark_cache_truncated(&owner.path, truncated);
-                return Ok(None);
-            }
+            cached_diffs
+                .insert((owner.path.clone(), base.to_owned()), Some((files.clone(), byte_count)));
             Ok(Some((files, byte_count)))
+        }
+        Ok(git_engine::BoundedChangedRanges::Truncated) => {
+            mark_cache_truncated(&owner.path, truncated);
+            cached_diffs.insert(key, None);
+            Ok(None)
         }
         Err(Error::Repo { operation, .. }) if operation == REPOSITORY_OPEN_OPERATION => {
             mark_unavailable(owner, unavailable);
+            cached_diffs.insert(key, None);
             Ok(None)
         }
         Err(Error::Validation { .. }) if !Path::new(&owner.path).exists() => {
             mark_unavailable(owner, unavailable);
+            cached_diffs.insert(key, None);
             Ok(None)
         }
         Err(error) => Err(error),

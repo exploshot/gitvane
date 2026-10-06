@@ -192,8 +192,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 742))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 447))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'e004e196561244dabb8f434f49ce8f25ef504de4d3aa07ae8d68bf8ef2651282')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 759))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))

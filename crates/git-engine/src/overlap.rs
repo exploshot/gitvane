@@ -9,8 +9,28 @@ use crate::validation::validated_index_entry_path;
 pub const MAX_OVERLAP_FILES: usize = 256;
 pub const MAX_OVERLAP_RANGES_PER_FILE: usize = 128;
 const RANGE_SPAN: u32 = 1;
+const DIFF_ENCODING_FAILURE: &str = "overlap diff cannot be encoded";
+const DIFF_BUDGET_OVERFLOW: &str = "overlap diff byte count overflow";
+
+pub enum BoundedChangedRanges {
+    Complete { files: WorktreeChangedRanges, bytes: usize },
+    Truncated,
+}
 
 pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeChangedRanges, Error> {
+    match changed_ranges_bounded(worktree_path, base_ref, usize::MAX)? {
+        BoundedChangedRanges::Complete { files, .. } => Ok(files),
+        BoundedChangedRanges::Truncated => {
+            Err(Error::Diff { detail: DIFF_BUDGET_OVERFLOW.to_owned() })
+        }
+    }
+}
+
+pub fn changed_ranges_bounded(
+    worktree_path: &str,
+    base_ref: &str,
+    max_bytes: usize,
+) -> Result<BoundedChangedRanges, Error> {
     let repository = open_repository(worktree_path)?;
     let target = repository
         .revparse_single(base_ref)
@@ -19,6 +39,11 @@ pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeCha
         .map_err(|error| git_err("overlap_base_commit", error))?;
     let diff = workdir_diff_with_untracked(&repository, &target.id().to_string(), true)?;
     let mut changed = Vec::new();
+    let mut bytes =
+        encoded_bytes(&WorktreeChangedRanges { files: Vec::new(), files_truncated: false })?;
+    if bytes > max_bytes {
+        return Ok(BoundedChangedRanges::Truncated);
+    }
     let mut files_truncated = false;
     for (position, delta) in diff.deltas().enumerate() {
         if changed.len() >= MAX_OVERLAP_FILES {
@@ -105,12 +130,17 @@ pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeCha
                 }
             }
         }
-        changed.push(ChangedFileRanges {
+        let file = ChangedFileRanges {
             path: path.clone(),
             ranges: ranges.clone(),
             whole_file,
             ranges_truncated,
-        });
+        };
+        bytes = next_bytes(bytes, &file, !changed.is_empty())?;
+        if bytes > max_bytes {
+            return Ok(BoundedChangedRanges::Truncated);
+        }
+        changed.push(file);
         if delta.status() == Delta::Renamed {
             if let Some(old_path) = old_path.filter(|old_path| old_path != path) {
                 if changed.len() >= MAX_OVERLAP_FILES {
@@ -118,14 +148,31 @@ pub fn changed_ranges(worktree_path: &str, base_ref: &str) -> Result<WorktreeCha
                     break;
                 }
                 validated_index_entry_path(&repository, &old_path)?;
-                changed.push(ChangedFileRanges {
-                    path: old_path,
-                    ranges,
-                    whole_file,
-                    ranges_truncated,
-                });
+                let file =
+                    ChangedFileRanges { path: old_path, ranges, whole_file, ranges_truncated };
+                bytes = next_bytes(bytes, &file, !changed.is_empty())?;
+                if bytes > max_bytes {
+                    return Ok(BoundedChangedRanges::Truncated);
+                }
+                changed.push(file);
             }
         }
     }
-    Ok(WorktreeChangedRanges { files: changed, files_truncated })
+    Ok(BoundedChangedRanges::Complete {
+        files: WorktreeChangedRanges { files: changed, files_truncated },
+        bytes,
+    })
+}
+
+fn encoded_bytes(value: &impl serde::Serialize) -> Result<usize, Error> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|_| Error::Diff { detail: DIFF_ENCODING_FAILURE.to_owned() })
+}
+
+fn next_bytes(bytes: usize, file: &ChangedFileRanges, has_previous: bool) -> Result<usize, Error> {
+    bytes
+        .checked_add(encoded_bytes(file)?)
+        .and_then(|total| total.checked_add(usize::from(has_previous)))
+        .ok_or_else(|| Error::Diff { detail: DIFF_BUDGET_OVERFLOW.to_owned() })
 }

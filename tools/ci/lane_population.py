@@ -23,7 +23,7 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 138),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 743),
-    'ngg': ('ngg_integration', 446),
+    'ngg': ('ngg_integration', 447),
     'providers': ('providers_integration', 759),
     'shared-errors': ('shared_errors_integration', 21),
     'shared-types': ('shared_types_integration', 372),
@@ -63,7 +63,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': 'f0cdd0dda5fc46922a852d9fa83aadb2cabac6c28e005217755a201e52c11cea',
     'agents': '3f322662e071482cb9553bd4dc938f988fe7a7922a5a59dbd76cfa44b053f72d',
-    'ngg': '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633',
+    'ngg': 'e004e196561244dabb8f434f49ce8f25ef504de4d3aa07ae8d68bf8ef2651282',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '022ab0248f38d144ca8cd56b20ac07af84194c498726d6c03ff2082182678a05',

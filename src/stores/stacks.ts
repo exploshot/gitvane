@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
@@ -375,7 +376,8 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 const reloadFlights = new WeakMap<object, Map<string, Promise<void>>>()
-const overlapListeners = new WeakMap<object, Promise<void>>()
+const overlapListeners = new WeakMap<object, { active: boolean; unlisten?: UnlistenFn }>()
+const overlapDisposeWrapped = new WeakSet<object>()
 const OVERLAP_GENERATION_CHANGED_EVENT = 'worktree-overlap-generation-changed'
 
 function isOverlapGenerationChanged(value: unknown): value is { repoPath: string; generation: string } {
@@ -445,14 +447,32 @@ export const useStacksStore = defineStore('stacks', {
   actions: {
     ensureOverlapListener(): void {
       if (!isTauri() || overlapListeners.has(this)) return
-      const listening = listen<unknown>(OVERLAP_GENERATION_CHANGED_EVENT, event => {
+      const listener: { active: boolean; unlisten?: UnlistenFn } = { active: true }
+      overlapListeners.set(this, listener)
+      if (!overlapDisposeWrapped.has(this)) {
+        const dispose = this.$dispose.bind(this)
+        this.$dispose = () => {
+          const current = overlapListeners.get(this)
+          if (current !== undefined) {
+            current.active = false
+            current.unlisten?.()
+            overlapListeners.delete(this)
+          }
+          dispose()
+        }
+        overlapDisposeWrapped.add(this)
+      }
+      void listen<unknown>(OVERLAP_GENERATION_CHANGED_EVENT, event => {
+        if (!listener.active) return
         if (!isOverlapGenerationChanged(event.payload)) return
         if (this.repos[event.payload.repoPath] === undefined) return
         if (this.repos[event.payload.repoPath].overlapReport?.generation === event.payload.generation) return
         void this.refreshOverlaps(event.payload.repoPath)
-      }).then(() => undefined)
-      overlapListeners.set(this, listening)
-      void listening.catch((reason: unknown) => {
+      }).then(unlisten => {
+        if (listener.active) listener.unlisten = unlisten
+        else unlisten()
+      }).catch((reason: unknown) => {
+        if (!listener.active) return
         overlapListeners.delete(this)
         for (const repoPath of Object.keys(this.repos)) {
           this.repoState(repoPath).overlapError = toIpcError(reason, STACK_COPY.ipcFailed)

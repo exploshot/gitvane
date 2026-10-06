@@ -3,7 +3,8 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use agents::microvm::session::MicroVmRunner;
 use agents::{
-    AccountPool, DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, ModelAccount, SystemAccountPoolClock,
+    AccountPool, ApiKeyLane, CodexLocalProvider, DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP,
+    LaneDispatcher, LocalInferenceLane, ModelAccount, SubscriptionLane, SystemAccountPoolClock,
 };
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use shared_errors::{Error, Result};
@@ -43,7 +44,7 @@ pub fn initialize(
     mcp_host: Arc<dyn RunMcpHost>,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let registry = store.load_configured_account_registry()?;
-    if !registry.accounts().is_empty() {
+    let pool = if !registry.accounts().is_empty() {
         let accounts = registry
             .accounts()
             .iter()
@@ -62,13 +63,15 @@ pub fn initialize(
                 ],
             })
             .collect();
-        AccountPool::new_durable(
+        Some(Arc::new(AccountPool::new_durable(
             &registry,
             accounts,
             Arc::new(SystemAccountPoolClock),
             Arc::clone(&store),
-        )?;
-    }
+        )?))
+    } else {
+        None
+    };
     let scope = dispatch::repository_scope_handle();
     let scheduler = dispatch::scheduler().runtime_clone();
     let leases = desktop_workers::current()?.leases();
@@ -93,6 +96,19 @@ pub fn initialize(
         )?
     }
     .with_mcp_host(mcp_host);
+    if let Some(pool) = pool {
+        let dispatcher = LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![
+                Box::new(SubscriptionLane),
+                Box::new(ApiKeyLane::for_account_tools()?),
+                Box::new(LocalInferenceLane::new(CodexLocalProvider::Ollama)),
+            ],
+            app_data_dir.to_path_buf(),
+        )?;
+        services = services.with_account_pool(pool).with_lane_dispatcher(Arc::new(dispatcher));
+    }
 
     let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {

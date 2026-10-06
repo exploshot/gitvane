@@ -8,8 +8,9 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountLeaseGuard, AgentRunFuture, GuestMcpAdmission, PoolAdmission, PoolPackage,
-    RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
+    AccountLeaseGuard, AgentLaunchRequest, AgentRunFuture, GuestMcpAdmission, LaneDispatcher,
+    LaneLaunch, PoolAdmission, PoolPackage, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, RepositoryLeaseFence, RepositoryLeasePermit,
@@ -30,7 +31,9 @@ use shared_types::agent_runtime::{
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
-use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
+use shared_types::agent_tooling::{
+    AgentRole, McpServerActivation, ModelField, RoleToolTemplate, RunToolGrant,
+};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
@@ -66,6 +69,7 @@ const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
+const LANE_MCP_CONFIG_PATH: &str = "/run/gitvane/mcp.json";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
 pub trait RunMcpHost: Send + Sync {
@@ -221,6 +225,7 @@ pub struct RunServices {
     leases: Arc<LeaseService>,
     capacity: usize,
     account_pool: Option<Arc<agents::AccountPool>>,
+    lane_dispatcher: Option<Arc<LaneDispatcher>>,
     require_account_pool: bool,
     pool_family: Option<String>,
     pool_wait_for_cooling: bool,
@@ -326,6 +331,7 @@ impl RunServices {
             leases,
             capacity,
             account_pool,
+            lane_dispatcher: None,
             require_account_pool: false,
             pool_family: None,
             pool_wait_for_cooling: true,
@@ -399,6 +405,11 @@ impl RunServices {
         self
     }
 
+    pub fn with_lane_dispatcher(mut self, dispatcher: Arc<LaneDispatcher>) -> Self {
+        self.lane_dispatcher = Some(dispatcher);
+        self
+    }
+
     pub fn with_no_accounts(mut self) -> Self {
         self.account_pool = None;
         self.require_account_pool = true;
@@ -448,15 +459,33 @@ impl RunServices {
     fn acquire_account(
         &self,
         record: &AgentRunRecord,
-    ) -> Result<Option<Option<AccountLeaseGuard>>> {
+    ) -> Result<Option<(Option<AccountLeaseGuard>, Option<LaneLaunch>)>> {
         let Some(package) = self.account_package(record)? else {
-            return Ok(Some(None));
+            return Ok(Some((None, None)));
         };
         let pool = self.account_pool.as_ref().ok_or_else(persistence)?;
         match pool.acquire(&package)? {
             PoolAdmission::Queued => Ok(None),
             PoolAdmission::Leased(lease) => {
-                Ok(Some(Some(AccountLeaseGuard::new(Arc::clone(pool), lease))))
+                let lease = AccountLeaseGuard::new(Arc::clone(pool), lease);
+                if let Some(dispatcher) = &self.lane_dispatcher {
+                    let model = ModelField::new(package.model_family.clone())?;
+                    let input = record.input.clone().ok_or_else(|| {
+                        run_error(AgentRunError::InputUnavailable {
+                            run_id: record.run.run_id.to_hex(),
+                        })
+                    })?;
+                    let request = AgentLaunchRequest::new(
+                        input,
+                        LANE_MCP_CONFIG_PATH.to_owned(),
+                        vec![model.clone()],
+                        Vec::new(),
+                    )?;
+                    let dispatch = dispatcher.prepare_leased(&package, &model, &request, lease)?;
+                    Ok(Some((Some(dispatch.lease), Some(dispatch.launch))))
+                } else {
+                    Ok(Some((Some(lease), None)))
+                }
             }
         }
     }
@@ -683,10 +712,10 @@ impl RunServices {
         if self.awaiting_tool_approval(&run).await? {
             return Ok(run);
         }
-        let Some(account_lease) = self.acquire_account(&record)? else {
+        let Some((account_lease, lane_launch)) = self.acquire_account(&record)? else {
             return Ok(run);
         };
-        match self.dispatch(run.clone(), launch, account_lease).await {
+        match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
             other => other,
         }
@@ -748,6 +777,7 @@ impl RunServices {
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
         account_lease: Option<AccountLeaseGuard>,
+        lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
         self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
@@ -781,7 +811,7 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(run, launch, grant, account_lease).await
+        self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch).await
     }
 
     async fn dispatch_with_permit(
@@ -790,6 +820,7 @@ impl RunServices {
         launch: agents::WorkerProcessLaunch,
         grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
+        lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
@@ -798,7 +829,7 @@ impl RunServices {
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
-        let started = self.start_prepared(prepared.clone(), grant, launch).await;
+        let started = self.start_prepared(prepared.clone(), grant, launch, lane_launch).await;
         match started {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
@@ -1064,6 +1095,7 @@ impl RunServices {
         prepared: AgentRunRecord,
         grant: RunGrant,
         mut launch: agents::WorkerProcessLaunch,
+        lane_launch: Option<LaneLaunch>,
     ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
@@ -1152,6 +1184,7 @@ impl RunServices {
             })?,
             timing: self.launch.timing(),
             launch,
+            lane_launch,
             guest_mcp,
         };
         let (record, handle) = self
@@ -1407,7 +1440,7 @@ impl RunServices {
         if self.owner_live(&record)? {
             return Err(self.owner_conflict(&record)?);
         }
-        let account_lease =
+        let (account_lease, lane_launch) =
             self.acquire_account(&record)?.ok_or_else(|| run_error(AgentRunError::Capacity))?;
         let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = Arc::new(self.scope.admit(&path)?);
@@ -1452,7 +1485,7 @@ impl RunServices {
         }
         self.paused_proofs.lock().await.remove(&run_id);
         let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(queued.run, launch, grant, account_lease).await
+        self.dispatch_with_permit(queued.run, launch, grant, account_lease, lane_launch).await
     }
 
     pub async fn events_since(

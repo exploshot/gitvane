@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use git_engine::AgentWorktreeIdentity;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -29,8 +29,8 @@ use tokio::sync::{mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
-    AgentRunFuture, AgentRunner, MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle,
-    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    AgentRunFuture, AgentRunner, LaneLaunch, MicroVmBackendHandle, RepositoryLeaseFence,
+    RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
@@ -2768,6 +2768,31 @@ impl AgentRunner for MicroVmRunner {
                     MicroVmStage::Preflight,
                     MicroVmRefusal::InsufficientIsolation,
                 ));
+            }
+            if let Some(lane_launch @ (LaneLaunch::ApiKey { .. } | LaneLaunch::Local { .. })) =
+                context.lane_launch
+            {
+                if context.guest_mcp.is_some() {
+                    return Err(Error::AgentTooling {
+                        reason: AgentToolingRejection::ServerActivationRejected,
+                    });
+                }
+                let observed_at_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| Error::AgentTooling {
+                        reason: AgentToolingRejection::ProtocolRejected,
+                    })?
+                    .as_millis()
+                    .try_into()
+                    .map_err(|_| Error::AgentTooling {
+                        reason: AgentToolingRejection::ProtocolRejected,
+                    })?;
+                return RunHandle::provider(
+                    context.run_id,
+                    context.attempt,
+                    lane_launch,
+                    observed_at_ms,
+                );
             }
             let description = SessionDescription::new(
                 context.run_id,

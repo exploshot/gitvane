@@ -20,6 +20,8 @@ use crate::{
 
 const API_VERSION: &str = "v1";
 const LOCAL_VERSION: &str = "v1";
+const OPENAI_API_ENDPOINT: &str = "https://api.openai.com/";
+const ANTHROPIC_API_ENDPOINT: &str = "https://api.anthropic.com/";
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -182,12 +184,34 @@ fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<Pa
 pub struct ApiKeyLane {
     endpoint: String,
     vendor: ModelVendor,
+    account_endpoints: bool,
 }
 
 impl ApiKeyLane {
     pub fn new(endpoint: String, vendor: ModelVendor) -> Result<Self> {
         validate_api_model_endpoint(&endpoint)?;
-        Ok(Self { endpoint, vendor })
+        Ok(Self { endpoint, vendor, account_endpoints: false })
+    }
+
+    pub fn for_account_tools() -> Result<Self> {
+        validate_api_model_endpoint(OPENAI_API_ENDPOINT)?;
+        validate_api_model_endpoint(ANTHROPIC_API_ENDPOINT)?;
+        Ok(Self {
+            endpoint: OPENAI_API_ENDPOINT.to_owned(),
+            vendor: ModelVendor::OpenAi,
+            account_endpoints: true,
+        })
+    }
+
+    fn selected_vendor(&self, profile: &AccountProfile) -> ModelVendor {
+        if self.account_endpoints {
+            match profile.tool {
+                AccountToolKind::ClaudeCode => ModelVendor::Anthropic,
+                AccountToolKind::Codex => ModelVendor::OpenAi,
+            }
+        } else {
+            self.vendor
+        }
     }
 }
 
@@ -196,8 +220,8 @@ impl ModelLaneAdapter for ApiKeyLane {
         ModelLane::ApiKey
     }
 
-    fn vendor(&self, _profile: &AccountProfile) -> &'static str {
-        match self.vendor {
+    fn vendor(&self, profile: &AccountProfile) -> &'static str {
+        match self.selected_vendor(profile) {
             ModelVendor::OpenAi => "openai",
             ModelVendor::Anthropic => "anthropic",
             ModelVendor::Other => "other",
@@ -239,11 +263,15 @@ impl ModelLaneAdapter for ApiKeyLane {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
         Ok(LaneLaunch::ApiKey {
-            endpoint: self.endpoint.clone(),
+            endpoint: if self.account_endpoints && profile.tool == AccountToolKind::ClaudeCode {
+                ANTHROPIC_API_ENDPOINT.to_owned()
+            } else {
+                self.endpoint.clone()
+            },
             handle: handle.clone(),
             model: model.clone(),
             input: request.input().instructions().as_str().to_owned(),
-            vendor: self.vendor,
+            vendor: self.selected_vendor(profile),
         })
     }
 }
@@ -362,44 +390,52 @@ impl LaneDispatcher {
         request: &AgentLaunchRequest,
     ) -> Result<Option<LaneDispatch>> {
         let PoolAdmission::Leased(lease) = self.pool.acquire(package)? else { return Ok(None) };
-        let prepared = (|| {
-            let account = self.pool.leased_account(&lease)?;
-            if model.as_str() != package.model_family
-                || !account.model_families.iter().any(|family| family == model.as_str())
-            {
-                return Err(rejected(AgentToolingRejection::ModelRejected));
-            }
-            let profile = self
-                .registry
-                .accounts()
-                .iter()
-                .find(|profile| profile.id == account.credential_id)
-                .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
-            let adapter = self
-                .adapters
-                .iter()
-                .find(|adapter| adapter.supports(&profile.credential))
-                .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?;
-            if adapter.health(profile)? != LaneHealth::Ready {
-                return Err(rejected(AgentToolingRejection::ModelUnavailable));
-            }
-            let launch = adapter.prepare(profile, model, request, &self.profile_root)?;
-            let provenance = LaneProvenance {
-                account_id: lease.account_id.clone(),
-                vendor: adapter.vendor(profile),
-                model: model.as_str().to_owned(),
-                version: adapter.version(profile),
-            };
-            Ok(LaneDispatch {
-                lease: AccountLeaseGuard::new(Arc::clone(&self.pool), lease.clone()),
-                lane: adapter.lane(),
-                provenance,
-                launch,
-            })
-        })();
-        if prepared.is_err() {
-            self.pool.release(&lease)?;
+        self.prepare_leased(
+            package,
+            model,
+            request,
+            AccountLeaseGuard::new(Arc::clone(&self.pool), lease),
+        )
+        .map(Some)
+    }
+
+    pub fn prepare_leased(
+        &self,
+        package: &PoolPackage,
+        model: &ModelField,
+        request: &AgentLaunchRequest,
+        lease: AccountLeaseGuard,
+    ) -> Result<LaneDispatch> {
+        if lease.lease()?.run_id != package.run_id {
+            return Err(rejected(AgentToolingRejection::ModelRejected));
         }
-        prepared.map(Some)
+        let account = self.pool.leased_account(lease.lease()?)?;
+        if model.as_str() != package.model_family
+            || !account.model_families.iter().any(|family| family == model.as_str())
+        {
+            return Err(rejected(AgentToolingRejection::ModelRejected));
+        }
+        let profile = self
+            .registry
+            .accounts()
+            .iter()
+            .find(|profile| profile.id == account.credential_id)
+            .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
+        let adapter = self
+            .adapters
+            .iter()
+            .find(|adapter| adapter.supports(&profile.credential))
+            .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?;
+        if adapter.health(profile)? != LaneHealth::Ready {
+            return Err(rejected(AgentToolingRejection::ModelUnavailable));
+        }
+        let launch = adapter.prepare(profile, model, request, &self.profile_root)?;
+        let provenance = LaneProvenance {
+            account_id: lease.lease()?.account_id.clone(),
+            vendor: adapter.vendor(profile),
+            model: model.as_str().to_owned(),
+            version: adapter.version(profile),
+        };
+        Ok(LaneDispatch { lease, lane: adapter.lane(), provenance, launch })
     }
 }

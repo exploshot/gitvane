@@ -3,10 +3,11 @@
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService,
-    MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
-    RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
+    LaneDispatcher, LaneLaunch, LeaseService, MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission,
+    PoolPackage, RepositoryLeaseFence, RunContext, RunHandle, RunTransition, RunnerExitEvidence,
+    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SubscriptionLane, SystemLeaseClock,
+    apply_run_transition,
 };
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
@@ -113,6 +114,8 @@ const MODEL_ACCOUNT_CAP: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
 const FAKE_VENDOR: &str = "fake_vendor";
+const API_KEY_HANDLE: &str = "keychain:api-account";
+const EXPECTED_LANE_DISPATCHES: usize = 1;
 
 fn model_account_pool() -> Arc<AccountPool> {
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
@@ -188,6 +191,10 @@ struct AdmissionProbeRunner {
     expected_tools: Vec<GitVaneTool>,
 }
 
+struct RecordingLaneRunner {
+    dispatches: Arc<Mutex<Vec<bool>>>,
+}
+
 #[derive(Default)]
 struct RecordingMcpHost(Mutex<Vec<(RunToolGrant, AgentRole, String)>>);
 
@@ -243,6 +250,42 @@ impl AgentRunner for AdmissionProbeRunner {
         Box::pin(async {
             Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
         })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+impl AgentRunner for RecordingLaneRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let dispatches = Arc::clone(&self.dispatches);
+        Box::pin(async move {
+            let is_api_lane = matches!(context.lane_launch, Some(LaneLaunch::ApiKey { .. }));
+            dispatches
+                .lock()
+                .map_err(|_| Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                })?
+                .push(is_api_lane);
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
     }
 
     fn recover_lost(
@@ -1110,6 +1153,67 @@ async fn model_account_lease_releases_on_pause_resume_and_cancel() {
     let cancelled =
         fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel");
     assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
+async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
+    let mut fixture = live_fixture().await;
+    let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let profile = AccountProfile {
+        id: account_id.clone(),
+        tool: AccountToolKind::Codex,
+        label: MODEL_FAMILY.to_owned(),
+        credential: AccountCredentialReference::ApiKey { handle: API_KEY_HANDLE.to_owned() },
+        enabled: true,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
+    let pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("account pool"),
+    );
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![
+                Box::new(SubscriptionLane) as Box<dyn agents::ModelLaneAdapter>,
+                Box::new(ApiKeyLane::for_account_tools().expect("API lane")),
+            ],
+            fixture._scratch.path().to_path_buf(),
+        )
+        .expect("lane dispatcher"),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    fixture.services = fixture
+        .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(dispatcher);
+    let mut request = request(&fixture.path);
+    request.required_isolation = IsolationClass::MicroVm;
+    let result = fixture.services.submit(request).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let dispatches = dispatches.lock().expect("recorded lane dispatches");
+    assert!(!dispatches.is_empty());
+    assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
+    assert!(dispatches[0]);
     assert_account_available(&pool);
 }
 

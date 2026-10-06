@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <stddef.h>
 #include <poll.h>
 #include <stdint.h>
 #include <signal.h>
@@ -10,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/vm_sockets.h>
@@ -243,7 +245,8 @@ static int residue(pid_t leader)
         errno = 0;
         long value = strtol(entry->d_name, &end, 10);
         if (errno == 0 && *end == '\0' && value > 1
-            && value != (long)getpid() && value != (long)leader) {
+            && value != (long)getpid() && value != (long)getppid()
+            && value != (long)leader) {
             found = 1;
             break;
         }
@@ -477,8 +480,73 @@ static int execute(int channel, const struct task *task)
     return result;
 }
 
-int main(void)
+static int send_inbox_doorbell(const char *value)
 {
+    if (strncmp(value, INBOX_DOORBELL_COMMAND,
+        sizeof(INBOX_DOORBELL_COMMAND) - 1) != 0) { return 2; }
+    value += sizeof(INBOX_DOORBELL_COMMAND) - 1;
+    if (*value == '\0') { return 2; }
+    for (const char *digit = value; *digit != '\0'; digit++) {
+        if (*digit < '0' || *digit > '9') { return 2; }
+    }
+    char *end;
+    errno = 0;
+    unsigned long long parsed = strtoull(value, &end, 10);
+    if (errno != 0 || *end != '\0' || parsed == 0) {
+        return 2;
+    }
+    uint8_t revision[INBOX_REVISION_BYTES];
+    for (size_t index = 0; index < sizeof(revision); index++) {
+        revision[index] = (uint8_t)(parsed >>
+            ((INBOX_REVISION_BYTES - index - 1) * INBOX_BITS_PER_BYTE));
+    }
+    int channel = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (channel < 0) { return 1; }
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    address.sun_path[0] = '\0';
+    memcpy(address.sun_path + 1, INBOX_SOCKET_NAME, sizeof(INBOX_SOCKET_NAME) - 1);
+    socklen_t address_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
+        + sizeof(INBOX_SOCKET_NAME));
+    int result = connect(channel, (struct sockaddr *)&address, address_length);
+    if (result == 0) {
+        ssize_t sent = send(channel, revision, sizeof(revision), 0);
+        result = sent == (ssize_t)sizeof(revision) ? 0 : -1;
+    }
+    close(channel);
+    return result == 0 ? 0 : 1;
+}
+
+static int serve_inbox_doorbell(int channel, const struct task *task)
+{
+    uint64_t started_ms;
+    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    uint64_t deadline_ms = started_ms + task->runtime_ms;
+    if (send_frame(channel, "ACK1", 4, deadline_ms) != 0) { return -1; }
+    int code = task->arguments[1] != NULL && task->arguments[2] == NULL
+        && task->environment[0] == NULL && task->input_length == 0
+        ? send_inbox_doorbell(task->arguments[1]) : 2;
+    uint8_t terminal[6] = { 3, 0, 0, 0, 0, 0 };
+    put32(terminal + 1, (uint32_t)code);
+    return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
+}
+
+static int serve_task(int listener, int channel, uint8_t *bytes,
+    struct task *task)
+{
+    close(listener);
+    int result = execute(channel, task);
+    free_task(task);
+    free(bytes);
+    close(channel);
+    return result == 0 ? 0 : 1;
+}
+
+int main(int argc, char **argv)
+{
+    if (strcmp(argv[0], INBOX_DOORBELL_PROGRAM) == 0) {
+        return argc == 2 ? send_inbox_doorbell(argv[1]) : 2;
+    }
+    if (argc != 1) { return 2; }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
     int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
     if (listener < 0) { return 1; }
@@ -491,25 +559,47 @@ int main(void)
         || listen(listener, 1) != 0) {
         close(listener); return 1;
     }
-    int channel = accept(listener, NULL, NULL);
-    close(listener);
-    if (channel < 0) { return 1; }
-    uint8_t prefix[4];
-    if (read_all(channel, prefix, sizeof(prefix)) != 0) {
-        close(channel); return 1;
+    pid_t active = 0;
+    for (;;) {
+        if (active != 0) {
+            pid_t reaped = waitpid(active, NULL, WNOHANG);
+            if (reaped == active) { active = 0; }
+            else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
+        }
+        struct pollfd incoming = { .fd = listener, .events = POLLIN };
+        int ready = poll(&incoming, 1, POLL_INTERVAL_MS);
+        if (ready < 0 && errno == EINTR) { continue; }
+        if (ready < 0 || incoming.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            close(listener); return 1;
+        }
+        if (!(incoming.revents & POLLIN)) { continue; }
+        int channel = accept(listener, NULL, NULL);
+        if (channel < 0 && errno == EINTR) { continue; }
+        if (channel < 0) { close(listener); return 1; }
+        uint8_t prefix[FRAME_PREFIX_BYTES];
+        if (read_all(channel, prefix, sizeof(prefix)) != 0) {
+            close(channel); continue;
+        }
+        uint32_t length = number32(prefix);
+        if (length < HEADER_BYTES || length > MAX_REQUEST_BYTES) {
+            close(channel); continue;
+        }
+        uint8_t *bytes = malloc(length);
+        if (bytes == NULL) { close(channel); continue; }
+        struct task task = { 0 };
+        int result = read_all(channel, bytes, length);
+        if (result == 0) { result = parse_task(bytes, length, &task); }
+        if (result == 0 && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
+            result = serve_inbox_doorbell(channel, &task);
+        } else if (result == 0 && active == 0) {
+            pid_t child = fork();
+            if (child == 0) { _exit(serve_task(listener, channel, bytes, &task)); }
+            if (child > 0) { active = child; }
+            else { result = -1; }
+        }
+        free_task(&task);
+        free(bytes);
+        close(channel);
+        if (result < 0) { continue; }
     }
-    uint32_t length = number32(prefix);
-    if (length < HEADER_BYTES || length > MAX_REQUEST_BYTES) {
-        close(channel); return 2;
-    }
-    uint8_t *bytes = malloc(length);
-    if (bytes == NULL) { close(channel); return 1; }
-    struct task task = { 0 };
-    int result = read_all(channel, bytes, length);
-    if (result == 0) { result = parse_task(bytes, length, &task); }
-    if (result == 0) { result = execute(channel, &task); }
-    free_task(&task);
-    free(bytes);
-    close(channel);
-    return result == 0 ? 0 : 1;
 }

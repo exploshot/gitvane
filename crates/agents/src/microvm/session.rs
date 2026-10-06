@@ -73,7 +73,6 @@ const GUEST_MCP_INSTALL_COMMAND: &[u8] = b"mcp-install:";
 const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
-const INBOX_DOORBELL_COMMAND: &[u8] = b"inbox-doorbell:";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
@@ -1621,21 +1620,28 @@ impl MicroVmSession {
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
             .revalidate()?;
-        let mut payload = INBOX_DOORBELL_COMMAND.to_vec();
-        payload.extend_from_slice(revision.to_string().as_bytes());
-        let frame = GuestFrame::new(
-            GuestChannel::Control,
-            self.inner.description.session_id.clone(),
-            self.inner.nonce,
-            self.inner.next_sequence()?,
-            payload,
-            FrameLimits::default(),
-        )?;
-        let transport = Arc::clone(&self.inner.services.transport);
+        let request = task_protocol::encode_inbox_doorbell(revision)?;
+        let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
-        tokio::task::spawn_blocking(move || transport.send(frame))
-            .await
-            .map_err(|_| failed(MicroVmStage::Stream, &id))?
+        tokio::task::spawn_blocking(move || {
+            let mut stream = backend.connect_vsock(RELAY_PORT)?;
+            let deadline = Instant::now() + task_protocol::DOORBELL_DEADLINE;
+            stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+            let mut protocol = GuestTaskProtocol::new();
+            protocol.acknowledge_until(&mut stream, deadline)?;
+            let (event, residue) = protocol.next(&mut stream, deadline)?;
+            if residue
+                || !matches!(
+                    event,
+                    SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. }
+                )
+            {
+                return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
     pub(crate) fn install_guest_mcp_server(

@@ -1,7 +1,8 @@
 use agent_mcp::GrantedToolExecutor;
 use agent_mcp::broker::{ReadCheckpoint, ToolBroker, ToolReadSource};
 use agent_mcp::inbox::{
-    BusInbox, MCP_INBOX_MAX_PAGE, MCP_MESSAGE_MAX_BODY_BYTES, doorbell_message,
+    BusInbox, INBOX_DOORBELL_NOTICE, MCP_INBOX_MAX_PAGE, MCP_MESSAGE_MAX_BODY_BYTES,
+    doorbell_message,
 };
 use agent_mcp::relay::RelayChannel;
 use agent_mcp::server::{GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority};
@@ -438,9 +439,14 @@ async fn bus_doorbell_revision_contains_no_hostile_body() {
     let mut doorbell = fixture.inbox.doorbell(&grant(RUN_HEX)).await.expect("subscribe");
     send(&fixture.inbox, "doorbell", RUN_HEX, HOSTILE).await.expect("send");
     let revision = doorbell.changed().await.expect("doorbell").expect("revision");
-    let notice = doorbell_message(revision).to_string();
-    assert!(!notice.contains(HOSTILE));
-    assert!(notice.contains("notifications/message"));
-    assert!(notice.contains("inbox_list"));
-    assert_eq!(notice.matches("revision").count(), 1);
+    let notice = doorbell_message(revision);
+    assert_eq!(notice["params"]["data"], INBOX_DOORBELL_NOTICE);
+    assert_eq!(notice["params"]["_meta"]["revision"], revision);
+    assert!(notice.get("body").is_none());
+    assert!(notice["params"].get("body").is_none());
+    let serialized = notice.to_string();
+    assert!(!serialized.contains(HOSTILE));
+    assert!(serialized.contains("notifications/message"));
+    assert!(serialized.contains("inbox_list"));
+    assert_eq!(serialized.matches("revision").count(), 1);
 }

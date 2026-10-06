@@ -185,7 +185,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 76))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1975))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1974)
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 169))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 170))
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
             module.ADDITIONAL_TESTS,

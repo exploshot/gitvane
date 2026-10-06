@@ -1,5 +1,6 @@
 use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusDeliveryId, BusDeliverySummary, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
     BusProvenance, BusSubscription, DeliveryState, MailboxMode, SendBusMessageRequest,
@@ -10,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
-    StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+    StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend,
+    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -66,6 +67,10 @@ pub struct BusService {
 }
 
 impl BusService {
+    pub async fn bind_run(&self, run_id: AgentRunId, fence: u64) -> Result<StoredBusRunPrincipal> {
+        self.store.bind_run_principal(run_id.to_hex(), fence).await
+    }
+
     pub fn new(store: GuiBusStore) -> Self {
         Self::with_clock(store, Arc::new(SystemBusClock))
     }
@@ -141,6 +146,14 @@ impl BusService {
             self.notify(&recipient.0)?;
         }
         Ok(claimed)
+    }
+
+    pub async fn delivery_body_bytes(
+        &self,
+        recipient: BusPrincipalId,
+        delivery_id: BusDeliveryId,
+    ) -> Result<usize> {
+        self.store.bus_delivery_body_bytes(recipient.0, delivery_id.0).await
     }
 
     pub async fn ack(

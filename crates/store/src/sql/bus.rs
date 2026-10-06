@@ -22,6 +22,9 @@ const RELEASE_HELD_OPERATION: &str = "store_release_held_bus_delivery";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 const MAILBOX_OPERATION: &str = "store_set_bus_mailbox_mode";
 const GRANT_OPERATION: &str = "store_grant_bus_thread";
+const BIND_RUN_OPERATION: &str = "store_bind_bus_run";
+const BODY_SIZE_OPERATION: &str = "store_bus_delivery_body_size";
+const BOUND_RUN_ROWS: usize = 1;
 const INVALID_TIMESTAMP: &str = "bus timestamp or lease is invalid";
 const ONE: i64 = 1;
 const ABSENT_PARENT_LENGTH: u64 = u64::MAX;
@@ -105,6 +108,7 @@ pub struct StoredBusClaim {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredBusDelivery {
     pub delivery_id: String,
+    pub seq: i64,
     pub message_id: BusMessageId,
     pub thread_id: BusThreadId,
     pub sender_id: String,
@@ -126,6 +130,68 @@ pub struct StoredBusAck {
     pub owner_instance: String,
     pub fence: u64,
     pub claim_generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredBusRunPrincipal {
+    pub principal_id: String,
+    pub owner_instance: String,
+}
+
+#[derive(QueryableByName)]
+struct RunOwnerRow {
+    #[diesel(sql_type = Text)]
+    owner_instance_id: String,
+}
+
+#[derive(QueryableByName)]
+struct BodySizeRow {
+    #[diesel(sql_type = BigInt)]
+    body_bytes: i64,
+}
+
+pub(crate) fn bus_delivery_body_bytes(
+    connection: &mut SqliteConnection,
+    recipient_id: &str,
+    delivery_id: &str,
+) -> Result<usize> {
+    let row = diesel::sql_query("SELECT length(CAST(m.body AS BLOB)) AS body_bytes FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.id = ? AND d.recipient_id = ?")
+        .bind::<Text, _>(delivery_id)
+        .bind::<Text, _>(recipient_id)
+        .get_result::<BodySizeRow>(connection)
+        .optional()
+        .map_err(sql_err(BODY_SIZE_OPERATION, SQL_DATABASE_SUBJECT))?
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
+    usize::try_from(row.body_bytes)
+        .map_err(|_| Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
+}
+
+pub(crate) fn bind_run_principal(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    fence: u64,
+) -> Result<StoredBusRunPrincipal> {
+    let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    let row = diesel::sql_query("SELECT owner_instance_id FROM agent_runs WHERE run_id = ? AND state = 'running' AND lease_fence = ? AND owner_instance_id IS NOT NULL")
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(fence)
+        .get_result::<RunOwnerRow>(connection)
+        .optional()
+        .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::GrantDenied })?;
+    let changed = diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) SELECT run_id, 'agent_run', run_id, owner_instance_id, lease_fence, created_at_ms FROM agent_runs WHERE run_id = ? AND state = 'running' AND lease_fence = ? AND owner_instance_id = ? ON CONFLICT(id) DO UPDATE SET owner_instance = excluded.owner_instance, owner_fence = excluded.owner_fence, retired_at_ms = NULL WHERE bus_principals.kind = 'agent_run' AND bus_principals.run_id = excluded.run_id")
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(fence)
+        .bind::<Text, _>(&row.owner_instance_id)
+        .execute(connection)
+        .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if changed != BOUND_RUN_ROWS {
+        return Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied });
+    }
+    Ok(StoredBusRunPrincipal {
+        principal_id: run_id.to_owned(),
+        owner_instance: row.owner_instance_id,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +289,8 @@ struct ClaimRow {
     delivery_id: String,
     #[diesel(sql_type = Text)]
     message_id: String,
+    #[diesel(sql_type = BigInt)]
+    seq: i64,
     #[diesel(sql_type = Text)]
     thread_id: String,
     #[diesel(sql_type = Text)]
@@ -468,7 +536,7 @@ pub(crate) fn claim_bus_delivery(
             return Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into());
         }
         expire_in_transaction(connection, now_ms, BUS_CLAIM_EXPIRY_BATCH_SIZE)?;
-        let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND (d.state = 'pending' OR (d.state = 'leased' AND d.leased_until_ms <= ? AND d.attempts < ?)) AND (? IS NULL OR d.id = ?) ORDER BY d.message_seq LIMIT 1")
+        let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.seq, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND (d.state = 'pending' OR (d.state = 'leased' AND d.leased_until_ms <= ? AND d.attempts < ?)) AND (? IS NULL OR d.id = ?) ORDER BY d.message_seq LIMIT 1")
             .bind::<Text, _>(&claim.recipient_id)
             .bind::<BigInt, _>(now_ms)
             .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
@@ -494,6 +562,7 @@ pub(crate) fn claim_bus_delivery(
             .execute(connection)?;
         Ok(Some(StoredBusDelivery {
             delivery_id: row.delivery_id,
+            seq: row.seq,
             message_id: BusMessageId(row.message_id),
             thread_id: BusThreadId(row.thread_id),
             sender_id: row.sender_id,

@@ -39,6 +39,24 @@ const REQUIRED_SWEEP_PAGES: i64 = 2;
 const EXPIRED_BACKLOG_COUNT: i64 = 513;
 const BACKLOG_LEASE_MILLIS: i64 = 1;
 const NO_LEASED_DELIVERIES: i64 = 0;
+const MCP_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+
+#[test]
+fn binding_run_principal_requires_live_fence_and_owner() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner-a', 'active', 1, 1);").expect("seed running run");
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let rejected = runtime().block_on(bus.bind_run_principal(MCP_RUN_ID.to_owned(), STALE_FENCE));
+    assert!(matches!(rejected, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    assert_eq!(table_count(&mut connection, "bus_principals"), 0);
+    let binding = runtime()
+        .block_on(bus.bind_run_principal(MCP_RUN_ID.to_owned(), OWNER_FENCE))
+        .expect("bind run");
+    assert_eq!(binding.principal_id, MCP_RUN_ID);
+    assert_eq!(binding.owner_instance, OWNER_A);
+    assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_ONE);
+}
 
 struct TestClock(AtomicI64);
 

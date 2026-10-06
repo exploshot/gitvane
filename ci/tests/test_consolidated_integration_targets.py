@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/agent-mcp': ('agent-mcp', 2),
+    'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 147),
     'crates/store': ('store', 95),
     'src-tauri': ('ngg', 76),
@@ -66,7 +66,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertEqual(len(names), 17)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
         self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 168)
-        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 758)
+        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 759)
         self.assertEqual(len(set(names)), len(names))
 
     def test_self_spawning_workers_use_their_discovered_names(self):

@@ -576,6 +576,23 @@ impl<S: ToolingSource> RunTooling<S> {
         }
         Ok(ToolDecision::Allowed)
     }
+
+    pub async fn authorize_run_grant(&self, grant: &RunToolGrant, now_ms: i64) -> Result<bool> {
+        if now_ms <= 0 || now_ms >= grant.expires_at_ms() {
+            return Ok(false);
+        }
+        let context = self.source.context(grant.run_id()).await?;
+        let issued = self.grants.lock().await;
+        let matches = issued.get(&grant.run_id()).is_some_and(|stored| {
+            stored.grant == *grant
+                && stored.role == context.role
+                && stored.repository_identity == context.repository_identity
+                && stored.configuration_digest == grant.configuration_digest()
+        });
+        Ok(matches
+            && context.fence.get() == grant.fence()
+            && digest(&context.effective)? == grant.configuration_digest())
+    }
 }
 
 pub struct AgentToolingService<S> {

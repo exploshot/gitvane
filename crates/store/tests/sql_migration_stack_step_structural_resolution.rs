@@ -17,7 +17,7 @@ use crate::sql_support::{
 
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
-const MIGRATION_COUNT: usize = 74;
+const MIGRATION_COUNT: usize = 75;
 const STACK_ID: &str = "stack-structural-resolution";
 const EXPECTED_LEGACY_RESOLUTIONS: [Option<&str>; 3] =
     [None, Some("cherry_pick"), Some("synthetic_anchor")];

@@ -1,3 +1,4 @@
+use crate::repository_configuration::{McpServerDefinition, McpServerTransport};
 use crate::{AccountId, AccountToolKind, AgentRunId};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -655,6 +656,7 @@ impl RunToolGrant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolDecisionSource {
+    Broker,
     Role,
     RepositoryPolicy,
     UserApproval,
@@ -667,6 +669,8 @@ pub enum ToolDecisionSource {
 pub enum ToolDecision {
     Allowed,
     Denied { source: ToolDecisionSource },
+    Attempted,
+    AuthorizationFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -691,6 +695,40 @@ pub struct ToolCallRecord {
 }
 
 impl ToolCallRecord {
+    pub fn new(
+        run_id: AgentRunId,
+        fence: u64,
+        sequence: u64,
+        server: String,
+        tool: String,
+        decision: ToolDecision,
+        argument_sha256: String,
+        result_sha256: Option<String>,
+        elapsed_ms: u64,
+    ) -> Result<Self> {
+        if fence == 0
+            || sequence == 0
+            || !valid_identifier(&server, MAX_TOOL_IDENTIFIER_BYTES)
+            || !valid_identifier(&tool, MAX_TOOL_IDENTIFIER_BYTES)
+            || !valid_digest(&argument_sha256)
+            || result_sha256.as_deref().is_some_and(|value| !valid_digest(value))
+            || elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS
+        {
+            return Err(invalid("tool call record"));
+        }
+        Ok(Self {
+            run_id,
+            fence,
+            sequence,
+            server,
+            tool,
+            decision,
+            argument_sha256,
+            result_sha256,
+            elapsed_ms,
+        })
+    }
+
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
     }
@@ -959,14 +997,17 @@ pub enum ToolResult {
     ReviewSuggestionDraft {
         #[serde(rename = "draftId")]
         draft_id: AgentProposalDraftRef,
+        preview: ReviewSuggestionDraftRequest,
     },
     CommitProposal {
         #[serde(rename = "proposalId")]
         proposal_id: AgentProposalDraftRef,
+        preview: CommitProposalRequest,
     },
     ConflictProposal {
         #[serde(rename = "proposalId")]
         proposal_id: AgentProposalDraftRef,
+        preview: ConflictProposalRequest,
     },
     Rejected {
         reason: ToolText,
@@ -1041,6 +1082,43 @@ pub struct McpServerActivation {
     active: bool,
     #[serde(deserialize_with = "de_timestamp")]
     updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpServerDisplayDefinition {
+    pub id: String,
+    pub transport: McpServerTransport,
+    pub executable: String,
+    pub workdir: Option<String>,
+}
+
+impl From<&McpServerDefinition> for McpServerDisplayDefinition {
+    fn from(definition: &McpServerDefinition) -> Self {
+        Self {
+            id: definition.id.clone(),
+            transport: definition.transport,
+            executable: definition.executable.clone(),
+            workdir: definition.workdir.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpServerStatus {
+    pub server_id: String,
+    pub effective_digest: String,
+    pub definition: Option<McpServerDisplayDefinition>,
+    pub activation: Option<McpServerActivation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolingConfigurationStatus {
+    pub servers: Vec<McpServerStatus>,
+    pub approval_scope: ToolApprovalScope,
+    pub approved_tools: Option<Vec<GitVaneTool>>,
 }
 
 impl McpServerActivation {

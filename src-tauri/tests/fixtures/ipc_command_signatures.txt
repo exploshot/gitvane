@@ -16,6 +16,12 @@ async cancelAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Resu
 async pauseAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
 async resumeAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
 async subscribeAgentRuns(repositoryPath: string, sinceSequence: number, channel: TAURI_CHANNEL<AgentRunReplay>) : Promise<Result<null, IpcError>> {
+async previewRunToolGrant(repositoryPath: string, runId: AgentRunId) : Promise<Result<RunToolGrantPreview, IpcError>> {
+async approveRunToolGrant(repositoryPath: string, runId: AgentRunId, tools: GitVaneTool[]) : Promise<Result<RunToolGrant, IpcError>> {
+async listRunToolCalls(repositoryPath: string, runId: AgentRunId) : Promise<Result<ToolCallRecord[], IpcError>> {
+async setMcpServerActivation(repositoryPath: string, serverId: string, definitionDigest: string, active: boolean) : Promise<Result<McpServerActivation, IpcError>> {
+async getToolApprovalScope() : Promise<Result<ToolApprovalScope, IpcError>> {
+async setToolApprovalScope(scope: ToolApprovalScope) : Promise<Result<ToolApprovalScope, IpcError>> {
 async loadRecentRepositories(profile: RecentRepositoryProfile, legacyEntries: RecentRepositoryEntry[]) : Promise<Result<RecentRepositoryEntry[], IpcError>> {
 async replaceRecentRepositories(profile: RecentRepositoryProfile, entries: RecentRepositoryEntry[]) : Promise<Result<null, IpcError>> {
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {

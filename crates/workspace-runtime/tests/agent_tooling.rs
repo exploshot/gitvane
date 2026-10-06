@@ -7,18 +7,18 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    AgentRole, CommitDiffRequest, GitVaneTool, RepositoryStatusRequest, ToolApproval,
-    ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource, ToolPath,
+    AgentRole, CommitDiffRequest, GitVaneTool, McpServerActivation, RepositoryStatusRequest,
+    ToolApproval, ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource, ToolPath,
 };
 use shared_types::repository_configuration::{
-    EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry,
-    REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
+    McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use workspace_runtime::agent_tooling::{
-    HOST_TOOL_SERVER, RunTooling, ToolConfigurationSource, ToolingContext, ToolingSource,
-    WorkspaceToolingSource,
+    AgentToolingService, HOST_TOOL_SERVER, RunTooling, ToolConfigurationSource, ToolingContext,
+    ToolingSource, WorkspaceToolingSource,
 };
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseHold, break_repository_lease, hold_repository_lease,
@@ -41,6 +41,9 @@ const LINKED_DIRECTORY: &str = "z_linked";
 const WORKTREE_NAME: &str = "linked";
 const GROUP_ID: &str = "tooling-test";
 const TASK_REF: &str = "tooling-task";
+const SERVER_EXECUTABLE: &str = "gitvane";
+const WRONG_DEFINITION_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OWNER: &str = "tooling-owner";
 const WORKTREE_SEED: u8 = 43;
 const RUN_CREATED_AT_MS: i64 = 1;
@@ -53,14 +56,21 @@ struct PathConfiguration {
 }
 
 impl ToolConfigurationSource for PathConfiguration {
-    fn resolve(&self, admission: &RepositoryAdmission) -> Result<EffectiveConfiguration> {
-        if admission.canonical() == self.main {
-            Ok(effective(&[STATUS_NAME]))
-        } else if admission.canonical() == self.linked {
-            Ok(effective(&[DIFF_NAME]))
-        } else {
-            Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-        }
+    fn resolve<'a>(
+        &'a self,
+        admission: &'a RepositoryAdmission,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<EffectiveConfiguration>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            if admission.canonical() == self.main {
+                Ok(effective(&[STATUS_NAME]))
+            } else if admission.canonical() == self.linked {
+                Ok(effective(&[DIFF_NAME]))
+            } else {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+            }
+        })
     }
 }
 
@@ -73,7 +83,7 @@ struct WorkspaceFixture {
     _scratch: tempfile::TempDir,
 }
 
-async fn workspace_fixture() -> WorkspaceFixture {
+async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     let scratch = tempfile::tempdir().expect("temporary root");
     let root = scratch.path().canonicalize().expect("canonical temporary root");
     let main = root.join(MAIN_DIRECTORY);
@@ -116,6 +126,7 @@ async fn workspace_fixture() -> WorkspaceFixture {
             created_at_ms: RUN_CREATED_AT_MS,
             updated_at_ms: RUN_CREATED_AT_MS,
         },
+        source_worktree_path: Some(linked.to_str().expect("linked path").to_owned()),
         task_ref: TASK_REF.to_owned(),
         input: None,
         worktree_admin_identity: None,
@@ -140,27 +151,35 @@ async fn workspace_fixture() -> WorkspaceFixture {
         RunTransition::Started(IsolationClass::DirectProcess),
     ];
     let mut current = queued;
-    for transition in transitions {
-        let (next, step) =
-            apply_run_transition(&current, &transition, RUN_CREATED_AT_MS).expect("transition");
-        store
-            .transition_agent_run(run_id(), current.run.revision, next.clone(), step)
-            .await
-            .expect("persist transition");
-        current = next;
+    if started {
+        for transition in transitions {
+            let (next, step) =
+                apply_run_transition(&current, &transition, RUN_CREATED_AT_MS).expect("transition");
+            store
+                .transition_agent_run(run_id(), current.run.revision, next.clone(), step)
+                .await
+                .expect("persist transition");
+            current = next;
+        }
+        assert_eq!(current.run.state, RunState::Running);
+        let digest = effective_configuration_digest(&effective(&[DIFF_NAME])).expect("tool digest");
+        store::set_tool_approval_policy_digest(
+            store.as_ref(),
+            repository_identity_from_directory(scope.admit(&linked).expect("admission").common())
+                .expect("repository identity")
+                .as_str(),
+            &digest,
+        )
+        .await
+        .expect("activate tool policy");
+    } else {
+        assert_eq!(current.run.state, RunState::Queued);
     }
-    assert_eq!(current.run.state, RunState::Running);
-    let digest = effective_configuration_digest(&effective(&[DIFF_NAME])).expect("tool digest");
-    store::set_tool_approval_policy_digest(
-        store.as_ref(),
-        repository_identity_from_directory(scope.admit(&linked).expect("admission").common())
-            .expect("repository identity")
-            .as_str(),
-        &digest,
-    )
-    .await
-    .expect("activate tool policy");
     WorkspaceFixture { _hold: hold, scope, store, main, linked, _scratch: scratch }
+}
+
+async fn workspace_fixture() -> WorkspaceFixture {
+    workspace_fixture_with_state(true).await
 }
 
 fn workspace_source(fixture: &WorkspaceFixture) -> WorkspaceToolingSource {
@@ -173,6 +192,105 @@ fn workspace_source(fixture: &WorkspaceFixture) -> WorkspaceToolingSource {
     )
 }
 
+#[tokio::test]
+async fn queued_run_accepts_digest_bound_approval_before_start() {
+    let fixture = workspace_fixture_with_state(false).await;
+    store::set_tool_approval_scope(fixture.store.as_ref(), ToolApprovalScope::PerRun)
+        .await
+        .expect("per run approval scope");
+    let repository_identity =
+        repository_identity_from_directory(&fixture.main).expect("repository identity");
+    let definition_digest = effective(&[DIFF_NAME]).mcp_servers[0]
+        .definition_digest(&fixture.linked)
+        .expect("definition digest");
+    store::set_server_activation(
+        fixture.store.as_ref(),
+        &McpServerActivation::new(
+            repository_identity.as_str().to_owned(),
+            HOST_TOOL_SERVER.to_owned(),
+            definition_digest,
+            true,
+            RUN_CREATED_AT_MS,
+        )
+        .expect("activation"),
+    )
+    .await
+    .expect("persist activation");
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let path = fixture.linked.to_str().expect("linked path");
+    let preview = service.preview_run_tool_grant(path, run_id()).await.expect("queued preview");
+    let grant = service
+        .approve_run_tool_grant(path, run_id(), &[GitVaneTool::CommitDiff])
+        .await
+        .expect("queued approval");
+    assert_eq!(grant.configuration_digest(), preview.configuration_digest());
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::CommitDiff]);
+    let matching = store::matching_tool_approvals(
+        fixture.store.as_ref(),
+        run_id(),
+        repository_identity.as_str(),
+        preview.configuration_digest(),
+    )
+    .await
+    .expect("queued approval lookup");
+    assert_eq!(matching, vec![GitVaneTool::CommitDiff]);
+    let other_run = store::matching_tool_approvals(
+        fixture.store.as_ref(),
+        AgentRunId::from_bytes([WORKTREE_SEED; 16]),
+        repository_identity.as_str(),
+        preview.configuration_digest(),
+    )
+    .await
+    .expect("other run approval lookup");
+    assert!(other_run.is_empty());
+}
+
+#[tokio::test]
+async fn queued_approval_refuses_another_worktree_in_the_same_repository() {
+    let fixture = workspace_fixture_with_state(false).await;
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let wrong_path = fixture.main.to_str().expect("main path");
+    assert!(matches!(
+        service.preview_run_tool_grant(wrong_path, run_id()).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+    ));
+}
+
+#[tokio::test]
+async fn queued_approval_refuses_activation_with_another_definition_digest() {
+    let fixture = workspace_fixture_with_state(false).await;
+    let identity = repository_identity_from_directory(&fixture.main).expect("repository identity");
+    let activation = McpServerActivation::new(
+        identity.as_str().to_owned(),
+        HOST_TOOL_SERVER.to_owned(),
+        WRONG_DEFINITION_DIGEST.to_owned(),
+        true,
+        RUN_CREATED_AT_MS,
+    )
+    .expect("activation");
+    store::set_server_activation(fixture.store.as_ref(), &activation)
+        .await
+        .expect("activation stored");
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let path = fixture.linked.to_str().expect("linked path");
+    assert!(matches!(
+        service.approve_run_tool_grant(path, run_id(), &[GitVaneTool::CommitDiff]).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+}
+
 struct LeaseBreakingSource {
     inner: WorkspaceToolingSource,
     scope: Arc<RepositoryScope>,
@@ -181,6 +299,14 @@ struct LeaseBreakingSource {
 }
 
 impl ToolingSource for LeaseBreakingSource {
+    async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        repository_path: &std::path::Path,
+    ) -> Result<ToolingContext> {
+        self.inner.approval_context(run_id, repository_path).await
+    }
+
     async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         self.inner.context(run_id).await
     }
@@ -222,6 +348,14 @@ struct FakeState {
 struct FakeSource(Arc<Mutex<FakeState>>);
 
 impl ToolingSource for FakeSource {
+    async fn approval_context(
+        &self,
+        run_id: AgentRunId,
+        _repository_path: &std::path::Path,
+    ) -> Result<ToolingContext> {
+        self.context(run_id).await
+    }
+
     async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         let state = self.0.lock().expect("state");
         if run_id != state.run_id {
@@ -232,6 +366,7 @@ impl ToolingSource for FakeSource {
             fence: RepositoryLeaseFence::new(state.fence).expect("fence"),
             role: state.role,
             repository_identity: state.repository.clone(),
+            worktree_path: std::path::PathBuf::from(state.repository.clone()),
             effective: state.effective.clone(),
         })
     }
@@ -299,7 +434,14 @@ fn effective(permitted: &[&str]) -> EffectiveConfiguration {
                 })
                 .collect(),
         },
-        mcp_servers: Vec::new(),
+        mcp_servers: vec![McpServerDefinition {
+            id: HOST_TOOL_SERVER.to_owned(),
+            transport: McpServerTransport::GuestStdio,
+            executable: SERVER_EXECUTABLE.to_owned(),
+            args: Vec::new(),
+            env_refs: Vec::new(),
+            workdir: None,
+        }],
     }
 }
 

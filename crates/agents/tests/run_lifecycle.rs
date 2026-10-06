@@ -64,6 +64,7 @@ fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> 
             created_at_ms: FIRST_TIME,
             updated_at_ms: FIRST_TIME,
         },
+        source_worktree_path: None,
         task_ref: TASK.to_owned(),
         input: None,
         worktree_admin_identity: worktree_id.map(|_| admin_identity()),

@@ -14,13 +14,14 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000074";
+const LATEST_VERSION: &str = "00000000000075";
 const INPUT_VERSION: &str = "00000000000073";
 const PRE_INPUT_VERSION: &str = "00000000000072";
-const UNREAD_OUTPUT_VERSION: &str = LATEST_VERSION;
+const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
+const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 74;
+const MIGRATION_COUNT: usize = 75;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -31,7 +32,9 @@ const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
-const LEGACY_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+const PRE_SOURCE_WORKTREE_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+const INPUT_SCHEMA_RUN_SELECT: &str =
+    "SELECT run_id, task_ref, input_json FROM agent_runs WHERE run_id = ?";
 const UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
 const UNREAD_OUTPUT_TABLE_COUNT: usize = 1;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
@@ -60,6 +63,7 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
             created_at_ms,
             updated_at_ms: created_at_ms,
         },
+        source_worktree_path: None,
         task_ref: format!("task-{seed}"),
         input: None,
         worktree_admin_identity: None,
@@ -68,6 +72,18 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
         owner_instance_id: None,
         ended_at_ms: None,
     }
+}
+
+#[test]
+fn queued_source_worktree_survives_store_round_trip() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let mut queued = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    queued.source_worktree_path = Some(SOURCE_WORKTREE.to_owned());
+    runtime.block_on(store.insert_agent_run(queued.clone())).expect("insert");
+    let read = runtime.block_on(store.get_agent_run(queued.run.run_id)).expect("read");
+    assert_eq!(read.source_worktree_path.as_deref(), Some(SOURCE_WORKTREE));
 }
 
 fn advance(
@@ -101,13 +117,13 @@ fn encoded<T: serde::Serialize>(value: T) -> String {
     value.as_str().expect("string run field").to_owned()
 }
 
-pub(crate) fn seed_run_before_input(
+pub(crate) fn seed_run_without_source_worktree(
     connection: &mut diesel::SqliteConnection,
     record: &AgentRunRecord,
 ) {
     use diesel::sql_types::{BigInt, Text};
 
-    let inserted = diesel::sql_query(LEGACY_RUN_INSERT)
+    let inserted = diesel::sql_query(PRE_SOURCE_WORKTREE_RUN_INSERT)
         .bind::<Text, _>(record.run.run_id.to_hex())
         .bind::<Text, _>(record.run.run_group_id.as_str())
         .bind::<Text, _>(&record.run.repository_id)
@@ -123,6 +139,26 @@ pub(crate) fn seed_run_before_input(
         .execute(connection)
         .expect("pre-input run inserted");
     assert_eq!(inserted, SEEDED_RUN_ROWS);
+}
+
+#[derive(QueryableByName)]
+struct InputSchemaRunRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    run_id: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    task_ref: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    input_json: Option<String>,
+}
+
+fn assert_input_schema_run(connection: &mut diesel::SqliteConnection, record: &AgentRunRecord) {
+    let row: InputSchemaRunRow = diesel::sql_query(INPUT_SCHEMA_RUN_SELECT)
+        .bind::<diesel::sql_types::Text, _>(record.run.run_id.to_hex())
+        .get_result(connection)
+        .expect("input schema run");
+    assert_eq!(row.run_id, record.run.run_id.to_hex());
+    assert_eq!(row.task_ref, record.task_ref);
+    assert_eq!(row.input_json, None);
 }
 
 #[test]
@@ -253,13 +289,16 @@ fn agent_run_input_migration_preserves_existing_rows() {
     revert_after(&mut connection, PRE_INPUT_VERSION);
     let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
     let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
-    seed_run_before_input(&mut connection, &first);
-    seed_run_before_input(&mut connection, &second);
+    seed_run_without_source_worktree(&mut connection, &first);
+    seed_run_without_source_worktree(&mut connection, &second);
     let before_tables = user_table_names(&mut connection);
     assert!(!before_tables.is_empty());
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply input migration");
     assert_eq!(applied.to_string(), INPUT_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_input_schema_run(&mut connection, &first);
+    assert_input_schema_run(&mut connection, &second);
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     assert_eq!(
         AgentRunRepository::get(&mut connection, first.run.run_id).expect("first run"),
         first
@@ -276,7 +315,7 @@ fn agent_run_unread_output_migration_preserves_existing_rows() {
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, INPUT_VERSION);
     let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
+    seed_run_without_source_worktree(&mut connection, &run);
     let before_tables = user_table_names(&mut connection);
     assert!(!before_tables.iter().any(|name| name == UNREAD_OUTPUT_TABLE));
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply unread output");
@@ -286,6 +325,9 @@ fn agent_run_unread_output_migration_preserves_existing_rows() {
         before_tables.len() + UNREAD_OUTPUT_TABLE_COUNT
     );
     assert!(user_table_names(&mut connection).iter().any(|name| name == UNREAD_OUTPUT_TABLE));
+    assert_input_schema_run(&mut connection, &run);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply source worktree");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
     assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"), run);
 }
 

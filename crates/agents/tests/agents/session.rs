@@ -128,6 +128,11 @@ const DESCENDANT_SECONDS: &str = "30";
 const PROC_START_FIELD_INDEX: usize = 19;
 
 type Log = Arc<Mutex<Vec<&'static str>>>;
+const BLOCKING_MCP_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const BLOCKING_MCP_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+const BLOCKING_MCP_READ_BYTES: usize = 1;
+const BLOCKING_MCP_REQUEST: &[u8] = b"?";
+const BLOCKING_MCP_RESPONSE: &[u8] = b"!";
 
 struct ContainedAuthority {
     path: PathBuf,
@@ -1237,6 +1242,7 @@ enum Failure {
     SlowStdin,
     SlowMcp,
     SlowGuestMcp,
+    BlockingMcp,
     BadProfileAck,
     StaleProfileAck,
     NoRevokeReply,
@@ -1726,6 +1732,10 @@ impl GuestTransport for FakeTransport {
         self.exchange(frame)
     }
 
+    fn abort_exchange(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         Box::pin(async move {
             tokio::task::yield_now().await;
@@ -1746,6 +1756,12 @@ impl GuestTransport for FakeTransport {
     }
 
     fn open_mcp(&self, _backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+        if self.failure == Some(Failure::BlockingMcp) {
+            return Ok(Box::new(BlockingMcpStream {
+                signal: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+                log: Arc::clone(&self.log),
+            }));
+        }
         if self.failure == Some(Failure::SlowMcp) {
             self.log.lock().expect("log").push("slow_mcp");
             std::thread::sleep(Duration::from_millis(150));
@@ -1757,6 +1773,60 @@ impl GuestTransport for FakeTransport {
 
 struct SlowMcpStream {
     log: Log,
+}
+
+struct BlockingMcpStream {
+    signal: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    log: Log,
+}
+
+impl VmStream for BlockingMcpStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Self { signal: Arc::clone(&self.signal), log: Arc::clone(&self.log) }))
+    }
+}
+
+impl Read for BlockingMcpStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.log.lock().expect("log").push("mcp_read_pending");
+        let (lock, condition) = &*self.signal;
+        let ready = lock.lock().expect("signal");
+        let (ready, _) = condition
+            .wait_timeout_while(ready, BLOCKING_MCP_READ_TIMEOUT, |ready| !*ready)
+            .expect("signal wait");
+        if !*ready {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "guest read"));
+        }
+        bytes[..BLOCKING_MCP_READ_BYTES].copy_from_slice(BLOCKING_MCP_RESPONSE);
+        Ok(BLOCKING_MCP_READ_BYTES)
+    }
+}
+
+impl Write for BlockingMcpStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let (lock, condition) = &*self.signal;
+        *lock.lock().expect("signal") = true;
+        condition.notify_one();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for SlowMcpStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Self { log: Arc::clone(&self.log) }))
+    }
 }
 
 impl Read for SlowMcpStream {
@@ -3013,6 +3083,50 @@ async fn guest_mcp_exchange_times_out_and_closes_session() {
                 b"mcp-revoked:server",
             )
             .is_err()
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_mcp_write_completes_while_guest_read_is_pending() {
+    let fixture = Fixture::new(Some(Failure::BlockingMcp));
+    let log = Arc::clone(&fixture.log);
+    let run_id = fixture.spec.description().run_id;
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let channel = Arc::new(
+        session
+            .open_host_mcp_channel(
+                run_id,
+                RepositoryLeaseFence::new(FENCE).expect("fence"),
+                agents::microvm::backend::RELAY_PORT,
+            )
+            .await
+            .expect("mcp channel"),
+    );
+    let reader = Arc::clone(&channel);
+    let read = tokio::spawn(async move { reader.read(BLOCKING_MCP_READ_BYTES).await });
+    tokio::time::timeout(BLOCKING_MCP_WRITE_TIMEOUT, async {
+        loop {
+            if log.lock().expect("log").contains(&"mcp_read_pending") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("read pending");
+    tokio::time::timeout(BLOCKING_MCP_WRITE_TIMEOUT, channel.write(BLOCKING_MCP_REQUEST))
+        .await
+        .expect("write while reading")
+        .expect("write");
+    assert_eq!(
+        tokio::time::timeout(BLOCKING_MCP_WRITE_TIMEOUT, read)
+            .await
+            .expect("read completed")
+            .expect("read task")
+            .expect("read"),
+        BLOCKING_MCP_RESPONSE
     );
     session.stop(STOP_GRACE).await.expect("stop");
 }

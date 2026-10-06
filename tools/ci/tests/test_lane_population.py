@@ -16,6 +16,26 @@ SPEC.loader.exec_module(module)
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_agent_mcp_inventory_matches_source(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/agent-mcp/tests/agent-mcp/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        self.assertEqual(modules, ['../relay.rs', '../tools.rs'])
+        names = []
+        for path in modules:
+            source = (main.parent / path).resolve()
+            names.extend(re.findall(
+                r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+                source.read_text(),
+            ))
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agent-mcp'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agent-mcp'],
+        )
+
     def test_agent_inventory_matches_linux_source(self):
         root = Path(__file__).resolve().parents[3]
         tests = root / 'crates/agents/tests/agents'
@@ -187,9 +207,9 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 743))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '209a9f30b8169d9ce545b9b1b0022f57c9eea51ddaa0d1ad07b0d2f4f65ff773')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 742))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 745))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '1b987c29608ae196992e85a987482e1bd1e1c602b37b768a984dfe4277220f3b')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 744))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))

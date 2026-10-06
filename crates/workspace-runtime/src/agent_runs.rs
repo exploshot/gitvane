@@ -29,11 +29,13 @@ use shared_types::agent_runtime::{
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
-use shared_types::agent_tooling::{AgentRole, RoleToolTemplate, RunToolGrant};
+use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
-use shared_types::repository_configuration::{ResolutionContext, resolve_configuration};
+use shared_types::repository_configuration::{
+    EffectiveConfiguration, ResolutionContext, resolve_configuration,
+};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::ErrorKind;
@@ -62,6 +64,31 @@ const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+pub fn validate_active_server_definitions(
+    effective: &EffectiveConfiguration,
+    activations: &[McpServerActivation],
+    repository_path: &Path,
+) -> Result<()> {
+    for activation in activations.iter().filter(|activation| activation.active()) {
+        let definition = effective
+            .mcp_servers
+            .iter()
+            .find(|server| server.id == activation.server_id())
+            .ok_or_else(|| Error::AgentTooling {
+                reason: AgentToolingRejection::ServerActivationRejected,
+            })?;
+        let digest = definition.definition_digest(repository_path).map_err(|_| {
+            Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected }
+        })?;
+        if digest != activation.definition_digest() {
+            return Err(Error::AgentTooling {
+                reason: AgentToolingRejection::ServerActivationRejected,
+            });
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunProvenance {
@@ -369,6 +396,15 @@ impl RunServices {
         let required = request.required_isolation;
         let path = PathBuf::from(&request.repository_path);
         let admission = self.scope.admit(&path)?;
+        let request = AgentRunRequest::new(
+            request.run_id,
+            admission.canonical().to_str().ok_or_else(persistence)?.to_owned(),
+            request.kind,
+            request.task_ref,
+            required,
+            request.input,
+        )?;
+        let path = admission.canonical().to_path_buf();
         let common = admission.common().to_path_buf();
         let repository_id = repository_id(admission.common())?;
         let scope = Arc::clone(&self.scope);
@@ -404,6 +440,7 @@ impl RunServices {
                         created_at_ms: now,
                         updated_at_ms: now,
                     },
+                    source_worktree_path: Some(request.repository_path.clone()),
                     task_ref: request.task_ref.clone(),
                     input: Some(request.input.clone()),
                     worktree_admin_identity: None,
@@ -491,10 +528,64 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
+        if self.awaiting_tool_approval(&run).await? {
+            return Ok(run);
+        }
         match self.dispatch(run.clone(), launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
             other => other,
         }
+    }
+
+    async fn awaiting_tool_approval(&self, run: &AgentRun) -> Result<bool> {
+        let repository_identity =
+            repository_identity_from_directory(Path::new(&run.repository_id))?;
+        let activations =
+            list_server_activations(self.store.as_ref(), repository_identity.as_str()).await?;
+        if !activations.iter().any(|activation| activation.active()) {
+            return Ok(false);
+        }
+        let record = self.store.get_agent_run(run.run_id).await?;
+        let path = PathBuf::from(record.source_worktree_path.ok_or_else(persistence)?);
+        let admission = self.scope.admit(&path)?;
+        if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() }));
+        }
+        let path_text = path.to_str().ok_or_else(persistence)?;
+        let worktree = list_worktrees(path_text)?
+            .into_iter()
+            .find(|worktree| worktree.path == path_text)
+            .ok_or_else(|| {
+                run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
+            })?;
+        let layers =
+            self.store.list_repository_configurations(repository_identity.as_str()).await?;
+        let worktree_identity = repository_identity_from_directory(&path)?;
+        let effective = resolve_configuration(
+            &layers,
+            &ResolutionContext {
+                branch_name: worktree.branch_name,
+                worktree_identity: Some(worktree_identity.as_str().to_owned()),
+            },
+        )
+        .map_err(|_| Error::AgentTooling {
+            reason: AgentToolingRejection::ServerActivationRejected,
+        })?;
+        let configuration_digest = effective_configuration_digest(&effective)?;
+        let approvals = matching_tool_approvals(
+            self.store.as_ref(),
+            run.run_id,
+            repository_identity.as_str(),
+            &configuration_digest,
+        )
+        .await?;
+        let template = RoleToolTemplate::new(match run.kind {
+            RunKind::Author => AgentRole::Author,
+            RunKind::Reviewer => AgentRole::Reviewer,
+            RunKind::Conflict => AgentRole::Conflict,
+            RunKind::LocalTask => return Ok(false),
+        });
+        Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
     }
 
     async fn dispatch(
@@ -504,12 +595,14 @@ impl RunServices {
     ) -> Result<AgentRun> {
         self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
-        let path =
-            self.scope.admitted_worktree_for_common_directory(Path::new(&run.repository_id))?;
+        let record = self.store.get_agent_run(run_id).await?;
+        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = Arc::new(self.scope.admit(&path)?);
+        if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        }
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
-        let record = self.store.get_agent_run(run_id).await?;
         #[cfg(feature = "test-support")]
         if run.required_isolation == IsolationClass::DirectProcess
             && (run.kind != RunKind::LocalTask
@@ -679,6 +772,7 @@ impl RunServices {
         run_kind: RunKind,
         repository_identity: &str,
         repository_path: &str,
+        run_worktree_path: &Path,
         fence: u64,
         max_runtime: std::time::Duration,
     ) -> Result<Option<GuestMcpAdmission>> {
@@ -714,13 +808,7 @@ impl RunServices {
         .map_err(|_| Error::AgentTooling {
             reason: AgentToolingRejection::ServerActivationRejected,
         })?;
-        if activations.iter().any(|activation| {
-            !effective.mcp_servers.iter().any(|server| server.id == activation.server_id())
-        }) {
-            return Err(Error::AgentTooling {
-                reason: AgentToolingRejection::ServerActivationRejected,
-            });
-        }
+        validate_active_server_definitions(&effective, &activations, run_worktree_path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
         let mut approved_tools = matching_tool_approvals(
             self.store.as_ref(),
@@ -743,6 +831,29 @@ impl RunServices {
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
         Ok(Some(GuestMcpAdmission { effective, activations, grant }))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn guest_mcp_admission_for_test(
+        &self,
+        run_id: AgentRunId,
+        run_kind: RunKind,
+        repository_identity: &str,
+        source_path: &str,
+        run_worktree_path: &Path,
+        fence: u64,
+        max_runtime: std::time::Duration,
+    ) -> Result<Option<GuestMcpAdmission>> {
+        self.guest_mcp_admission(
+            run_id,
+            run_kind,
+            repository_identity,
+            source_path,
+            run_worktree_path,
+            fence,
+            max_runtime,
+        )
+        .await
     }
 
     async fn start_prepared(
@@ -815,6 +926,7 @@ impl RunServices {
                 prepared.run.kind,
                 repository_identity.as_str(),
                 &repository_path,
+                &identity.canonical_path,
                 permit.grant().record().fence().get(),
                 launch.limits.max_runtime,
             )
@@ -1086,10 +1198,13 @@ impl RunServices {
         if self.owner_live(&record)? {
             return Err(self.owner_conflict(&record)?);
         }
-        let path = self
-            .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = Arc::new(self.scope.admit(&path)?);
+        if admission.common() != Path::new(&record.run.repository_id)
+            || admission.canonical() != path
+        {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        }
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
@@ -1894,6 +2009,7 @@ fn existing_run(
                 || record.task_ref != request.task_ref
                 || record.input.as_ref() != Some(&request.input)
                 || record.run.required_isolation != request.required_isolation
+                || record.source_worktree_path.as_deref() != Some(request.repository_path.as_str())
             {
                 return Err(run_error(AgentRunError::InvalidRequest));
             }

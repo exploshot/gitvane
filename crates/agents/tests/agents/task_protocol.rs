@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, encode_request, supported_executable};
 use agents::{
@@ -20,6 +20,8 @@ const TEST_ARGUMENTS: [&str; 2] = ["-c", "$(touch /tmp/should-not-run); 'literal
 const TEST_ENVIRONMENT: [(&str, &str); 2] = [("LANG", "C"), ("TASK_FLAG", "a=b")];
 const REQUEST_PREFIX_BYTES: usize = 4;
 const REQUEST_HEADER_BYTES: usize = 17;
+const TIMEOUT_FRAME: [u8; 1] = [5];
+const PARTIAL_OUTPUT_FRAME: [u8; 5] = [0, 0, 0, 2, 1];
 
 fn task(program: &str, runtime: Duration, updates: usize) -> GuestTask {
     let profile = WorkerProcessProfile::new(
@@ -173,5 +175,48 @@ fn completion_decoder_enforces_output_updates_and_keeps_terminal() {
     assert!(matches!(
         terminal.decode_event(&[3, 0, 0, 0, 12, 0]),
         Ok((SessionEvent::Exited { outcome: GuestExit::Code { code: 12 }, .. }, false))
+    ));
+}
+
+#[test]
+fn timeout_terminal_decodes_as_typed_timeout() {
+    let mut protocol = GuestTaskProtocol::new();
+    assert!(matches!(
+        protocol.decode_event(&TIMEOUT_FRAME),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+}
+
+#[test]
+fn terminal_eof_after_deadline_maps_to_timeout() {
+    let mut before = GuestTaskProtocol::new();
+    let mut early_eof = std::io::Cursor::new(Vec::<u8>::new());
+    assert!(matches!(
+        before.next(&mut early_eof, Instant::now() + TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+    let mut after = GuestTaskProtocol::new();
+    let mut late_eof = std::io::Cursor::new(Vec::<u8>::new());
+    assert!(matches!(
+        after.next(&mut late_eof, Instant::now() - TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+    let mut partial = GuestTaskProtocol::new();
+    let mut partial_frame = std::io::Cursor::new(PARTIAL_OUTPUT_FRAME);
+    assert!(matches!(
+        partial.next(&mut partial_frame, Instant::now() - TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
     ));
 }

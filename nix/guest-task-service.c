@@ -30,6 +30,10 @@
 #define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
+#define OUTPUT_FRAME_DRAIN_MS 1000
+#define TRUNCATION_FRAME_DRAIN_MS 1000
+#define TERMINAL_FRAME_DRAIN_MS 1000
+#define TIMEOUT_FRAME_KIND 5
 #define MILLISECONDS_PER_SECOND 1000
 #define NANOSECONDS_PER_MILLISECOND 1000000
 #define FRAME_TIMEOUT 1
@@ -123,6 +127,12 @@ static int send_frame(int fd, const void *payload, uint32_t length,
         return -1;
     }
     return 0;
+}
+
+static int send_timeout_frame(int channel, uint64_t deadline_ms)
+{
+    uint8_t timeout[1] = { TIMEOUT_FRAME_KIND };
+    return send_frame(channel, timeout, sizeof(timeout), deadline_ms);
 }
 
 static int valid_environment(const char *value)
@@ -356,25 +366,28 @@ static int execute(int channel, const struct task *task)
     int input_open = 1, standard_open = 1, error_open = 1, status = 0, exited = 0;
     int timed_out = 0;
     uint64_t deadline_ms = started_ms + task->runtime_ms;
+    uint64_t output_deadline_ms = deadline_ms + OUTPUT_FRAME_DRAIN_MS;
+    uint64_t truncation_deadline_ms = output_deadline_ms + TRUNCATION_FRAME_DRAIN_MS;
+    uint64_t terminal_deadline_ms = truncation_deadline_ms + TERMINAL_FRAME_DRAIN_MS;
     while (!exited || standard_open || error_open) {
-        int wait_ms = POLL_INTERVAL_MS;
-        if (!exited && !timed_out) {
-            uint64_t now_ms;
-            if (monotonic_ms(&now_ms) != 0) { return -1; }
-            uint64_t elapsed_ms = now_ms - started_ms;
-            if (elapsed_ms >= task->runtime_ms) {
-                timed_out = 1;
-                break;
-            } else if (task->runtime_ms - elapsed_ms < (uint64_t)wait_ms) {
-                wait_ms = (int)(task->runtime_ms - elapsed_ms);
-            }
-        }
         if (!exited) {
             pid_t result = waitpid(child, &status, WNOHANG);
             if (result == child) {
                 exited = 1;
             } else if (result < 0 && errno != EINTR) {
                 return -1;
+            }
+        }
+        int wait_ms = POLL_INTERVAL_MS;
+        {
+            uint64_t now_ms;
+            if (monotonic_ms(&now_ms) != 0) { return -1; }
+            uint64_t active_deadline_ms = exited ? output_deadline_ms : deadline_ms;
+            if (now_ms >= active_deadline_ms) {
+                timed_out = 1;
+                break;
+            } else if (active_deadline_ms - now_ms < (uint64_t)wait_ms) {
+                wait_ms = (int)(active_deadline_ms - now_ms);
             }
         }
         if (exited && input_open) {
@@ -406,14 +419,14 @@ static int execute(int channel, const struct task *task)
         }
         if (standard_open && streams[1].revents & (POLLIN | POLLHUP)) {
             int result = output(channel, 1, standard[0], &sent, &frames,
-                frame_limit, &dropped, deadline_ms);
+                frame_limit, &dropped, output_deadline_ms);
             if (result == OUTPUT_TIMEOUT) { timed_out = 1; break; }
             if (result < 0) { return -1; }
             if (result == 0) { close(standard[0]); standard_open = 0; }
         }
         if (error_open && streams[2].revents & (POLLIN | POLLHUP)) {
             int result = output(channel, 2, error[0], &sent, &frames,
-                frame_limit, &dropped, deadline_ms);
+                frame_limit, &dropped, output_deadline_ms);
             if (result == OUTPUT_TIMEOUT) { timed_out = 1; break; }
             if (result < 0) { return -1; }
             if (result == 0) { close(error[0]); error_open = 0; }
@@ -427,18 +440,21 @@ static int execute(int channel, const struct task *task)
         if (input_open) { close(input[1]); }
         if (standard_open) { close(standard[0]); }
         if (error_open) { close(error[0]); }
-        if (getpgid(child) == child
-            && kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
-        if (kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
+        if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
+        if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
-        return -1;
+        return send_timeout_frame(channel, terminal_deadline_ms);
     }
     if (dropped > 0) {
         uint8_t truncated[9] = { 4 };
         for (size_t index = 0; index < 8; index++) {
             truncated[index + 1] = (uint8_t)(dropped >> (56 - index * 8));
         }
-        if (send_frame(channel, truncated, sizeof(truncated), deadline_ms) != 0) {
+        int result = send_frame(channel, truncated, sizeof(truncated), truncation_deadline_ms);
+        if (result == FRAME_TIMEOUT) {
+            return send_timeout_frame(channel, terminal_deadline_ms);
+        }
+        if (result != 0) {
             return -1;
         }
     }
@@ -446,7 +462,7 @@ static int execute(int channel, const struct task *task)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     put32(terminal + 1, (uint32_t)code);
-    return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
+    return send_frame(channel, terminal, sizeof(terminal), terminal_deadline_ms);
 }
 
 int main(void)

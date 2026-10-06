@@ -1,5 +1,6 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
@@ -23,10 +24,12 @@ const STDOUT_KIND: u8 = 1;
 const STDERR_KIND: u8 = 2;
 const EXIT_KIND: u8 = 3;
 const TRUNCATED_KIND: u8 = 4;
+const TIMEOUT_KIND: u8 = 5;
 const TRUNCATED_BYTES: usize = 9;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
+pub const FRAME_DRAIN: Duration = Duration::from_millis(3000);
 
 #[derive(Deserialize)]
 struct GuestCommand {
@@ -63,7 +66,7 @@ impl GuestTaskProtocol {
     }
 
     pub fn acknowledge(&mut self, stream: &mut impl Read) -> Result<()> {
-        let reply = read_frame(stream, ACKNOWLEDGEMENT.len())
+        let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), None)
             .map_err(|_| invalid(MicroVmStage::Handshake))?;
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
@@ -71,8 +74,12 @@ impl GuestTaskProtocol {
         Ok(())
     }
 
-    pub fn next(&mut self, stream: &mut impl Read) -> Result<(SessionEvent, bool)> {
-        let frame = read_event_frame(stream)?;
+    pub fn next(
+        &mut self,
+        stream: &mut impl Read,
+        deadline: Instant,
+    ) -> Result<(SessionEvent, bool)> {
+        let frame = read_event_frame(stream, deadline)?;
         self.decode_event(&frame)
     }
 
@@ -130,6 +137,7 @@ impl GuestTaskProtocol {
                     false,
                 ))
             }
+            TIMEOUT_KIND if frame.len() == 1 => Err(timeout()),
             _ => Err(invalid(MicroVmStage::Stream)),
         }
     }
@@ -250,8 +258,8 @@ pub fn write_request(stream: &mut impl Write, task: &GuestTask) -> Result<()> {
     stream.write_all(&encode_request(task)?).map_err(|_| invalid(MicroVmStage::Stream))
 }
 
-pub fn read_event_frame(stream: &mut impl Read) -> Result<Vec<u8>> {
-    read_frame(stream, MAX_REPLY_BYTES)
+pub fn read_event_frame(stream: &mut impl Read, deadline: Instant) -> Result<Vec<u8>> {
+    read_frame(stream, MAX_REPLY_BYTES, Some(deadline))
 }
 
 fn append_field(body: &mut Vec<u8>, value: &[u8]) -> Result<()> {
@@ -264,33 +272,57 @@ fn append_field(body: &mut Vec<u8>, value: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn read_frame(stream: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
+fn read_frame(stream: &mut impl Read, limit: usize, deadline: Option<Instant>) -> Result<Vec<u8>> {
     let mut prefix = [0; PREFIX_BYTES];
-    read_exact_retry(stream, &mut prefix)?;
+    read_exact_retry(stream, &mut prefix, deadline)?;
     let length =
         usize::try_from(u32::from_be_bytes(prefix)).map_err(|_| invalid(MicroVmStage::Stream))?;
     if length == 0 || length > limit {
         return Err(invalid(MicroVmStage::Stream));
     }
     let mut body = vec![0; length];
-    read_exact_retry(stream, &mut body)?;
+    read_exact_retry(stream, &mut body, deadline)?;
     Ok(body)
 }
 
-fn read_exact_retry(stream: &mut impl Read, mut bytes: &mut [u8]) -> Result<()> {
+fn read_exact_retry(
+    stream: &mut impl Read,
+    mut bytes: &mut [u8],
+    deadline: Option<Instant>,
+) -> Result<()> {
     while !bytes.is_empty() {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(timeout());
+        }
         match stream.read(bytes) {
-            Ok(0) => return Err(invalid(MicroVmStage::Stream)),
+            Ok(0) => return Err(eof_error(deadline)),
             Ok(count) => bytes = &mut bytes[count..],
             Err(error)
                 if matches!(
                     error.kind(),
                     ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock
-                ) => {}
+                ) =>
+            {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    return Err(timeout());
+                }
+            }
             Err(_) => return Err(invalid(MicroVmStage::Stream)),
         }
     }
     Ok(())
+}
+
+fn eof_error(deadline: Option<Instant>) -> Error {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        timeout()
+    } else {
+        invalid(MicroVmStage::Stream)
+    }
+}
+
+fn timeout() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Stream, reason: MicroVmRefusal::GuestTaskTimedOut }
 }
 
 fn unsupported() -> Error {

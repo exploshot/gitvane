@@ -200,10 +200,14 @@ impl ContainedWorkerSession for NativeWorkerSession {
             let id = self.id.clone();
             let state = Arc::clone(&self.state);
             let output_updates = task.limits().output_updates;
+            let deadline =
+                std::time::Instant::now() + task.limits().max_runtime + task_protocol::FRAME_DRAIN;
             let (sender, receiver) = mpsc::channel(EVENT_QUEUE_CAPACITY);
             let _reader = std::thread::Builder::new()
                 .name(TASK_READER_NAME.to_owned())
-                .spawn(move || read_worker_events(stream, state, id, output_updates, sender))
+                .spawn(move || {
+                    read_worker_events(stream, state, id, output_updates, deadline, sender)
+                })
                 .map_err(|_| failed(MicroVmStage::Stream, &self.id))?;
             self.events = Some(receiver);
             Ok(())
@@ -242,6 +246,7 @@ fn read_worker_events(
     state: Arc<Mutex<WorkerVmState>>,
     id: MicroVmSessionId,
     output_updates: usize,
+    deadline: std::time::Instant,
     sender: mpsc::Sender<Result<SessionEvent>>,
 ) {
     let mut protocol = match GuestTaskProtocol::with_output_updates(output_updates) {
@@ -252,11 +257,7 @@ fn read_worker_events(
         }
     };
     forward_worker_events(
-        || {
-            let frame = lock(&stream, &id)
-                .and_then(|mut stream| task_protocol::read_event_frame(&mut *stream))?;
-            protocol.decode_event(&frame)
-        },
+        || lock(&stream, &id).and_then(|mut stream| protocol.next(&mut *stream, deadline)),
         || {
             lock(&state, &id)?.guest_residue = true;
             Ok(())

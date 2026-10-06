@@ -751,7 +751,7 @@ fn overlap_with_worktrees(
         .get_or_init(|| Mutex::new(workspace_runtime::overlap::OverlapIndex::default()))
         .lock()
         .map_err(|_| Error::Ipc { detail: OVERLAP_INDEX_UNAVAILABLE.to_owned() })?;
-    index.evaluate(path, worktrees, stacks)
+    index.assess_overlaps(path, worktrees, stacks)
 }
 
 #[tauri::command]

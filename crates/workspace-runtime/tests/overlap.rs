@@ -119,8 +119,8 @@ fn sibling_overlap_is_once_per_pair_and_generation() {
     assert_eq!(selected.len(), 2);
     let mut index = OverlapIndex::default();
     let stacks = [stack(&[("left", "main"), ("right", "main")])];
-    let first = index.evaluate(fixture.main.to_str().unwrap(), &selected, &stacks).unwrap();
-    let second = index.evaluate(fixture.main.to_str().unwrap(), &selected, &stacks).unwrap();
+    let first = index.assess_overlaps(fixture.main.to_str().unwrap(), &selected, &stacks).unwrap();
+    let second = index.assess_overlaps(fixture.main.to_str().unwrap(), &selected, &stacks).unwrap();
     assert_eq!(first.overlaps.len(), 1);
     assert!(!first.generation.is_empty());
     assert_eq!(first, second);
@@ -139,8 +139,9 @@ fn insertion_after_second_line_does_not_overlap_second_line_edit() {
         .filter(|record| record.branch_name.as_deref() != Some("join"))
         .collect();
     assert_eq!(selected.len(), 2);
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert!(report.overlaps.is_empty());
 }
 
@@ -155,8 +156,9 @@ fn insertion_overlaps_edit_across_both_anchor_sides() {
         .filter(|record| record.branch_name.as_deref() != Some("join"))
         .collect();
     assert_eq!(selected.len(), 2);
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert_eq!(report.overlaps.len(), 1);
 }
 
@@ -171,8 +173,9 @@ fn insertions_at_the_same_anchor_overlap() {
         .filter(|record| record.branch_name.as_deref() != Some("join"))
         .collect();
     assert_eq!(selected.len(), 2);
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert_eq!(report.overlaps.len(), 1);
 }
 
@@ -188,7 +191,7 @@ fn nonintersecting_lines_produce_no_overlap() {
         .collect();
     assert_eq!(selected.len(), 2);
     let report = OverlapIndex::default()
-        .evaluate(
+        .assess_overlaps(
             fixture.main.to_str().unwrap(),
             &selected,
             &[stack(&[("left", "main"), ("right", "main")])],
@@ -208,8 +211,9 @@ fn edits_with_shared_hunk_context_do_not_overlap() {
         .filter(|record| record.branch_name.as_deref() != Some("join"))
         .collect();
     assert_eq!(selected.len(), 2);
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert!(report.overlaps.is_empty());
 }
 
@@ -244,8 +248,9 @@ fn pairwise_merge_base_excludes_commits_shared_by_two_of_three_worktrees() {
     fixture.edit("right", SHARED_RIGHT);
     let selected = fixture.worktrees();
     assert_eq!(selected.len(), BRANCHES.len());
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert!(report.overlaps.is_empty());
 }
 
@@ -260,8 +265,9 @@ fn insertion_above_shared_edit_intersects_in_base_coordinates() {
         .filter(|record| record.branch_name.as_deref() != Some("join"))
         .collect();
     assert_eq!(selected.len(), 2);
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert_eq!(report.overlaps.len(), 1);
     assert!(report.overlaps[0].left_ranges.iter().any(|range| range.start <= 2 && range.end > 2));
     assert!(report.overlaps[0].right_ranges.iter().any(|range| range.start <= 2 && range.end > 2));
@@ -284,8 +290,9 @@ fn rename_matches_peer_editing_the_original_path() {
         .filter(|record| record.branch_name.as_deref() != Some("join"))
         .collect();
     assert_eq!(selected.len(), 2);
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert_eq!(report.overlaps.len(), 1);
     assert_eq!(report.overlaps[0].path, FILE);
     assert!(report.overlaps[0].whole_file);
@@ -300,7 +307,7 @@ fn parent_child_and_join_edges_cover_both_parents() {
     let selected = fixture.worktrees();
     assert_eq!(selected.len(), 3);
     let report = OverlapIndex::default()
-        .evaluate(
+        .assess_overlaps(
             fixture.main.to_str().unwrap(),
             &selected,
             &[stack(&[("left", "main"), ("right", "left"), ("join", "left"), ("join", "right")])],
@@ -337,7 +344,7 @@ fn vanished_worktree_is_unavailable_while_other_pair_is_evaluated() {
     let vanished = fixture.paths.iter().find(|path| path.file_name().unwrap() == "join").unwrap();
     std::fs::remove_dir_all(vanished).unwrap();
     let report = OverlapIndex::default()
-        .evaluate(
+        .assess_overlaps(
             fixture.main.to_str().unwrap(),
             &selected,
             &[stack(&[("left", "main"), ("right", "main"), ("join", "left"), ("join", "right")])],
@@ -357,8 +364,9 @@ fn existing_worktree_that_cannot_open_is_unavailable_without_losing_other_pair()
     assert_eq!(selected.len(), 3);
     let broken = fixture.paths.iter().find(|path| path.file_name().unwrap() == "join").unwrap();
     std::fs::write(broken.join(".git"), "invalid git directory\n").unwrap();
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert_eq!(report.unavailable.len(), 1);
     assert_eq!(report.unavailable[0].owner, broken.to_str().unwrap());
     assert_eq!(report.overlaps.len(), 1);
@@ -376,8 +384,9 @@ fn three_worktree_index_reports_one_bounded_entry_per_owner() {
     for index in 0..=git_engine::MAX_OVERLAP_FILES {
         std::fs::write(owner.join(format!("z-added-{index}.txt")), "new\n").unwrap();
     }
-    let report =
-        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    let report = OverlapIndex::default()
+        .assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[])
+        .unwrap();
     assert_eq!(report.overlaps.len(), 3);
     assert_eq!(report.truncated.len(), 1);
     assert_eq!(report.truncated[0].owner, owner.to_str().unwrap());
@@ -390,6 +399,7 @@ fn unregistered_worktree_outside_repository_is_refused() {
     let mut selected = fixture.worktrees();
     assert_eq!(selected.len(), 3);
     selected[0].path = fixture._directory.path().join("outside").to_str().unwrap().to_owned();
-    let result = OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]);
+    let result =
+        OverlapIndex::default().assess_overlaps(fixture.main.to_str().unwrap(), &selected, &[]);
     assert!(matches!(result, Err(Error::Validation { .. })));
 }

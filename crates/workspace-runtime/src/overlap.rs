@@ -20,7 +20,7 @@ pub struct OverlapIndex {
 }
 
 impl OverlapIndex {
-    pub fn evaluate(
+    pub fn assess_overlaps(
         &mut self,
         repo_path: &str,
         worktrees: &[Worktree],

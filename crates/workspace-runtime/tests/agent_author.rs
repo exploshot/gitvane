@@ -57,7 +57,11 @@ impl FakeGit {
 }
 
 impl AuthorGit for FakeGit {
-    fn open(&self, _repo_path: &str, _id: &LocalPullRequestId) -> Result<LocalPullRequest> {
+    fn open_author_pull_request(
+        &self,
+        _repo_path: &str,
+        _id: &LocalPullRequestId,
+    ) -> Result<LocalPullRequest> {
         Ok(self.pull_request.clone())
     }
 
@@ -79,7 +83,7 @@ impl AuthorGit for FakeGit {
         Ok(NEXT_REVISION.to_owned())
     }
 
-    fn position(
+    fn position_author_worktree(
         &self,
         _repo_path: &str,
         _identity: &AgentWorktreeIdentity,
@@ -103,7 +107,7 @@ impl AuthorGit for FakeGit {
         Ok(CreateLocalPullRequestOutcome::Created(value))
     }
 
-    fn advance(
+    fn advance_author_pull_request(
         &self,
         _repo_path: &str,
         request: &AdvanceLocalPullRequestHeadRequest,

@@ -25,7 +25,7 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
     LocalReviewer, accept_local_agent_suggestion, admission_unavailability,
-    list_local_agent_reviews, parse_review_output, settle_local_agent_suggestion,
+    list_admitted_local_agent_reviews, parse_review_output, settle_admitted_local_agent_suggestion,
     start_local_agent_review,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -165,13 +165,13 @@ async fn accepting_one_suggestion_carries_another_to_the_new_revision() {
     assert_eq!(report.suggestions.len(), 2);
     let first = settlement(&record.revision_oid, &report.suggestions[0].id, true);
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &first).await.expect("first"),
+        settle_admitted_local_agent_suggestion(&store, &path, &first).await.expect("first"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let reopened =
         open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id")).expect("PR");
     let OpenLocalPullRequestOutcome::Found(reopened) = reopened else { panic!("PR missing") };
-    let listed = list_local_agent_reviews(&store, &path, ID).await.expect("list");
+    let listed = list_admitted_local_agent_reviews(&store, &path, ID).await.expect("list");
     let LocalAgentReviewListOutcome::Available { reports } = listed else {
         panic!("reports unavailable")
     };
@@ -180,12 +180,14 @@ async fn accepting_one_suggestion_carries_another_to_the_new_revision() {
     assert_eq!(reports[0].suggestions[1].source_revision_oid.as_str(), reopened.revision_oid);
     assert!(matches!(&reports[0].suggestions[1].state, LocalAgentSuggestionState::Pending));
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &first).await.expect("idempotent first"),
+        settle_admitted_local_agent_suggestion(&store, &path, &first)
+            .await
+            .expect("idempotent first"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let second = settlement(&reopened.revision_oid, &report.suggestions[1].id, true);
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &second).await.expect("second"),
+        settle_admitted_local_agent_suggestion(&store, &path, &second).await.expect("second"),
         LocalAgentSuggestionOutcome::Accepted
     ));
 }
@@ -215,7 +217,7 @@ async fn retry_reconciles_a_thread_created_before_sql_settlement() {
     ));
     let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
+        settle_admitted_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let saved = store::get_local_agent_suggestion(
@@ -279,13 +281,13 @@ async fn retry_carries_pending_anchor_when_head_changes_elsewhere() {
     assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
     let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
+        settle_admitted_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let current =
         open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id")).expect("PR");
     let OpenLocalPullRequestOutcome::Found(current) = current else { panic!("PR missing") };
-    let listed = list_local_agent_reviews(&store, &path, ID).await.expect("list");
+    let listed = list_admitted_local_agent_reviews(&store, &path, ID).await.expect("list");
     let LocalAgentReviewListOutcome::Available { reports } = listed else {
         panic!("reports unavailable")
     };
@@ -340,10 +342,10 @@ async fn retry_marks_only_changed_pending_anchor_stale() {
     assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
     let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
+        settle_admitted_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
         LocalAgentSuggestionOutcome::Accepted
     ));
-    let listed = list_local_agent_reviews(&store, &path, ID).await.expect("list");
+    let listed = list_admitted_local_agent_reviews(&store, &path, ID).await.expect("list");
     let LocalAgentReviewListOutcome::Available { reports } = listed else {
         panic!("reports unavailable")
     };
@@ -378,13 +380,13 @@ async fn rejection_requires_the_pinned_pr_to_exist_at_the_expected_revision() {
         LocalAgentSuggestionOutcome::Accepted
     ));
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &request).await.expect("stale"),
+        settle_admitted_local_agent_suggestion(&store, &path, &request).await.expect("stale"),
         LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::RevisionChanged)
     ));
     let repository = Repository::open(&path).expect("repository");
     repository.find_reference("refs/local-prs/review-1").expect("ref").delete().expect("delete");
     assert!(matches!(
-        settle_local_agent_suggestion(&store, &path, &request).await.expect("deleted"),
+        settle_admitted_local_agent_suggestion(&store, &path, &request).await.expect("deleted"),
         LocalAgentSuggestionOutcome::Unavailable(
             LocalAgentReviewAvailability::PullRequestUnavailable
         )
@@ -440,7 +442,7 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
     }
     assert_eq!(report.suggestions.len(), 1);
     assert!(matches!(&report.suggestions[0].state, LocalAgentSuggestionState::Pending));
-    let saved = list_local_agent_reviews(&store, &path, ID).await.expect("saved reviews");
+    let saved = list_admitted_local_agent_reviews(&store, &path, ID).await.expect("saved reviews");
     let LocalAgentReviewListOutcome::Available { reports: saved } = saved else {
         panic!("saved review unavailable")
     };
@@ -490,8 +492,9 @@ async fn missing_local_pull_request_returns_typed_unavailable_review_list() {
     let (_directory, path, _) = fixture();
     let data_directory = tempfile::tempdir().expect("data directory");
     let store = store::open_app_sql_store(data_directory.path()).expect("store");
-    let outcome =
-        list_local_agent_reviews(&store, &path, "missing-review").await.expect("review list");
+    let outcome = list_admitted_local_agent_reviews(&store, &path, "missing-review")
+        .await
+        .expect("review list");
     assert!(matches!(
         outcome,
         LocalAgentReviewListOutcome::Unavailable(

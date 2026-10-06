@@ -368,7 +368,7 @@ pub async fn start_local_agent_review(
     Ok(LocalAgentReviewOutcome::Available(report))
 }
 
-pub async fn list_local_agent_reviews(
+pub async fn list_admitted_local_agent_reviews(
     store: &store::SqlStore,
     repository_path: &str,
     local_pull_request_id: &str,
@@ -605,7 +605,7 @@ async fn carry_pending_suggestions(
     .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)
 }
 
-pub async fn settle_local_agent_suggestion(
+pub async fn settle_admitted_local_agent_suggestion(
     store: &store::SqlStore,
     repository_path: &str,
     request: &SettleLocalAgentSuggestionRequest,

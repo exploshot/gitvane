@@ -10,7 +10,11 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::local_agent_review;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
+use crate::ipc::dispatch::{
+    GitOperationKind, run_custom_repository_mutation, run_repository_operation,
+    run_repository_workdir_operation,
+};
+use gitvane_core::stack_journal::block_on;
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 static SUGGESTION_SETTLEMENT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -54,6 +58,14 @@ pub async fn start_local_agent_review(
     services: State<'_, Arc<RunServices>>,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<LocalAgentReviewOutcome, IpcError> {
+    if let Err(error) =
+        run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
+            .await
+    {
+        return Ok(LocalAgentReviewOutcome::Unavailable(classify_local_agent_review_admission(
+            error,
+        )?));
+    }
     let path = match admitted_path(request.repository_path.clone()).await? {
         Ok(path) => path,
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
@@ -79,21 +91,37 @@ pub async fn list_local_agent_reviews(
     request: ListLocalAgentReviewsRequest,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<LocalAgentReviewListOutcome, IpcError> {
+    if let Err(error) =
+        run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
+            .await
+    {
+        return Ok(LocalAgentReviewListOutcome::Unavailable(
+            classify_local_agent_review_admission(error)?,
+        ));
+    }
     let path = match admitted_path(request.repository_path).await? {
         Ok(path) => path,
         Err(reason) => return Ok(LocalAgentReviewListOutcome::Unavailable(reason)),
     };
-    match local_agent_review::list_local_agent_reviews(
-        store.inner().as_ref(),
-        &path,
-        request.local_pull_request_id.as_str(),
-    )
+    let repository_path = path.clone();
+    let local_pull_request_id = request.local_pull_request_id;
+    let store = Arc::clone(store.inner());
+    match run_repository_operation(path, GitOperationKind::Read, move || {
+        block_on(local_agent_review::list_admitted_local_agent_reviews(
+            store.as_ref(),
+            &repository_path,
+            &local_pull_request_id,
+        ))
+    })
     .await
     {
         Ok(outcome) => Ok(outcome),
-        Err(_) => Ok(LocalAgentReviewListOutcome::Unavailable(
-            LocalAgentReviewAvailability::StorageUnavailable,
-        )),
+        Err(error) => match classify_local_agent_review_admission(error) {
+            Ok(reason) => Ok(LocalAgentReviewListOutcome::Unavailable(reason)),
+            Err(_) => Ok(LocalAgentReviewListOutcome::Unavailable(
+                LocalAgentReviewAvailability::StorageUnavailable,
+            )),
+        },
     }
 }
 
@@ -104,10 +132,36 @@ pub async fn settle_local_agent_suggestion(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<LocalAgentSuggestionOutcome, IpcError> {
     let _settlement = SUGGESTION_SETTLEMENT.lock().await;
+    if let Err(error) =
+        run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
+            .await
+    {
+        return Ok(LocalAgentSuggestionOutcome::Unavailable(
+            classify_local_agent_review_admission(error)?,
+        ));
+    }
     let path = match admitted_path(request.repository_path.clone()).await? {
         Ok(path) => path,
         Err(reason) => return Ok(LocalAgentSuggestionOutcome::Unavailable(reason)),
     };
-    Ok(local_agent_review::settle_local_agent_suggestion(store.inner().as_ref(), &path, &request)
-        .await?)
+    let repository_path = path.clone();
+    let store = Arc::clone(store.inner());
+    match run_custom_repository_mutation(path, move |_, checkpoint| {
+        checkpoint()?;
+        let outcome = block_on(local_agent_review::settle_admitted_local_agent_suggestion(
+            store.as_ref(),
+            &repository_path,
+            &request,
+        ))?;
+        checkpoint()?;
+        Ok(outcome)
+    })
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => match classify_local_agent_review_admission(error) {
+            Ok(reason) => Ok(LocalAgentSuggestionOutcome::Unavailable(reason)),
+            Err(error) => Err(error),
+        },
+    }
 }

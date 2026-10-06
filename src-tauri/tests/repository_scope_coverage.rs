@@ -494,21 +494,24 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 103] = [
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::head"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "prepare_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "author_artifact"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "use"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "pinned_pull_request"),
-    ("../crates/workspace-runtime/src/local_agent_review.rs", "list_local_agent_reviews"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "list_admitted_local_agent_reviews"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "current_pull_request"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "existing_suggestion_thread"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "carry_pending_suggestions"),
-    ("../crates/workspace-runtime/src/local_agent_review.rs", "settle_local_agent_suggestion"),
+    (
+        "../crates/workspace-runtime/src/local_agent_review.rs",
+        "settle_admitted_local_agent_suggestion",
+    ),
     // see NGG-285
     ("../crates/workspace-runtime/src/credential_settlement.rs", "use"),
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -652,6 +655,61 @@ fn local_agent_review_commands_admit_payload_repository_paths() {
         assert!(SCOPED_TARGET_PAYLOAD_COMMANDS.contains(&command));
         let (_, block) = universe.commands.get(command).expect("registered local review command");
         assert!(EngineScan::of_block(block).calls.contains("admitted_path"));
+    }
+}
+
+#[test]
+fn local_agent_review_commands_check_the_grant_before_admitted_runtime_work() {
+    let universe = universe();
+    for (command, runtime_call) in [
+        ("start_local_agent_review", "start_local_agent_review"),
+        ("list_local_agent_reviews", "list_admitted_local_agent_reviews"),
+        ("settle_local_agent_suggestion", "settle_admitted_local_agent_suggestion"),
+    ] {
+        let (_, block) = universe.commands.get(command).expect("registered local review command");
+        let calls: Vec<_> = block
+            .stmts
+            .iter()
+            .map(|statement| {
+                history_call_names(&Block {
+                    brace_token: Default::default(),
+                    stmts: vec![statement.clone()],
+                })
+            })
+            .collect();
+        let grant = calls
+            .iter()
+            .position(|statement| statement.contains("run_repository_operation"))
+            .expect("local review session grant");
+        let workdir = calls
+            .iter()
+            .position(|statement| statement.contains("admitted_path"))
+            .expect("local review workdir admission");
+        let runtime = calls
+            .iter()
+            .position(|statement| statement.contains(runtime_call))
+            .expect("local review runtime call");
+        assert!(grant < workdir && workdir < runtime, "{command} must check the grant first");
+        if command != "start_local_agent_review" {
+            assert!(
+                !EngineScan::of_block(block).calls.contains(runtime_call),
+                "{command} must keep the runtime engine call inside a repository chokepoint"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_review_and_author_engine_helpers_have_unique_names() {
+    let library = scan_library();
+    for name in [
+        "open_author_pull_request",
+        "position_author_worktree",
+        "advance_author_pull_request",
+        "list_admitted_local_agent_reviews",
+        "settle_admitted_local_agent_suggestion",
+    ] {
+        assert_eq!(library.definitions.get(name), Some(&1), "{name} must be unambiguous");
     }
 }
 

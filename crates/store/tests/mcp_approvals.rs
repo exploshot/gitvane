@@ -17,16 +17,16 @@ use store::{
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, revert_after, scratch, user_table_names,
+    applied_migration_versions, created_table_names, migration_number, open_in, revert_after,
+    scratch, user_table_names,
 };
 
 const MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
+const UP_SQL: &str = include_str!("../migrations/00000000000072_mcp_approval_scope/up.sql");
 const APPROVAL_TABLE: &str = "mcp_tool_approvals";
 const SCOPE_TABLE: &str = "mcp_approval_scope";
 const POLICY_DIGEST_TABLE: &str = "mcp_approval_policy_digests";
 const BOUNDARY_TABLE: &str = "mcp_approval_boundaries";
-const EXPECTED_TABLE_COUNT: usize = 81;
 const APPROVAL_TABLE_COUNT: usize = 4;
 const REPOSITORY: &str = "directory:1:2";
 const OTHER_REPOSITORY: &str = "directory:3:4";
@@ -45,6 +45,15 @@ const SERVER: &str = "gitvane";
 const UPDATED_AT_MS: i64 = 1_700_000_000_000;
 const LATER_UPDATED_AT_MS: i64 = UPDATED_AT_MS + 1;
 const EXPECTED_SINGLE_APPROVAL: i64 = 1;
+
+#[test]
+fn approval_migration_declares_exactly_the_tables_it_reverts() {
+    let declared = created_table_names(UP_SQL);
+    assert_eq!(declared.len(), APPROVAL_TABLE_COUNT);
+    for table in [SCOPE_TABLE, APPROVAL_TABLE, POLICY_DIGEST_TABLE, BOUNDARY_TABLE] {
+        assert!(declared.contains(&table.to_owned()));
+    }
+}
 
 #[derive(QueryableByName)]
 struct ApprovalCount {
@@ -111,30 +120,36 @@ fn approval_dto_rejects_scope_and_digest_mismatches_on_the_wire() {
 fn migration_72_creates_and_reverts_approval_tables() {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
         .expect("embedded migrations");
-    assert_eq!(embedded.len(), MIGRATION_COUNT);
+    let latest = embedded.last().expect("latest embedded migration");
+    let latest_version = latest.name().version().to_string();
+    let latest_count = migration_number(&latest_version);
+    assert!(latest_count >= migration_number(MIGRATION_VERSION));
+    assert_eq!(embedded.len(), latest_count);
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions.len(), MIGRATION_COUNT);
+    assert_eq!(versions.len(), latest_count);
+    assert_eq!(versions.last(), Some(&latest_version));
     revert_after(&mut connection, MIGRATION_VERSION);
     let versions = applied_migration_versions(&mut connection);
     assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
     let tables = user_table_names(&mut connection);
-    assert_eq!(tables.len(), EXPECTED_TABLE_COUNT);
+    assert!(tables.len() > APPROVAL_TABLE_COUNT);
     assert!(tables.iter().any(|name| name == SCOPE_TABLE));
     assert!(tables.iter().any(|name| name == APPROVAL_TABLE));
     assert!(tables.iter().any(|name| name == POLICY_DIGEST_TABLE));
     assert!(tables.iter().any(|name| name == BOUNDARY_TABLE));
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert approvals");
     assert_eq!(reverted.to_string(), MIGRATION_VERSION);
-    let tables = user_table_names(&mut connection);
-    assert_eq!(tables.len(), EXPECTED_TABLE_COUNT - APPROVAL_TABLE_COUNT);
-    assert!(tables.iter().all(|name| name != SCOPE_TABLE
+    let reverted_tables = user_table_names(&mut connection);
+    assert_eq!(reverted_tables.len() + APPROVAL_TABLE_COUNT, tables.len());
+    assert!(reverted_tables.iter().all(|name| name != SCOPE_TABLE
         && name != APPROVAL_TABLE
         && name != POLICY_DIGEST_TABLE
         && name != BOUNDARY_TABLE));
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply approvals");
     assert_eq!(applied.to_string(), MIGRATION_VERSION);
+    assert_eq!(user_table_names(&mut connection), tables);
 }
 
 #[test]

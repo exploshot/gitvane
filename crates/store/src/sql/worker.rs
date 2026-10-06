@@ -567,6 +567,18 @@ impl GuiBusStore {
             .await
     }
 
+    pub async fn gui_recent_conversation_page(
+        &self,
+        human_id: String,
+        limit: u32,
+    ) -> Result<Vec<StoredBusConversationRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::gui_recent_conversation_page(state.connection()?, &human_id, limit)
+            })
+            .await
+    }
+
     pub async fn has_pending_bus_delivery(&self, recipient_id: String) -> Result<bool> {
         self.store
             .with_state(move |state| {

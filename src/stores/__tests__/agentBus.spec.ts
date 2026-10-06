@@ -5,7 +5,7 @@ import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 
 const mocks = vi.hoisted(() => ({
-  listBusInbox: vi.fn(), sendBusMessage: vi.fn(),
+  listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
   getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
 
@@ -46,12 +46,17 @@ function mockPagedHistory<T extends { message: { seq: number } }>(history: T[]) 
     const page = following.slice(0, limit)
     return { rows: page, nextSeq: page.at(-1)?.message.seq ?? afterSeq, hasMore: following.length > limit }
   })
+  mocks.listRecentBusInbox.mockImplementation(async (_recipient: string, limit: number) => {
+    const rows = history.slice(-limit)
+    return { rows, nextSeq: rows.at(-1)?.message.seq ?? 0, hasMore: history.length > limit }
+  })
 }
 
 beforeEach(() => {
   setActivePinia(createPinia())
   for (const mock of Object.values(mocks)) mock.mockReset()
   mocks.listBusInbox.mockResolvedValue({ rows: [incoming], nextSeq: 1, hasMore: false })
+  mocks.listRecentBusInbox.mockResolvedValue({ rows: [incoming], nextSeq: 1, hasMore: false })
   mocks.sendBusMessage.mockResolvedValue(outgoing.message)
   mocks.getBusMailboxMode.mockResolvedValue('accept')
   mocks.releaseHeldBusDelivery.mockResolvedValue(undefined)
@@ -115,7 +120,7 @@ describe('agent bus store', () => {
     await vi.waitFor(() => expect(bus.selectedConversation[1]?.receipts[0]?.state).toBe('acked'))
   })
 
-  it('refreshes through multiple unread pages after a change signal', async () => {
+  it('fetches a recent page and preserves the history cursor after a change signal', async () => {
     const bus = useAgentBusStore()
     const history = Array.from({ length: AGENT_BUS_PAGE_LIMIT }, (_, index) => incomingAt(index + 1))
     mockPagedHistory(history)
@@ -128,11 +133,56 @@ describe('agent bus store', () => {
     history.push(...Array.from({ length: AGENT_BUS_PAGE_LIMIT * 2 + 1 }, (_, index) => incomingAt(AGENT_BUS_PAGE_LIMIT + index + 1)))
     changed?.()
     await vi.waitFor(() => expect(bus.rows.at(-1)?.message.seq).toBe(history.length))
-    expect(bus.rows).toHaveLength(history.length)
-    expect(bus.hasMore).toBe(false)
+    expect(bus.rows).toHaveLength(AGENT_BUS_PAGE_LIMIT * 2)
+    expect(bus.hasMore).toBe(true)
     expect(mocks.listBusInbox.mock.calls.map(([request]) => request.afterSeq)).toEqual([
-      0, 0, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PAGE_LIMIT * 2, AGENT_BUS_PAGE_LIMIT * 3,
+      0, 0, AGENT_BUS_PAGE_LIMIT,
     ])
+    await bus.loadMore()
+    expect(mocks.listBusInbox.mock.lastCall?.[0].afterSeq).toBe(AGENT_BUS_PAGE_LIMIT)
+    expect(bus.rows.some(row => row.message.seq === AGENT_BUS_PAGE_LIMIT + 1)).toBe(true)
+  })
+
+  it('refreshes a ten-thousand-message mailbox with bounded IPC pages', async () => {
+    const bus = useAgentBusStore()
+    const history = Array.from({ length: 10_000 }, (_, index) => incomingAt(index + 1))
+    mockPagedHistory(history)
+    let changed: (() => void) | undefined
+    mocks.subscribeBusChanges.mockImplementation(async (_principal: string, _seq: number, onChange: () => void) => {
+      changed = onChange
+      return vi.fn().mockResolvedValue(undefined)
+    })
+    await bus.open(principal)
+    changed?.()
+    await vi.waitFor(() => expect(mocks.listRecentBusInbox).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(bus.rows.at(-1)?.message.seq).toBe(history.length))
+    expect(bus.rows).toHaveLength(AGENT_BUS_PAGE_LIMIT * 2)
+    expect(mocks.listBusInbox).toHaveBeenCalledTimes(2)
+    expect(mocks.listRecentBusInbox).toHaveBeenCalledWith(principal, AGENT_BUS_PAGE_LIMIT)
+    history.push(incomingAt(history.length + 1))
+    changed?.()
+    await vi.waitFor(() => expect(bus.rows.at(-1)?.message.seq).toBe(history.length))
+    expect(bus.rows).toHaveLength(AGENT_BUS_PAGE_LIMIT * 2)
+    expect(mocks.listBusInbox).toHaveBeenCalledTimes(3)
+    expect(mocks.listRecentBusInbox).toHaveBeenCalledTimes(2)
+    await bus.loadMore()
+    expect(mocks.listBusInbox.mock.lastCall?.[0].afterSeq).toBe(AGENT_BUS_PAGE_LIMIT)
+  })
+
+  it('removes expired messages when the refreshed mailbox is empty', async () => {
+    const bus = useAgentBusStore()
+    let changed: (() => void) | undefined
+    mocks.subscribeBusChanges.mockImplementation(async (_principal: string, _seq: number, onChange: () => void) => {
+      changed = onChange
+      return vi.fn().mockResolvedValue(undefined)
+    })
+    await bus.open(principal)
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [], nextSeq: 0, hasMore: false })
+    mocks.listRecentBusInbox.mockResolvedValueOnce({ rows: [], nextSeq: 0, hasMore: false })
+    changed?.()
+    await vi.waitFor(() => expect(mocks.listRecentBusInbox).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(bus.rows).toHaveLength(0))
+    expect(bus.hasMore).toBe(false)
   })
 
   it('shows a sent reply beyond multiple unread pages', async () => {
@@ -150,8 +200,8 @@ describe('agent bus store', () => {
     })
     await bus.reply('answer')
     expect(bus.selectedConversation.at(-1)?.message.id).toBe(outgoing.message.id)
-    expect(bus.selectedConversation).toHaveLength(history.length)
-    expect(bus.hasMore).toBe(false)
+    expect(bus.selectedConversation).toHaveLength(AGENT_BUS_PAGE_LIMIT * 2)
+    expect(bus.hasMore).toBe(true)
   })
 
   it('loads one bounded page at a time', async () => {

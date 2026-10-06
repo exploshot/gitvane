@@ -15,7 +15,7 @@ use store::{
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
     BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_LIVE_SUBSCRIPTIONS, BUS_MAX_SENDS_PER_WINDOW,
-    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RETENTION_MS, BusService,
+    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RECENT_PAGE_CURSOR, BUS_RETENTION_MS, BusService,
 };
 
 const BASE_TIME: i64 = 1_700_000_000_000;
@@ -27,6 +27,7 @@ const THREAD: &str = "thread";
 const OWNER: &str = "owner";
 const FENCE: u64 = 1;
 const EXPECTED_ONE: i64 = 1;
+const RECENT_PAGE_LIMIT: u32 = 2;
 const RETENTION_ROWS: i64 = 257;
 const SCHEDULER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 const SCHEDULER_TEST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -284,6 +285,44 @@ async fn gui_receipts_follow_claim_and_ack_signals() {
         .expect("acknowledged conversation");
     assert_eq!(acknowledged.rows[0].receipts[0].state, DeliveryState::Acked);
     assert_eq!(acknowledged.rows[0].receipts[0].acked_at_ms, Some(BASE_TIME));
+    let second =
+        fixture.service.send_gui(request(RECIPIENT, "recent-two")).await.expect("GUI message");
+    let third =
+        fixture.service.send_gui(request(RECIPIENT, "recent-three")).await.expect("GUI message");
+    let recent = fixture
+        .service
+        .gui_conversation_page(BusPageRequest {
+            recipient: human.clone(),
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: RECENT_PAGE_LIMIT,
+        })
+        .await
+        .expect("recent conversation page");
+    assert_eq!(recent.rows.len(), RECENT_PAGE_LIMIT as usize);
+    assert!(recent.has_more);
+    assert_eq!(recent.rows[0].message.id, second.id);
+    assert_eq!(recent.rows[1].message.id, third.id);
+    assert_eq!(recent.next_seq, third.seq);
+    let following = fixture
+        .service
+        .gui_conversation_page(BusPageRequest {
+            recipient: human.clone(),
+            after_seq: acknowledged.next_seq,
+            limit: RECENT_PAGE_LIMIT,
+        })
+        .await
+        .expect("history cursor");
+    assert_eq!(following.rows.len(), RECENT_PAGE_LIMIT as usize);
+    assert_eq!(following.rows[0].message.id, second.id);
+    let denied = fixture
+        .service
+        .gui_conversation_page(BusPageRequest {
+            recipient: principal(OTHER),
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: RECENT_PAGE_LIMIT,
+        })
+        .await;
+    assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
     fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
 }
 

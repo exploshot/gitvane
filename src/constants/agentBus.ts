@@ -1,4 +1,6 @@
 export const AGENT_BUS_PAGE_LIMIT = 50
+export const AGENT_BUS_PROBE_LIMIT = 1
+export const AGENT_BUS_RECENT_SEQUENCE = -1
 export const AGENT_BUS_INITIAL_SEQUENCE = 0
 export const AGENT_BUS_FOCUS_PAGE_BUDGET = 20
 export const AGENT_BUS_UNAVAILABLE_CODES = new Set([

@@ -408,6 +408,29 @@ pub(crate) fn gui_conversation_page(
         .bind::<BigInt, _>(i64::from(limit))
         .load::<SentMessageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    conversation_rows(connection, human_id, messages)
+}
+
+pub(crate) fn gui_recent_conversation_page(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    limit: u32,
+) -> Result<Vec<StoredBusConversationRow>> {
+    require_human(connection, human_id)?;
+    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?) ORDER BY m.seq DESC LIMIT ?")
+        .bind::<Text, _>(human_id)
+        .bind::<Text, _>(human_id)
+        .bind::<BigInt, _>(i64::from(limit))
+        .load::<SentMessageRow>(connection)
+        .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    conversation_rows(connection, human_id, messages)
+}
+
+fn conversation_rows(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    messages: Vec<SentMessageRow>,
+) -> Result<Vec<StoredBusConversationRow>> {
     messages
         .into_iter()
         .map(|row| {

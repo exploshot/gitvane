@@ -5,7 +5,7 @@ import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 
 const mocks = vi.hoisted(() => ({
-  listBusInbox: vi.fn(), sendBusMessage: vi.fn(),
+  listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
   getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
 
@@ -34,6 +34,7 @@ const outgoing = {
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
   mocks.listBusInbox.mockResolvedValue({ rows: [incoming], nextSeq: 1, hasMore: false })
+  mocks.listRecentBusInbox.mockResolvedValue({ rows: [incoming], nextSeq: 1, hasMore: false })
   mocks.setBusMailboxMode.mockResolvedValue(undefined)
   mocks.getBusMailboxMode.mockResolvedValue('accept')
   mocks.sendBusMessage.mockResolvedValue(outgoing.message)

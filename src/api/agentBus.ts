@@ -1,5 +1,6 @@
 import { Channel } from '@tauri-apps/api/core'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
+import { AGENT_BUS_RECENT_SEQUENCE } from '@/constants/agentBus'
 import { commands } from '@/types/generated/bindings'
 import type {
   BusChanged, BusConversationPage, BusDeliveryId, BusMessage, BusPageRequest,
@@ -22,6 +23,10 @@ export async function bridgeReviewBusComment(reviewRef: string, commentId: strin
 
 export async function listBusInbox(request: BusPageRequest): Promise<BusConversationPage> {
   return unwrapIpc(await commands.listBusInbox(request), AgentBusApiError)
+}
+
+export async function listRecentBusInbox(recipient: BusPrincipalId, limit: number): Promise<BusConversationPage> {
+  return listBusInbox({ recipient, afterSeq: AGENT_BUS_RECENT_SEQUENCE, limit })
 }
 
 export async function sendBusMessage(request: SendBusMessageRequest): Promise<BusMessage> {

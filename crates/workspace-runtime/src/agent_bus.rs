@@ -28,6 +28,7 @@ pub const BUS_MAX_SENDS_PER_WINDOW: u32 = 30;
 pub const BUS_SEND_WINDOW_MS: i64 = 60_000;
 pub const BUS_LEASE_MS: u64 = 60_000;
 pub const BUS_MAX_PAGE: u32 = 100;
+pub const BUS_RECENT_PAGE_CURSOR: i64 = -1;
 pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
@@ -369,6 +370,9 @@ impl BusService {
         &self,
         request: BusPageRequest,
     ) -> Result<BusConversationPage> {
+        if request.after_seq == BUS_RECENT_PAGE_CURSOR {
+            return self.gui_recent_conversation_page(request.recipient, request.limit).await;
+        }
         let human = self.gui_human()?;
         if request.recipient != human {
             return Err(reject(AgentBusRejection::GrantDenied));
@@ -377,6 +381,27 @@ impl BusService {
         let rows =
             self.store.gui_conversation_page(human.0, request.after_seq, request.limit + 1).await?;
         conversation_page_from_rows(rows, request.after_seq, request.limit, &request.recipient)
+    }
+
+    async fn gui_recent_conversation_page(
+        &self,
+        recipient: BusPrincipalId,
+        limit: u32,
+    ) -> Result<BusConversationPage> {
+        let human = self.gui_human()?;
+        if recipient != human {
+            return Err(reject(AgentBusRejection::GrantDenied));
+        }
+        if limit == 0 || limit > BUS_MAX_PAGE {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let mut rows = self.store.gui_recent_conversation_page(human.0, limit + 1).await?;
+        let has_more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        rows.reverse();
+        let mut page = conversation_page_from_rows(rows, 0, limit, &recipient)?;
+        page.has_more = has_more;
+        Ok(page)
     }
 
     pub async fn held_page_by_human(

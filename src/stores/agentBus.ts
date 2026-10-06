@@ -1,10 +1,10 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
-  AgentBusApiError, listBusInbox, sendBusMessage,
+  AgentBusApiError, listBusInbox, listRecentBusInbox, sendBusMessage,
   getBusMailboxMode, releaseHeldBusDelivery, setBusMailboxMode, subscribeBusChanges,
 } from '@/api/agentBus'
-import { AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
+import { AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PROBE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
 import type {
   BusConversationEntry, BusMessageKind, BusPrincipalId, BusReviewBridge, BusThreadId, MailboxMode,
 } from '@/types/generated/bindings'
@@ -26,7 +26,15 @@ export const useAgentBusStore = defineStore('agentBus', () => {
   const principalId = ref<BusPrincipalId | null>(null)
   const phase = ref<AgentBusPhase>('idle')
   const error = ref<string | null>(null)
-  const rows = ref<BusConversationEntry[]>([])
+  const historyRows = ref<BusConversationEntry[]>([])
+  const recentRows = ref<BusConversationEntry[]>([])
+  const rows = computed(() => {
+    const byId = new Map<string, BusConversationEntry>(
+      historyRows.value.map((row): [string, BusConversationEntry] => [row.message.id, row]),
+    )
+    for (const row of recentRows.value) byId.set(row.message.id, row)
+    return [...byId.values()].sort((left, right) => left.message.seq - right.message.seq)
+  })
   const selectedThreadId = ref<BusThreadId | null>(null)
   const requestedThreadId = ref<BusThreadId | null>(null)
   const reviewBridge = ref<BusReviewBridge | null>(null)
@@ -71,7 +79,8 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     principalId.value = null
     phase.value = 'idle'
     error.value = null
-    rows.value = []
+    historyRows.value = []
+    recentRows.value = []
     selectedThreadId.value = null
     nextSeq.value = AGENT_BUS_INITIAL_SEQUENCE
     hasMore.value = false
@@ -85,11 +94,11 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     const request = (async () => {
       const page = await listBusInbox({ recipient: principal, afterSeq: nextSeq.value, limit: AGENT_BUS_PAGE_LIMIT })
       if (!current(principal, epoch)) return
-      const known = new Map<string, number>(rows.value.map((row, index): [string, number] => [row.message.id, index]))
+      const known = new Map<string, number>(historyRows.value.map((row, index): [string, number] => [row.message.id, index]))
       for (const row of page.rows) {
         const index = known.get(row.message.id)
-        if (index === undefined) rows.value.push(row)
-        else rows.value[index] = row
+        if (index === undefined) historyRows.value.push(row)
+        else historyRows.value[index] = row
       }
       nextSeq.value = page.nextSeq
       hasMore.value = page.hasMore
@@ -103,19 +112,25 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     if (ongoing !== null) await ongoing
     if (!current(principal, epoch)) return
     const request = (async () => {
-      const refreshed: BusConversationEntry[] = []
-      let cursor = AGENT_BUS_INITIAL_SEQUENCE
-      while (current(principal, epoch)) {
-        const page = await listBusInbox({ recipient: principal, afterSeq: cursor, limit: AGENT_BUS_PAGE_LIMIT })
+      const [first, recent] = await Promise.all([
+        listBusInbox({ recipient: principal, afterSeq: AGENT_BUS_INITIAL_SEQUENCE, limit: AGENT_BUS_PAGE_LIMIT }),
+        listRecentBusInbox(principal, AGENT_BUS_PAGE_LIMIT),
+      ])
+      if (!current(principal, epoch)) return
+      const loaded = historyRows.value.length > 0
+      historyRows.value = first.rows.length === 0 ? []
+        : [...first.rows, ...historyRows.value.filter(row => row.message.seq > first.nextSeq)]
+      recentRows.value = recent.rows
+      if (!loaded || first.rows.length === 0) {
+        nextSeq.value = first.nextSeq
+        hasMore.value = first.hasMore
+      }
+      const oldestRecent = recent.rows[0]
+      if (!hasMore.value && oldestRecent !== undefined && oldestRecent.message.seq > nextSeq.value) {
+        const probe = await listBusInbox({ recipient: principal, afterSeq: nextSeq.value, limit: AGENT_BUS_PROBE_LIMIT })
         if (!current(principal, epoch)) return
-        refreshed.push(...page.rows)
-        if (!page.hasMore || page.nextSeq <= cursor) {
-          rows.value = refreshed
-          nextSeq.value = page.nextSeq
-          hasMore.value = page.hasMore
-          return
-        }
-        cursor = page.nextSeq
+        const earliestUnread = probe.rows[0]
+        hasMore.value = earliestUnread !== undefined && earliestUnread.message.seq < oldestRecent.message.seq
       }
     })()
     pageRequest = request

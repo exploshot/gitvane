@@ -740,7 +740,11 @@ async fn unavailable_vm_refuses_before_spawn() {
     assert!(matches!(result, Err(WorkerError::Operation(Error::MicroVmRefused { .. }))));
     assert!(!started.load(Ordering::Acquire));
     assert_eq!(service.snapshot().expect("leases").len(), 0);
-    let native: Arc<dyn ContainedWorkerBackend> = Arc::new(MicroVmWorkerBackend::unavailable());
+    let native: Arc<dyn ContainedWorkerBackend> =
+        Arc::new(MicroVmWorkerBackend::unavailable(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        }));
     assert!(matches!(
         native.preflight(&contained_task()),
         Err(WorkerError::Operation(Error::MicroVmRefused {

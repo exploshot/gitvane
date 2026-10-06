@@ -44,8 +44,6 @@ const MARKER_LABEL: &str = "Marker helper";
 const IDLE_PROFILE: &str = "idle-helper";
 const IDLE_LABEL: &str = "Idle helper";
 const GROUP_WRITABLE_CONFIG_MODE: u32 = 0o775;
-const MISSING_WORKER_IMAGE: &str =
-    "worker microVM unavailable: microVM refused at artifact: invalid guest digest";
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 struct Running(Child);
@@ -786,8 +784,8 @@ async fn configured_catalog_lists_no_profiles_and_refuses_launch_until_guest_act
     let refused =
         failure(call(&client, &agent, launch(MARKER_PROFILE, "task-refused", "refused")).await);
     let expected = shared_errors::Error::MicroVmRefused {
-        stage: MicroVmStage::Preflight,
-        reason: MicroVmRefusal::InsufficientIsolation,
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::InvalidGuestDigest,
     };
     assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
     let typed = refused.typed.as_deref().unwrap();
@@ -799,6 +797,30 @@ async fn configured_catalog_lists_no_profiles_and_refuses_launch_until_guest_act
     assert!(exited.status.success(), "{}", String::from_utf8_lossy(&exited.stderr));
     assert!(!workers.fixture.runtime.exists());
     workers.persisted();
+    drop(client);
+}
+
+#[tokio::test]
+async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
+    let workers = Workers::new();
+    let (mut daemon, client) = workers.start().await;
+    let agent = grant(&client, AGENT_LABEL);
+    let refused =
+        failure(call(&client, &agent, launch(MARKER_PROFILE, "missing-image", "input")).await);
+    let expected = shared_errors::Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::InvalidGuestDigest,
+    };
+    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(refused.message.as_str(), expected.to_string());
+    let typed = refused.typed.as_deref().unwrap();
+    assert_eq!(typed.code().unwrap(), expected.code());
+    assert_eq!(typed.class().unwrap(), expected.class());
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     drop(client);
 }
 
@@ -871,7 +893,7 @@ async fn absent_optional_configs_under_group_writable_config_allow_owned_startup
     drop(daemon.0.stdin.take().unwrap());
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), MISSING_WORKER_IMAGE);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert!(!fixture.runtime.exists());
     drop(client);
 }

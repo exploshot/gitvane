@@ -16,17 +16,11 @@ use shared_types::remote_workers::{
     MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerDroppedBytes, WorkerOutcome, WorkerOutputText,
     WorkerOutputUpdate, WorkerSignal, WorkerStream, WorkerTaskInput,
 };
-#[cfg(target_os = "linux")]
-use std::ffi::CString;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
-#[cfg(target_os = "macos")]
-use std::io::{Seek, SeekFrom};
 use std::os::fd::AsFd;
-#[cfg(not(target_os = "macos"))]
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -82,13 +76,6 @@ const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal"
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
-#[cfg(not(target_os = "macos"))]
-const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
-const AUTH_PROBE_ID: &str = "vendor-auth-probe";
-#[cfg(target_os = "macos")]
-const PINNED_EXECUTABLE_NAME: &str = "executable";
-#[cfg(target_os = "macos")]
-const PINNED_EXECUTABLE_MODE: u32 = 0o700;
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
 pub type RawOutputReceiver = Receiver<RawOutputUpdate>;
@@ -627,9 +614,6 @@ fn protocol_refusal() -> WorkerError {
 #[derive(Debug, Clone)]
 pub struct WorkerProcessProfile {
     executable: PathBuf,
-    executable_descriptor: Option<Arc<File>>,
-    #[cfg(target_os = "macos")]
-    _pinned_executable_directory: Option<Arc<tempfile::TempDir>>,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
@@ -645,10 +629,6 @@ impl WorkerProcessProfile {
 
     pub fn environment(&self) -> &[(OsString, OsString)] {
         &self.environment
-    }
-
-    pub fn is_pinned(&self) -> bool {
-        self.executable_descriptor.is_some()
     }
 
     pub fn new(
@@ -669,50 +649,7 @@ impl WorkerProcessProfile {
         {
             return Err(invalid(INVALID_PROFILE));
         }
-        Ok(Self {
-            executable,
-            executable_descriptor: None,
-            #[cfg(target_os = "macos")]
-            _pinned_executable_directory: None,
-            arguments,
-            environment,
-            working_directory: None,
-        })
-    }
-
-    pub fn new_pinned(
-        executable: File,
-        arguments: Vec<OsString>,
-        environment: Vec<(OsString, OsString)>,
-    ) -> WorkerResult<Self> {
-        #[cfg(target_os = "macos")]
-        let (path, pinned_directory) = {
-            let directory = tempfile::tempdir().map_err(WorkerError::Spawn)?;
-            let path = directory.path().join(PINNED_EXECUTABLE_NAME);
-            let mut source = executable.try_clone().map_err(WorkerError::Spawn)?;
-            source.seek(SeekFrom::Start(0)).map_err(WorkerError::Spawn)?;
-            let mut destination = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .map_err(WorkerError::Spawn)?;
-            std::io::copy(&mut source, &mut destination).map_err(WorkerError::Spawn)?;
-            let mut permissions = destination.metadata().map_err(WorkerError::Spawn)?.permissions();
-            use std::os::unix::fs::PermissionsExt;
-            permissions.set_mode(PINNED_EXECUTABLE_MODE);
-            destination.set_permissions(permissions).map_err(WorkerError::Spawn)?;
-            (path, directory)
-        };
-        #[cfg(not(target_os = "macos"))]
-        let path =
-            Path::new(EXECUTABLE_DESCRIPTOR_DIRECTORY).join(executable.as_raw_fd().to_string());
-        let mut profile = Self::new(path, arguments, environment)?;
-        profile.executable_descriptor = Some(Arc::new(executable));
-        #[cfg(target_os = "macos")]
-        {
-            profile._pinned_executable_directory = Some(Arc::new(pinned_directory));
-        }
-        Ok(profile)
+        Ok(Self { executable, arguments, environment, working_directory: None })
     }
 
     pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
@@ -804,7 +741,7 @@ pub fn start_owned_process(
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
     let (process, output, _) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, false, false)?;
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, false)?;
     Ok((process, output))
 }
 
@@ -817,27 +754,8 @@ pub fn start_owned_process_raw(
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
     let (process, _, raw) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, true, false)?;
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, true)?;
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
-}
-
-pub(crate) fn start_owned_auth_probe(
-    service: Arc<LeaseService>,
-    worktree: WorktreeHandle,
-    timing: WorkerTiming,
-    launch: WorkerProcessLaunch,
-) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-    let (process, output, _) = start_owned_process_inner(
-        service,
-        worktree,
-        AUTH_PROBE_ID,
-        AUTH_PROBE_ID,
-        timing,
-        launch,
-        false,
-        true,
-    )?;
-    Ok((process, output))
 }
 
 fn start_owned_process_inner(
@@ -848,9 +766,8 @@ fn start_owned_process_inner(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
     raw: bool,
-    trusted_auth_probe: bool,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
-    if !cfg!(feature = "test-support") && !trusted_auth_probe {
+    if !cfg!(feature = "test-support") {
         return Err(WorkerError::Operation(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::InsufficientIsolation,
@@ -1253,61 +1170,9 @@ fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let pinned = Arc::clone(directory);
-    #[cfg(target_os = "linux")]
-    let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
     let working_directory = profile.working_directory.as_ref().map(Arc::clone);
-    #[cfg(target_os = "linux")]
-    let executable_arguments = profile
-        .arguments
-        .iter()
-        .map(|argument| CString::new(argument.as_bytes()))
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
-    #[cfg(target_os = "linux")]
-    let executable_name = CString::new(profile.executable.as_os_str().as_bytes())
-        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
-    #[cfg(target_os = "linux")]
-    let executable_environment = profile
-        .environment
-        .iter()
-        .map(|(name, value)| {
-            let mut entry = name.as_bytes().to_vec();
-            entry.push(b'=');
-            entry.extend_from_slice(value.as_bytes());
-            CString::new(entry)
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
-    #[cfg(target_os = "linux")]
-    let mut executable_argv = Vec::with_capacity(executable_arguments.len() + 2);
-    #[cfg(target_os = "linux")]
-    executable_argv.push(executable_name.as_ptr());
-    #[cfg(target_os = "linux")]
-    executable_argv.extend(executable_arguments.iter().map(|argument| argument.as_ptr()));
-    #[cfg(target_os = "linux")]
-    executable_argv.push(std::ptr::null());
-    #[cfg(target_os = "linux")]
-    let mut executable_envp =
-        executable_environment.iter().map(|entry| entry.as_ptr()).collect::<Vec<_>>();
-    #[cfg(target_os = "linux")]
-    executable_envp.push(std::ptr::null());
     unsafe {
         command.pre_exec(move || {
-            #[cfg(target_os = "linux")]
-            if let Some(descriptor) = &executable_descriptor {
-                fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
-                    .map_err(std::io::Error::from)?;
-                if unsafe {
-                    libc::fexecve(
-                        descriptor.as_raw_fd(),
-                        executable_argv.as_ptr(),
-                        executable_envp.as_ptr(),
-                    )
-                } == -1
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
             if let Some(directory) = &working_directory {
                 fcntl_setfd(directory.as_ref(), rustix::io::FdFlags::empty())
                     .map_err(std::io::Error::from)?;

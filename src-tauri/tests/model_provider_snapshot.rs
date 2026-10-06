@@ -66,11 +66,11 @@ fn subscription_login_state_carries_only_a_terminal_command() {
         model_families: vec!["codex".to_owned()],
         running: 0,
         cooling: None,
-        availability: ModelProviderAvailability::LoginRequiredInTerminal,
+        availability: ModelProviderAvailability::SignedOut,
         login_command: Some("CODEX_HOME='/tmp/profile' codex login".to_owned()),
     };
     let value = serde_json::to_value(account).expect("serialize account");
-    assert_eq!(value["availability"], "loginRequiredInTerminal");
+    assert_eq!(value["availability"], "signedOut");
     assert_eq!(value["loginCommand"], "CODEX_HOME='/tmp/profile' codex login");
     assert!(value.get("credential").is_none());
 }

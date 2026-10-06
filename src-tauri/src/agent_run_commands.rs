@@ -31,11 +31,6 @@ const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 
-enum AvailabilityProbe {
-    Endpoint(String),
-    Subscription { tool: AccountToolKind, root: PathBuf, profile: PathBuf, executable: PathBuf },
-}
-
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunLifecycleEvent {
@@ -145,7 +140,7 @@ pub async fn get_model_provider_snapshot(
         move || workspace_runtime::model_providers::snapshot(store, &profile_root)
     })
     .await?;
-    probe_availability(store, profile_root, snapshot).await
+    probe_availability(store, snapshot).await
 }
 
 fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, IpcError> {
@@ -157,7 +152,6 @@ fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, 
 
 async fn probe_availability(
     store: Arc<store::SqlStore>,
-    profile_root: PathBuf,
     mut snapshot: workspace_runtime::model_providers::ModelProviderSnapshot,
 ) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
     let registry =
@@ -178,44 +172,7 @@ async fn probe_availability(
         {
             account.availability =
                 workspace_runtime::model_providers::ModelProviderAvailability::Unreachable;
-            probes.push((index, AvailabilityProbe::Endpoint(url.clone())));
-        } else if matches!(
-            &profile.credential,
-            shared_types::account_registry::AccountCredentialReference::SubscriptionProfile
-        ) {
-            let executable = match agents::resolve_vendor_cli(profile.tool) {
-                Ok(executable) => executable,
-                Err(_) => {
-                    account.availability =
-                        workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
-                    account.login_command = None;
-                    continue;
-                }
-            };
-            account.availability =
-                workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
-            let profile_path = profile_root.join(profile.directory_name());
-            let login_command = providers::model_provider_status::terminal_login_command(
-                profile.tool,
-                &profile_path,
-                &executable,
-            );
-            let Ok(login_command) = login_command else {
-                account.availability =
-                    workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
-                account.login_command = None;
-                continue;
-            };
-            account.login_command = Some(login_command);
-            probes.push((
-                index,
-                AvailabilityProbe::Subscription {
-                    tool: profile.tool,
-                    root: profile_root.clone(),
-                    profile: profile_path,
-                    executable,
-                },
-            ));
+            probes.push((index, url.clone()));
         }
     }
     let deadline = tokio::time::Instant::now() + MODEL_PROVIDER_SNAPSHOT_DEADLINE;
@@ -223,16 +180,9 @@ async fn probe_availability(
     let mut pending = probes.into_iter();
     loop {
         while tasks.len() < MODEL_PROVIDER_PROBE_CONCURRENCY {
-            let Some((index, probe)) = pending.next() else { break };
+            let Some((index, url)) = pending.next() else { break };
             tasks.spawn(async move {
-                let ready = match probe {
-                    AvailabilityProbe::Endpoint(url) => {
-                        Ok(providers::model_provider_status::endpoint_reachable(&url).await)
-                    }
-                    AvailabilityProbe::Subscription { tool, root, profile, executable } => {
-                        agents::vendor_auth_probe(tool, &root, &profile, &executable).await
-                    }
-                };
+                let ready = Ok(providers::model_provider_status::endpoint_reachable(&url).await);
                 (index, ready)
             });
         }
@@ -246,7 +196,8 @@ async fn probe_availability(
                     workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
             }
             Some((index, Ok(false))) => {
-                snapshot.accounts[index].availability = workspace_runtime::model_providers::ModelProviderAvailability::LoginRequiredInTerminal;
+                snapshot.accounts[index].availability =
+                    workspace_runtime::model_providers::ModelProviderAvailability::Unreachable;
             }
             None => break,
         }
@@ -260,6 +211,7 @@ async fn probe_availability(
                 && matches!(
                     account.availability,
                     workspace_runtime::model_providers::ModelProviderAvailability::Ready
+                        | workspace_runtime::model_providers::ModelProviderAvailability::SignedIn
                 )
         })
         .try_fold(0usize, |capacity, account| {
@@ -277,6 +229,7 @@ async fn probe_availability(
                 && matches!(
                     account.availability,
                     workspace_runtime::model_providers::ModelProviderAvailability::Ready
+                        | workspace_runtime::model_providers::ModelProviderAvailability::SignedIn
                 )
         })
         .try_fold(0usize, |capacity, account| capacity.checked_add(account.concurrency_cap))
@@ -306,7 +259,7 @@ async fn mutate_model_provider(
         }
     })
     .await?;
-    probe_availability(store, profile_root, snapshot).await
+    probe_availability(store, snapshot).await
 }
 
 #[tauri::command]

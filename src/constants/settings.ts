@@ -258,7 +258,7 @@ export const MODEL_PROVIDER_COPY = {
   cancelRemove: 'Cancel removal',
   removalHelp: 'Removing this account deletes its pool registration. Vendor credentials and profile files remain.',
   signedOut: 'Signed out',
-  loginRequiredInTerminal: 'Login required in terminal',
+  signedIn: 'Signed in',
   unreachable: 'Unreachable',
   unavailable: 'Unavailable',
 } as const

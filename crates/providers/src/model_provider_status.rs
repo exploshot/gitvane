@@ -14,8 +14,10 @@ const LOOPBACK_HOST: &str = "localhost";
 const HTTPS_SCHEME: &str = "https";
 const CLAUDE_CONFIG_DIRECTORY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_CONFIG_DIRECTORY: &str = "CODEX_HOME";
-const SAFE_VENDOR_PATH: &str = "/usr/bin:/bin";
+const CLAUDE_PROGRAM: &str = "claude";
+const CODEX_PROGRAM: &str = "codex";
 const ENV_EXECUTABLE: &str = "/usr/bin/env";
+const TERMINAL_PATH: &str = "PATH=\"$PATH\"";
 const MODEL_PROVIDER_PROBE_TASK_FAILED: &str = "model provider probe task failed";
 
 pub async fn next_probe_result(
@@ -29,34 +31,20 @@ pub async fn next_probe_result(
     }
 }
 
-fn subscription_command(tool: AccountToolKind) -> (&'static str, &'static [&'static str]) {
+fn subscription_command(tool: AccountToolKind) -> (&'static str, &'static str, &'static str) {
     match tool {
-        AccountToolKind::ClaudeCode => (CLAUDE_CONFIG_DIRECTORY, &["auth", "status"]),
-        AccountToolKind::Codex => (CODEX_CONFIG_DIRECTORY, &["login", "status"]),
+        AccountToolKind::ClaudeCode => (CLAUDE_CONFIG_DIRECTORY, CLAUDE_PROGRAM, "auth login"),
+        AccountToolKind::Codex => (CODEX_CONFIG_DIRECTORY, CODEX_PROGRAM, "login"),
     }
 }
 
-pub fn terminal_login_command(
-    tool: AccountToolKind,
-    profile: &Path,
-    executable: &Path,
-) -> Result<String> {
-    let (environment, probe_arguments) = subscription_command(tool);
-    let arguments = match probe_arguments {
-        ["auth", "status"] => "auth login",
-        ["login", "status"] => "login",
-        _ => return Err(Error::AgentRun { reason: AgentRunError::Persistence }),
-    };
+pub fn terminal_login_command(tool: AccountToolKind, profile: &Path) -> Result<String> {
+    let (environment, program, arguments) = subscription_command(tool);
     let profile =
         profile.to_str().ok_or_else(|| Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let executable = executable
-        .to_str()
-        .filter(|path| Path::new(path).is_absolute())
-        .ok_or_else(|| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let escaped = profile.replace('\'', "'\\''");
-    let executable = executable.replace('\'', "'\\''");
     Ok(format!(
-        "{ENV_EXECUTABLE} -i PATH='{SAFE_VENDOR_PATH}' HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' '{executable}' {arguments}"
+        "{ENV_EXECUTABLE} -i {TERMINAL_PATH} HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' {program} {arguments}"
     ))
 }
 

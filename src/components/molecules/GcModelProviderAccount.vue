@@ -19,14 +19,14 @@ const status = computed(() => {
   const account = props.account
   if (!account.enabled) return account.running > 0 ? copy.disabledRunning(account.running) : copy.disabled
   if (account.availability === 'signedOut') return copy.signedOut
-  if (account.availability === 'loginRequiredInTerminal') return copy.loginRequiredInTerminal
   if (account.availability === 'unreachable') return copy.unreachable
   if (account.availability === 'unavailable') return copy.unavailable
   if (account.cooling) {
     const time = new Date(account.cooling.untilMs).toLocaleTimeString(undefined, MODEL_PROVIDER_TIME_OPTIONS)
     return account.cooling.estimated ? copy.coolingEstimated(time) : copy.cooling(time)
   }
-  return account.running > 0 ? copy.running(account.running) : copy.available
+  if (account.running > 0) return copy.running(account.running)
+  return account.availability === 'signedIn' ? copy.signedIn : copy.available
 })
 
 function setConcurrency(event: Event): void {
@@ -47,7 +47,7 @@ function setConcurrency(event: Event): void {
     <div class="text-right">
       <span class="gc-settings-value" data-model-provider-status>{{ status }}</span>
       <p class="gc-settings-description">{{ copy.concurrency(account.concurrencyCap) }}</p>
-      <p v-if="account.availability === 'loginRequiredInTerminal' && account.loginCommand" class="gc-settings-description model-provider-login-command" data-model-provider-login-command>{{ account.loginCommand }}</p>
+      <p v-if="(account.availability === 'signedOut' || account.availability === 'unavailable') && account.loginCommand" class="gc-settings-description model-provider-login-command" data-model-provider-login-command>{{ account.loginCommand }}</p>
     </div>
     <div class="model-provider-controls">
       <GcSettingsToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" :aria-label="account.enabled ? copy.disable : copy.enable" data-model-provider-enabled @change="emit('enabled', account.id, $event)" />

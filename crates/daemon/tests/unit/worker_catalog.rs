@@ -346,6 +346,5 @@ fn supported_profile_resolves_to_guest_command() {
         let (listed, process) = &profiles[0];
         assert_eq!(listed.profile_id.as_str(), command);
         assert_eq!(process.executable(), Path::new(guest_path));
-        assert!(!process.is_pinned());
     }
 }

@@ -94,9 +94,10 @@ describe('GcSettingsModelProviders', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
-  it('shows typed signed-out, unreachable, and unavailable states', async () => {
+  it('shows typed signed-in, signed-out, unreachable, and unavailable states', async () => {
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot,
       accounts: [
+        { ...account, id: 'account-4', running: 0, availability: 'signedIn' },
         { ...account, availability: 'signedOut' },
         { ...account, id: 'account-2', lane: 'local', availability: 'unreachable' },
         { ...account, id: 'account-3', availability: 'unavailable' },
@@ -105,23 +106,24 @@ describe('GcSettingsModelProviders', () => {
     const wrapper = panel()
     await flushPromises()
     const statuses = wrapper.findAll('[data-model-provider-status]')
-    expect(statuses).toHaveLength(3)
+    expect(statuses).toHaveLength(4)
     expect(statuses.map(status => status.text())).toEqual([
+      copy.signedIn,
       copy.signedOut,
       copy.unreachable,
       copy.unavailable,
     ])
   })
 
-  it('shows the isolated terminal login command for a subscription account', async () => {
+  it('shows the isolated terminal login command for a signed-out subscription account', async () => {
     const command = "CODEX_HOME='/tmp/model-provider-profiles/account-1' codex login"
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot,
-      accounts: [{ ...account, availability: 'loginRequiredInTerminal', loginCommand: command }],
+      accounts: [{ ...account, availability: 'signedOut', loginCommand: command }],
       availableCapacity: 0,
     } })
     const wrapper = panel()
     await flushPromises()
-    expect(wrapper.get('[data-model-provider-status]').text()).toBe(copy.loginRequiredInTerminal)
+    expect(wrapper.get('[data-model-provider-status]').text()).toBe(copy.signedOut)
     expect(wrapper.get('[data-model-provider-login-command]').text()).toBe(command)
   })
 

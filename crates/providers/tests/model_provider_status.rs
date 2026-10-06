@@ -29,29 +29,21 @@ fn endpoint_probe_only_accepts_https_loopback_authorities() {
 #[test]
 fn terminal_login_commands_use_the_selected_profile() {
     let profile = Path::new("/tmp/model provider's profile");
-    let claude = Path::new("/opt/vendor/claude");
-    let codex = Path::new("/opt/vendor/codex");
     assert_eq!(
-        terminal_login_command(AccountToolKind::ClaudeCode, profile, claude)
-            .expect("terminal command"),
-        "/usr/bin/env -i PATH='/usr/bin:/bin' HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' '/opt/vendor/claude' auth login"
+        terminal_login_command(AccountToolKind::ClaudeCode, profile).expect("terminal command"),
+        "/usr/bin/env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' claude auth login"
     );
     assert_eq!(
-        terminal_login_command(AccountToolKind::Codex, profile, codex).expect("terminal command"),
-        "/usr/bin/env -i PATH='/usr/bin:/bin' HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' '/opt/vendor/codex' login"
+        terminal_login_command(AccountToolKind::Codex, profile).expect("terminal command"),
+        "/usr/bin/env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' codex login"
     );
 }
 
 #[test]
-fn terminal_login_command_rejects_non_absolute_executable() {
-    assert!(
-        terminal_login_command(
-            AccountToolKind::Codex,
-            Path::new("/tmp/profile"),
-            Path::new("codex"),
-        )
-        .is_err()
-    );
+fn terminal_login_command_uses_vendor_name_for_terminal_path() {
+    let command = terminal_login_command(AccountToolKind::Codex, Path::new("/tmp/profile"))
+        .expect("terminal command");
+    assert!(command.ends_with(" codex login"));
 }
 
 #[tokio::test]

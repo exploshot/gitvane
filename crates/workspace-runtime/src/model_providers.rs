@@ -14,8 +14,8 @@ const CODEX_MODEL_FAMILY: &str = "codex";
 #[serde(rename_all = "camelCase")]
 pub enum ModelProviderAvailability {
     Ready,
+    SignedIn,
     SignedOut,
-    LoginRequiredInTerminal,
     Unreachable,
     Unavailable,
 }
@@ -92,7 +92,12 @@ pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProvid
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
         let account = account_view(profile, status, lane, profile_root)?;
-        if status.enabled && matches!(account.availability, ModelProviderAvailability::Ready) {
+        if status.enabled
+            && matches!(
+                account.availability,
+                ModelProviderAvailability::Ready | ModelProviderAvailability::SignedIn
+            )
+        {
             if status.cooling.is_some() {
                 cooling_capacity =
                     cooling_capacity.checked_add(status.concurrency_cap).ok_or_else(unavailable)?;
@@ -159,7 +164,15 @@ fn account_view(
     });
     let mut availability = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            ModelProviderAvailability::LoginRequiredInTerminal
+            match agents::vendor_auth_probe(
+                profile.tool,
+                profile_root,
+                &profile_root.join(profile.directory_name()),
+            ) {
+                Ok(true) => ModelProviderAvailability::SignedIn,
+                Ok(false) => ModelProviderAvailability::SignedOut,
+                Err(_) => ModelProviderAvailability::Unavailable,
+            }
         }
         AccountCredentialReference::ApiKey { handle } => {
             match providers::model_provider_status::api_key_available(handle) {
@@ -172,13 +185,10 @@ fn account_view(
     };
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            match agents::resolve_vendor_cli(profile.tool).and_then(|executable| {
-                providers::model_provider_status::terminal_login_command(
-                    profile.tool,
-                    &profile_root.join(profile.directory_name()),
-                    &executable,
-                )
-            }) {
+            match providers::model_provider_status::terminal_login_command(
+                profile.tool,
+                &profile_root.join(profile.directory_name()),
+            ) {
                 Ok(command) => Some(command),
                 Err(_) => {
                     availability = ModelProviderAvailability::Unavailable;

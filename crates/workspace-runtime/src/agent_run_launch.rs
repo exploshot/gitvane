@@ -6,7 +6,6 @@ use serde::Deserialize;
 use shared_errors::{AgentRunError, Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, PathBuf};
 use std::sync::Arc;
@@ -164,12 +163,11 @@ impl RunLaunchConfig {
         {
             return Err(invalid_profile());
         }
-        let executable = File::open(program).map_err(|_| invalid_profile())?;
-        let metadata = executable.metadata().map_err(|_| invalid_profile())?;
+        let metadata = std::fs::metadata(&program).map_err(|_| invalid_profile())?;
         if !metadata.is_file() || metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
             return Err(invalid_profile());
         }
-        let profile = WorkerProcessProfile::new_pinned(executable, arguments, environment)
+        let profile = WorkerProcessProfile::new(program, arguments, environment)
             .map_err(|_| invalid_profile())?;
         self.profiles.insert(name, Arc::new(profile));
         Ok(())

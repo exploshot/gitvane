@@ -134,6 +134,8 @@ class LanePopulationTests(unittest.TestCase):
                 ('agents', 'cli_driver', 25),
                 ('agents', 'run_output', 8),
                 ('daemon-binding', 'worker_binding', 30),
+                ('gitvane-daemon', 'daemon_unit', 29),
+                ('gitvane-daemon', 'owned_process', 17),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
@@ -186,7 +188,7 @@ class LanePopulationTests(unittest.TestCase):
             )
         ]
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 28)
+        self.assertEqual(len(names), 29)
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
@@ -216,7 +218,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 19)
+        self.assertEqual(discovered.call_count, 21)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('git-engine', 'git_engine_integration', 1954),

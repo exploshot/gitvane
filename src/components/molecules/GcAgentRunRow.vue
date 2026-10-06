@@ -4,7 +4,7 @@ import { AGENT_RUN_COPY, agentRunUnavailableReason } from '@/constants/agentRuns
 import type { AgentRun, AgentRunId } from '@/types/generated/bindings'
 
 defineProps<{ run: AgentRun; busy: boolean }>()
-const emit = defineEmits<{ action: [runId: AgentRunId, action: 'pause' | 'resume' | 'cancel'] }>()
+const emit = defineEmits<{ action: [runId: AgentRunId, action: 'pause' | 'resume' | 'checkInbox' | 'cancel'] }>()
 const isIdle = (run: AgentRun): boolean => String(run.state) === 'idle'
 </script>
 
@@ -21,7 +21,7 @@ const isIdle = (run: AgentRun): boolean => String(run.state) === 'idle'
     <div class="flex shrink-0 gap-gc-6">
       <GcButton v-if="run.state === 'running'" size="row" :disabled="busy" @click="emit('action', run.runId, 'pause')">{{ AGENT_RUN_COPY.pause }}</GcButton>
       <GcButton v-if="run.state === 'paused'" size="row" :disabled="busy" @click="emit('action', run.runId, 'resume')">{{ AGENT_RUN_COPY.resume }}</GcButton>
-      <GcButton v-if="isIdle(run)" size="row" :disabled="busy" @click="emit('action', run.runId, 'resume')">{{ AGENT_RUN_COPY.checkInbox }}</GcButton>
+      <GcButton v-if="isIdle(run)" size="row" :disabled="busy" @click="emit('action', run.runId, 'checkInbox')">{{ AGENT_RUN_COPY.checkInbox }}</GcButton>
       <GcButton v-if="['queued', 'waitingForAccount', 'preparing', 'running', 'idle', 'pausing', 'paused'].includes(run.state)" size="row" :disabled="busy" @click="emit('action', run.runId, 'cancel')">{{ AGENT_RUN_COPY.cancel }}</GcButton>
     </div>
   </li>

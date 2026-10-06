@@ -36,14 +36,14 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
-use shared_types::agent_tooling::{CliSessionId, LimitSignal};
+use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::future::Future;
 use std::io::ErrorKind;
@@ -82,6 +82,11 @@ const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
+    Ok(AgentRunInput::new(BoundedText::new(INBOX_WAKE_PROMPT.to_owned())?, Vec::new())?
+        .with_provider_model(model))
+}
 
 enum DoorbellOutcome {
     Delivered,
@@ -296,6 +301,7 @@ pub struct RunServices {
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
+    retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     history_root: Option<PathBuf>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
@@ -409,6 +415,7 @@ impl RunServices {
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
+            retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             history_root: None,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -592,21 +599,15 @@ impl RunServices {
                         .await?;
                         return Ok(());
                     }
-                    if self.store.agent_run_has_unread_output(run_id).await? {
-                        if self.outputs.lock().await.contains_key(&run_id) {
-                            if let Err(error) = self.read_validated_output(run_id).await
-                                && self.store.agent_run_has_unread_output(run_id).await?
-                            {
-                                return Err(error);
-                            }
-                        } else {
-                            self.store.consume_agent_run_unread_output(run_id).await?;
-                        }
-                    }
                     match self.resume(run_id, record.run.revision).await {
                         Ok(_) => return Ok(()),
-                        Err(Error::AgentRun { reason: AgentRunError::Capacity }) => {
-                            self.queue_notify.notified().await;
+                        Err(Error::AgentRun {
+                            reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+                        }) => {
+                            tokio::select! {
+                                () = self.queue_notify.notified() => {}
+                                () = tokio::time::sleep(QUEUE_RETRY_INTERVAL) => {}
+                            }
                             continue;
                         }
                         Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
@@ -807,11 +808,14 @@ impl RunServices {
                 .provider_model()
                 .cloned()
                 .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-            let request = AgentLaunchRequest::new(
-                command.input.clone(),
-                vec![model.clone()],
-                command.environment.clone(),
-            )?;
+            let input =
+                if self.store.agent_run_queued_from_resume(run_id, record.run.attempt).await? {
+                    inbox_wake_input(model.clone())?
+                } else {
+                    command.input.clone()
+                };
+            let request =
+                AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
             let pool = self.current_account_pool()?.ok_or_else(persistence)?;
             let current = account_lease.as_ref().ok_or_else(persistence)?.lease()?;
             let tool = pool.leased_account(current)?.tool;
@@ -925,6 +929,12 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let serial = Arc::clone(&self.admission);
+        let _dispatch = self.dispatch_lock.lock().await;
+        let retained =
+            self.retained_outputs.lock().await.values().map(VecDeque::len).sum::<usize>();
+        let output_capacity = MAX_RETAINED_RUN_OUTPUTS
+            .checked_sub(retained)
+            .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?;
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
@@ -967,9 +977,7 @@ impl RunServices {
                     ended_at_ms: None,
                 };
                 record.run.validate()?;
-                match block_on(
-                    store.insert_bounded_agent_run(record.clone(), MAX_RETAINED_RUN_OUTPUTS),
-                ) {
+                match block_on(store.insert_bounded_agent_run(record.clone(), output_capacity)) {
                     Ok(()) => Ok(record.run),
                     Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
                         Some(existing) => Ok(existing),
@@ -2095,9 +2103,18 @@ impl RunServices {
     pub async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
-        let slot = self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
-            run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
-        })?;
+        let retained = self
+            .retained_outputs
+            .lock()
+            .await
+            .get(&run_id)
+            .and_then(|slots| slots.front().cloned());
+        let slot = match retained.as_ref() {
+            Some(slot) => Arc::clone(slot),
+            None => self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
+                run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
+            })?,
+        };
         loop {
             let notified = slot.notify.notified();
             tokio::pin!(notified);
@@ -2122,10 +2139,28 @@ impl RunServices {
                 slot.artifact_persisted.store(true, Ordering::Release);
             }
             if value.is_some() {
-                self.store.consume_agent_run_unread_output(run_id).await?;
+                if retained.is_none() {
+                    self.store.consume_agent_run_unread_output(run_id).await?;
+                }
                 let result = value.take().ok_or_else(persistence)?;
                 slot.consumed.store(true, Ordering::Release);
-                self.outputs.lock().await.remove(&run_id);
+                if retained.is_some() {
+                    let mut outputs = self.retained_outputs.lock().await;
+                    if let Some(slots) = outputs.get_mut(&run_id) {
+                        if slots.front().is_some_and(|front| Arc::ptr_eq(front, &slot)) {
+                            slots.pop_front();
+                        }
+                        if slots.is_empty() {
+                            outputs.remove(&run_id);
+                        }
+                    }
+                } else {
+                    let mut outputs = self.outputs.lock().await;
+                    if outputs.get(&run_id).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
+                        outputs.remove(&run_id);
+                    }
+                }
+                self.queue_notify.notify_one();
                 return result;
             }
             if slot.consumed.load(Ordering::Acquire) {
@@ -2331,9 +2366,18 @@ impl RunServices {
             .map_err(|_| launch_unavailable(record.run.required_isolation))?;
         self.validate_guest_launch(record.run.required_isolation)?;
         let _dispatch = self.dispatch_lock.lock().await;
-        if self.store.agent_run_has_unread_output(run_id).await? {
+        let unread = self.store.agent_run_has_unread_output(run_id).await?;
+        let retain_unread = record.run.state == RunState::Idle && unread;
+        if unread && !retain_unread {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
+        let retained =
+            self.retained_outputs.lock().await.values().map(VecDeque::len).sum::<usize>();
+        let preserving =
+            usize::from(retain_unread && self.outputs.lock().await.contains_key(&run_id));
+        let output_capacity = MAX_RETAINED_RUN_OUTPUTS
+            .checked_sub(retained + preserving)
+            .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?;
         let capacity = self.dispatch_capacity(&record)?;
         if capacity > 0 && count_active(self.store.as_ref()).await? >= capacity {
             return Err(run_error(AgentRunError::Capacity));
@@ -2362,9 +2406,7 @@ impl RunServices {
                 AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model.clone())),
                 AccountToolKind::Codex => Box::new(CodexDriver::new(model.clone(), None)),
             };
-            let wake_input =
-                AgentRunInput::new(BoundedText::new(INBOX_WAKE_PROMPT.to_owned())?, Vec::new())?
-                    .with_provider_model(model.clone());
+            let wake_input = inbox_wake_input(model.clone())?;
             let request =
                 AgentLaunchRequest::new(wake_input, vec![model], command.environment.clone())?;
             lane_launch = Some(LaneLaunch::Subscription(
@@ -2404,9 +2446,18 @@ impl RunServices {
                 revision,
                 RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
                 resume_at_ms,
-                MAX_RETAINED_RUN_OUTPUTS,
+                output_capacity,
             )
             .await?;
+        if retain_unread {
+            let previous = self.outputs.lock().await.remove(&run_id);
+            if let Some(slot) = previous {
+                let _value = slot.value.lock().await;
+                if !slot.consumed.load(Ordering::Acquire) {
+                    self.retained_outputs.lock().await.entry(run_id).or_default().push_back(slot);
+                }
+            }
+        }
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.resume_after_transition {
             gate.reached.notify_one();

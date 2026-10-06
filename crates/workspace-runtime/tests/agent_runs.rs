@@ -440,6 +440,13 @@ struct WakeDispatch {
     resume_session: Option<CliSessionId>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WakeCheck {
+    None,
+    RetainedOutput,
+    QueuedIntent,
+}
+
 impl AgentRunner for WakeRunner {
     fn isolation(&self) -> IsolationClass {
         IsolationClass::MicroVm
@@ -1403,6 +1410,7 @@ async fn subscription_inbox_wake_reaches_driver(
     missing_session: bool,
     missing_worktree: bool,
     send_during_turn: bool,
+    check: WakeCheck,
 ) {
     let family = match tool {
         AccountToolKind::ClaudeCode => CLAUDE_WAKE_FAMILY,
@@ -1465,6 +1473,8 @@ async fn subscription_inbox_wake_reaches_driver(
     );
     let dispatches = Arc::new(Mutex::new(Vec::new()));
     let first_release = Arc::new(Notify::new());
+    let queued_gate = (check == WakeCheck::QueuedIntent)
+        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     fixture.services = fixture
         .services
         .with_runner_for_test(Arc::new(WakeRunner {
@@ -1475,7 +1485,8 @@ async fn subscription_inbox_wake_reaches_driver(
         }))
         .with_model_account_policy(pool, family.to_owned(), true)
         .with_lane_dispatcher(dispatcher)
-        .with_bus(bus.clone());
+        .with_bus(bus.clone())
+        .with_resume_gates_for_test(None, queued_gate.clone());
     let mut submitted = request(&fixture.path);
     submitted.kind = RunKind::Reviewer;
     submitted.required_isolation = IsolationClass::MicroVm;
@@ -1593,6 +1604,32 @@ async fn subscription_inbox_wake_reaches_driver(
         )
         .await
         .expect("inbox delivery");
+        if key == WAKE_MESSAGE_KEY {
+            if let Some(gate) = queued_gate.as_ref() {
+                tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+                    .await
+                    .expect("queued wake");
+                let queued = fixture.store.get_agent_run(running.run_id).await.expect("queued run");
+                assert_eq!(queued.run.state, RunState::Queued);
+                assert!(
+                    fixture
+                        .store
+                        .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                        .await
+                        .expect("queued wake intent")
+                );
+                assert_eq!(queued.input, stored.input);
+                let reopened = store::open_peer_sql_store(fixture._scratch.path())
+                    .expect("reopened queued store");
+                assert!(
+                    reopened
+                        .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                        .await
+                        .expect("durable wake intent")
+                );
+                gate.release.notify_one();
+            }
+        }
         if missing_worktree {
             let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
             assert_eq!(failed.failure, Some(RunFailure::WorktreeChanged));
@@ -1629,31 +1666,101 @@ async fn subscription_inbox_wake_reaches_driver(
             .windows(2)
             .any(|pair| { pair[0] == resume_verb && pair[1] == CODEX_SESSION_ID })
     );
+    drop(calls);
+    if check == WakeCheck::RetainedOutput {
+        let output = tokio::time::timeout(
+            LIVE_STATE_DEADLINE,
+            fixture.services.read_validated_output(running.run_id),
+        )
+        .await
+        .expect("retained output deadline")
+        .expect("retained output");
+        assert!(output.text().as_str().contains(CODEX_STARTED_RECORD));
+    }
 }
 
 #[tokio::test]
 async fn claude_code_idle_inbox_delivery_resumes_once_with_inbox_prompt() {
-    subscription_inbox_wake_reaches_driver(AccountToolKind::ClaudeCode, false, false, false).await;
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::ClaudeCode,
+        false,
+        false,
+        false,
+        WakeCheck::None,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn codex_idle_inbox_delivery_resumes_once_with_inbox_prompt() {
-    subscription_inbox_wake_reaches_driver(AccountToolKind::Codex, false, false, false).await;
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn idle_inbox_wake_retains_unread_prior_turn_output() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::RetainedOutput,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn queued_idle_inbox_wake_persists_inbox_prompt() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::QueuedIntent,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn missing_cli_session_settles_as_unavailable() {
-    subscription_inbox_wake_reaches_driver(AccountToolKind::Codex, true, false, false).await;
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        true,
+        false,
+        false,
+        WakeCheck::None,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn vanished_idle_worktree_settles_as_unavailable() {
-    subscription_inbox_wake_reaches_driver(AccountToolKind::Codex, false, true, false).await;
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        true,
+        false,
+        WakeCheck::None,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn in_progress_cli_turn_defers_inbox_wake_until_turn_end() {
-    subscription_inbox_wake_reaches_driver(AccountToolKind::Codex, false, false, true).await;
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        true,
+        WakeCheck::None,
+    )
+    .await;
 }
 
 #[tokio::test]

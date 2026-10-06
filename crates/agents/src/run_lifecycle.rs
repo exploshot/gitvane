@@ -816,7 +816,7 @@ pub fn apply_run_transition(
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
-        (Paused | Idle, RunTransition::Resume { .. }) => (Queued, RunStepKind::Admission),
+        (Paused | Idle, RunTransition::Resume { .. }) => (Queued, RunStepKind::Reconcile),
         (
             Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
             RunTransition::CancelRequested,
@@ -1534,6 +1534,7 @@ impl RunLifecycle {
                 next.clone(),
                 step,
                 output_capacity,
+                current.run.state == RunState::Idle,
             )
             .await?;
         Ok(next)

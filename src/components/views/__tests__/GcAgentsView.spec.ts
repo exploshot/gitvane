@@ -51,6 +51,9 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-group="idle"]').text()).toContain(AGENT_RUN_COPY.groups.idle)
     expect(wrapper.get('[data-run-id] button:first-child').text()).toBe(AGENT_RUN_COPY.checkInbox)
     expect(wrapper.get('[data-run-id] button:last-child').text()).toBe(AGENT_RUN_COPY.cancel)
+    await wrapper.get('[data-run-id] button:first-child').trigger('click')
+    await flushPromises()
+    expect(mocks.resumeAgentRun).toHaveBeenCalledWith(agentRun().runId, 4)
   })
 
   it('shows the typed unavailable reason for a missing CLI session', async () => {

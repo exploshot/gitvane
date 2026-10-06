@@ -7,6 +7,8 @@ mod status;
 pub use records::{AdvisoryPackage, MAX_CORPUS_PACKAGES, MAX_PACKAGE_RANGES};
 pub use shared_types::MAX_ADVISORY_REJECTED_PACKAGES as MAX_CORPUS_REJECTED_PACKAGES;
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
 use diesel::connection::SimpleConnection;
@@ -100,6 +102,7 @@ impl AdvisoryStore {
                 queries::delete_ecosystem(connection, ecosystem)?;
                 queries::insert_provenance(connection, ecosystem, revision, fetched_at_millis)?;
                 let mut population = 0;
+                let mut grouped = BTreeMap::new();
                 for package in packages {
                     population += 1;
                     if population > MAX_CORPUS_PACKAGES {
@@ -107,11 +110,23 @@ impl AdvisoryStore {
                     }
                     let package = package?;
                     records::validate(&package)?;
-                    queries::insert_package(connection, ecosystem, &package)?;
-                    check_budget(queries::occupied_bytes(connection)?, budget)?;
+                    let key = (
+                        package.finding.identifier.primary.clone(),
+                        records::normalized_package_name(ecosystem, &package.name),
+                    );
+                    match grouped.entry(key) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(package);
+                        }
+                        Entry::Occupied(mut entry) => records::merge(entry.get_mut(), package)?,
+                    }
                 }
                 if population == 0 {
                     return Err(invalid(records::EMPTY_CORPUS));
+                }
+                for package in grouped.values() {
+                    queries::insert_package(connection, ecosystem, package)?;
+                    check_budget(queries::occupied_bytes(connection)?, budget)?;
                 }
                 for marker in markers {
                     queries::insert_marker(connection, marker)?;

@@ -18,6 +18,7 @@ pub(super) const COUNT_EXCEEDED: &str = "advisory collection exceeds its count b
 pub(super) const EMPTY_CORPUS: &str = "an empty replacement cannot establish corpus coverage";
 const TEXT_INVALID: &str = "advisory field is empty, oversized, or contains control characters";
 const DIGEST_INVALID: &str = "bundle revision must be a lowercase SHA-256 digest";
+const METADATA_MISMATCH: &str = "advisory metadata differs between affected packages";
 
 pub use shared_types::dependency_insights::AdvisoryPackage;
 
@@ -81,6 +82,40 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
         text(vector, MAX_SEVERITY_BYTES)?;
     }
     Ok(())
+}
+
+pub(super) fn merge(existing: &mut AdvisoryPackage, incoming: AdvisoryPackage) -> Result<()> {
+    let target = &mut existing.finding;
+    let source = incoming.finding;
+    if target.summary != source.summary
+        || target.severity != source.severity
+        || target.links != source.links
+        || target.source_licence != source.source_licence
+        || target.withdrawn != source.withdrawn
+    {
+        return Err(invalid(METADATA_MISMATCH));
+    }
+    for alias in source.identifier.aliases {
+        if !target.identifier.aliases.contains(&alias) {
+            target.identifier.aliases.push(alias);
+        }
+    }
+    for range in source.affected_ranges {
+        if !target.affected_ranges.contains(&range) {
+            target.affected_ranges.push(range);
+        }
+    }
+    for version in source.affected_versions {
+        if !target.affected_versions.contains(&version) {
+            target.affected_versions.push(version);
+        }
+    }
+    for version in source.fixed_versions {
+        if !target.fixed_versions.contains(&version) {
+            target.fixed_versions.push(version);
+        }
+    }
+    validate(existing)
 }
 
 pub(super) fn validate_marker(

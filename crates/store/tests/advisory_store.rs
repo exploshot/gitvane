@@ -896,6 +896,39 @@ fn rejected_markers_and_advisories_match_normalized_registry_names() {
 }
 
 #[test]
+fn equivalent_raw_names_merge_ranges_into_one_advisory_finding() {
+    const FIRST_NAME: &str = "foo_bar";
+    const SECOND_NAME: &str = "foo-bar";
+    const SECOND_INTRODUCED: &str = "2.0.0";
+    const SECOND_FIXED: &str = "3.0.0";
+    let dir = TempDir::new().expect("tempdir");
+    let mut store = AdvisoryStore::open(dir.path()).expect("corpus");
+    let mut first = package(0, false);
+    first.name = FIRST_NAME.into();
+    let mut second = first.clone();
+    second.name = SECOND_NAME.into();
+    second.finding.affected_ranges[0].introduced = SECOND_INTRODUCED.into();
+    second.finding.affected_ranges[0].fixed = Some(SECOND_FIXED.into());
+    second.finding.fixed_versions = vec![SECOND_FIXED.into()];
+    let mut expected = first.finding.clone();
+    expected.affected_ranges.extend(second.finding.affected_ranges.clone());
+    expected.fixed_versions.push(SECOND_FIXED.into());
+    store
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            [Ok(first), Ok(second)],
+            &[],
+        )
+        .expect("install equivalent names");
+    let findings = lookup(&mut store, Ecosystem::CratesIo, SECOND_NAME, FETCHED_AT)
+        .expect("lookup merged advisory");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0], expected);
+}
+
+#[test]
 fn rejected_marker_bound_refuses_publication_without_replacing_corpus() {
     let dir = TempDir::new().expect("tempdir");
     let mut corpus_store = AdvisoryStore::open(dir.path()).expect("corpus");
@@ -1013,6 +1046,52 @@ fn rejected_marker_migration_from_schema_two_round_trips() {
             .value;
         assert_eq!(count, 1);
     }
+}
+
+#[test]
+fn normalized_name_migration_from_populated_schema_three_preserves_lookups() {
+    use diesel::connection::SimpleConnection;
+    const ADVISORY_IDENTIFIER: &str = "GHSA-schema-three";
+    const MARKER_IDENTIFIER: &str = "OSV-schema-three";
+    const NORMALIZED_NAME: &str = "mixed-name";
+    const SCHEMA_THREE_ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('cratesIo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
+INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('cratesIo', 'GHSA-schema-three', 'schema three', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
+INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('cratesIo', 'GHSA-schema-three', 'MiXeD_Name', '["2.0.0"]', '[]');
+INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES ('cratesIo', 'GHSA-schema-three', 'MiXeD_Name', 0, '0', '2.0.0', '"semver"', NULL, NULL);
+INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES ('cratesIo', 'MIXED_NAME', 'OSV-schema-three', 'advisoryRecordInvalid');"#;
+    const SCHEMA_THREE_HISTORY: &str = "CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO __diesel_schema_migrations (version) VALUES ('00000000000001'), ('00000000000002'), ('00000000000003');";
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
+    let mut connection =
+        SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000001_corpus/up.sql"))
+        .expect("schema one");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000002_osv_ranges/up.sql"))
+        .expect("schema two");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000003_rejected_packages/up.sql"
+        ))
+        .expect("schema three");
+    connection.batch_execute(SCHEMA_THREE_ROWS).expect("schema three rows");
+    connection.batch_execute(SCHEMA_THREE_HISTORY).expect("schema three history");
+    drop(connection);
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("migrate schema three");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
+    let findings = corpus_store
+        .lookup(&mut state, Ecosystem::CratesIo, NORMALIZED_NAME, FETCHED_AT)
+        .expect("migrated advisory lookup");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].identifier.primary, ADVISORY_IDENTIFIER);
+    assert_eq!(findings[0].affected_ranges.len(), 1);
+    let markers = corpus_store
+        .rejected_identifiers(&mut state, Ecosystem::CratesIo, NORMALIZED_NAME, FETCHED_AT)
+        .expect("migrated marker lookup");
+    assert_eq!(markers, vec![MARKER_IDENTIFIER.to_owned()]);
 }
 
 #[derive(diesel::QueryableByName)]

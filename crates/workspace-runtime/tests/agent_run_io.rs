@@ -383,6 +383,24 @@ async fn validated_run_output_is_a_durable_verified_artifact() {
 }
 
 #[tokio::test]
+async fn artifact_write_failure_preserves_output_and_unread_marker_for_retry() {
+    let fixture = fixture().await;
+    let artifact_root = fixture._scratch.path().join("agent-artifacts");
+    std::fs::write(&artifact_root, b"blocked").expect("block artifact directory");
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    fixture.services.submit(run.clone()).await.expect("submit");
+    assert!(fixture.services.read_validated_output(run.run_id).await.is_err());
+    assert!(fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread marker"));
+    std::fs::remove_file(&artifact_root).expect("unblock artifact directory");
+    let output = fixture.services.read_validated_output(run.run_id).await.expect("retry output");
+    assert_eq!(output.text().as_str(), COMPLETE_OUTPUT);
+    assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("consumed"));
+    let detail =
+        fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
+    assert_eq!(detail.artifacts.len(), 1);
+}
+
+#[tokio::test]
 async fn invalid_direct_output_bytes_are_refused() {
     let fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
     let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);

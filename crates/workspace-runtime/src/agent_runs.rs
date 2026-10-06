@@ -176,6 +176,9 @@ struct LiveRun {
 
 struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
+    artifact_root: Option<PathBuf>,
+    artifact_kind: String,
+    artifact_persisted: AtomicBool,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
@@ -1123,6 +1126,12 @@ impl RunServices {
                 }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
+                    artifact_root: self.history_root.clone(),
+                    artifact_kind: format!(
+                        "{RUN_OUTPUT_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
+                    artifact_persisted: AtomicBool::new(false),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -1131,10 +1140,7 @@ impl RunServices {
                 self.outputs.lock().await.insert(run_id, Arc::clone(&slot));
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
-                let history_root = self.history_root.clone();
                 let artifact_store = Arc::clone(&self.store);
-                let artifact_kind =
-                    format!("{RUN_OUTPUT_ARTIFACT_KIND}-{}", running.run.attempt.value());
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
@@ -1144,37 +1150,29 @@ impl RunServices {
                     .await;
                     let output = match result {
                         Ok((output, observed, terminal)) => {
-                            if let Some(root) = history_root {
-                                let bytes = output.text().as_str().as_bytes().to_vec();
-                                match now_ms() {
-                                    Ok(created_at_ms) => {
-                                        match crate::agent_history::AgentHistoryService::new(
-                                            artifact_store,
-                                            root,
-                                        )
-                                        .record_artifact(
-                                            run_id,
-                                            None,
-                                            artifact_kind,
-                                            bytes,
-                                            created_at_ms,
-                                        )
-                                        .await
-                                        {
-                                            Ok(_) => {
-                                                *slot.limit_signals.lock().await =
-                                                    Some((observed, terminal));
-                                                Ok(output)
-                                            }
-                                            Err(error) => Err(error),
-                                        }
-                                    }
-                                    Err(error) => Err(error),
+                            *slot.limit_signals.lock().await = Some((observed, terminal));
+                            if let Some(root) = &slot.artifact_root {
+                                let persistence = async {
+                                    crate::agent_history::AgentHistoryService::new(
+                                        artifact_store,
+                                        root.clone(),
+                                    )
+                                    .record_artifact(
+                                        run_id,
+                                        None,
+                                        slot.artifact_kind.clone(),
+                                        output.text().as_str().as_bytes().to_vec(),
+                                        now_ms()?,
+                                    )
+                                    .await
                                 }
-                            } else {
-                                *slot.limit_signals.lock().await = Some((observed, terminal));
-                                Ok(output)
+                                .await;
+                                match persistence {
+                                    Ok(_) => slot.artifact_persisted.store(true, Ordering::Release),
+                                    Err(error) => eprintln!("agent output artifact retry: {error}"),
+                                }
                             }
+                            Ok(output)
                         }
                         Err(error) => Err(error),
                     };
@@ -1768,6 +1766,25 @@ impl RunServices {
             tokio::pin!(notified);
             notified.as_mut().enable();
             let mut value = slot.value.lock().await;
+            if let Some(Ok(output)) = value.as_ref() {
+                if let Some(root) = &slot.artifact_root {
+                    if !slot.artifact_persisted.load(Ordering::Acquire) {
+                        crate::agent_history::AgentHistoryService::new(
+                            Arc::clone(&self.store),
+                            root.clone(),
+                        )
+                        .record_artifact(
+                            run_id,
+                            None,
+                            slot.artifact_kind.clone(),
+                            output.text().as_str().as_bytes().to_vec(),
+                            now_ms()?,
+                        )
+                        .await?;
+                        slot.artifact_persisted.store(true, Ordering::Release);
+                    }
+                }
+            }
             if value.is_some() {
                 self.store.consume_agent_run_unread_output(run_id).await?;
                 let result = value.take().ok_or_else(persistence)?;

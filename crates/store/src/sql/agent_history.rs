@@ -1,7 +1,12 @@
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+#[cfg(unix)]
+use std::{
+    ffi::CStr,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+};
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -16,7 +21,7 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, WorktreeDisposition};
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
 use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::schema::{agent_artifacts, agent_runs};
+use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
 use crate::sql::worker::SqlStore;
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -26,14 +31,16 @@ pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
 pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
 const ARTIFACT_DIRECTORY: &str = "agent-artifacts";
 const STAGING_SUFFIX: &str = ".stage";
+const ORPHAN_CURSOR_FILE: &str = ".agent-artifact-orphan-scan-cursor";
 const ARTIFACT_ID_BYTES: usize = 16;
 const ARTIFACT_KIND_MAX_BYTES: usize = 128;
-const ARTIFACT_READ_BUFFER_BYTES: usize = 8192;
 const HISTORY_OPERATION: &str = "agent_history";
 const HISTORY_TABLE: &str = "agent_artifacts";
 const TERMINAL_COMPLETED: &str = "completed";
 const TERMINAL_FAILED: &str = "failed";
 const TERMINAL_CANCELLED: &str = "cancelled";
+const MICROVM_STOPPED: &str = "stopped";
+const MICROVM_FAILED: &str = "failed";
 
 #[derive(Queryable, Insertable)]
 #[diesel(table_name = agent_artifacts)]
@@ -53,6 +60,42 @@ struct ArtifactRow {
 struct RetainedRun {
     #[diesel(sql_type = Text)]
     run_id: String,
+}
+
+#[cfg(unix)]
+struct ArtifactDirectory(*mut libc::DIR);
+
+#[cfg(unix)]
+impl ArtifactDirectory {
+    fn open(root: &Path, offset: libc::c_long) -> Result<Self> {
+        let path =
+            std::ffi::CString::new(root.as_os_str().as_bytes()).map_err(|_| unavailable())?;
+        let directory = unsafe { libc::opendir(path.as_ptr()) };
+        if directory.is_null() {
+            return Err(unavailable());
+        }
+        if offset > 0 {
+            unsafe { libc::seekdir(directory, offset) };
+        }
+        Ok(Self(directory))
+    }
+
+    fn next(&mut self) -> Option<(std::ffi::OsString, libc::c_long)> {
+        let entry = unsafe { libc::readdir(self.0) };
+        if entry.is_null() {
+            return None;
+        }
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        let offset = unsafe { libc::telldir(self.0) };
+        Some((std::ffi::OsString::from_vec(name.to_bytes().to_vec()), offset))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ArtifactDirectory {
+    fn drop(&mut self) {
+        unsafe { libc::closedir(self.0) };
+    }
 }
 
 fn history_error(reason: AgentHistoryRejection) -> Error {
@@ -136,18 +179,51 @@ impl SqlStore {
         batch_limit: u32,
     ) -> Result<bool> {
         let cutoff = now_ms.checked_sub(AGENT_ARTIFACT_ORPHAN_GRACE_MS).ok_or_else(invalid)?;
-        let mut removed = 0_u32;
-        for entry in fs::read_dir(root).map_err(|_| unavailable())? {
-            if removed >= batch_limit {
+        let cursor_root = root.parent().ok_or_else(unavailable)?;
+        let cursor_path = cursor_root.join(ORPHAN_CURSOR_FILE);
+        let offset = match fs::read_to_string(&cursor_path) {
+            Ok(value) => value.parse::<libc::c_long>().map_err(|_| unavailable())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return Err(unavailable()),
+        };
+        let mut directory = ArtifactDirectory::open(root, offset)?;
+        let mut examined = 0_u32;
+        let mut next_offset = offset;
+        let mut names = Vec::new();
+        while examined < batch_limit {
+            let Some((filename, position)) = directory.next() else {
+                next_offset = 0;
                 break;
-            }
-            let entry = entry.map_err(|_| unavailable())?;
-            let name = entry.file_name().into_string().map_err(|_| unavailable())?;
+            };
+            examined += 1;
+            next_offset = position;
+            let name = filename.into_string().map_err(|_| unavailable())?;
+            names.push(name);
+        }
+        drop(directory);
+        let staging = cursor_root.join(format!("{ORPHAN_CURSOR_FILE}{STAGING_SUFFIX}"));
+        match fs::remove_file(&staging) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unavailable()),
+        }
+        let mut file = create_private_staging_file(&staging).map_err(|_| unavailable())?;
+        write!(file.file_mut(), "{next_offset}").map_err(|_| unavailable())?;
+        file.file_mut().sync_all().map_err(|_| unavailable())?;
+        file.validate().map_err(|_| unavailable())?;
+        fs::rename(&staging, &cursor_path).map_err(|_| unavailable())?;
+        drop(file);
+        for name in names {
             let is_staged = name.strip_suffix(STAGING_SUFFIX).is_some_and(valid_artifact_id);
             if !valid_artifact_id(&name) && !is_staged {
                 continue;
             }
-            let metadata = fs::symlink_metadata(entry.path()).map_err(|_| unavailable())?;
+            let path = root.join(&name);
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(unavailable()),
+            };
             let modified = metadata
                 .modified()
                 .map_err(|_| unavailable())?
@@ -177,13 +253,13 @@ impl SqlStore {
             if referenced {
                 continue;
             }
-            match fs::remove_file(entry.path()) {
-                Ok(()) => removed += 1,
+            match fs::remove_file(path) {
+                Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(_) => return Err(unavailable()),
             }
         }
-        Ok(removed >= batch_limit)
+        Ok(examined >= batch_limit)
     }
 
     pub async fn get_agent_run_detail(
@@ -259,7 +335,7 @@ impl SqlStore {
         }
         let root = artifact_root(app_data_dir)?;
         let id = artifact_id()?;
-        let staged = root.join(format!("{id}.stage"));
+        let staged = root.join(format!("{id}{STAGING_SUFFIX}"));
         let destination = root.join(&id);
         let mut file = create_private_staging_file(&staged).map_err(|_| unavailable())?;
         file.file_mut().write_all(&bytes).map_err(|_| unavailable())?;
@@ -343,7 +419,7 @@ impl SqlStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW);
         }
-        let mut file = options.open(&path).map_err(|_| missing(&artifact_id))?;
+        let file = options.open(&path).map_err(|_| missing(&artifact_id))?;
         let size = file.metadata().map_err(|_| unavailable())?.len();
         if size > AGENT_ARTIFACT_MAX_BYTES as u64
             || size != u64::try_from(row.size_bytes).map_err(|_| unavailable())?
@@ -352,17 +428,12 @@ impl SqlStore {
                 artifact_id,
             }));
         }
-        let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; ARTIFACT_READ_BUFFER_BYTES];
-        loop {
-            let read = file.read(&mut buffer).map_err(|_| unavailable())?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        let actual: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        if actual != row.sha256_hex {
+        let mut verified = Vec::with_capacity(size as usize);
+        file.take(AGENT_ARTIFACT_MAX_BYTES as u64 + 1)
+            .read_to_end(&mut verified)
+            .map_err(|_| unavailable())?;
+        let actual = digest_hex(&verified);
+        if verified.len() as u64 != size || actual != row.sha256_hex {
             return Err(history_error(AgentHistoryRejection::ArtifactDigestMismatch {
                 artifact_id,
             }));
@@ -370,11 +441,10 @@ impl SqlStore {
         if offset > size {
             return Err(invalid());
         }
-        file.seek(SeekFrom::Start(offset)).map_err(|_| unavailable())?;
-        let mut bytes = vec![0_u8; max_bytes as usize];
-        let read = file.read(&mut bytes).map_err(|_| unavailable())?;
-        bytes.truncate(read);
-        Ok(AgentArtifactChunk { artifact_id, offset, eof: offset + read as u64 >= size, bytes })
+        let start = usize::try_from(offset).map_err(|_| invalid())?;
+        let end = start.saturating_add(max_bytes as usize).min(verified.len());
+        let bytes = verified[start..end].to_vec();
+        Ok(AgentArtifactChunk { artifact_id, offset, eof: end == verified.len(), bytes })
     }
 
     pub async fn sweep_agent_retention(
@@ -397,13 +467,15 @@ impl SqlStore {
             write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
                 let cutoff = now_ms.checked_sub(policy.terminal_run_age_ms).ok_or_else(invalid)?;
                 let candidates: Vec<String> = diesel::sql_query(
-                    "SELECT run_id FROM (SELECT run_id, updated_at_ms, ROW_NUMBER() OVER (ORDER BY updated_at_ms DESC, run_id DESC) AS rank FROM agent_runs WHERE state IN (?, ?, ?)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM bus_principals WHERE bus_principals.run_id = candidates.run_id) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
+                    "SELECT run_id FROM (SELECT run_id, updated_at_ms, ROW_NUMBER() OVER (ORDER BY updated_at_ms DESC, run_id DESC) AS rank FROM agent_runs WHERE state IN (?, ?, ?)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id AND (microvm_sessions.state NOT IN (?, ?) OR EXISTS (SELECT 1 FROM microvm_residue WHERE microvm_residue.session_id = microvm_sessions.session_id))) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
                 )
                     .bind::<Text, _>(TERMINAL_COMPLETED)
                     .bind::<Text, _>(TERMINAL_FAILED)
                     .bind::<Text, _>(TERMINAL_CANCELLED)
                     .bind::<BigInt, _>(cutoff)
                     .bind::<BigInt, _>(i64::from(policy.max_terminal_runs))
+                    .bind::<Text, _>(MICROVM_STOPPED)
+                    .bind::<Text, _>(MICROVM_FAILED)
                     .bind::<BigInt, _>(i64::from(batch_limit) + 1)
                     .load::<RetainedRun>(connection)
                     .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
@@ -414,6 +486,14 @@ impl SqlStore {
                     .filter(agent_artifacts::run_id.eq_any(&selected))
                     .select(agent_artifacts::relative_path)
                     .load(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                diesel::update(bus_principals::table.filter(bus_principals::run_id.eq_any(&selected)))
+                    .set((
+                        bus_principals::run_id.eq::<Option<String>>(None),
+                        bus_principals::retired_at_ms.eq(Some(now_ms)),
+                    ))
+                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
+                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 Ok((removed, paths, more))

@@ -1,8 +1,10 @@
 import ast
 import importlib.util
 import hashlib
+import io
 import re
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -235,29 +237,29 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 767))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'b9d4f270e45fe5f507f3e40985c55110f6cc0064aa97fc39dd8c5b42709583e0')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 766))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 775))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '6c68580f9ea0bf5c85aa4e81d97f3892e41e338d1efdaf19890099efde4cf86a')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 774))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 460))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '92bb5573421ea5db326c7b8d8cfdcd2c5404e3bd60249efc6282a255e1f73ec5')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 461))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'b7c5e8775cb8da269555bc31415be2ab1dfe5b09dafb28e0acbfe348db3cdd71')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 783))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '2fb9ab173b45f2e3bfb142ab503d3ba7522d1466069d266aa578406db7c12047')
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 460))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '92bb5573421ea5db326c7b8d8cfdcd2c5404e3bd60249efc6282a255e1f73ec5')
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 460))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '92bb5573421ea5db326c7b8d8cfdcd2c5404e3bd60249efc6282a255e1f73ec5')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 461))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'b7c5e8775cb8da269555bc31415be2ab1dfe5b09dafb28e0acbfe348db3cdd71')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 461))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'b7c5e8775cb8da269555bc31415be2ab1dfe5b09dafb28e0acbfe348db3cdd71')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 516))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 534))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 520))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 538))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 378))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'a5ce7d75c5b79105e13549ea40e317d051e5fa1d9ff6bceb58187964849274fe')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 516))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 534))
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 516))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 534))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 520))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 538))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 520))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 538))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'a5ce7d75c5b79105e13549ea40e317d051e5fa1d9ff6bceb58187964849274fe')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
@@ -396,7 +398,9 @@ class LanePopulationTests(unittest.TestCase):
         digest = hashlib.sha256(name.rsplit('::', 1)[-1].encode()).hexdigest()
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
-                module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+                with redirect_stdout(io.StringIO()) as output:
+                    module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+                self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
 
     def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
         graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
@@ -409,7 +413,9 @@ class LanePopulationTests(unittest.TestCase):
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
-                module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+                with redirect_stdout(io.StringIO()) as output:
+                    module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+                self.assertIn(f'git-engine discovered {len(names)} tests', output.getvalue())
         names[-1] = 'graph_pages::first_page_parent_does_not_scan_a_resolved_unrelated_branch'
         listing = '\n'.join(f'{name}: test' for name in names)
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
@@ -533,3 +539,19 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
         )
+
+    def test_artifact_chunk_comes_from_the_hashed_buffer(self):
+        source = (Path(__file__).resolve().parents[3]
+                  / 'crates/store/src/sql/agent_history.rs').read_text()
+        reader = source.split('pub async fn read_agent_artifact_chunk(', 1)[1].split(
+            'pub async fn sweep_agent_retention(', 1)[0]
+        self.assertIn('let actual = digest_hex(&verified);', reader)
+        self.assertIn('let bytes = verified[start..end].to_vec();', reader)
+        self.assertNotIn('SeekFrom::Start', reader)
+
+    def test_artifact_staging_suffix_uses_the_shared_constant(self):
+        source = (Path(__file__).resolve().parents[3]
+                  / 'crates/store/src/sql/agent_history.rs').read_text()
+        writer = source.split('pub async fn write_agent_artifact(', 1)[1].split(
+            'pub async fn read_agent_artifact_chunk(', 1)[0]
+        self.assertIn('format!("{id}{STAGING_SUFFIX}")', writer)

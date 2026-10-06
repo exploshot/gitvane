@@ -2,6 +2,7 @@ use std::sync::{Arc, Barrier};
 
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_errors::AgentHistoryRejection;
 use shared_errors::{AgentRunError, Error};
@@ -58,6 +59,20 @@ const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
 const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
 const ARTIFACT_TABLE: &str = "agent_artifacts";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
+
+#[derive(QueryableByName)]
+struct DetachedPrincipal {
+    #[diesel(sql_type = Nullable<Text>)]
+    run_id: Option<String>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    retired_at_ms: Option<i64>,
+}
+
+#[derive(QueryableByName)]
+struct RowCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
 
 fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
     AgentRunRecord {
@@ -296,6 +311,96 @@ fn interrupted_retention_reclaims_unreferenced_artifact_file() {
         ))
         .expect("recover interrupted sweep");
     assert!(!orphan.exists());
+}
+
+#[test]
+fn orphan_scan_cursor_survives_restart_and_limits_entries_per_sweep() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let root = directory.path().join("agent-artifacts");
+    let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    runtime
+        .block_on(store.sweep_agent_retention(directory.path(), policy, 100, 1))
+        .expect("create artifact root");
+    for index in 0..8 {
+        std::fs::write(root.join(format!("ignored-{index}")), b"noise").expect("noise");
+    }
+    let orphan = root.join("e".repeat(32));
+    std::fs::write(&orphan, HISTORY_ARTIFACT_BYTES).expect("orphan");
+    let first = runtime
+        .block_on(store.sweep_agent_retention(directory.path(), policy, RECOVERY_FUTURE_MS, 1))
+        .expect("bounded sweep");
+    assert!(first.has_more);
+    assert!(orphan.exists());
+    let cursor = directory.path().join(".agent-artifact-orphan-scan-cursor");
+    assert!(cursor.is_file());
+    drop(store);
+    let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
+    let mut sweeps = 0;
+    while orphan.exists() && sweeps < 32 {
+        runtime
+            .block_on(reopened.sweep_agent_retention(
+                directory.path(),
+                policy,
+                RECOVERY_FUTURE_MS,
+                1,
+            ))
+            .expect("resume bounded sweep");
+        sweeps += 1;
+    }
+    assert!(sweeps > 0);
+    assert!(!orphan.exists());
+}
+
+#[test]
+fn retention_reconciles_bus_and_settled_vm_references_within_terminal_bound() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let fixtures =
+        [record(41, REPOSITORY, 10), record(42, REPOSITORY, 20), record(43, REPOSITORY, 30)];
+    assert_eq!(fixtures.len(), 3);
+    for fixture in &fixtures {
+        runtime.block_on(store.insert_agent_run(fixture.clone())).expect("run");
+        let (next, step) = advance(fixture, RunState::Failed, RunStepKind::Execution, 2);
+        runtime
+            .block_on(store.transition_agent_run(fixture.run.run_id, 0, next, step))
+            .expect("terminal run");
+    }
+    let mut connection = open_in(directory.path());
+    let bus_run = fixtures[0].run.run_id.to_hex();
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, owner_fence, created_at_ms) VALUES (?, 'agent_run', ?, 0, 10)")
+        .bind::<Text, _>(&bus_run).bind::<Text, _>(&bus_run)
+        .execute(&mut connection).expect("bus principal");
+    let vm_run = fixtures[1].run.run_id.to_hex();
+    diesel::sql_query("INSERT INTO microvm_sessions (session_id, run_id, run_fence, architecture, isolation_class, state, guest_digest, process_identity, scratch_path, worktree_identity, created_at_ms, updated_at_ms) VALUES ('retention-session', ?, 0, 'aarch64', 'microVm', 'stopped', ?, 'process', '/tmp/scratch', 'worktree', 20, 21)")
+        .bind::<Text, _>(&vm_run).bind::<Text, _>("a".repeat(64))
+        .execute(&mut connection).expect("settled session");
+    let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    let sweep = runtime
+        .block_on(store.sweep_agent_retention(directory.path(), policy, 40, HISTORY_BATCH_LIMIT))
+        .expect("retention sweep");
+    assert_eq!(sweep.removed_runs, HISTORY_BATCH_LIMIT);
+    let remaining = runtime
+        .block_on(store.list_agent_runs(REPOSITORY.to_owned(), None, HISTORY_PAGE_LIMIT))
+        .expect("remaining runs");
+    assert_eq!(remaining.rows().len(), 1);
+    assert_eq!(remaining.rows()[0].run_id, fixtures[2].run.run_id);
+    let detached =
+        diesel::sql_query("SELECT run_id, retired_at_ms FROM bus_principals WHERE id = ?")
+            .bind::<Text, _>(&bus_run)
+            .get_result::<DetachedPrincipal>(&mut connection)
+            .expect("bus history");
+    assert!(detached.run_id.is_none());
+    assert_eq!(detached.retired_at_ms, Some(40));
+    let sessions: i64 =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM microvm_sessions WHERE run_id = ?")
+            .bind::<Text, _>(&vm_run)
+            .get_result::<RowCount>(&mut connection)
+            .expect("sessions")
+            .count;
+    assert_eq!(sessions, 0);
 }
 
 fn settled_missing_source(mut record: AgentRunRecord) -> AgentRunRecord {

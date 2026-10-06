@@ -39,6 +39,33 @@ fn fourth() {}
             self.assertEqual(repin.source_tests(root / 'main.rs', set()), ['case::first', 'case::second'])
             self.assertEqual(repin.source_tests(root / 'main.rs', {'extra'}), ['case::first', 'case::second', 'case::third'])
 
+    def test_cfg_attr_enables_test_only_when_its_condition_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg_attr(feature = "extra", test)]
+fn conditional() {}
+#[cfg_attr(feature = "extra", cfg(windows), test)]
+fn disabled_by_expanded_cfg() {}
+#[cfg_attr(feature = "extra", cfg_attr(test, tokio::test))]
+async fn nested() {}
+''')
+            self.assertEqual(repin.source_tests(source, set()), [])
+            self.assertEqual(repin.source_tests(source, {'extra'}), ['conditional', 'nested'])
+
+    def test_test_function_visibility_is_parsed_before_fn(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[test]
+pub(crate) fn crate_visible() {}
+#[tokio::test]
+pub(in crate) async fn scoped_visible() {}
+#[test]
+pub fn public() {}
+''')
+            self.assertEqual(repin.source_tests(source), ['crate_visible', 'scoped_visible', 'public'])
+
     def test_recomputed_empty_population_is_rejected(self):
         with mock.patch.object(repin, 'source_tests', return_value=[]), mock.patch.object(repin, 'dev_features', return_value=set()):
             with self.assertRaisesRegex(ValueError, 'empty population'):
@@ -65,9 +92,23 @@ fn fourth() {}
         self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 2), 'b': ('other', 3)}), source)
 
     def test_documented_count_updates_one_match(self):
-        self.assertEqual(repin.docs_count('3 Pinia stores', r'(\d+) Pinia stores', 'Pinia stores', 4), '4 Pinia stores')
+        source = '`GcAgentsView`, `GcSettingsView`) over ~190 components and 3 Pinia stores.\n'
+        pattern = repin.DOC_COUNT_PATTERNS['Pinia stores']
+        self.assertEqual(repin.docs_count(source, pattern, 'Pinia stores', 4), source.replace('3 Pinia', '4 Pinia'))
         with self.assertRaisesRegex(ValueError, 'expected one'):
-            repin.docs_count('no store count', r'(\d+) Pinia stores', 'Pinia stores', 4)
+            repin.docs_count('no store count', pattern, 'Pinia stores', 4)
+
+    def test_documented_counts_refuse_unrelated_examples_when_targets_change(self):
+        cases = (
+            ('typed IPC commands', '| `src-tauri/` | shell with changed wording | future |'),
+            ('Diesel migrations', '| `store/` — Diesel/SQLite | changed wording | future |'),
+            ('Pinia stores', '`GcAgentsView`, `GcSettingsView`) over ~190 components with a changed count.'),
+        )
+        for label, target in cases:
+            with self.subTest(label=label):
+                example = f'Example: 2 {label}\n'
+                with self.assertRaisesRegex(ValueError, 'expected one documented count'):
+                    repin.docs_count(f'{target}\n{example}', repin.DOC_COUNT_PATTERNS[label], label, 4)
 
     def test_current_tree_pins_and_documented_counts_match_source(self):
         spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)

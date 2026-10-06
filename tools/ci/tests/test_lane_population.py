@@ -2,6 +2,7 @@ import ast
 import importlib.util
 import hashlib
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +24,28 @@ def additional_count(package, target):
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_gated_declaration_names_share_repin_parser(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg_attr(feature = "extra", test)]
+pub(crate) fn conditional() {}
+#[test]
+fn unconditional() {}
+''')
+            self.assertEqual(module.declared_test_names(source, set()), ['unconditional'])
+            self.assertEqual(module.declared_test_names(source, {'extra'}), ['conditional', 'unconditional'])
+
+    def test_gated_accepts_conditional_visible_test_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg_attr(test, test)]
+pub(crate) fn conditional() {}
+''')
+            with mock.patch.object(module, 'clippy_compiler_artifact_paths', return_value=[str(source)]):
+                module.gated(source, [])
+
     def test_agent_mcp_inventory_matches_source(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/agent-mcp/tests/agent-mcp/main.rs'

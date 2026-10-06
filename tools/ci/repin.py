@@ -13,6 +13,11 @@ TOKEN = re.compile(r'\s+|//[^\n]*|/\*|(?:br|r)?#*"(?:\\.|[^"\\])*"#*|"(?:\\.|[^"
 ATTRIBUTE_START = ('#', '[')
 TEST_ATTRIBUTES = (('test',), ('tokio', ':', ':', 'test'))
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+DOC_COUNT_PATTERNS = {
+    'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^\n]*?\b(\d+) registered typed IPC commands\b',
+    'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^\n]*?\b(\d+) Diesel migrations\b',
+    'Pinia stores': r'(?m)^`GcAgentsView`, `GcSettingsView`\) over [^\n]*?\b(\d+) Pinia stores\b',
+}
 
 
 def tokens(source):
@@ -66,6 +71,23 @@ def attributes(items, index):
     return found, index
 
 
+def attribute_arguments(items):
+    parts = []
+    start = 0
+    depth = 0
+    for index, item in enumerate(items):
+        if item in ('(', '[', '{'):
+            depth += 1
+        elif item in (')', ']', '}'):
+            depth -= 1
+        elif item == ',' and depth == 0:
+            parts.append(items[start:index])
+            start = index + 1
+    if start < len(items):
+        parts.append(items[start:])
+    return parts
+
+
 def cfg_value(items, feature):
     if not items:
         raise ValueError('empty cfg expression')
@@ -73,20 +95,7 @@ def cfg_value(items, feature):
         inner, end = balanced(items, 1, '(', ')')
         if end != len(items):
             raise ValueError('invalid cfg expression')
-        parts = []
-        start = 0
-        depth = 0
-        for index, item in enumerate(inner):
-            if item == '(':
-                depth += 1
-            elif item == ')':
-                depth -= 1
-            elif item == ',' and depth == 0:
-                parts.append(inner[start:index])
-                start = index + 1
-        if start < len(inner):
-            parts.append(inner[start:])
-        values = [cfg_value(part, feature) for part in parts]
+        values = [cfg_value(part, feature) for part in attribute_arguments(inner)]
         if items[0] == 'any':
             return any(values)
         if items[0] == 'all':
@@ -116,6 +125,23 @@ def enabled(attributes_, feature):
     return True
 
 
+def effective_attributes(attributes_, feature):
+    result = []
+    for attribute in attributes_:
+        if attribute[:2] == ['cfg_attr', '(']:
+            inner, end = balanced(attribute, 1, '(', ')')
+            if end != len(attribute):
+                raise ValueError('invalid cfg_attr expression')
+            parts = attribute_arguments(inner)
+            if len(parts) < 2:
+                raise ValueError('cfg_attr requires a condition and attribute')
+            if cfg_value(parts[0], feature):
+                result.extend(effective_attributes(parts[1:], feature))
+        else:
+            result.append(attribute)
+    return result
+
+
 def test_attribute(attributes_):
     return any(tuple(attribute[:len(prefix)]) == prefix for attribute in attributes_ for prefix in TEST_ATTRIBUTES)
 
@@ -142,11 +168,16 @@ def parse_items(items, path, feature, prefix, visited):
             _, index = balanced(items, index + 2, '[', ']')
             continue
         attrs, start = attributes(items, index)
+        attrs = effective_attributes(attrs, feature)
         if not enabled(attrs, feature):
             index = skip_item(items, start)
             continue
         cursor = start
-        while cursor < len(items) and items[cursor] in ('pub', 'async', 'unsafe', 'extern', 'const'):
+        if cursor < len(items) and items[cursor] == 'pub':
+            cursor += 1
+            if cursor < len(items) and items[cursor] == '(':
+                _, cursor = balanced(items, cursor, '(', ')')
+        while cursor < len(items) and items[cursor] in ('async', 'unsafe', 'extern', 'const'):
             cursor += 1
         if cursor + 1 < len(items) and items[cursor] == 'fn':
             if test_attribute(attrs):
@@ -333,14 +364,14 @@ def updated_files(lane):
     registered = re.findall(r'^\s*[A-Za-z_][\w:]*,\s*$', commands, re.M)
     migrations = list((ROOT / 'crates/store/migrations').glob('*/up.sql'))
     stores = sum(len(re.findall(r'\bdefineStore\s*\(', path.read_text())) for path in (ROOT / 'src/stores').rglob('*.ts'))
-    for label, count, expression in (
-        ('typed IPC commands', len(registered), r'\b(\d+) registered typed IPC commands'),
-        ('Diesel migrations', len(migrations), r'\b(\d+) Diesel migrations'),
-        ('Pinia stores', stores, r'\b(\d+) Pinia stores'),
+    for label, count in (
+        ('typed IPC commands', len(registered)),
+        ('Diesel migrations', len(migrations)),
+        ('Pinia stores', stores),
     ):
         if count == 0:
             raise ValueError(f'{label}: empty population')
-        docs = docs_count(docs, expression, label, count)
+        docs = docs_count(docs, DOC_COUNT_PATTERNS[label], label, count)
     return {LANE_PATH: source, ROOT / 'CLAUDE.md': docs}
 
 

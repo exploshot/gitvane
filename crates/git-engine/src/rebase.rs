@@ -147,8 +147,7 @@ pub fn verify_retained_rebase_sequencer_identity(
     path: &Path,
     directory: &fs::File,
 ) -> Result<bool, Error> {
-    let source = Repository::open(common)
-        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    let source = crate::repository::open_repository_directory(common, REBASE_EXECUTE_STEP)?;
     let registration = read_recovery_registration(
         &source,
         &recovery_directory(&source)?.join(registration_name(path)?),
@@ -395,8 +394,8 @@ fn create_sequencer_directory(
                 )
                 .sync_all()
                 .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-                let repository = Repository::open(&path)
-                    .map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+                let repository =
+                    crate::repository::open_repository_worktree(&path, REBASE_EXECUTE_STEP)?;
                 return Ok((path, directory, token, repository));
             }
             Err(rustix::io::Errno::EXIST) => {}

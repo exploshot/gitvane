@@ -456,7 +456,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 84] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -500,6 +500,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::restore_repository_grant",
     ),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_entry"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -510,6 +511,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
         "RepositoryScope::grant_registered_worktree",
     ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_grant"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "pin_authorized_directory"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "pin_resolved_common_directory"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree"),
     // see NGG-646
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryAdmission::with_binding"),

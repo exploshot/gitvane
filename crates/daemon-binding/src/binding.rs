@@ -1625,6 +1625,11 @@ fn worker_error(error: WorkerError) -> Error {
             }
         }
         WorkerError::Operation(error) => error,
+        WorkerError::StoppingFailed { cause, completion }
+            if agents::cancellation_refusal(&cause) =>
+        {
+            worker_error(*completion)
+        }
         other => Error::Agent {
             agent: WORKER_AGENT.to_owned(),
             operation: WORKER_LAUNCH_OPERATION,

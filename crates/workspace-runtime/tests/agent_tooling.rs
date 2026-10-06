@@ -525,7 +525,12 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
         .expect("unregistered decision");
     assert_eq!(before, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
     server_tooling
-        .register_launch_grant(grant.clone(), AgentRole::Author, REPOSITORY.to_owned())
+        .register_launch_grant(
+            grant.clone(),
+            AgentRole::Author,
+            REPOSITORY.to_owned(),
+            current_effective(&source),
+        )
         .await
         .expect("register launch grant");
     let after = server_tooling
@@ -539,6 +544,70 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
         .await
         .expect("registered decision");
     assert_eq!(after, ToolDecision::Allowed);
+    source.0.lock().expect("state").effective = effective(&[STATUS_NAME, DIFF_NAME]);
+    let widened = server_tooling
+        .authorize_tool_call(
+            &grant,
+            fence,
+            &effective(&[STATUS_NAME]),
+            &diff_call(),
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("changed policy decision");
+    assert_eq!(widened, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+}
+
+#[tokio::test]
+async fn launch_grant_uses_source_policy_when_run_worktree_policy_differs() {
+    let fixture = workspace_fixture().await;
+    let source = workspace_source(&fixture);
+    let approval_tooling = RunTooling::new(source);
+    let grant = approval_tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
+        .await
+        .expect("source approval");
+    let source_effective = effective(&[STATUS_NAME]);
+    let run_effective = effective(&[DIFF_NAME]);
+    assert_ne!(
+        effective_configuration_digest(&source_effective).expect("source digest"),
+        effective_configuration_digest(&run_effective).expect("run digest")
+    );
+    let server_tooling = RunTooling::new(workspace_source(&fixture));
+    let repository_identity =
+        repository_identity_from_directory(&fixture.main).expect("repository identity");
+    server_tooling
+        .register_launch_grant(
+            grant.clone(),
+            AgentRole::Author,
+            repository_identity.as_str().to_owned(),
+            source_effective.clone(),
+        )
+        .await
+        .expect("launch grant");
+    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
+    let allowed = server_tooling
+        .authorize_tool_call(
+            &grant,
+            fence,
+            &source_effective,
+            &status_call(),
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("granted decision");
+    assert_eq!(allowed, ToolDecision::Allowed);
+    let denied = server_tooling
+        .authorize_tool_call(
+            &grant,
+            fence,
+            &source_effective,
+            &diff_call(),
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("ungranted decision");
+    assert_eq!(denied, ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });
 }
 
 #[tokio::test]
@@ -547,7 +616,7 @@ async fn broken_live_lease_refuses_running_record_grants_and_calls() {
     let source = workspace_source(&fixture);
     let tooling = RunTooling::new(source);
     let grant = tooling
-        .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff])
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
         .await
         .expect("grant before break");
     assert_eq!(
@@ -566,7 +635,7 @@ async fn broken_live_lease_refuses_running_record_grants_and_calls() {
         Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
     ));
     assert!(matches!(
-        tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff]).await,
+        tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
     ));
     let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
@@ -575,8 +644,8 @@ async fn broken_live_lease_refuses_running_record_grants_and_calls() {
             .authorize_tool_call(
                 &grant,
                 fence,
-                &effective(&[DIFF_NAME]),
-                &diff_call(),
+                &effective(&[STATUS_NAME]),
+                &status_call(),
                 grant.expires_at_ms() - 1,
             )
             .await,
@@ -595,18 +664,18 @@ async fn lease_broken_during_approval_lookup_refuses_tool_call() {
     };
     let tooling = RunTooling::new(source);
     let grant = tooling
-        .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff])
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
         .await
         .expect("grant before break");
-    assert_eq!(grant.approved_tools(), &[GitVaneTool::CommitDiff]);
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::RepositoryStatus]);
     let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
     assert!(matches!(
         tooling
             .authorize_tool_call(
                 &grant,
                 fence,
-                &effective(&[DIFF_NAME]),
-                &diff_call(),
+                &effective(&[STATUS_NAME]),
+                &status_call(),
                 grant.expires_at_ms() - 1,
             )
             .await,
@@ -615,7 +684,7 @@ async fn lease_broken_during_approval_lookup_refuses_tool_call() {
 }
 
 #[tokio::test]
-async fn run_grant_uses_recorded_worktree_policy() {
+async fn run_grant_uses_source_worktree_policy() {
     let fixture = workspace_fixture().await;
     let tooling = RunTooling::new(workspace_source(&fixture));
     let admitted = fixture
@@ -628,10 +697,10 @@ async fn run_grant_uses_recorded_worktree_policy() {
     let preview = tooling.preview_run_tool_grant(run_id()).await.expect("preview");
     assert!(preview.policy_decisions().len() >= 2);
     assert!(preview.policy_decisions().iter().any(|decision| {
-        decision.tool == GitVaneTool::CommitDiff && decision.decision == ToolDecision::Allowed
+        decision.tool == GitVaneTool::RepositoryStatus && decision.decision == ToolDecision::Allowed
     }));
     assert!(preview.policy_decisions().iter().any(|decision| {
-        decision.tool == GitVaneTool::RepositoryStatus
+        decision.tool == GitVaneTool::CommitDiff
             && decision.decision
                 == ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy }
     }));

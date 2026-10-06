@@ -52,9 +52,10 @@ impl RunMcpHost for DesktopMcpHost {
         grant: RunToolGrant,
         role: AgentRole,
         repository_identity: String,
+        effective: EffectiveConfiguration,
     ) -> Pin<Box<dyn Future<Output = CoreResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            self.tooling.register_launch_grant(grant, role, repository_identity).await
+            self.tooling.register_launch_grant(grant, role, repository_identity, effective).await
         })
     }
 

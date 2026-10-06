@@ -274,7 +274,23 @@ impl ToolingSource for WorkspaceToolingSource {
         }
         let repository_identity =
             repository_identity_from_directory(admission.common())?.as_str().to_owned();
-        let effective = self.configuration.resolve(&admission).await?;
+        let source_path = record
+            .source_worktree_path
+            .as_deref()
+            .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let source_admission = self
+            .scope
+            .admit(Path::new(source_path))
+            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+        self.scope
+            .validate_repository_admission(&source_admission)
+            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+        if source_admission.canonical() != Path::new(source_path)
+            || source_admission.common() != admission.common()
+        {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        let effective = self.configuration.resolve(&source_admission).await?;
         Ok(ToolingContext {
             run_id,
             fence,
@@ -319,6 +335,8 @@ struct IssuedGrant {
     grant: RunToolGrant,
     role: AgentRole,
     repository_identity: String,
+    effective: EffectiveConfiguration,
+    configuration_digest: String,
 }
 
 impl<S: ToolingSource> RunTooling<S> {
@@ -331,21 +349,29 @@ impl<S: ToolingSource> RunTooling<S> {
         grant: RunToolGrant,
         role: AgentRole,
         repository_identity: String,
+        effective: EffectiveConfiguration,
     ) -> Result<()> {
         let now = now_ms()?;
         if grant.expires_at_ms() <= now
             || grant.approved_tools().is_empty()
-            || grant
-                .approved_tools()
-                .iter()
-                .any(|tool| !RoleToolTemplate::new(role).tools().contains(tool))
+            || grant.approved_tools().iter().any(|tool| {
+                !RoleToolTemplate::new(role).tools().contains(tool)
+                    || !effective.permits(HOST_TOOL_SERVER, tool_name(*tool))
+            })
         {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
         ToolApproval::validate_lookup(&repository_identity, grant.configuration_digest())?;
+        let configuration_digest = digest(&effective)?;
+        if configuration_digest != grant.configuration_digest() {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
         let mut grants = self.grants.lock().await;
         grants.retain(|_, issued| issued.grant.expires_at_ms() > now);
-        grants.insert(grant.run_id(), IssuedGrant { grant, role, repository_identity });
+        grants.insert(
+            grant.run_id(),
+            IssuedGrant { grant, role, repository_identity, effective, configuration_digest },
+        );
         Ok(())
     }
 
@@ -471,6 +497,8 @@ impl<S: ToolingSource> RunTooling<S> {
                 grant: grant.clone(),
                 role: context.role,
                 repository_identity: context.repository_identity,
+                effective: context.effective,
+                configuration_digest: grant.configuration_digest().to_owned(),
             },
         );
         Ok(grant)
@@ -496,13 +524,18 @@ impl<S: ToolingSource> RunTooling<S> {
         now_ms: i64,
     ) -> Result<ToolDecision> {
         let context = self.source.context(grant.run_id()).await?;
-        let issued_valid = {
+        let (issued_valid, policy_permits) = {
             let issued = self.grants.lock().await;
-            issued.get(&grant.run_id()).is_some_and(|stored| {
-                &stored.grant == grant
-                    && stored.role == context.role
-                    && stored.repository_identity == context.repository_identity
-            })
+            match issued.get(&grant.run_id()) {
+                Some(stored) => (
+                    &stored.grant == grant
+                        && stored.role == context.role
+                        && stored.repository_identity == context.repository_identity
+                        && stored.configuration_digest == grant.configuration_digest(),
+                    stored.effective.permits(HOST_TOOL_SERVER, tool_name(tool)),
+                ),
+                None => (false, false),
+            }
         };
         if context.run_id != grant.run_id()
             || !issued_valid
@@ -518,7 +551,7 @@ impl<S: ToolingSource> RunTooling<S> {
         if !RoleToolTemplate::new(context.role).tools().contains(&tool) {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::Role });
         }
-        if !context.effective.permits(HOST_TOOL_SERVER, tool_name(tool)) {
+        if !policy_permits {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });
         }
         let approvals = self

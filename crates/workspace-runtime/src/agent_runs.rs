@@ -74,6 +74,7 @@ pub trait RunMcpHost: Send + Sync {
         grant: RunToolGrant,
         role: AgentRole,
         repository_identity: String,
+        effective: EffectiveConfiguration,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
     fn serve<'a>(
@@ -881,7 +882,8 @@ impl RunServices {
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
         if let Some(host) = &self.mcp_host {
-            host.register(grant.clone(), role, repository_identity.to_owned()).await?;
+            host.register(grant.clone(), role, repository_identity.to_owned(), effective.clone())
+                .await?;
         }
         Ok(Some(GuestMcpAdmission { effective, activations, grant }))
     }

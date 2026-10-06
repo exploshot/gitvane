@@ -123,6 +123,7 @@ impl RunMcpHost for RecordingMcpHost {
         grant: RunToolGrant,
         role: AgentRole,
         repository_identity: String,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             self.0.lock().expect("MCP registrations").push((grant, role, repository_identity));

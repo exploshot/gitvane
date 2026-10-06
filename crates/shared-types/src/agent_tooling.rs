@@ -695,6 +695,7 @@ pub struct ToolCallRecord {
 }
 
 impl ToolCallRecord {
+    #[expect(clippy::too_many_arguments, reason = "a tool call record states every audited field")]
     pub fn new(
         run_id: AgentRunId,
         fence: u64,

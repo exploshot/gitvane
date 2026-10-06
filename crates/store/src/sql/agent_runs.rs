@@ -58,7 +58,6 @@ struct DbAgentRun {
     repository_id: String,
     worktree_id: Option<String>,
     worktree_path: Option<String>,
-    source_worktree_path: Option<String>,
     worktree_admin_identity: Option<String>,
     kind: String,
     task_ref: String,
@@ -76,6 +75,7 @@ struct DbAgentRun {
     updated_at_ms: i64,
     ended_at_ms: Option<i64>,
     input_json: Option<String>,
+    source_worktree_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable)]

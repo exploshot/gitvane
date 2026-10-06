@@ -317,6 +317,10 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     read_after_selection: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    idle_wake_after_resume: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    idle_wake_duplicate: Option<Arc<Notify>>,
+    #[cfg(feature = "test-support")]
     terminal_transition_failures: Arc<AtomicUsize>,
 }
 
@@ -434,6 +438,10 @@ impl RunServices {
             terminal_before_session: None,
             #[cfg(feature = "test-support")]
             read_after_selection: None,
+            #[cfg(feature = "test-support")]
+            idle_wake_after_resume: None,
+            #[cfg(feature = "test-support")]
+            idle_wake_duplicate: None,
             #[cfg(feature = "test-support")]
             terminal_transition_failures: Arc::new(AtomicUsize::new(0)),
         })
@@ -561,6 +569,17 @@ impl RunServices {
         self
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn with_idle_wake_gates_for_test(
+        mut self,
+        after_resume: Arc<RunGate>,
+        duplicate: Arc<Notify>,
+    ) -> Self {
+        self.idle_wake_after_resume = Some(after_resume);
+        self.idle_wake_duplicate = Some(duplicate);
+        self
+    }
+
     pub fn with_micro_vm_runner(
         mut self,
         runner: Arc<agents::microvm::session::MicroVmRunner>,
@@ -589,6 +608,10 @@ impl RunServices {
         let services = self.clone();
         tokio::spawn(async move {
             if !services.idle_wakes.lock().await.insert(run_id) {
+                #[cfg(feature = "test-support")]
+                if let Some(duplicate) = &services.idle_wake_duplicate {
+                    duplicate.notify_one();
+                }
                 return;
             }
             let result = services.wait_for_idle_wake(&bus, run_id).await;
@@ -607,10 +630,20 @@ impl RunServices {
             bus.wake_pending_delivery(recipient.clone()).await?;
             loop {
                 let record = self.store.get_agent_run(run_id).await?;
-                if record.run.state != RunState::Idle || record.resume_session_id.is_none() {
+                if matches!(
+                    record.run.state,
+                    RunState::Completed
+                        | RunState::Failed
+                        | RunState::Cancelled
+                        | RunState::Paused
+                        | RunState::RecoveryBlocked
+                ) || (record.run.state == RunState::Idle && record.resume_session_id.is_none())
+                {
                     return Ok(());
                 }
-                if bus.has_pending_delivery(recipient.clone()).await? {
+                if record.run.state == RunState::Idle
+                    && bus.has_pending_delivery(recipient.clone()).await?
+                {
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
                         self.terminal_transition(
                             &record,
@@ -620,7 +653,14 @@ impl RunServices {
                         return Ok(());
                     }
                     match self.resume(run_id, record.run.revision).await {
-                        Ok(_) => return Ok(()),
+                        Ok(_) => {
+                            #[cfg(feature = "test-support")]
+                            if let Some(gate) = &self.idle_wake_after_resume {
+                                gate.reached.notify_one();
+                                gate.release.notified().await;
+                            }
+                            continue;
+                        }
                         Err(Error::AgentRun {
                             reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
                         }) => {

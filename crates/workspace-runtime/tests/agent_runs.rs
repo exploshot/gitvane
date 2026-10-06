@@ -149,6 +149,7 @@ const WAKE_PROFILE_DIRECTORY: &str = "wake-profiles";
 const WAKE_MESSAGE_KEY: &str = "wake-message";
 const SECOND_WAKE_MESSAGE_KEY: &str = "second-wake-message";
 const EXPECTED_WAKE_DISPATCHES: usize = 2;
+const EXPECTED_HANDOFF_DISPATCHES: usize = 3;
 const WAKE_STARTED_SEQUENCE: u64 = 1;
 const WAKE_COMPLETED_SEQUENCE: u64 = 2;
 const WAKE_EXIT_SEQUENCE: u64 = 3;
@@ -431,6 +432,7 @@ struct WakeRunner {
     tool: AccountToolKind,
     missing_session: bool,
     first_release: Arc<Notify>,
+    second_release: Option<Arc<Notify>>,
     dispatches: Arc<Mutex<Vec<WakeDispatch>>>,
 }
 
@@ -443,6 +445,7 @@ struct WakeDispatch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WakeCheck {
     None,
+    FastSecondTurn,
     RetainedOutput,
     QueuedIntent,
     ReadBeforeSettlement,
@@ -458,6 +461,7 @@ impl AgentRunner for WakeRunner {
         let tool = self.tool;
         let missing_session = self.missing_session;
         let first_release = Arc::clone(&self.first_release);
+        let second_release = self.second_release.clone();
         let dispatches = Arc::clone(&self.dispatches);
         Box::pin(async move {
             let Some(LaneLaunch::Subscription(command)) = context.lane_launch else {
@@ -502,9 +506,10 @@ impl AgentRunner for WakeRunner {
                 revisions,
                 first_send_failure: None,
             };
-            if first {
+            let release = if first { Some(first_release) } else { second_release };
+            if let Some(release) = release {
                 tokio::spawn(async move {
-                    first_release.notified().await;
+                    release.notified().await;
                     let (started, completed) = match tool {
                         AccountToolKind::ClaudeCode => (
                             format!(
@@ -1475,6 +1480,10 @@ async fn subscription_inbox_wake_reaches_driver(
     );
     let dispatches = Arc::new(Mutex::new(Vec::new()));
     let first_release = Arc::new(Notify::new());
+    let second_release = (check == WakeCheck::FastSecondTurn).then(|| Arc::new(Notify::new()));
+    let wake_handoff = (check == WakeCheck::FastSecondTurn)
+        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
+    let duplicate_wake = (check == WakeCheck::FastSecondTurn).then(|| Arc::new(Notify::new()));
     let queued_gate = matches!(check, WakeCheck::QueuedIntent | WakeCheck::ReadDuringWake)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     let terminal_gate = (check == WakeCheck::ReadBeforeSettlement)
@@ -1487,6 +1496,7 @@ async fn subscription_inbox_wake_reaches_driver(
             tool,
             missing_session,
             first_release: Arc::clone(&first_release),
+            second_release: second_release.clone(),
             dispatches: Arc::clone(&dispatches),
         }))
         .with_model_account_policy(pool, family.to_owned(), true)
@@ -1494,6 +1504,9 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_bus(bus.clone())
         .with_resume_gates_for_test(None, queued_gate.clone())
         .with_output_gates_for_test(terminal_gate.clone(), read_gate.clone());
+    if let (Some(handoff), Some(duplicate)) = (wake_handoff.clone(), duplicate_wake.clone()) {
+        fixture.services = fixture.services.with_idle_wake_gates_for_test(handoff, duplicate);
+    }
     let mut submitted = request(&fixture.path);
     submitted.kind = RunKind::Reviewer;
     submitted.required_isolation = IsolationClass::MicroVm;
@@ -1608,6 +1621,57 @@ async fn subscription_inbox_wake_reaches_driver(
     if missing_worktree {
         std::fs::remove_dir_all(idle.worktree_path.expect("worktree path"))
             .expect("remove worktree");
+    }
+    if let (Some(handoff), Some(duplicate), Some(second_release)) =
+        (wake_handoff, duplicate_wake, second_release)
+    {
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient.clone()],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("first inbox delivery");
+        tokio::time::timeout(LIVE_STATE_DEADLINE, handoff.reached.notified())
+            .await
+            .expect("first wake handoff");
+        second_release.notify_one();
+        wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
+        tokio::time::timeout(LIVE_STATE_DEADLINE, duplicate.notified())
+            .await
+            .expect("overlapping idle listener");
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: SECOND_WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("second inbox delivery");
+        handoff.release.notify_one();
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            loop {
+                if dispatches.lock().expect("wake dispatches").len() == EXPECTED_HANDOFF_DISPATCHES
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("later inbox wake");
+        return;
     }
     let mut selected_read = if let Some(gate) = read_gate.as_ref() {
         let services = fixture.services.clone();
@@ -1748,6 +1812,18 @@ async fn codex_idle_inbox_delivery_resumes_once_with_inbox_prompt() {
         false,
         false,
         WakeCheck::None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn fast_resumed_turn_keeps_idle_inbox_listener_for_later_delivery() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::FastSecondTurn,
     )
     .await;
 }

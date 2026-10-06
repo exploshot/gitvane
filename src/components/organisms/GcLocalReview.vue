@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
+import type { AgentReviewUnavailable, LocalAgentReviewReport, LocalAgentSuggestion } from '@/api/localAgentReview'
+import { LOCAL_AGENT_REVIEW_COPY as agentCopy } from '@/constants/localAgentReview'
+import { pendingAgentSuggestionsForLine } from '@/constants/localAgentReview'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
@@ -19,7 +23,7 @@ import {
 } from '@/constants/localPullRequests'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalReviewState } from '@/stores/localPullRequests'
-import type { LocalMergeStrategy } from '@/types/generated/bindings'
+import type { DiffLine, LocalMergeStrategy } from '@/types/generated/bindings'
 
 const props = defineProps<{ review: LocalReviewState; tabId: string }>()
 const localPullRequests = useLocalPullRequestsStore()
@@ -32,6 +36,80 @@ const selectedFile = computed(() => props.review.files.find((file) => diffFilePa
   ?? props.review.files[0] ?? null)
 const selectedPath = computed(() => selectedFile.value === null ? null : diffFilePath(selectedFile.value))
 const checkStatus = computed(() => localCheckVerdictCopy(props.review.checkVerdict))
+const agentReports = ref<LocalAgentReviewReport[]>([])
+const agentUnavailable = ref<AgentReviewUnavailable | null>(null)
+const agentLoading = ref(false)
+const agentRunning = ref(false)
+const agentSettling = ref<string | null>(null)
+const agentCapable = ref(false)
+const agentStartUnavailable = computed(() => agentUnavailable.value === 'repositoryUnavailable'
+  || agentUnavailable.value === 'pullRequestUnavailable'
+  || agentUnavailable.value === 'storageUnavailable'
+  || agentUnavailable.value === 'runtimeUnavailable')
+let agentGeneration = 0
+const agentIdentity = computed(() => ({
+  repositoryPath: props.review.identity.repoPath,
+  localPullRequestId: props.review.identity.localPullRequestId,
+}))
+function suggestionsForLine(line: DiffLine): LocalAgentSuggestion[] {
+  return pendingAgentSuggestionsForLine(agentReports.value, props.review.record?.revision_oid ?? null, selectedFile.value, line)
+}
+
+async function loadAgentReviews(): Promise<void> {
+  const generation = ++agentGeneration
+  agentLoading.value = true
+  agentUnavailable.value = null
+  try {
+    const [capable, result] = await Promise.all([getLocalAgentReviewCapability(), listLocalAgentReviews(agentIdentity.value)])
+    if (generation !== agentGeneration) return
+    agentCapable.value = capable
+    if (result.kind === 'available') agentReports.value = result.data.reports
+    else { agentReports.value = []; agentUnavailable.value = result.data }
+  } catch {
+    if (generation === agentGeneration) { agentCapable.value = false; agentReports.value = []; agentUnavailable.value = 'storageUnavailable' }
+  } finally {
+    if (generation === agentGeneration) agentLoading.value = false
+  }
+}
+
+async function startAgentReview(): Promise<void> {
+  const revision = props.review.record?.revision_oid
+  if (revision === undefined || agentRunning.value) return
+  const generation = agentGeneration
+  agentRunning.value = true
+  agentUnavailable.value = null
+  try {
+    await localPullRequests.runChecks(props.tabId)
+    if (generation !== agentGeneration) return
+    const result = await startLocalAgentReview(agentIdentity.value, revision)
+    if (generation !== agentGeneration) return
+    if (result.kind === 'available') agentReports.value = [result.data, ...agentReports.value]
+    else agentUnavailable.value = result.data
+  } catch {
+    if (generation === agentGeneration) agentUnavailable.value = 'runtimeUnavailable'
+  } finally {
+    if (generation === agentGeneration) agentRunning.value = false
+  }
+}
+
+async function settleAgentSuggestion(suggestion: LocalAgentSuggestion, accept: boolean): Promise<void> {
+  const revision = props.review.record?.revision_oid
+  if (revision === undefined || agentSettling.value !== null || suggestion.sourceRevisionOid !== revision) return
+  const generation = agentGeneration
+  agentSettling.value = suggestion.id
+  agentUnavailable.value = null
+  try {
+    const result = await settleLocalAgentSuggestion(agentIdentity.value, revision, suggestion.id, accept)
+    if (generation !== agentGeneration) return
+    if (result.kind === 'unavailable') { agentUnavailable.value = result.data; return }
+    suggestion.state = result.kind === 'accepted' ? 'accepted' : 'rejected'
+    if (result.kind === 'accepted') await localPullRequests.loadReview(props.tabId)
+  } catch {
+    if (generation === agentGeneration) agentUnavailable.value = 'storageUnavailable'
+  } finally {
+    if (generation === agentGeneration) agentSettling.value = null
+  }
+}
 
 function selectFile(event: Event): void {
   if (event.target instanceof HTMLSelectElement) localPullRequests.selectFile(props.tabId, event.target.value)
@@ -74,12 +152,21 @@ async function advanceHead(): Promise<void> {
 watch(() => props.review.section, (section) => {
   if (section === 'comments') void localPullRequests.loadThreads(props.tabId)
   if (section === 'checks') void localPullRequests.loadChecks(props.tabId)
+  if (section === 'agent') void loadAgentReviews()
 }, { immediate: true })
-watch(() => props.tabId, () => {
+watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.localPullRequestId] as const, () => {
+  ++agentGeneration
+  agentReports.value = []
+  agentUnavailable.value = null
+  agentLoading.value = false
+  agentRunning.value = false
+  agentSettling.value = null
+  agentCapable.value = false
   for (const threadId of Object.keys(replies)) delete replies[threadId]
   targetBranch.value = ''
   advanceHeadRef.value = ''
   mergeConfirmation.value = null
+  if (props.review.section === 'agent') void loadAgentReviews()
 })
 </script>
 
@@ -97,6 +184,9 @@ watch(() => props.tabId, () => {
       </button>
       <button type="button" :class="{ active: review.section === 'comments' }" @click="showSection('comments')">
         {{ copy.comments }}
+      </button>
+      <button type="button" :class="{ active: review.section === 'agent' }" data-ui="local-review.agent-tab" @click="showSection('agent')">
+        {{ agentCopy.tab }}
       </button>
       <button type="button" :class="{ active: review.section === 'checks' }" @click="showSection('checks')">
         {{ copy.checks }}
@@ -119,7 +209,13 @@ watch(() => props.tabId, () => {
           </GcContextMenu>
           <p v-if="selectedFile.binary" class="local-review-empty">{{ DIFF_COPY.binary }}</p>
           <p v-else-if="selectedFile.hunks.length === 0" class="local-review-empty">{{ DIFF_COPY.noHunks }}</p>
-          <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="selectedPath ?? ''" bounded />
+          <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="selectedPath ?? ''" bounded>
+            <template #line-affordance="{ line }">
+              <button v-for="suggestion in suggestionsForLine(line)" :key="suggestion.id" type="button"
+                class="agent-suggestion-marker" :aria-label="agentCopy.inlineMarker" data-ui="local-review.inline-agent-suggestion"
+                @click="showSection('agent')">{{ agentCopy.marker }}</button>
+            </template>
+          </GcVirtualDiff>
         </article>
       </template>
     </div>
@@ -128,7 +224,10 @@ watch(() => props.tabId, () => {
       <p v-if="!review.threadsLoading && review.threads.length === 0">{{ copy.noComments }}</p>
       <article v-for="thread in review.threads" :key="thread.id" class="local-review-thread" data-ui="local-review.thread">
         <p class="font-mono">{{ thread.anchor.filePath }}:{{ thread.anchor.lineStart }}</p>
-        <p v-for="comment in thread.comments" :key="comment.id">{{ comment.body }}</p>
+        <p v-for="comment in thread.comments" :key="comment.id">
+          <strong>{{ comment.author.kind === 'agent' ? `${copy.agentComment}: ${comment.author.name}` : copy.humanComment }}</strong>
+          {{ comment.body }}
+        </p>
         <div class="local-review-actions">
           <input v-model="replies[thread.id]" :placeholder="copy.replyPlaceholder" data-ui="local-review.reply-input">
           <GcButton data-ui="local-review.reply" @click="reply(thread.id)">{{ copy.reply }}</GcButton>
@@ -136,6 +235,38 @@ watch(() => props.tabId, () => {
             {{ thread.resolved ? copy.reopen : copy.resolve }}
           </GcButton>
         </div>
+      </article>
+    </div>
+    <div v-else-if="review.section === 'agent'" class="local-review-section" data-ui="local-review.agent">
+      <GcButton :disabled="!agentCapable || agentStartUnavailable || agentRunning || review.record?.state !== 'open'" data-ui="local-review.agent-start" @click="startAgentReview">
+        {{ agentCopy.start }}
+      </GcButton>
+      <p v-if="!agentCapable && !agentLoading && agentUnavailable === null" role="status">{{ agentCopy.capabilityUnavailable }}</p>
+      <p v-if="agentRunning" role="status">{{ agentCopy.running }}</p>
+      <p v-if="agentUnavailable" role="status" data-ui="local-review.agent-unavailable">{{ agentCopy.unavailable[agentUnavailable] }}</p>
+      <p>{{ agentCopy.checkNotice }}</p>
+      <p v-if="!agentLoading && agentReports.length === 0">{{ agentCopy.noReports }}</p>
+      <article v-for="report in agentReports" :key="report.runId" class="local-review-thread" data-ui="local-review.agent-report">
+        <strong>{{ agentCopy.apiAudit }}</strong>
+        <p>{{ report.apiAudit }}</p>
+        <strong>{{ agentCopy.dependencyAudit }}</strong>
+        <p>{{ report.dependencyAudit }}</p>
+        <strong>{{ agentCopy.pending }}</strong>
+        <p v-if="report.suggestions.length === 0">{{ agentCopy.noSuggestions }}</p>
+        <article v-for="suggestion in report.suggestions" :key="suggestion.id" class="local-review-thread" data-ui="local-review.agent-suggestion">
+          <p class="font-mono">{{ suggestion.filePath }}:{{ suggestion.line }}</p>
+          <p>{{ suggestion.body }}</p>
+          <template v-if="suggestion.replacement !== null">
+            <strong>{{ agentCopy.replacement }}</strong>
+            <pre>{{ suggestion.replacement }}</pre>
+          </template>
+          <p v-if="suggestion.state !== 'pending'">{{ suggestion.state === 'accepted' ? agentCopy.accepted : agentCopy.rejected }}</p>
+          <p v-else-if="suggestion.sourceRevisionOid !== review.record?.revision_oid">{{ agentCopy.stale }}</p>
+          <div v-else class="local-review-actions">
+            <GcButton :disabled="agentSettling !== null" data-ui="local-review.agent-accept" @click="settleAgentSuggestion(suggestion, true)">{{ agentCopy.accept }}</GcButton>
+            <GcButton :disabled="agentSettling !== null" data-ui="local-review.agent-reject" @click="settleAgentSuggestion(suggestion, false)">{{ agentCopy.reject }}</GcButton>
+          </div>
+        </article>
       </article>
     </div>
     <div v-else class="local-review-section" data-ui="local-review.checks">
@@ -194,4 +325,5 @@ watch(() => props.tabId, () => {
 .local-review-thread { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-8); }
 .local-review-actions, .local-review-merge { display: flex; align-items: end; gap: var(--gc-size-8); }
 .local-review-actions input, .local-review-merge input { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); padding: var(--gc-size-6); color: var(--gc-tx); }
+.agent-suggestion-marker { color: var(--gc-ac); font-size: var(--gc-size-12); }
 </style>

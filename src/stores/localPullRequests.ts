@@ -67,7 +67,7 @@ export interface LocalReviewState {
   files: DiffFile[]
   loading: boolean
   error: string | null
-  section: 'files' | 'comments' | 'checks'
+  section: 'files' | 'comments' | 'checks' | 'agent'
   selectedPath: string | null
   generation: number
   threads: LocalReviewThread[]

@@ -10,6 +10,7 @@ import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
+import { LOCAL_AGENT_REVIEW_COPY } from '@/constants/localAgentReview'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalReviewState } from '@/stores/localPullRequests'
 import type { LocalReviewThread } from '@/types/generated/bindings'
@@ -23,6 +24,14 @@ const commands = vi.hoisted(() => ({
   mergeLocalPullRequest: vi.fn(),
   advanceLocalPullRequest: vi.fn(),
 }))
+const agentApi = vi.hoisted(() => ({
+  getLocalAgentReviewCapability: vi.fn(),
+  listLocalAgentReviews: vi.fn(),
+  startLocalAgentReview: vi.fn(),
+  settleLocalAgentSuggestion: vi.fn(),
+}))
+
+vi.mock('@/api/localAgentReview', () => agentApi)
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -121,10 +130,155 @@ describe('local pull request head advance', () => {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  agentApi.getLocalAgentReviewCapability.mockResolvedValue(true)
   vi.stubGlobal('crypto', { randomUUID: () => 'reply-id' })
 })
 
 describe('GcLocalReview', () => {
+  it('shows pending inline agent suggestions as plain text until accepted', async () => {
+    const activeReview = reactive(review('agent'))
+    const suggestion = {
+      id: 'agent-suggestion-1', runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+      filePath: 'src/file.ts', side: 'new', line: 7,
+      body: '<script>alert(1)</script>', replacement: 'safer()', state: 'pending',
+    }
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{
+      runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+      dependencyAudit: 'Mirror unavailable', apiAudit: 'Public API changed', suggestions: [suggestion],
+    }] } })
+    agentApi.settleLocalAgentSuggestion.mockResolvedValue({ kind: 'accepted' })
+    const refreshed = vi.spyOn(useLocalPullRequestsStore(), 'loadReview').mockResolvedValue(true)
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).toContain('<script>alert(1)</script>')
+    expect(wrapper.find('script').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="local-review.agent"]').text()).toContain(LOCAL_AGENT_REVIEW_COPY.checkNotice)
+    await wrapper.get('[data-ui="local-review.agent-accept"]').trigger('click')
+    await flushPromises()
+    expect(agentApi.settleLocalAgentSuggestion).toHaveBeenCalledWith({
+      repositoryPath: activeReview.identity.repoPath,
+      localPullRequestId: activeReview.identity.localPullRequestId,
+    }, activeReview.record!.revision_oid, suggestion.id, true)
+    expect(refreshed).toHaveBeenCalledWith(TAB_ID)
+    expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).toContain(LOCAL_AGENT_REVIEW_COPY.accepted)
+  })
+
+  it('places a pending suggestion marker on its diff line', async () => {
+    const activeReview = reactive(review('agent'))
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{
+      runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+      dependencyAudit: 'Unknown', apiAudit: 'Unknown', suggestions: [{
+        id: 'inline-1', runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+        filePath: 'after.ts', side: 'new', line: 9, body: 'Review this line', replacement: null, state: 'pending',
+      }],
+    }] } })
+    useLocalPullRequestsStore().reviews[TAB_ID] = activeReview
+    const wrapper = mount(GcLocalReview, {
+      props: { review: activeReview, tabId: TAB_ID },
+      global: { stubs: { GcDestructiveConfirmation: true } },
+    })
+    await flushPromises()
+    const filesTab = wrapper.findAll('nav button')[0]
+    if (filesTab === undefined) throw new Error('files tab is missing')
+    await filesTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="local-review.inline-agent-suggestion"]').length).toBeGreaterThanOrEqual(1)
+    await wrapper.get('[data-ui="local-review.inline-agent-suggestion"]').trigger('click')
+    expect(activeReview.section).toBe('agent')
+  })
+
+  it('labels accepted agent-authored review threads', async () => {
+    const activeReview = reactive(review('comments'))
+    activeReview.threads = [{ ...thread, comments: [{
+      id: 'agent-comment', author: { kind: 'agent', name: 'GitVane reviewer' },
+      body: 'Review the public API', createdAt: 1,
+    }] }]
+    commands.listLocalReviewThreads.mockResolvedValue({ status: 'ok', data: {
+      kind: 'listed', result: { revisionOid: activeReview.record!.revision_oid, threads: activeReview.threads },
+    } })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.thread"]').text()).toContain('Agent: GitVane reviewer')
+  })
+
+  it('renders unavailable repository state without starting an agent', async () => {
+    const activeReview = reactive(review('agent'))
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.agent-unavailable"]').text()).toBe(
+      LOCAL_AGENT_REVIEW_COPY.unavailable.repositoryUnavailable,
+    )
+    expect(wrapper.get('[data-ui="local-review.agent-start"]').attributes('disabled')).toBeDefined()
+    expect(agentApi.startLocalAgentReview).not.toHaveBeenCalled()
+  })
+
+  it('disables agent review when the isolated runtime is unavailable', async () => {
+    const activeReview = reactive(review('agent'))
+    agentApi.getLocalAgentReviewCapability.mockResolvedValue(false)
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [] } })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.agent-start"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="local-review.agent-start"]').attributes('disabled')).toBeDefined()
+    expect(agentApi.startLocalAgentReview).not.toHaveBeenCalled()
+  })
+
+  it('runs configured local checks before requesting an agent review', async () => {
+    const activeReview = reactive(review('agent'))
+    const checks = vi.spyOn(useLocalPullRequestsStore(), 'runChecks').mockResolvedValue(false)
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [] } })
+    agentApi.startLocalAgentReview.mockResolvedValue({ kind: 'unavailable', data: 'runtimeUnavailable' })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.agent-start"]').trigger('click')
+    await flushPromises()
+    expect(checks).toHaveBeenCalledWith(TAB_ID)
+    expect(agentApi.startLocalAgentReview).toHaveBeenCalledWith({
+      repositoryPath: activeReview.identity.repoPath,
+      localPullRequestId: activeReview.identity.localPullRequestId,
+    }, activeReview.record!.revision_oid)
+    expect(wrapper.get('[data-ui="local-review.agent-unavailable"]').text()).toBe(
+      LOCAL_AGENT_REVIEW_COPY.unavailable.runtimeUnavailable,
+    )
+    expect(wrapper.find('[data-ui="local-review.check-status"]').exists()).toBe(false)
+  })
+
+  it('keeps stale suggestions pending for triage without accepting them', async () => {
+    const activeReview = reactive(review('agent'))
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{
+      runId: 'run-1', sourceRevisionOid: 'd'.repeat(40), dependencyAudit: 'Unknown', apiAudit: 'Unknown',
+      suggestions: [{ id: 'stale-1', runId: 'run-1', sourceRevisionOid: 'd'.repeat(40), filePath: 'src/file.ts',
+        side: 'new', line: 7, body: 'Check this', replacement: null, state: 'pending' }],
+    }] } })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).toContain(LOCAL_AGENT_REVIEW_COPY.stale)
+    expect(wrapper.find('[data-ui="local-review.agent-accept"]').exists()).toBe(false)
+    expect(agentApi.settleLocalAgentSuggestion).not.toHaveBeenCalled()
+  })
+
+  it('rejects one pending suggestion without creating a review thread', async () => {
+    const activeReview = reactive(review('agent'))
+    const suggestion = { id: 'reject-1', runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+      filePath: 'src/file.ts', side: 'new', line: 7, body: 'Check this', replacement: null, state: 'pending' }
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{
+      runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+      dependencyAudit: 'Unknown', apiAudit: 'Unknown', suggestions: [suggestion],
+    }] } })
+    agentApi.settleLocalAgentSuggestion.mockResolvedValue({ kind: 'rejected' })
+    const refreshed = vi.spyOn(useLocalPullRequestsStore(), 'loadReview').mockResolvedValue(true)
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.agent-reject"]').trigger('click')
+    await flushPromises()
+    expect(agentApi.settleLocalAgentSuggestion).toHaveBeenCalledWith({
+      repositoryPath: activeReview.identity.repoPath,
+      localPullRequestId: activeReview.identity.localPullRequestId,
+    }, activeReview.record!.revision_oid, suggestion.id, false)
+    expect(refreshed).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).toContain(LOCAL_AGENT_REVIEW_COPY.rejected)
+  })
   it('opens history purge for the selected file in the local review repository', async () => {
     const activeReview = review()
     const wrapper = mountReview(activeReview)

@@ -697,6 +697,14 @@ impl RunServices {
         Ok(Arc::clone(&self.runner))
     }
 
+    pub fn local_reviewer_available(&self) -> bool {
+        self.select_runner(IsolationClass::MicroVm).is_ok()
+            && self.validate_guest_launch(IsolationClass::MicroVm).is_ok()
+            && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
+            && self.mcp_host.is_some()
+            && (!self.require_account_pool || self.account_pool.is_some())
+    }
+
     fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
         if isolation == IsolationClass::MicroVm {
             self.launch

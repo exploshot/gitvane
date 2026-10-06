@@ -44,6 +44,10 @@ pub use sql::agent_tooling::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
     revoke_tool_approval, set_tool_approval_policy_digest, set_tool_approval_scope,
 };
+pub use sql::local_agent_reviews::{
+    get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
+    settle_local_agent_suggestion,
+};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,

@@ -14,7 +14,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000080";
+const LATEST_VERSION: &str = "00000000000083";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
 const SETTLEMENT_VERSION: &str = "00000000000077";
 const INPUT_VERSION: &str = "00000000000073";
@@ -26,7 +26,7 @@ const MODEL_POOL_VERSION: &str = "00000000000078";
 const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 80;
+const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -228,8 +228,7 @@ fn agent_run_migration_up_down_preserves_rows() {
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         embedded.iter().map(|entry| entry.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected_versions: Vec<String> = crate::sql_support::expected_migration_versions();
     assert_eq!(versions, expected_versions);
     assert_eq!(versions.last().map(String::as_str), Some(LATEST_VERSION));
 

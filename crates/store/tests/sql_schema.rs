@@ -8,16 +8,17 @@ use store::sql_schema::{
     durable_app_settings, durable_authorized_repositories, durable_import_completion,
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
     durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_check_definitions, local_check_runs,
-    local_pull_request_projection, mcp_approval_boundaries, mcp_approval_policy_digests,
-    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
-    microvm_sessions, model_account_pool_state, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
-    pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_configuration_legacy_keys, repository_provider_link, review_analysis,
-    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
+    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
+    local_check_definitions, local_check_runs, local_pull_request_projection,
+    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
+    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
+    model_account_pool_state, pr_inbox_last_used_filter, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
+    recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
+    repository_provider_link, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
@@ -608,6 +609,42 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64, i64, String)>(&mut connection)
         .expect("local check runs projection");
     assert!(local_check_run_rows.is_empty());
+    covered += 1;
+
+    let agent_review_reports = local_agent_review_reports::table
+        .select((
+            local_agent_review_reports::run_id,
+            local_agent_review_reports::repository_identity,
+            local_agent_review_reports::local_pull_request_id,
+            local_agent_review_reports::source_revision_oid,
+            local_agent_review_reports::dependency_audit,
+            local_agent_review_reports::api_audit,
+            local_agent_review_reports::created_at_ms,
+            local_agent_review_reports::expires_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, String, i64, i64)>(&mut connection)
+        .expect("local agent review reports projection");
+    assert!(agent_review_reports.is_empty());
+    covered += 1;
+
+    let agent_review_suggestions = local_agent_review_suggestions::table
+        .select((
+            local_agent_review_suggestions::id,
+            local_agent_review_suggestions::run_id,
+            local_agent_review_suggestions::file_path,
+            local_agent_review_suggestions::side,
+            local_agent_review_suggestions::line,
+            local_agent_review_suggestions::body,
+            local_agent_review_suggestions::replacement,
+            local_agent_review_suggestions::state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, i64, String, Option<String>, String)>(
+            &mut connection,
+        )
+        .expect("local agent review suggestions projection");
+    assert!(agent_review_suggestions.is_empty());
     covered += 1;
 
     let review_analyses = review_analysis::table

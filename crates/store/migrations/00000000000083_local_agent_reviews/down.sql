@@ -1,0 +1,2 @@
+DROP TABLE local_agent_review_suggestions;
+DROP TABLE local_agent_review_reports;

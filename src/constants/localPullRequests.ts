@@ -45,6 +45,8 @@ export const LOCAL_PULL_REQUEST_COPY = {
   comments: 'Comments',
   checks: 'Checks',
   noComments: 'No review threads yet.',
+  humanComment: 'You',
+  agentComment: 'Agent',
   reply: 'Reply',
   replyPlaceholder: 'Write a reply',
   resolve: 'Resolve',

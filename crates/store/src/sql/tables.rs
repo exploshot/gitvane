@@ -37,6 +37,8 @@ pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
 pub const LOCAL_PULL_REQUEST_PROJECTION_TABLE: &str = "local_pull_request_projection";
 pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
 pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
+pub const LOCAL_AGENT_REVIEW_REPORTS_TABLE: &str = "local_agent_review_reports";
+pub const LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE: &str = "local_agent_review_suggestions";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_CHUNK_TABLE: &str = "review_analysis_chunk";
 pub const REVIEW_ANALYSIS_FILE_INDEX_TABLE: &str = "review_analysis_file_index";
@@ -84,7 +86,7 @@ pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
-pub const SQL_TABLE_NAMES: [&str; 83] = [
+pub const SQL_TABLE_NAMES: [&str; 85] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
@@ -135,6 +137,8 @@ pub const SQL_TABLE_NAMES: [&str; 83] = [
     LOCAL_PULL_REQUEST_PROJECTION_TABLE,
     LOCAL_CHECK_DEFINITIONS_TABLE,
     LOCAL_CHECK_RUNS_TABLE,
+    LOCAL_AGENT_REVIEW_REPORTS_TABLE,
+    LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE,
     REVIEW_ANALYSIS_TABLE,
     REVIEW_ANALYSIS_CHUNK_TABLE,
     REVIEW_ANALYSIS_FILE_INDEX_TABLE,

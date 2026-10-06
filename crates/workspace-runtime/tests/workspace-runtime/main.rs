@@ -38,6 +38,8 @@ mod indexed_history_reads;
 mod jobs;
 #[path = "../lease_gate.rs"]
 mod lease_gate;
+#[path = "../local_agent_review.rs"]
+mod local_agent_review;
 #[path = "../local_checks.rs"]
 mod local_checks;
 #[path = "../microvm_launch.rs"]

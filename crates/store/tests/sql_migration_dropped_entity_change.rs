@@ -7,10 +7,10 @@ use crate::sql_support::{
 };
 
 const VERSION: &str = "00000000000039";
-const LATEST_VERSION: &str = "00000000000080";
+const LATEST_VERSION: &str = "00000000000083";
 const PREVIOUS_VERSION: &str = "00000000000038";
 const PREVIOUS_COUNT: usize = 38;
-const MIGRATION_COUNT: usize = 80;
+const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
 const TABLE: &str = "dropped_entity_change";
 
 #[test]
@@ -20,8 +20,7 @@ fn dropped_entity_change_migration_is_versioned_and_reversible() {
     assert_eq!(migrations.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         migrations.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected: Vec<String> = crate::sql_support::expected_migration_versions();
     assert_eq!(versions, expected);
     assert_eq!(versions.last().map(String::as_str), Some(LATEST_VERSION));
 

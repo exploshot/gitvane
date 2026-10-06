@@ -46,6 +46,18 @@ afterEach(() => {
 })
 
 describe('useShellStore', () => {
+  it('opens the exact agent run and keeps repository return navigation', () => {
+    const shell = useShellStore()
+    shell.registerTab('repository-tab')
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    const runId = '00000000000000000000000000000001'
+    shell.openAgentRun(runId)
+    expect(shell.activeView).toBe('agents')
+    expect(shell.agentRunTarget).toBe(runId)
+    shell.goBack()
+    expect(shell.activeView).toBe('repository')
+  })
+
   it('starts at home', () => {
     const shell = useShellStore()
     expect(shell.activeView).toBe('home')

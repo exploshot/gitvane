@@ -1528,6 +1528,13 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_output_retention_capacity", IpcErrorCode::AgentRunOutputRetentionCapacity),
         ("agent_run_stop_unconfirmed", IpcErrorCode::AgentRunStopUnconfirmed),
         ("agent_run_persistence", IpcErrorCode::AgentRunPersistence),
+        ("agent_history_invalid_request", IpcErrorCode::AgentHistoryInvalidRequest),
+        ("agent_history_artifact_missing", IpcErrorCode::AgentHistoryArtifactMissing),
+        (
+            "agent_history_artifact_digest_mismatch",
+            IpcErrorCode::AgentHistoryArtifactDigestMismatch,
+        ),
+        ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
         ("agent_run_random_unavailable", IpcErrorCode::AgentRunRandomUnavailable),
         ("agent_tooling_denied", IpcErrorCode::AgentToolingDenied),
         ("agent_tooling_stale_grant", IpcErrorCode::AgentToolingStaleGrant),

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "6b38364a4a004d8da316d6424be448fabf0518df",
-  "commandCount": 294,
+  "commandCount": 296,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -16,6 +16,8 @@
     "unsubscribe_bus_changes",
     "start_agent_run",
     "get_agent_run",
+    "get_agent_run_detail",
+    "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
     "add_model_provider_account",
     "remove_model_provider_account",

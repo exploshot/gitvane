@@ -6,8 +6,8 @@ use agents::{
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
-    RunState, RunTerminal,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
+    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunTerminal,
 };
 use shared_types::microvm::{
     EventBytes, GuestExit, MicroVmSessionId, SessionEvent, TeardownReport,
@@ -279,6 +279,7 @@ async fn fixture_with_argument(argument: &str) -> Fixture {
         launch.clone(),
     )
     .expect("services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(runner);
     services.reconcile().await.expect("reconcile");
     Fixture { _scratch: scratch, path, scope, store, leases, launch, services, inputs }
@@ -360,6 +361,25 @@ async fn bounded_stdout_and_stderr_reach_validated_output_without_sql_bytes() {
         let bytes = std::fs::read(file).expect("SQL file");
         assert!(!bytes.windows(RAW_MARKER.len()).any(|window| window == RAW_MARKER));
     }
+}
+
+#[tokio::test]
+async fn validated_run_output_is_a_durable_verified_artifact() {
+    let fixture = fixture().await;
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    fixture.services.submit(run.clone()).await.expect("submit");
+    fixture.services.read_validated_output(run.run_id).await.expect("output");
+    let detail =
+        fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
+    assert_eq!(detail.artifacts.len(), 1);
+    let artifact = &detail.artifacts[0];
+    assert_eq!(artifact.size_bytes, COMPLETE_OUTPUT.len() as u64);
+    let chunk = fixture
+        .store
+        .read_agent_artifact_chunk(fixture._scratch.path(), artifact.id.clone(), 0, 1024)
+        .await
+        .expect("verified artifact");
+    assert_eq!(chunk.bytes, COMPLETE_OUTPUT.as_bytes());
 }
 
 #[tokio::test]
@@ -770,6 +790,38 @@ async fn missing_terminal_is_refused() {
     assert!(matches!(
         validate_runner_output(handle.run_id(), &mut stream).await,
         Err(Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn slow_stream_ingestion_rejects_output_above_constant_bound() {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: FIRST_SEQUENCE,
+            bytes: EventBytes::try_from(vec![b'a'; MAX_AGENT_RUN_TEXT_BYTES])
+                .expect("bounded frame"),
+        })
+        .await
+        .expect("first frame");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: SECOND_SEQUENCE,
+            bytes: EventBytes::try_from(vec![b'b']).expect("overflow frame"),
+        })
+        .await
+        .expect("second frame");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: EXIT_CODE },
+        })
+        .await
+        .expect("terminal frame");
+    let mut stream = handle.take_output().await.expect("stream");
+    assert!(matches!(
+        validate_runner_output(handle.run_id(), &mut stream).await,
+        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
     ));
 }
 

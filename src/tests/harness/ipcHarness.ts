@@ -43,6 +43,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   setModelProviderAccountConcurrency: notFixtured('setModelProviderAccountConcurrency'),
   startAgentRun: notFixtured('startAgentRun'),
   getAgentRun: notFixtured('getAgentRun'),
+  getAgentRunDetail: notFixtured('getAgentRunDetail'),
+  readAgentArtifactChunk: notFixtured('readAgentArtifactChunk'),
   listAgentRuns: notFixtured('listAgentRuns'),
   getAgentRunReplay: notFixtured('getAgentRunReplay'),
   listAgentWorktreeOwners: notFixtured('listAgentWorktreeOwners'),

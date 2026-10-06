@@ -7,6 +7,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
 pub use agent_run::AgentRunError;
+mod agent_history;
+pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
 pub use agent_tooling::AgentToolingRejection;
 pub mod microvm;
@@ -125,6 +127,8 @@ pub enum Error {
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
+    #[error("agent history refused: {reason}")]
+    AgentHistory { reason: AgentHistoryRejection },
     #[error("agent tooling refused: {reason}")]
     AgentTooling { reason: AgentToolingRejection },
     #[error("agent bus refused: {reason}")]

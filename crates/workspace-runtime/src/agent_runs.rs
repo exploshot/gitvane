@@ -52,6 +52,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+
 use store::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore, list_server_activations,
     matching_tool_approvals,
@@ -68,6 +69,7 @@ const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
+const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -287,6 +289,7 @@ pub struct RunServices {
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
+    history_root: Option<PathBuf>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     #[cfg(feature = "test-support")]
     resume_before_transition: Option<Arc<RunGate>>,
@@ -398,6 +401,7 @@ impl RunServices {
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
+            history_root: None,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             #[cfg(feature = "test-support")]
             resume_before_transition: None,
@@ -539,6 +543,11 @@ impl RunServices {
 
     pub fn with_bus(mut self, bus: BusService) -> Self {
         self.bus = Some(bus);
+        self
+    }
+
+    pub fn with_history_root(mut self, root: PathBuf) -> Self {
+        self.history_root = Some(root);
         self
     }
 
@@ -1122,6 +1131,10 @@ impl RunServices {
                 self.outputs.lock().await.insert(run_id, Arc::clone(&slot));
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
+                let history_root = self.history_root.clone();
+                let artifact_store = Arc::clone(&self.store);
+                let artifact_kind =
+                    format!("{RUN_OUTPUT_ARTIFACT_KIND}-{}", running.run.attempt.value());
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
@@ -1131,8 +1144,37 @@ impl RunServices {
                     .await;
                     let output = match result {
                         Ok((output, observed, terminal)) => {
-                            *slot.limit_signals.lock().await = Some((observed, terminal));
-                            Ok(output)
+                            if let Some(root) = history_root {
+                                let bytes = output.text().as_str().as_bytes().to_vec();
+                                match now_ms() {
+                                    Ok(created_at_ms) => {
+                                        match crate::agent_history::AgentHistoryService::new(
+                                            artifact_store,
+                                            root,
+                                        )
+                                        .record_artifact(
+                                            run_id,
+                                            None,
+                                            artifact_kind,
+                                            bytes,
+                                            created_at_ms,
+                                        )
+                                        .await
+                                        {
+                                            Ok(_) => {
+                                                *slot.limit_signals.lock().await =
+                                                    Some((observed, terminal));
+                                                Ok(output)
+                                            }
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Err(error) => Err(error),
+                                }
+                            } else {
+                                *slot.limit_signals.lock().await = Some((observed, terminal));
+                                Ok(output)
+                            }
                         }
                         Err(error) => Err(error),
                     };

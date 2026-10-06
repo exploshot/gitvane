@@ -1,7 +1,14 @@
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot } from '@/types/generated/bindings'
+import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot } from '@/types/generated/bindings'
+import {
+  AGENT_RUN_PAGE_LIMIT,
+  AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_INVALID_ARTIFACT,
+  AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE, AGENT_HISTORY_INVALID_CURSOR,
+  AGENT_HISTORY_INVALID_RESPONSE,
+  AGENT_HISTORY_WORKTREE_AVAILABILITY,
+} from '@/constants/agentRuns'
 
 export class AgentRunApiError extends IpcApiError {}
 
@@ -14,6 +21,42 @@ export async function startAgentRun(request: AgentRunRequest & { runId: AgentRun
 
 export async function getAgentRun(runId: AgentRunId): Promise<AgentRun> {
   return unwrapIpc(await commands.getAgentRun(runId), AgentRunApiError)
+}
+
+export async function getAgentRunDetail(
+  runId: AgentRunId,
+  afterStepSequence: number | null = null,
+  afterArtifactId: string | null = null,
+  limit = AGENT_RUN_PAGE_LIMIT,
+): Promise<AgentRunDetail> {
+  if (!/^[0-9a-f]{32}$/.test(runId) || !Number.isSafeInteger(limit) || limit < 1 || limit > AGENT_RUN_PAGE_LIMIT ||
+    (afterStepSequence !== null && (!Number.isSafeInteger(afterStepSequence) || afterStepSequence < 0)) ||
+    (afterArtifactId !== null && !/^[0-9a-f]{32}$/.test(afterArtifactId))) {
+    throw new RangeError(AGENT_HISTORY_INVALID_CURSOR)
+  }
+  const detail = unwrapIpc(await commands.getAgentRunDetail(runId, afterStepSequence, afterArtifactId, limit), AgentRunApiError)
+  if (detail.run.runId !== runId ||
+    !AGENT_HISTORY_WORKTREE_AVAILABILITY.includes(detail.worktreeAvailability) ||
+    detail.steps.length > limit || detail.artifacts.length > limit ||
+    detail.steps.some(step => step.runId !== runId || !Number.isSafeInteger(step.sequence)) ||
+    detail.artifacts.some(artifact => artifact.runId !== runId || !/^[0-9a-f]{32}$/.test(artifact.id) ||
+      !/^[0-9a-f]{64}$/.test(artifact.sha256Hex) || !Number.isSafeInteger(artifact.sizeBytes) || artifact.sizeBytes < 0)) {
+    throw new RangeError(AGENT_HISTORY_INVALID_RESPONSE)
+  }
+  return detail
+}
+
+export async function readAgentArtifactChunk(artifactId: string, offset: number, maxBytes = AGENT_HISTORY_CHUNK_MAX_BYTES): Promise<AgentArtifactChunk> {
+  if (!/^[0-9a-f]{32}$/.test(artifactId) || !Number.isSafeInteger(offset) || offset < 0 ||
+    !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > AGENT_HISTORY_CHUNK_MAX_BYTES) {
+    throw new RangeError(AGENT_HISTORY_INVALID_ARTIFACT)
+  }
+  const chunk = unwrapIpc(await commands.readAgentArtifactChunk(artifactId, offset, maxBytes), AgentRunApiError)
+  if (chunk.artifactId !== artifactId || chunk.offset !== offset || chunk.bytes.length > maxBytes ||
+    chunk.bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) {
+    throw new RangeError(AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE)
+  }
+  return chunk
 }
 
 export async function listAgentRuns(

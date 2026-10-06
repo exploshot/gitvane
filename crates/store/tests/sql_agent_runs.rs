@@ -3,10 +3,12 @@ use std::sync::{Arc, Barrier};
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
+use shared_errors::AgentHistoryRejection;
 use shared_errors::{AgentRunError, Error};
+use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
-    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path};
 
@@ -14,7 +16,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000080";
+const LATEST_VERSION: &str = "00000000000081";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
 const SETTLEMENT_VERSION: &str = "00000000000077";
 const INPUT_VERSION: &str = "00000000000073";
@@ -26,7 +28,7 @@ const MODEL_POOL_VERSION: &str = "00000000000078";
 const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 80;
+const MIGRATION_COUNT: usize = 81;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -49,6 +51,13 @@ const OVERSIZE_METADATA_BYTES: usize = 4097;
 const OVERSIZE_CURSOR_BYTES: usize = 65;
 const REPOSITORY: &str = "repository:agent-runs";
 const OTHER_REPOSITORY: &str = "repository:other";
+const HISTORY_PAGE_LIMIT: u32 = 10;
+const HISTORY_BATCH_LIMIT: u32 = 2;
+const HISTORY_AGE_MS: i64 = 100;
+const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
+const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
+const ARTIFACT_TABLE: &str = "agent_artifacts";
+const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
 
 fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
     AgentRunRecord {
@@ -78,6 +87,215 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
         owner_instance_id: None,
         ended_at_ms: None,
     }
+}
+
+#[test]
+fn artifacts_migration_81_is_additive_and_reversible() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, ARTIFACT_MIGRATION_PREVIOUS_VERSION);
+    let before = user_table_names(&mut connection);
+    assert!(!before.is_empty());
+    assert!(!before.iter().any(|table| table == ARTIFACT_TABLE));
+    let run = record(36, REPOSITORY, 10);
+    AgentRunRepository::insert(&mut connection, &run).expect("existing run");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("artifact migration");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
+    let after = user_table_names(&mut connection);
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(after.iter().any(|table| table == ARTIFACT_TABLE));
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
+        run
+    );
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("artifact rollback");
+    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[test]
+fn history_replay_deduplicates_run_sequence() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(37, REPOSITORY, 10);
+    AgentRunRepository::insert(&mut connection, &initial).expect("insert run");
+    let (next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
+    AgentRunRepository::transition(&mut connection, initial.run.run_id, 0, &next, &step)
+        .expect("first event");
+    let duplicate =
+        AgentRunRepository::transition(&mut connection, initial.run.run_id, 0, &next, &step);
+    assert!(matches!(
+        duplicate,
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    let steps =
+        AgentRunRepository::steps_since(&mut connection, initial.run.run_id, 0, HISTORY_PAGE_LIMIT)
+            .expect("durable steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps.iter().filter(|step| step.sequence == 2).count(), 1);
+}
+
+#[test]
+fn run_history_and_artifacts_survive_restart_and_removed_worktree() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(31, REPOSITORY, 10);
+    let run_id = initial.run.run_id;
+    runtime.block_on(store.insert_agent_run(initial.clone())).expect("insert run");
+    let worktree = directory.path().join("removed-worktree");
+    std::fs::create_dir(&worktree).expect("worktree fixture");
+    let (mut preparing, mut admission) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
+    preparing.run.attempt = RunAttempt::new(1);
+    admission.attempt = preparing.run.attempt;
+    runtime
+        .block_on(store.transition_agent_run(run_id, 0, preparing.clone(), admission))
+        .expect("prepare run");
+    let (mut owned, created) =
+        advance(&preparing, RunState::Preparing, RunStepKind::WorktreeCreate, 3);
+    owned.run.worktree_id = Some(WorktreeId::from_bytes([31; 16]));
+    owned.run.worktree_path = Some(worktree.to_str().expect("worktree path").to_owned());
+    owned.worktree_admin_identity = Some("recorded-admin".to_owned());
+    owned.run.disposition = WorktreeDisposition::Active;
+    runtime
+        .block_on(store.transition_agent_run(run_id, 1, owned.clone(), created))
+        .expect("record worktree");
+    std::fs::remove_dir(&worktree).expect("remove worktree fixture");
+    let missing = runtime
+        .block_on(store.get_agent_run_detail(run_id, None, None, HISTORY_PAGE_LIMIT))
+        .expect("history while worktree is missing");
+    assert_eq!(missing.worktree_availability, AgentHistoryWorktreeAvailability::Missing);
+    let (mut failed, ended) = advance(&owned, RunState::Failed, RunStepKind::Execution, 4);
+    failed.run.failure = Some(RunFailure::RunnerLost);
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    runtime
+        .block_on(store.transition_agent_run(run_id, 2, failed.clone(), ended))
+        .expect("finish run");
+    let (mut removed, cleanup) =
+        advance(&failed, RunState::Failed, RunStepKind::WorktreeCleanup, 5);
+    removed.run.disposition = WorktreeDisposition::Removed;
+    runtime
+        .block_on(store.transition_agent_run(run_id, 3, removed, cleanup))
+        .expect("record removal");
+    let artifact = runtime
+        .block_on(store.write_agent_artifact(
+            directory.path(),
+            run_id,
+            Some(5),
+            "log".to_owned(),
+            HISTORY_ARTIFACT_BYTES.to_vec(),
+            11,
+        ))
+        .expect("write artifact");
+    drop(store);
+    let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
+    let detail = runtime
+        .block_on(reopened.get_agent_run_detail(run_id, None, None, HISTORY_PAGE_LIMIT))
+        .expect("detail after restart");
+    assert_eq!(detail.run.run_id, run_id);
+    assert_eq!(detail.run.disposition, WorktreeDisposition::Removed);
+    assert_eq!(detail.worktree_availability, AgentHistoryWorktreeAvailability::Removed);
+    assert_eq!(detail.run.worktree_path.as_deref(), worktree.to_str());
+    assert_eq!(detail.steps.len(), 5);
+    assert_eq!(detail.artifacts.len(), 1);
+    assert_eq!(detail.artifacts[0], artifact);
+    let chunk = runtime
+        .block_on(reopened.read_agent_artifact_chunk(directory.path(), artifact.id, 0, 1024))
+        .expect("artifact after restart");
+    assert_eq!(chunk.bytes, HISTORY_ARTIFACT_BYTES);
+}
+
+#[test]
+fn artifact_digest_mismatch_is_typed() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(32, REPOSITORY, 10);
+    runtime.block_on(store.insert_agent_run(initial.clone())).expect("run");
+    let artifact = runtime
+        .block_on(store.write_agent_artifact(
+            directory.path(),
+            initial.run.run_id,
+            None,
+            "log".to_owned(),
+            HISTORY_ARTIFACT_BYTES.to_vec(),
+            11,
+        ))
+        .expect("artifact");
+    std::fs::write(
+        directory.path().join("agent-artifacts").join(&artifact.id),
+        b"corrupt artifact",
+    )
+    .expect("tamper fixture");
+    let result =
+        runtime.block_on(store.read_agent_artifact_chunk(directory.path(), artifact.id, 0, 1024));
+    assert!(matches!(
+        result,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } })
+    ));
+}
+
+#[test]
+fn retention_policy_prunes_terminal_runs_in_bounded_batches() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let fixtures =
+        [record(33, REPOSITORY, 10), record(34, REPOSITORY, 20), record(35, REPOSITORY, 30)];
+    assert_eq!(fixtures.len(), 3);
+    for fixture in &fixtures {
+        runtime.block_on(store.insert_agent_run(fixture.clone())).expect("insert run");
+        let (next, step) = advance(fixture, RunState::Failed, RunStepKind::Execution, 2);
+        runtime
+            .block_on(store.transition_agent_run(fixture.run.run_id, 0, next, step))
+            .expect("terminal transition");
+    }
+    let expired_artifact = runtime
+        .block_on(store.write_agent_artifact(
+            directory.path(),
+            fixtures[0].run.run_id,
+            Some(2),
+            "log".to_owned(),
+            HISTORY_ARTIFACT_BYTES.to_vec(),
+            12,
+        ))
+        .expect("expired artifact");
+    let artifact_path = directory.path().join("agent-artifacts").join(&expired_artifact.id);
+    assert!(artifact_path.is_file());
+    let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    let first = runtime
+        .block_on(store.sweep_agent_retention(directory.path(), policy, 40, HISTORY_BATCH_LIMIT))
+        .expect("retention sweep");
+    assert_eq!(first.removed_runs, HISTORY_BATCH_LIMIT);
+    assert!(!artifact_path.exists());
+    let page = runtime
+        .block_on(store.list_agent_runs(REPOSITORY.to_owned(), None, HISTORY_PAGE_LIMIT))
+        .expect("remaining runs");
+    assert_eq!(page.rows().len(), 1);
+}
+
+#[test]
+fn interrupted_retention_reclaims_unreferenced_artifact_file() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
+    runtime
+        .block_on(store.sweep_agent_retention(directory.path(), policy, 100, HISTORY_BATCH_LIMIT))
+        .expect("create artifact root");
+    let orphan = directory.path().join("agent-artifacts").join("f".repeat(32));
+    std::fs::write(&orphan, HISTORY_ARTIFACT_BYTES).expect("orphan fixture");
+    assert!(orphan.is_file());
+    runtime
+        .block_on(store.sweep_agent_retention(
+            directory.path(),
+            policy,
+            RECOVERY_FUTURE_MS,
+            HISTORY_BATCH_LIMIT,
+        ))
+        .expect("recover interrupted sweep");
+    assert!(!orphan.exists());
 }
 
 fn settled_missing_source(mut record: AgentRunRecord) -> AgentRunRecord {

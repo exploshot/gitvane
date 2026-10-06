@@ -1,6 +1,6 @@
 use agents::{
-    AccountLease, AccountPool, AccountPoolClock, CoolingUntil, MIN_POOL_BACKOFF_MS, ModelAccount,
-    PoolAdmission, PoolPackage,
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
+    MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
 };
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
@@ -347,4 +347,65 @@ fn absent_vendor_reset_uses_a_typed_estimate() {
             PositiveTimestamp::new(NOW_MS + MIN_POOL_BACKOFF_MS).expect("estimate")
         ))
     );
+}
+
+#[test]
+fn dropping_a_held_account_lease_releases_capacity() {
+    let (pool, _) = fixture();
+    let pool = Arc::new(pool);
+    let first_package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    let guard = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    let second =
+        lease(pool.acquire(&package(SECOND_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("second"));
+    assert_eq!(
+        pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("queued"),
+        PoolAdmission::Queued
+    );
+    drop(guard);
+    let replacement =
+        lease(pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("replacement"));
+    assert_eq!(replacement.account_id, second.account_id);
+}
+
+#[test]
+fn vendor_reset_is_bounded_by_the_maximum_cooldown() {
+    let (pool, _) = fixture();
+    let package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&package).expect("first"));
+    let distant_reset = NOW_MS + MAX_POOL_BACKOFF_MS + MAX_POOL_BACKOFF_MS;
+    let signal = LimitSignal::new(
+        LimitKind::Rate,
+        ResetTime::Stated { at_ms: PositiveTimestamp::new(distant_reset).expect("reset") },
+        "fake_vendor".to_owned(),
+    )
+    .expect("signal");
+    assert_eq!(pool.limited(&first, &package, &signal).expect("limited"), PoolAdmission::Queued);
+    assert_eq!(
+        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        Some(CoolingUntil::Stated(
+            PositiveTimestamp::new(NOW_MS + MAX_POOL_BACKOFF_MS).expect("bounded reset")
+        ))
+    );
+}
+
+#[test]
+fn all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit() {
+    let (pool, _) = fixture();
+    let pool = Arc::new(pool);
+    let first_package = package(FIRST_RUN_ID, None, false).enable_fallback_on_limit();
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    let second_package = package(SECOND_RUN_ID, Some(SECOND_ACCOUNT), true);
+    let second = lease(pool.acquire(&second_package).expect("second"));
+    assert_eq!(
+        pool.limited(&second, &second_package, &stated_limit()).expect("second limit"),
+        PoolAdmission::Queued
+    );
+    let mut guard = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    assert!(matches!(
+        guard.limited(&first_package, &stated_limit()),
+        Err(Error::AgentRun { reason: AgentRunError::PoolCooling })
+    ));
+    assert!(guard.lease().is_err());
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), 0);
 }

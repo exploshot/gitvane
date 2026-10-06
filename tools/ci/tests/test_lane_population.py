@@ -114,8 +114,9 @@ class LanePopulationTests(unittest.TestCase):
             source.read_text(),
         )
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 25)
-        self.assertIn(('agents', 'cli_driver', 25), module.ADDITIONAL_TESTS)
+        self.assertIn('cli_limit_resumes_the_same_session_on_another_account', names)
+        self.assertEqual(len(names), 26)
+        self.assertIn(('agents', 'cli_driver', 26), module.ADDITIONAL_TESTS)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
@@ -153,7 +154,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 150))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 153))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -162,7 +163,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('gitvane-core', 'stack_land', 27),
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 33),
-                ('agents', 'cli_driver', 25),
+                ('agents', 'cli_driver', 26),
                 ('agents', 'run_output', 8),
                 ('daemon-binding', 'worker_binding', 30),
                 ('gitvane-daemon', 'daemon_unit', 29),
@@ -200,8 +201,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 459))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 444))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 462))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 
@@ -299,6 +300,9 @@ class LanePopulationTests(unittest.TestCase):
                 if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes) and 'target_os = "macos"' not in attributes:
                     names.append(name)
         self.assertGreater(len(names), 0)
+        self.assertIn('dropping_a_held_account_lease_releases_capacity', names)
+        self.assertIn('vendor_reset_is_bounded_by_the_maximum_cooldown', names)
+        self.assertIn('all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit', names)
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
         self.assertEqual(
@@ -444,6 +448,9 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('role_policy_and_user_choice_intersect_with_populated_fixture', names)
         self.assertIn('policy_change_and_revoked_approval_deny', names)
         self.assertIn('global_approval_does_not_expand_the_run_catalog', names)
+        self.assertIn('model_account_lease_releases_on_pause_resume_and_cancel', names)
+        self.assertIn('model_account_lease_releases_on_completed_and_failed_processes', names)
+        self.assertIn('all_cooling_model_accounts_refuse_dispatch_with_typed_state', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

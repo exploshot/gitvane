@@ -1,15 +1,21 @@
 use agents::microvm::backend::RELAY_PORT;
 use agents::{
-    AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
-    CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
-    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
+    AccountLeaseGuard, AccountPool, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
+    ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec, MAX_CLI_STREAM_BYTES,
+    MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount, PoolAdmission, PoolPackage,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::{
     AgentStreamEvent, CliSessionId, LimitKind, ModelField, ResetTime,
 };
+use std::sync::Arc;
 
 const CLAUDE_MODEL: &str = "claude-sonnet-5";
 const CODEX_MODEL: &str = "gpt-5.4";
@@ -30,6 +36,51 @@ const PADDED_TURN_PREFIX: &str = "{\"type\":\"turn.started\",\"padding\":\"";
 const PADDED_TURN_SUFFIX: &str = "\"}";
 const PADDING_BYTE: &str = "x";
 const DOUBLE_TERMINAL_RECORD: &[u8] = b"double-terminal";
+const FIRST_POOL_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
+const SECOND_POOL_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
+const POOL_MODEL_FAMILY: &str = "claude";
+const POOL_ACCOUNT_CAP: usize = 1;
+const POOL_ACCOUNT_COUNT: usize = 2;
+const ACCOUNT_TIMESTAMP: i64 = 1;
+const CLAUDE_RATE_LIMIT: &[u8] =
+    b"{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
+
+fn pool_account(raw: &str) -> Result<AccountId> {
+    AccountId::try_from(raw.to_owned()).map_err(|reason| Error::AccountRegistry { reason })
+}
+
+fn pool_fixture() -> Result<Arc<AccountPool>> {
+    let profiles = [FIRST_POOL_ACCOUNT, SECOND_POOL_ACCOUNT]
+        .into_iter()
+        .map(|raw| {
+            Ok(AccountProfile {
+                id: pool_account(raw)?,
+                tool: AccountToolKind::ClaudeCode,
+                label: raw.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(profiles.len(), POOL_ACCOUNT_COUNT);
+    let accounts = profiles
+        .iter()
+        .map(|profile| ModelAccount {
+            id: profile.id.clone(),
+            credential_id: profile.id.clone(),
+            tool: profile.tool,
+            enabled: true,
+            concurrency_cap: POOL_ACCOUNT_CAP,
+            model_families: vec![POOL_MODEL_FAMILY.to_owned()],
+        })
+        .collect();
+    let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new())
+        .map_err(|reason| Error::AccountRegistry { reason })?;
+    Ok(Arc::new(AccountPool::new(&registry, accounts, Arc::new(agents::SystemAccountPoolClock))?))
+}
 
 struct DoubleTerminalDriver(CodexDriver);
 
@@ -272,6 +323,48 @@ async fn claude_resume_keeps_the_explicit_session() -> Result<()> {
         stream.push_line(line.as_bytes())?;
     }
     stream.finish()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
+    let pool = pool_fixture()?;
+    let package =
+        PoolPackage::new(AgentRunId::generate()?, POOL_MODEL_FAMILY.to_owned(), None, false)?
+            .enable_fallback_on_limit();
+    let PoolAdmission::Leased(first) = pool.acquire(&package)? else {
+        panic!("initial account unavailable");
+    };
+    let first_account = first.account_id.clone();
+    let mut lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
+    stream.push_line(first_line.as_bytes())?;
+    let (_, resumed) = stream
+        .push_line_with_pool(CLAUDE_RATE_LIMIT, &mut lease, &package, |account| {
+            let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
+            Ok(AgentResumeRequest::new(AgentLaunchRequest::new(
+                input,
+                MCP_CONFIG_PATH.to_owned(),
+                vec![model(CLAUDE_MODEL)?],
+                vec![(CLAUDE_ENV_KEY.to_owned(), account.as_str().to_owned())],
+            )?))
+        })
+        .await?;
+    let (second_account, command) = resumed.expect("resume command");
+    assert_ne!(second_account, first_account);
+    assert_eq!(lease.lease()?.account_id, second_account);
+    assert!(
+        command
+            .arguments
+            .windows(2)
+            .any(|args| { args[0] == "--resume" && args[1] == CLAUDE_SESSION })
+    );
+    assert_eq!(command.environment, vec![(CLAUDE_ENV_KEY.to_owned(), second_account.to_string())]);
+    assert!(pool.cooling_until(&first_account)?.is_some());
+    stream.push_line(first_line.as_bytes())?;
+    lease.complete()?;
     Ok(())
 }
 

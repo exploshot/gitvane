@@ -46,8 +46,9 @@ pub mod guest_mcp;
 pub mod microvm;
 mod run_lifecycle;
 pub use account_pool::{
-    AccountLease, AccountPool, AccountPoolClock, CoolingUntil, MAX_POOL_BACKOFF_MS,
-    MIN_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage, SystemAccountPoolClock,
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
+    MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
+    SystemAccountPoolClock,
 };
 pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MicroVmBackendHandle,

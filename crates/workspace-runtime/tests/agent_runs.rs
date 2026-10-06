@@ -2,7 +2,8 @@
 
 use agents::guest_mcp::effective_configuration_digest;
 use agents::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, RepositoryLeaseFence,
+    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService,
+    MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
     RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
     RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
 };
@@ -13,13 +14,17 @@ use git_engine::{
     remove_clean_agent_worktree,
 };
 use shared_errors::{AgentRunError, AgentToolingRejection, Error};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
     AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunFailure, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    GitVaneTool, McpServerActivation, ToolApproval, ToolApprovalScope,
+    GitVaneTool, LimitKind, LimitSignal, McpServerActivation, PositiveTimestamp, ResetTime,
+    ToolApproval, ToolApprovalScope,
 };
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
@@ -83,6 +88,75 @@ const TEST_RUN_CAPACITY: usize = 2;
 const FAILED_EXIT_CODE: u8 = 1;
 const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
+const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
+const MODEL_FAMILY: &str = "codex";
+const MODEL_ACCOUNT_CAP: usize = 1;
+const ACCOUNT_TIMESTAMP: i64 = 1;
+const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
+const FAKE_VENDOR: &str = "fake_vendor";
+
+fn model_account_pool() -> Arc<AccountPool> {
+    let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let registry = AccountRegistry::new(
+        vec![AccountProfile {
+            id: id.clone(),
+            tool: AccountToolKind::Codex,
+            label: MODEL_FAMILY.to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        }],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: id.clone(),
+                credential_id: id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("pool"),
+    )
+}
+
+fn pool_package(run_id: AgentRunId) -> PoolPackage {
+    PoolPackage::new(run_id, MODEL_FAMILY.to_owned(), None, true).expect("package")
+}
+
+fn assert_account_available(pool: &AccountPool) {
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admission = pool.acquire(&pool_package(run_id)).expect("available account");
+    let PoolAdmission::Leased(lease) = admission else {
+        panic!("account remained occupied");
+    };
+    pool.release(&lease).expect("release probe");
+}
+
+async fn wait_for_account_available(pool: &AccountPool) {
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let run_id = AgentRunId::generate().expect("probe ID");
+            match pool.acquire(&pool_package(run_id)).expect("probe account") {
+                PoolAdmission::Leased(lease) => {
+                    pool.release(&lease).expect("release probe");
+                    break;
+                }
+                PoolAdmission::Queued => tokio::time::sleep(QUEUED_RETRY_WAIT).await,
+            }
+        }
+    })
+    .await
+    .expect("account release deadline");
+}
 
 struct ProvenDeadRunner {
     direct: DirectProcessRunner,
@@ -541,10 +615,14 @@ async fn reviewer_run_grant_excludes_stored_author_approval() {
         &[GitVaneTool::RepositoryStatus, GitVaneTool::CommitProposal],
     )
     .await;
-    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
-        isolation: IsolationClass::MicroVm,
-        expected_tools: vec![GitVaneTool::RepositoryStatus],
-    }));
+    let pool = model_account_pool();
+    let services = fixture
+        .services
+        .with_runner_for_test(Arc::new(AdmissionProbeRunner {
+            isolation: IsolationClass::MicroVm,
+            expected_tools: vec![GitVaneTool::RepositoryStatus],
+        }))
+        .with_account_pool(Arc::clone(&pool));
     let mut reviewer_request = request(&fixture.path);
     reviewer_request.kind = RunKind::Reviewer;
     reviewer_request.required_isolation = IsolationClass::MicroVm;
@@ -553,6 +631,88 @@ async fn reviewer_run_grant_excludes_stored_author_approval() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
     ));
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
+async fn model_account_lease_releases_on_pause_resume_and_cancel() {
+    let mut fixture = live_fixture().await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    assert_eq!(
+        pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID"))).expect("occupied"),
+        PoolAdmission::Queued
+    );
+    let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+    assert_account_available(&pool);
+    fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+    let resumed = fixture.services.resume(paused.run_id, paused.revision).await.expect("resume");
+    assert_eq!(resumed.state, RunState::Running);
+    assert_eq!(
+        pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID"))).expect("occupied"),
+        PoolAdmission::Queued
+    );
+    let cancelled =
+        fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
+async fn model_account_lease_releases_on_completed_and_failed_processes() {
+    let cases = [
+        (SHORT_PROCESS_ARGUMENT, RunState::Completed),
+        (FAILED_PROCESS_ARGUMENT, RunState::Failed),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (argument, expected) in cases {
+        let mut fixture = fixture_with_launch(process_config(argument)).await;
+        let pool = model_account_pool();
+        fixture.services = fixture.services.with_model_account_policy(
+            Arc::clone(&pool),
+            MODEL_FAMILY.to_owned(),
+            true,
+        );
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+        let settled = wait_for_state(&fixture.services, started.run_id, expected).await;
+        assert_eq!(settled.state, expected);
+        wait_for_account_available(&pool).await;
+    }
+}
+
+#[tokio::test]
+async fn all_cooling_model_accounts_refuse_dispatch_with_typed_state() {
+    let mut fixture = live_fixture().await;
+    let pool = model_account_pool();
+    let cooling_package = pool_package(AgentRunId::generate().expect("cooling run ID"));
+    let PoolAdmission::Leased(lease) = pool.acquire(&cooling_package).expect("initial lease")
+    else {
+        panic!("initial account unavailable");
+    };
+    let reset = agents::SystemAccountPoolClock.now_ms().expect("clock") + MAX_POOL_BACKOFF_MS;
+    let signal = LimitSignal::new(
+        LimitKind::Rate,
+        ResetTime::Stated { at_ms: PositiveTimestamp::new(reset).expect("reset") },
+        FAKE_VENDOR.to_owned(),
+    )
+    .expect("limit signal");
+    assert_eq!(
+        pool.limited(&lease, &cooling_package, &signal).expect("cooling"),
+        PoolAdmission::Queued
+    );
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        false,
+    );
+    let result = fixture.services.submit(request(&fixture.path)).await;
+    assert!(matches!(result, Err(Error::AgentRun { reason: AgentRunError::PoolCooling })));
 }
 
 #[tokio::test]

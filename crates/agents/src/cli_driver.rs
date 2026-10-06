@@ -1,8 +1,10 @@
 use crate::AgentRunFuture;
 use crate::microvm::backend::RELAY_PORT;
+use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::{
     AgentStreamEvent, CliSessionId, LimitSignal, ModelField, ToolIdentifier,
@@ -561,6 +563,31 @@ impl<'a> AgentCliStream<'a> {
             self.failed = true;
         }
         result
+    }
+
+    pub async fn push_line_with_pool(
+        &mut self,
+        bytes: &[u8],
+        lease: &mut AccountLeaseGuard,
+        package: &PoolPackage,
+        request_for_account: impl FnOnce(&AccountId) -> Result<AgentResumeRequest>,
+    ) -> Result<(Vec<AgentStreamEvent>, Option<(AccountId, GuestCommandSpec)>)> {
+        let events = self.push_line(bytes)?;
+        let Some(signal) = events.iter().find_map(|event| match event {
+            AgentStreamEvent::Limit(signal) => Some(signal),
+            _ => None,
+        }) else {
+            return Ok((events, None));
+        };
+        let session_id = self.expected_session.as_ref().ok_or_else(stream_rejected)?.clone();
+        let admission = lease.limited(package, signal)?;
+        let PoolAdmission::Leased(next) = admission else {
+            return Err(Error::AgentRun { reason: AgentRunError::PoolCooling });
+        };
+        let request = request_for_account(&next.account_id)?;
+        let command = self.driver.resume_session(&session_id, &request).await?;
+        *self = Self::new(self.driver, Some(session_id));
+        Ok((events, Some((next.account_id, command))))
     }
 
     pub fn cancel(&mut self) {

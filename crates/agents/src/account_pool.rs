@@ -124,6 +124,65 @@ pub struct AccountPool {
     store: Option<Arc<SqlStore>>,
 }
 
+pub struct AccountLeaseGuard {
+    pool: Arc<AccountPool>,
+    lease: Option<AccountLease>,
+}
+
+impl AccountLeaseGuard {
+    pub fn new(pool: Arc<AccountPool>, lease: AccountLease) -> Self {
+        Self { pool, lease: Some(lease) }
+    }
+
+    pub fn lease(&self) -> Result<&AccountLease> {
+        self.lease.as_ref().ok_or_else(invalid)
+    }
+
+    pub fn complete(&mut self) -> Result<()> {
+        let lease = self.lease()?;
+        self.pool.complete(lease)?;
+        self.lease = None;
+        Ok(())
+    }
+
+    pub fn release(&mut self) -> Result<()> {
+        let lease = self.lease()?;
+        self.pool.release(lease)?;
+        self.lease = None;
+        Ok(())
+    }
+
+    pub fn limited(
+        &mut self,
+        package: &PoolPackage,
+        signal: &LimitSignal,
+    ) -> Result<PoolAdmission> {
+        let admission = match self.pool.limited(self.lease()?, package, signal) {
+            Ok(admission) => admission,
+            Err(error @ Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
+                self.lease = None;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        self.lease = match &admission {
+            PoolAdmission::Leased(lease) => Some(lease.clone()),
+            PoolAdmission::Queued => None,
+        };
+        Ok(admission)
+    }
+}
+
+impl Drop for AccountLeaseGuard {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take()
+            && let Err(error) = self.pool.release(&lease)
+        {
+            eprintln!("model account lease release failed: {error}");
+        }
+    }
+}
+
 impl AccountPool {
     pub fn new(
         registry: &AccountRegistry,
@@ -290,9 +349,14 @@ impl AccountPool {
                 .iter_mut()
                 .find(|entry| entry.account.id == lease.account_id)
                 .ok_or_else(unavailable)?;
+            let maximum = now.checked_add(MAX_POOL_BACKOFF_MS).ok_or_else(unavailable)?;
             let until = match signal.reset() {
-                ResetTime::Stated { at_ms } => CoolingUntil::Stated(at_ms),
-                ResetTime::Estimated { at_ms } => CoolingUntil::Estimated(at_ms),
+                ResetTime::Stated { at_ms } => {
+                    CoolingUntil::Stated(PositiveTimestamp::new(at_ms.value().min(maximum))?)
+                }
+                ResetTime::Estimated { at_ms } => {
+                    CoolingUntil::Estimated(PositiveTimestamp::new(at_ms.value().min(maximum))?)
+                }
                 ResetTime::Absent => {
                     let shift = entry.limit_count.min(MAX_POOL_BACKOFF_SHIFT);
                     let backoff = MIN_POOL_BACKOFF_MS
@@ -322,6 +386,14 @@ impl AccountPool {
             state.release(lease)?;
             state.sticky_accounts.remove(&lease.run_id);
             state.completed.insert(lease.run_id);
+            Ok(())
+        })
+    }
+
+    pub fn release(&self, lease: &AccountLease) -> Result<()> {
+        self.change(|state| {
+            state.release(lease)?;
+            state.sticky_accounts.remove(&lease.run_id);
             Ok(())
         })
     }

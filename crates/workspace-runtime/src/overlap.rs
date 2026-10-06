@@ -160,10 +160,10 @@ impl OverlapIndex {
         let bytes = serde_json::to_vec(&(&entries, &overlaps, &unavailable, &truncated))
             .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
         let generation = format!("{:x}", Sha256::digest(bytes));
-        if let Some(previous) = &self.previous {
-            if previous.generation == generation {
-                return Ok(previous.clone());
-            }
+        if let Some(previous) = &self.previous
+            && previous.generation == generation
+        {
+            return Ok(previous.clone());
         }
         let report = WorktreeOverlapReport { generation, overlaps, unavailable, truncated };
         self.previous = Some(report.clone());

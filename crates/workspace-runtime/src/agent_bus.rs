@@ -212,10 +212,10 @@ impl BusService {
         thread: shared_types::BusThreadId,
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
-        if let Some(expires_at_ms) = expires_at_ms {
-            if expires_at_ms <= self.clock.now_ms()? {
-                return Err(reject(AgentBusRejection::InvalidReference));
-            }
+        if let Some(expires_at_ms) = expires_at_ms
+            && expires_at_ms <= self.clock.now_ms()?
+        {
+            return Err(reject(AgentBusRejection::InvalidReference));
         }
         self.store.grant_bus_thread(human.0, sender.0, recipient.0, thread.0, expires_at_ms).await
     }
@@ -471,7 +471,7 @@ fn validate_page(request: &BusPageRequest) -> Result<()> {
 
 fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Result<BusPage> {
     let has_more = rows.len() > limit as usize;
-    let next_seq = match rows.iter().take(limit as usize).last() {
+    let next_seq = match rows.iter().take(limit as usize).next_back() {
         Some(row) => row.seq,
         None => after_seq,
     };

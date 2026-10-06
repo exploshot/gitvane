@@ -1680,10 +1680,9 @@ impl RunLifecycle {
                         self.reconcile_one(record.clone(), scope, observation, now_ms).await?
                     }
                     None => {
-                        if record.run.state == RunState::WaitingForAccount {
-                            record.clone()
-                        } else if record.run.state == RunState::RecoveryBlocked
-                            && record.run.failure == Some(RunFailure::WorktreeChanged)
+                        if record.run.state == RunState::WaitingForAccount
+                            || (record.run.state == RunState::RecoveryBlocked
+                                && record.run.failure == Some(RunFailure::WorktreeChanged))
                         {
                             record.clone()
                         } else {

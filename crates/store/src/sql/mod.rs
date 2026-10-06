@@ -89,7 +89,7 @@ pub use local_checks::{
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{
     AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
-    PoolTransitionContext,
+    ModelPoolBindingLane, PoolTransitionContext,
 };
 pub use open::{
     SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,

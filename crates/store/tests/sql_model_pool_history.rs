@@ -11,8 +11,8 @@ use shared_types::agent_tooling::{
 };
 use shared_types::model_pool_history::ModelPoolObservability;
 use store::{
-    AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, MIGRATIONS, PoolTransitionContext,
-    open_app_sql_store,
+    AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, MIGRATIONS, ModelPoolBindingLane,
+    PoolTransitionContext, open_app_sql_store,
 };
 
 use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
@@ -253,10 +253,12 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
                 run,
                 (index + 1) as u64,
                 account(ACCOUNT_IDS[index]),
-                ModelLane::SubscriptionCli,
-                "anthropic".to_owned(),
-                MODEL.to_owned(),
-                VERSION.to_owned(),
+                ModelPoolBindingLane {
+                    lane: ModelLane::SubscriptionCli,
+                    vendor: "anthropic".to_owned(),
+                    model: MODEL.to_owned(),
+                    version: VERSION.to_owned(),
+                },
             )
             .expect("lane");
         previous = next;

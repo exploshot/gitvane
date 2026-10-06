@@ -27,6 +27,13 @@ pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
 pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
 
 #[derive(Clone)]
+pub struct ModelPoolBindingLane {
+    pub lane: ModelLane,
+    pub vendor: String,
+    pub model: String,
+    pub version: String,
+}
+
 pub struct PoolTransitionContext {
     pub observed_at_ms: i64,
     pub model: Option<String>,
@@ -360,11 +367,9 @@ impl SqlStore {
         run_id: AgentRunId,
         generation: u64,
         account_id: AccountId,
-        lane: ModelLane,
-        vendor: String,
-        model: String,
-        version: String,
+        binding: ModelPoolBindingLane,
     ) -> Result<()> {
+        let ModelPoolBindingLane { lane, vendor, model, version } = binding;
         ModelField::new(model.clone())?;
         ModelField::new(version.clone())?;
         if !matches!(vendor.as_str(), "anthropic" | "openai" | "other" | "ollama" | "lmstudio") {
@@ -560,10 +565,10 @@ impl SqlStore {
                     .execute(connection),
                 }
                 .map_err(|_| persistence())?;
-                if changed == 1 {
-                    if let Some(context) = &context {
-                        record_pool_transition(connection, prior.as_ref(), &proposed, context)?;
-                    }
+                if changed == 1
+                    && let Some(context) = &context
+                {
+                    record_pool_transition(connection, prior.as_ref(), &proposed, context)?;
                 }
                 Ok(changed == 1)
             })

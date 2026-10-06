@@ -381,7 +381,7 @@ pub struct GuestCommandSpec {
 
 pub enum PoolSwitchOutcome {
     Continue(Vec<AgentStreamEvent>),
-    Resume { events: Vec<AgentStreamEvent>, account_id: AccountId, command: GuestCommandSpec },
+    Resume { events: Vec<AgentStreamEvent>, account_id: AccountId, command: Box<GuestCommandSpec> },
     Waiting(Vec<AgentStreamEvent>),
 }
 
@@ -734,7 +734,11 @@ impl<'a> AgentCliStream<'a> {
             }
         };
         *self = Self::new(self.driver, Some(session_id));
-        Ok(PoolSwitchOutcome::Resume { events, account_id: next.account_id, command })
+        Ok(PoolSwitchOutcome::Resume {
+            events,
+            account_id: next.account_id,
+            command: Box::new(command),
+        })
     }
 
     pub async fn resume_after_cooldown(
@@ -765,7 +769,11 @@ impl<'a> AgentCliStream<'a> {
             }
         };
         *self = Self::new(self.driver, Some(session_id));
-        Ok(PoolSwitchOutcome::Resume { events: Vec::new(), account_id: next.account_id, command })
+        Ok(PoolSwitchOutcome::Resume {
+            events: Vec::new(),
+            account_id: next.account_id,
+            command: Box::new(command),
+        })
     }
 
     pub fn cancel(&mut self) {

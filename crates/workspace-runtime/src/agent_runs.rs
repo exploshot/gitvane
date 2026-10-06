@@ -7,7 +7,6 @@ use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
-use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
@@ -73,7 +72,6 @@ pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
 const FIRST_REVISION: u64 = 0;
 const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
-const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
@@ -3848,10 +3846,6 @@ fn invalid_transition(from: RunState, to: RunState) -> Error {
 
 fn persistence() -> Error {
     run_error(AgentRunError::Persistence)
-}
-
-fn missing_result() -> Error {
-    Error::Ipc { detail: SCHEDULER_RESULT_MISSING.to_owned() }
 }
 
 fn map_lease_conflict(error: Error) -> Error {

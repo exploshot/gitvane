@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
-    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, PoolTransitionContext,
-    SqlStore,
+    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane,
+    PoolTransitionContext, SqlStore,
 };
 
 pub const MIN_POOL_BACKOFF_MS: i64 = 1_000;
@@ -231,10 +231,12 @@ impl AccountPool {
                 lease.run_id,
                 lease.generation,
                 lease.account_id.clone(),
-                lane,
-                vendor.to_owned(),
-                model.to_owned(),
-                version.to_owned(),
+                ModelPoolBindingLane {
+                    lane,
+                    vendor: vendor.to_owned(),
+                    model: model.to_owned(),
+                    version: version.to_owned(),
+                },
             )?;
         }
         Ok(())

@@ -157,6 +157,7 @@ fn run_record() -> AgentRunRecord {
             failure: None,
             created_at_ms: RUN_TIMESTAMP,
             updated_at_ms: RUN_TIMESTAMP,
+            waiting_reset_at_ms: None,
         },
         source_worktree_path: None,
         task_ref: "audit".to_owned(),
@@ -166,6 +167,7 @@ fn run_record() -> AgentRunRecord {
         lease_fence: None,
         owner_instance_id: None,
         ended_at_ms: None,
+        resume_session_id: None,
     }
 }
 

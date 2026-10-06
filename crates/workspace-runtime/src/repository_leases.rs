@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
+const CHECKOUT_COORDINATION: &str = "gitvane-lease-checkout-coordination";
 const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
@@ -352,7 +353,7 @@ pub struct RepositoryLocalLeasePermit {
     backend: RepositoryLocalLeaseBackend,
     grant: RepositoryLeaseGrant,
     lock: File,
-    _checkout_guard: Option<File>,
+    _coordination_guard: Option<File>,
     control: File,
     instance: String,
     lock_id: Id,
@@ -550,12 +551,13 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
     fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit> {
         self.check_request(&request)?;
         let _arbiter = arbiter(self)?;
-        let checkout_guard = if self.run_worktree {
+        let coordination = coordinate_checkout(self, self.run_worktree)?;
+        let coordination_guard = if self.run_worktree {
             let mut checkout = self.copy();
             checkout.lock_name = LOCK.to_owned();
             let (lock, _) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
             match flock(&lock, FlockOperation::NonBlockingLockShared) {
-                Ok(()) => Some(lock),
+                Ok(()) => Some(coordination),
                 Err(error) if error == Errno::WOULDBLOCK => return Err(LeaseError::Occupied),
                 Err(error) => return Err(io(error)),
             }
@@ -595,7 +597,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                     let (replacement, replacement_state) = existing_lock(self)?;
                     lock = replacement;
                     flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io)?;
-                    return self.acquire_held(request, lock, replacement_state, checkout_guard);
+                    return self.acquire_held(request, lock, replacement_state, coordination_guard);
                 }
                 return Err(LeaseError::RepositoryLeaseOccupied {
                     owner: incumbent.record.holder().owner().to_owned(),
@@ -604,7 +606,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             }
             Err(error) => return Err(io(error)),
         }
-        self.acquire_held(request, lock, state, checkout_guard)
+        self.acquire_held(request, lock, state, coordination_guard)
     }
     fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
         self.validate()?;
@@ -627,6 +629,14 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             LeaseError::Occupied => pending(grant),
             error => error,
         })?;
+        let _coordination = if self.run_worktree {
+            None
+        } else {
+            Some(coordinate_checkout(self, false).map_err(|error| match error {
+                LeaseError::Occupied => pending(grant),
+                error => error,
+            })?)
+        };
         let (lock, state) = existing_lock(self)?;
         let mut control = existing_control(self)?;
         established(&lock, &state, &control)?;
@@ -658,10 +668,10 @@ impl RepositoryLocalLeaseBackend {
         request: RepositoryLeaseAcquire,
         lock: File,
         state: LockState,
-        checkout_guard: Option<File>,
+        coordination_guard: Option<File>,
     ) -> LeaseResult<RepositoryLocalLeasePermit> {
         let held = lock.try_clone().map_err(|_| LeaseError::StateUnavailable)?;
-        match self.acquire_locked(request, lock, state, checkout_guard) {
+        match self.acquire_locked(request, lock, state, coordination_guard) {
             Ok(permit) => Ok(permit),
             Err(error) => {
                 flock(&held, FlockOperation::Unlock).map_err(io)?;
@@ -674,7 +684,7 @@ impl RepositoryLocalLeaseBackend {
         request: RepositoryLeaseAcquire,
         mut lock: File,
         state: LockState,
-        checkout_guard: Option<File>,
+        coordination_guard: Option<File>,
     ) -> LeaseResult<RepositoryLocalLeasePermit> {
         let (mut control, initialized, state) = control_state(self, &mut lock, state)?;
         if initialized {
@@ -716,7 +726,7 @@ impl RepositoryLocalLeaseBackend {
             backend: self.copy(),
             grant: RepositoryLeaseGrant::new(self.common.clone(), record)?,
             lock,
-            _checkout_guard: checkout_guard,
+            _coordination_guard: coordination_guard,
             control,
             instance: state.instance,
             lock_id: state.lock,
@@ -766,7 +776,7 @@ impl RepositoryLocalLeaseBackend {
             backend: self.copy(),
             grant,
             lock,
-            _checkout_guard: None,
+            _coordination_guard: None,
             control,
             instance: state.instance,
             lock_id: state.lock,
@@ -793,6 +803,27 @@ fn arbiter(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
         }
     }
     Err(LeaseError::Occupied)
+}
+fn coordinate_checkout(backend: &RepositoryLocalLeaseBackend, run: bool) -> LeaseResult<File> {
+    let file: File = openat(
+        &*backend.directory,
+        CHECKOUT_COORDINATION,
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?
+    .into();
+    regular(&file)?;
+    let operation = if run {
+        FlockOperation::NonBlockingLockShared
+    } else {
+        FlockOperation::NonBlockingLockExclusive
+    };
+    match flock(&file, operation) {
+        Ok(()) => Ok(file),
+        Err(error) if error == Errno::WOULDBLOCK => Err(LeaseError::Occupied),
+        Err(error) => Err(io(error)),
+    }
 }
 fn recover_broken_header(
     lock_file: &File,

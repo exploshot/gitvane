@@ -15,7 +15,7 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
     MutationAdmission, MutationOperation, execute_guarded_mutation, guarded_mutation_path,
 };
-use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_lease_admin::{break_repository_lease, hold_repository_lease};
 use workspace_runtime::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLocalLeaseBackend,
 };
@@ -90,9 +90,49 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
     )
     .expect("checkout lease");
     assert!(matches!(
-        gate.acquire_run_lease(admission, INCUMBENT_OWNER, INCUMBENT_TASK, &first_path),
+        gate.acquire_run_lease(
+            Arc::clone(&admission),
+            INCUMBENT_OWNER,
+            INCUMBENT_TASK,
+            &first_path
+        ),
         Err(Error::WorktreeOccupiedByAgent { .. })
     ));
+    checkout.release().expect("release checkout");
+
+    let incumbent = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("incumbent checkout lease");
+    let broken = break_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        &incumbent.view().lease_id,
+    )
+    .expect("break root lease");
+    assert_eq!(
+        broken.state,
+        workspace_runtime::repository_lease_admin::RepositoryLeaseState::Broken
+    );
+    assert!(incumbent.release().is_err());
+    let run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
+        .expect("run lease after broken root");
+    assert!(matches!(
+        hold_repository_lease(
+            Arc::clone(&scope),
+            Arc::clone(&admission),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    run.release().expect("release run");
+    let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
+        .expect("checkout after run");
     checkout.release().expect("release checkout");
 }
 

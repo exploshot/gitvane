@@ -18,7 +18,8 @@ const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
-const MIGRATION_COUNT: usize = 81;
+const MIGRATION_COUNT: usize = 82;
+const WAITING_MIGRATION_VERSION: &str = "00000000000084";
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];
@@ -156,8 +157,10 @@ fn stack_step_dispatch_states_precedes_the_latest_gap_free_migration_and_reverts
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected_versions: Vec<String> = (1..MIGRATION_COUNT)
+        .map(|version| format!("{version:014}"))
+        .chain([WAITING_MIGRATION_VERSION.to_owned()])
+        .collect();
     assert_eq!(versions, expected_versions);
     assert_eq!(
         versions[migration_number(RECORDED_RESOLUTION_VERSION) - 1],

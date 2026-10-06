@@ -19,8 +19,8 @@ const DROPPED_ENTITY_VERSION: &str = "00000000000039";
 const CACHE_REVISION_VERSION: &str = "00000000000040";
 const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
 const PROJECTION_GENERATION_VERSION: &str = "00000000000042";
-const LATEST_VERSION: &str = "00000000000081";
-const MIGRATION_COUNT: usize = 81;
+const LATEST_VERSION: &str = "00000000000084";
+const MIGRATION_COUNT: usize = 82;
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_ID: &str = "99002";
 const MIXED_PATH: &str = "GitVane/GitVane";
@@ -174,8 +174,10 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected_versions: Vec<String> = (1..MIGRATION_COUNT)
+        .map(|version| format!("{version:014}"))
+        .chain([LATEST_VERSION.to_owned()])
+        .collect();
     assert_eq!(versions, expected_versions);
     assert_eq!(
         versions[migration_number(PROJECTION_GENERATION_VERSION) - 1],

@@ -675,42 +675,51 @@ impl RunServices {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
         Box::pin(async move {
             let _dispatch = self.dispatch_lock.lock().await;
-            let record = self.store.get_agent_run(run_id).await?;
-            if record.run.state != RunState::Queued {
-                return Ok(());
-            }
-            let package = self.account_package(&record)?.ok_or_else(persistence)?;
-            let (account_lease, mut lane_launch) =
-                self.prepare_account_dispatch(&record, &package, lease)?;
-            if let Some(session) = session {
-                let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
-                    return Err(run_error(AgentRunError::InvalidRequest));
-                };
-                let model = command
-                    .input
-                    .provider_model()
-                    .cloned()
-                    .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-                let request = AgentLaunchRequest::new(
-                    command.input.clone(),
-                    vec![model.clone()],
-                    command.environment.clone(),
-                )?;
-                let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-                let current = account_lease.as_ref().ok_or_else(persistence)?.lease()?;
-                let tool = pool.leased_account(current)?.tool;
-                let driver: Box<dyn AgentCliDriver> = match tool {
-                    AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
-                    AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
-                };
-                let resumed =
-                    driver.resume_session(&session, &AgentResumeRequest::new(request)).await?;
-                lane_launch = Some(LaneLaunch::Subscription(resumed));
-            }
-            let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
-            self.dispatch(record.run, launch, account_lease, lane_launch).await?;
-            Ok(())
+            self.dispatch_fallback_inner(run_id, lease, session).await
         })
+    }
+
+    async fn dispatch_fallback_inner(
+        &self,
+        run_id: AgentRunId,
+        lease: AccountLeaseGuard,
+        session: Option<CliSessionId>,
+    ) -> Result<()> {
+        let record = self.store.get_agent_run(run_id).await?;
+        if record.run.state != RunState::Queued {
+            return Ok(());
+        }
+        let package = self.account_package(&record)?.ok_or_else(persistence)?;
+        let (account_lease, mut lane_launch) =
+            self.prepare_account_dispatch(&record, &package, lease)?;
+        if let Some(session) = session.or(record.resume_session_id.clone()) {
+            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            };
+            let model = command
+                .input
+                .provider_model()
+                .cloned()
+                .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+            let request = AgentLaunchRequest::new(
+                command.input.clone(),
+                vec![model.clone()],
+                command.environment.clone(),
+            )?;
+            let pool = self.current_account_pool()?.ok_or_else(persistence)?;
+            let current = account_lease.as_ref().ok_or_else(persistence)?.lease()?;
+            let tool = pool.leased_account(current)?.tool;
+            let driver: Box<dyn AgentCliDriver> = match tool {
+                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
+                AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
+            };
+            let resumed =
+                driver.resume_session(&session, &AgentResumeRequest::new(request)).await?;
+            lane_launch = Some(LaneLaunch::Subscription(resumed));
+        }
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        self.dispatch(record.run, launch, account_lease, lane_launch).await?;
+        Ok(())
     }
 
     fn dispatch_capacity(&self, record: &AgentRunRecord) -> Result<usize> {
@@ -837,9 +846,11 @@ impl RunServices {
                         revision: FIRST_REVISION,
                         disposition: WorktreeDisposition::None,
                         failure: None,
+                        waiting_reset_at_ms: None,
                         created_at_ms: now,
                         updated_at_ms: now,
                     },
+                    resume_session_id: None,
                     source_worktree_path: Some(request.repository_path.clone()),
                     task_ref: request.task_ref.clone(),
                     input: Some(request.input.clone()),
@@ -938,6 +949,15 @@ impl RunServices {
         let Some((account_lease, lane_launch)) = self.acquire_account(&record)? else {
             return Ok(run);
         };
+        if let Some(session) = record.resume_session_id.clone() {
+            self.dispatch_fallback_inner(
+                run.run_id,
+                account_lease.ok_or_else(persistence)?,
+                Some(session),
+            )
+            .await?;
+            return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        }
         match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
             other => other,
@@ -1341,7 +1361,7 @@ impl RunServices {
                             return;
                         };
                         let at_cap = current.run.attempt.value() >= MAX_LIMIT_ATTEMPTS;
-                        let resume_session = if entry.subscription_cli && !at_cap {
+                        let resume_session = if entry.subscription_cli {
                             async {
                                 let pool =
                                     services.current_account_pool()?.ok_or_else(persistence)?;
@@ -1425,11 +1445,29 @@ impl RunServices {
                                 return;
                             }
                         };
-                        let transition = if at_cap {
-                            RunTransition::Failed(RunFailure::LimitAttemptsExhausted)
+                        let waiting_reset = if matches!(admission, PoolAdmission::Queued) {
+                            services.current_account_pool().and_then(|pool| {
+                                pool.ok_or_else(persistence)?.earliest_reset(package)
+                            })
                         } else {
-                            RunTransition::RetryAfterLimit
+                            Ok(None)
                         };
+                        let transition = match (waiting_reset, resume_session.as_ref()) {
+                            (Ok(Some(reset)), Some(session)) => RunTransition::WaitForAccount {
+                                reset_at_ms: reset.at_ms(),
+                                session_id: session.clone(),
+                            },
+                            (Err(error), _) => {
+                                eprintln!("agent run wait reset lookup failed: {error}");
+                                RunTransition::Failed(RunFailure::Admission)
+                            }
+                            _ if at_cap => {
+                                RunTransition::Failed(RunFailure::LimitAttemptsExhausted)
+                            }
+                            _ => RunTransition::RetryAfterLimit,
+                        };
+                        let waiting = matches!(transition, RunTransition::WaitForAccount { .. });
+                        let terminal_limit = matches!(transition, RunTransition::Failed(_));
                         if let Err(error) =
                             services.retry_terminal_transition(&current, transition).await
                         {
@@ -1464,7 +1502,7 @@ impl RunServices {
                             return;
                         }
                         services.outputs.lock().await.remove(&run_id);
-                        if at_cap {
+                        if terminal_limit {
                             if let Some(lease) = entry.account_lease.as_mut()
                                 && let Err(error) = lease.release()
                             {
@@ -1498,6 +1536,10 @@ impl RunServices {
                         };
                         entries.remove(&run_id);
                         drop(entries);
+                        if waiting {
+                            queue_notify.notify_one();
+                            return;
+                        }
                         if let Some(lease) = fallback
                             && let Err(error) =
                                 services.dispatch_fallback(run_id, lease, resume_session).await
@@ -2171,6 +2213,7 @@ impl RunServices {
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
         let mut queued = false;
+        let mut waiting = false;
         let mut live_agents = HashSet::new();
         loop {
             let page =
@@ -2180,8 +2223,10 @@ impl RunServices {
                 let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
                 let owner_live = if unavailable
-                    || matches!(record.run.state, RunState::Queued | RunState::Paused)
-                {
+                    || matches!(
+                        record.run.state,
+                        RunState::Queued | RunState::Paused | RunState::WaitingForAccount
+                    ) {
                     false
                 } else {
                     self.owner_live(&record)?
@@ -2218,8 +2263,10 @@ impl RunServices {
                 let stop = if unavailable
                     || owner_live
                     || recovery_refused
-                    || matches!(record.run.state, RunState::Queued | RunState::Paused)
-                {
+                    || matches!(
+                        record.run.state,
+                        RunState::Queued | RunState::Paused | RunState::WaitingForAccount
+                    ) {
                     RunnerStopVerdict::Unknown
                 } else {
                     match self.runner.recover_lost(record.run.run_id, record.run.attempt).await {
@@ -2231,7 +2278,9 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 };
-                let transition = if unavailable {
+                let transition = if record.run.state == RunState::WaitingForAccount {
+                    None
+                } else if unavailable {
                     match record.run.state {
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::WorktreeChanged) =>
@@ -2314,6 +2363,7 @@ impl RunServices {
                     live_agents.remove(&settled.run_id);
                 }
                 queued |= settled.state == RunState::Queued;
+                waiting |= settled.state == RunState::WaitingForAccount;
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
@@ -2322,7 +2372,7 @@ impl RunServices {
                         pool.reconcile(&live_agents)?;
                     }
                     self.reconciled.store(true, Ordering::Release);
-                    if queued {
+                    if queued || waiting {
                         self.start_queue_worker();
                         self.queue_notify.notify_one();
                     }
@@ -2366,9 +2416,31 @@ impl RunServices {
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-            queued.extend(
-                page.rows.into_iter().filter(|record| record.run.state == RunState::Queued),
-            );
+            for record in page.rows {
+                if record.run.state == RunState::Queued {
+                    queued.push(record);
+                } else if record.run.state == RunState::WaitingForAccount {
+                    let now = now_ms()?;
+                    if record.run.waiting_reset_at_ms.is_some_and(|reset| reset <= now)
+                        && self.admit_record(&record).is_ok()
+                        && !self.worktree_changed(&record)
+                    {
+                        if let Some(pool) = self.current_account_pool()? {
+                            let package = self.account_package(&record)?.ok_or_else(persistence)?;
+                            if let PoolAdmission::Leased(lease) = pool.acquire(&package)? {
+                                pool.release(&lease)?;
+                                transition_record_async(
+                                    self.store.as_ref(),
+                                    &record,
+                                    RunTransition::CooldownElapsed,
+                                )
+                                .await?;
+                                queued.push(self.store.get_agent_run(record.run.run_id).await?);
+                            }
+                        }
+                    }
+                }
+            }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => break,
@@ -2569,7 +2641,10 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
-        if !matches!(record.run.state, RunState::Queued | RunState::Paused) {
+        if !matches!(
+            record.run.state,
+            RunState::Queued | RunState::Paused | RunState::WaitingForAccount
+        ) {
             let mut live = self.live.lock().await;
             let Some(entry) = live.get_mut(&run_id) else {
                 return Err(self.owner_conflict(&record)?);
@@ -2641,7 +2716,7 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
-        let queued = record.run.state == RunState::Queued;
+        let queued = matches!(record.run.state, RunState::Queued | RunState::WaitingForAccount);
         let controlled = self
             .scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
@@ -2663,6 +2738,17 @@ impl RunServices {
                 outcome.ok_or_else(missing_result)
             })
             .await?;
+        if matches!(action, Control::Cancel)
+            && record.run.state == RunState::WaitingForAccount
+            && controlled.state == RunState::Cancelled
+        {
+            if let Some(pool) = self.current_account_pool()? {
+                pool.cancel(run_id)?;
+            }
+            let cleaned = self.cleanup_paused_cancel(&record).await?;
+            self.queue_notify.notify_one();
+            return Ok(cleaned);
+        }
         if matches!(action, Control::Cancel)
             && record.run.state == RunState::Paused
             && controlled.state == RunState::Cancelled
@@ -2879,7 +2965,12 @@ fn apply_control(
         return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
     }
     let final_transition = match action {
-        Control::Cancel if matches!(current.run.state, RunState::Queued | RunState::Paused) => {
+        Control::Cancel
+            if matches!(
+                current.run.state,
+                RunState::Queued | RunState::Paused | RunState::WaitingForAccount
+            ) =>
+        {
             RunTransition::Cancelled
         }
         Control::Cancel | Control::Pause => {

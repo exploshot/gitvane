@@ -123,9 +123,11 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
             revision: INITIAL_REVISION,
             disposition: WorktreeDisposition::None,
             failure: None,
+            waiting_reset_at_ms: None,
             created_at_ms: RUN_CREATED_AT_MS,
             updated_at_ms: RUN_CREATED_AT_MS,
         },
+        resume_session_id: None,
         source_worktree_path: Some(if started {
             main.to_str().expect("main path").to_owned()
         } else {

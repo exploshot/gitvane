@@ -203,6 +203,7 @@ pub enum RunKind {
 #[serde(rename_all = "camelCase")]
 pub enum RunState {
     Queued,
+    WaitingForAccount,
     Preparing,
     Running,
     Pausing,
@@ -594,6 +595,7 @@ pub struct AgentRun {
     pub revision: u64,
     pub disposition: WorktreeDisposition,
     pub failure: Option<RunFailure>,
+    pub waiting_reset_at_ms: Option<i64>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
@@ -614,6 +616,7 @@ struct WireAgentRun {
     revision: u64,
     disposition: WorktreeDisposition,
     failure: Option<RunFailure>,
+    waiting_reset_at_ms: Option<i64>,
     created_at_ms: i64,
     updated_at_ms: i64,
 }
@@ -636,6 +639,7 @@ impl TryFrom<WireAgentRun> for AgentRun {
             revision: wire.revision,
             disposition: wire.disposition,
             failure: wire.failure,
+            waiting_reset_at_ms: wire.waiting_reset_at_ms,
             created_at_ms: wire.created_at_ms,
             updated_at_ms: wire.updated_at_ms,
         };
@@ -657,6 +661,8 @@ impl AgentRun {
                 .as_deref()
                 .is_some_and(|path| !valid_absolute_path(path, MAX_WORKTREE_PATH_BYTES))
             || self.updated_at_ms < self.created_at_ms
+            || (self.state == RunState::WaitingForAccount) != self.waiting_reset_at_ms.is_some()
+            || self.waiting_reset_at_ms.is_some_and(|reset| reset <= 0)
         {
             return Err(invalid_request());
         }

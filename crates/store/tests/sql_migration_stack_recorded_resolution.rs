@@ -9,7 +9,8 @@ use crate::sql_support::{
 
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
 const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000036";
-const MIGRATION_COUNT: usize = 81;
+const MIGRATION_COUNT: usize = 82;
+const WAITING_MIGRATION_VERSION: &str = "00000000000084";
 const RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
 const UP_SQL: &str = include_str!("../migrations/00000000000037_stack_recorded_resolution/up.sql");
 
@@ -20,8 +21,10 @@ fn stack_recorded_resolution_precedes_the_latest_gap_free_migration_and_drops_on
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected_versions: Vec<String> = (1..MIGRATION_COUNT)
+        .map(|version| format!("{version:014}"))
+        .chain([WAITING_MIGRATION_VERSION.to_owned()])
+        .collect();
     assert_eq!(versions, expected_versions);
     assert_eq!(
         versions[migration_number(RECORDED_RESOLUTION_VERSION) - 1],

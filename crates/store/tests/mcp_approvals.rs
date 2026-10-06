@@ -21,7 +21,7 @@ use crate::sql_support::{
 };
 
 const MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = 81;
+const MIGRATION_COUNT: usize = 82;
 const APPROVAL_TABLE: &str = "mcp_tool_approvals";
 const SCOPE_TABLE: &str = "mcp_approval_scope";
 const POLICY_DIGEST_TABLE: &str = "mcp_approval_policy_digests";

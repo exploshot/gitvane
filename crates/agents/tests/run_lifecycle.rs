@@ -80,9 +80,11 @@ fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> 
                 WorktreeDisposition::None
             },
             failure: None,
+            waiting_reset_at_ms: None,
             created_at_ms: FIRST_TIME,
             updated_at_ms: FIRST_TIME,
         },
+        resume_session_id: None,
         source_worktree_path: None,
         task_ref: TASK.to_owned(),
         input: None,

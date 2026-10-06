@@ -10,12 +10,13 @@ export const AGENT_HISTORY_INVALID_ARTIFACT = 'Invalid artifact read'
 export const AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE = 'Invalid artifact response'
 export const AGENT_HISTORY_WORKTREE_AVAILABILITY = ['none', 'available', 'removed', 'missing', 'unavailable'] as const
 
-export const AGENT_RUN_GROUPS = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
+export const AGENT_RUN_GROUPS = ['queued', 'waiting', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
 
 export function agentRunGroup(state: AgentRun['state']): AgentRunGroup {
   switch (state) {
     case 'queued': return 'queued'
+    case 'waitingForAccount': return 'waiting'
     case 'preparing':
     case 'running':
     case 'pausing': return 'running'
@@ -58,8 +59,10 @@ export const AGENT_RUN_COPY = {
   pause: 'Pause',
   resume: 'Resume',
   cancel: 'Cancel',
+  waitingForAccount: 'Waiting for an account',
+  resetAt: 'Next account reset',
   groups: {
-    queued: 'Queued', running: 'Running', paused: 'Paused', completed: 'Completed',
+    queued: 'Queued', waiting: 'Waiting', running: 'Running', paused: 'Paused', completed: 'Completed',
     failed: 'Failed', cancelled: 'Cancelled', blocked: 'Blocked',
   },
 } as const

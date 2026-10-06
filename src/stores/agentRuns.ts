@@ -22,7 +22,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   const pending = ref<Record<string, boolean>>({})
   const groupedRuns = computed<Record<AgentRunGroup, AgentRun[]>>(() => {
     const groups: Record<AgentRunGroup, AgentRun[]> = {
-      queued: [], running: [], paused: [], completed: [], failed: [], cancelled: [], blocked: [],
+      queued: [], waiting: [], running: [], paused: [], completed: [], failed: [], cancelled: [], blocked: [],
     }
     for (const run of Object.values(runs.value)) groups[agentRunGroup(run.state)].push(run)
     for (const group of AGENT_RUN_GROUPS) groups[group].sort((a, b) => b.createdAtMs - a.createdAtMs)

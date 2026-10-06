@@ -478,7 +478,17 @@ fn ecosystem_two_part_endpoints_match_all_boundaries() {
         DependencyInsightStatus::Vulnerable
     );
     advisory.affected_ranges[0].limit = Some("0.62".into());
-    assert_eq!(matched("0.62.0", &[advisory]).status, DependencyInsightStatus::Clear);
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges.clear();
+    advisory.affected_versions = vec!["0.20".into()];
+    assert_eq!(
+        matched("0.20.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    assert_eq!(matched("0.20.1", &[advisory]).status, DependencyInsightStatus::Clear);
 }
 
 #[test]

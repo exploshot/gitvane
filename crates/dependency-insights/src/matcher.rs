@@ -129,7 +129,7 @@ pub fn match_insight(
                 },
                 Ecosystem::CratesIo => exact.as_str(),
             };
-            affected |= parse_version(canonical, AdvisoryRangeKind::Semver)?
+            affected |= parse_version(canonical, AdvisoryRangeKind::Ecosystem)?
                 .cmp_precedence(&version)
                 .is_eq();
         }

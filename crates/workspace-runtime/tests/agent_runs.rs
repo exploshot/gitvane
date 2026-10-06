@@ -44,7 +44,7 @@ use shared_types::repository_configuration::{
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -77,6 +77,7 @@ const CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const ACTIVATED_SERVER_EXECUTABLE: &str = "gitvane-mcp-server";
 const GUEST_PROGRAM: &str = "codex";
 const AUTHOR_TITLE: &str = "Agent change";
+const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
 const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
 const COMMIT_PROPOSAL_TOOL: &str = "commit_proposal";
@@ -369,14 +370,24 @@ impl AgentRunner for CompletedAuthorRunner {
             let repository =
                 git2::Repository::open(&context.worktree.canonical_path).expect("author worktree");
             let parent = repository.head().expect("author HEAD").peel_to_commit().expect("base");
-            let tree = parent.tree().expect("base tree");
+            std::fs::write(
+                context.worktree.canonical_path.join(AUTHOR_CHANGE_FILE),
+                context.run_id.to_hex(),
+            )
+            .expect("author change");
+            let mut index = repository.index().expect("author index");
+            index.add_path(Path::new(AUTHOR_CHANGE_FILE)).expect("staged author change");
+            index.write().expect("persisted author index");
+            let tree = repository
+                .find_tree(index.write_tree().expect("author tree ID"))
+                .expect("author tree");
             let signature =
                 git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
             repository
                 .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
                 .expect("author commit");
             let (status, _) = watch::channel(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
+                shared_types::microvm::GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
             )));
             let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
             let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -1687,11 +1698,42 @@ async fn local_task_with_stored_approval_is_denied_guest_mcp_admission() {
 }
 
 #[tokio::test]
+async fn completed_author_runner_commits_a_changed_tree() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(CompletedAuthorRunner));
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    let base = repository.head().expect("HEAD").peel_to_commit().expect("base commit");
+    let mut author_request = request(&fixture.path);
+    author_request.kind = RunKind::Author;
+    author_request.required_isolation = IsolationClass::MicroVm;
+    author_request.task_ref = format!("{NEW_AUTHOR_PREFIX}{}:{AUTHOR_TITLE}", base.id());
+    let artifact = complete_author_run(&services, author_request).await;
+    let AuthorArtifact::New { base_oid, head_oid, .. } = artifact else {
+        panic!("new author artifact");
+    };
+    assert_eq!(base_oid, base.id().to_string());
+    let head = repository
+        .find_commit(git2::Oid::from_str(&head_oid).expect("author OID"))
+        .expect("author commit");
+    assert_ne!(head.tree_id(), base.tree_id());
+    assert!(head.tree().expect("author tree").get_name(AUTHOR_CHANGE_FILE).is_some());
+}
+
+#[tokio::test]
 async fn completed_author_leaves_external_refs_unchanged_until_user_publishes() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
-            LOCAL_TASK_PROFILE.to_owned(),
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
             GUEST_PROGRAM.to_owned(),
             Vec::new(),
             Vec::new(),

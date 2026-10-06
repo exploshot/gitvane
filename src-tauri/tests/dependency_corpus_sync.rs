@@ -231,6 +231,46 @@ async fn sync_installs_both_corpora_and_explicit_failure_emits_no_background_eve
 }
 
 #[tokio::test]
+async fn failed_npm_sync_still_publishes_crates_io_and_returns_typed_failure() {
+    let directory = TempDir::new().expect("directory");
+    let sync = AdvisoryCorpusSync::new().expect("sync");
+    let transport = Transport::new(vec![
+        response(&[], StatusCode::INTERNAL_SERVER_ERROR, false),
+        response(CARGO_ARCHIVE, StatusCode::OK, false),
+    ]);
+    let error = sync
+        .sync(directory.path().to_owned(), request(false), &transport)
+        .await
+        .expect_err("npm failure reported");
+    assert!(matches!(
+        error.into_shared_error(),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::CorpusSyncFailed { failures },
+        } if failures.contains(Ecosystem::Npm.name())
+            && failures.contains("unexpected HTTP status")
+    ));
+    let requests = transport.requests.lock().expect("requests");
+    assert_eq!(requests.len(), shared_types::DEPENDENCY_ECOSYSTEMS.len());
+    assert!(requests[1].0.as_str().contains("crates.io"));
+    let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
+    let cargo_status = corpus
+        .status_for_ecosystems(now(), &[Ecosystem::CratesIo])
+        .expect("published cargo status");
+    assert_eq!(cargo_status.provenance.freshness, AdvisoryFreshness::Fresh);
+    assert!(cargo_status.record_count > 0);
+    let npm_status = corpus.status_for_ecosystems(now(), &[Ecosystem::Npm]).expect("npm status");
+    assert_eq!(npm_status.provenance.freshness, AdvisoryFreshness::Absent);
+    let mut state = store::advisory::StateConnection::open(
+        &directory.path().join(store::SQL_DATABASE_FILE_NAME),
+    )
+    .expect("state");
+    let findings = corpus
+        .lookup(&mut state, Ecosystem::CratesIo, PUBLIC_PACKAGE, now())
+        .expect("published cargo lookup");
+    assert!(!findings.is_empty());
+}
+
+#[tokio::test]
 async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
     let directory = TempDir::new().expect("directory");
     let sync = AdvisoryCorpusSync::new().expect("sync");
@@ -241,12 +281,14 @@ async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
     let before =
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
     assert!(before.record_count >= MIN_RECORDS);
+    let mut npm_only = request(true);
+    npm_only.ecosystems = vec![Ecosystem::Npm];
     for failed in [
         response(NPM_ARCHIVE, StatusCode::OK, true),
         response(b"invalid zip", StatusCode::OK, false),
     ] {
         let transport = Transport::new(vec![failed]);
-        sync.sync(directory.path().to_owned(), request(true), &transport)
+        sync.sync(directory.path().to_owned(), npm_only.clone(), &transport)
             .await
             .expect_err("refuse");
         let mut corpus = AdvisoryStore::open(directory.path()).expect("open");

@@ -503,6 +503,19 @@ pub fn emit_scheduled_sync_result(
         Ok(None) => return,
         Err(error) => Err(error),
     };
+    match &result {
+        Ok(synced) => {
+            let freshness = format!("{:?}", synced.provenance.freshness).to_ascii_lowercase();
+            let ecosystems = synced
+                .counts_by_ecosystem
+                .iter()
+                .map(|row| format!("{}={freshness}", row.ecosystem.name()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            eprintln!("advisory corpus synced: {ecosystems}");
+        }
+        Err(error) => eprintln!("advisory corpus sync failed: {}", error.message),
+    }
     match status.record(&result) {
         Ok(snapshot) => events(&snapshot),
         Err(error) => eprintln!("advisory corpus status recording failed: {error}"),

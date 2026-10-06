@@ -956,6 +956,10 @@ fn ipc_refusal_mirrors_every_domain_rejection_variant() {
             Reason::CorpusStaleBeyondHorizon { age_hours: 200, horizon_hours: 168 },
             "corpusStaleBeyondHorizon",
         ),
+        (
+            Reason::CorpusSyncFailed { failures: "npm: archive rejected".to_owned() },
+            "corpusSyncFailed",
+        ),
         (Reason::TokenRequiredButAbsent { ecosystem: "npm".to_owned() }, "tokenRequiredButAbsent"),
         (
             Reason::RequestSuperseded { request: "private-request-id".to_owned() },

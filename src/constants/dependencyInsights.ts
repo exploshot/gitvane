@@ -122,7 +122,7 @@ export function defaultDependencyInsightSettings(): DependencyInsightSettings {
 export const DEPENDENCY_PAYLOAD_LIMITS = {
   selectionId: 128, generation: 4_294_967_295,
   insights: 20_000, name: 512, version: 256, path: 4_096, summary: 4_096,
-  findings: 256, aliases: 64, links: 32, ecosystems: 2, digest: 64,
+  findings: 1_024, aliases: 64, links: 32, ecosystems: 2, digest: 64,
   revision: 256, ranges: 256, affectedVersions: 4_096, url: 8_192,
 } as const
 const DEPENDENCY_ADVISORY_LINK_PREFIX = 'https://'
@@ -266,8 +266,9 @@ export interface AdvisoryConfiguration {
 }
 
 export function advisoryConfigurationState(configuration: AdvisoryConfiguration): AdvisoryConfigurationState {
+  if (configuration.corpusFreshness !== 'fresh') return 'notConfigured'
   if (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid') return 'failed'
-  return configuration.corpusFreshness === 'fresh' ? 'configured' : 'notConfigured'
+  return 'configured'
 }
 
 export const ADVISORY_CONFIGURATION_COPY: Record<AdvisoryConfigurationState, { title: string; body: string }> = {

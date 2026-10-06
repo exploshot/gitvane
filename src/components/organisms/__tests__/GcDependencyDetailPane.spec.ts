@@ -29,6 +29,23 @@ beforeEach(() => {
 })
 
 describe('GcDependencyDetailPane', () => {
+  it('shows a corpus sync action on a never-synced profile after local analysis fails', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    const store = useDependencyInsightsStore()
+    store.detail = { status: 'failed', data: null, message: 'local analysis failed', refusal: null }
+    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue({
+      provenance: { source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent' },
+      recordCount: 0, occupiedBytes: 0, budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
+      countsByEcosystem: [{ ecosystem: 'npm', count: 0 }, { ecosystem: 'cratesIo', count: 0 }],
+    })
+    const wrapper = mount(GcDependencyDetailPane)
+    await flushPromises()
+    expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('notConfigured')
+    expect(wrapper.get('[data-sync-corpus]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-sync-corpus]').text()).toContain('Sync')
+    wrapper.unmount()
+  })
   it('loads existing corpus status once when panes open', async () => {
     const pending = deferred<AdvisoryCorpusStatus>()
     vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(pending.promise)

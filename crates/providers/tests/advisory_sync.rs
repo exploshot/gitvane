@@ -7,7 +7,9 @@ use std::sync::{
 
 use providers::advisory::{
     AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture, BundleRequest,
-    MAX_ADVISORY_JSON_DEPTH, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle, inspect_archive,
+    MAX_ADVISORY_ARCHIVE_ENTRIES, MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES,
+    MAX_ADVISORY_COMPRESSION_RATIO, MAX_ADVISORY_JSON_DEPTH, MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES,
+    OSV_BULK_ORIGIN_ALLOWLIST, download_bundle, inspect_archive,
 };
 use providers::transport::conditional::ValidatorCache;
 use reqwest::{
@@ -17,8 +19,8 @@ use reqwest::{
 use sha2::{Digest, Sha256};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    AdvisoryFreshness, AdvisoryProvenance, Ecosystem, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
-    MAX_ADVISORY_BUNDLE_BYTES,
+    AdvisoryFreshness, AdvisoryProvenance, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, Ecosystem,
+    MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_FINDINGS,
 };
 use zip::write::SimpleFileOptions;
 
@@ -30,6 +32,90 @@ const MIN_FIXTURE_RECORDS: u64 = 1;
 const MIN_PATH_CASES: usize = 6;
 const ACCEPTED_RATIO_RECORDS: usize = 50;
 const REJECTED_RATIO_RECORDS: usize = 49;
+const MEASURED_NPM_BUNDLE_BYTES: u64 = 217_768_010;
+const MEASURED_NPM_ENTRIES: usize = 229_998;
+const MEASURED_NPM_UNCOMPRESSED_BYTES: u64 = 385_210_555;
+const MEASURED_NPM_CENTRAL_DIRECTORY_BYTES: u64 = 15_043_582;
+const MEASURED_NPM_MAX_ENTRY_BYTES: u64 = 1_148_610;
+const MEASURED_NPM_MAX_RATIO_CEILING: u64 = 19;
+const MEASURED_CRATES_BUNDLE_BYTES: u64 = 3_547_307;
+const MEASURED_CRATES_ENTRIES: usize = 2_892;
+const MEASURED_CRATES_UNCOMPRESSED_BYTES: u64 = 7_097_860;
+const MEASURED_CRATES_CENTRAL_DIRECTORY_BYTES: u64 = 199_786;
+const MEASURED_CRATES_MAX_ENTRY_BYTES: u64 = 146_124;
+const MEASURED_CRATES_MAX_RATIO_CEILING: u64 = 23;
+const MEASURED_NPM_MAX_PACKAGE_ADVISORIES: usize = 758;
+
+#[test]
+fn october_2026_osv_exports_fit_every_archive_and_default_corpus_envelope() {
+    const { assert!(MEASURED_NPM_ENTRIES > MEASURED_CRATES_ENTRIES) };
+    const { assert!(MEASURED_NPM_BUNDLE_BYTES > MEASURED_CRATES_BUNDLE_BYTES) };
+    const { assert!(MAX_ADVISORY_BUNDLE_BYTES >= MEASURED_NPM_BUNDLE_BYTES) };
+    const { assert!(MAX_ADVISORY_BUNDLE_BYTES >= MEASURED_CRATES_BUNDLE_BYTES) };
+    const { assert!(MAX_ADVISORY_ARCHIVE_ENTRIES >= MEASURED_NPM_ENTRIES) };
+    const { assert!(MAX_ADVISORY_ARCHIVE_ENTRIES >= MEASURED_CRATES_ENTRIES) };
+    const { assert!(MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES >= MEASURED_NPM_UNCOMPRESSED_BYTES) };
+    const { assert!(MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES >= MEASURED_CRATES_UNCOMPRESSED_BYTES) };
+    const { assert!(MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES >= MEASURED_NPM_CENTRAL_DIRECTORY_BYTES) };
+    const { assert!(MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES >= MEASURED_CRATES_CENTRAL_DIRECTORY_BYTES) };
+    const { assert!(MAX_ADVISORY_ARCHIVE_ENTRY_BYTES >= MEASURED_NPM_MAX_ENTRY_BYTES) };
+    const { assert!(MAX_ADVISORY_ARCHIVE_ENTRY_BYTES >= MEASURED_CRATES_MAX_ENTRY_BYTES) };
+    const { assert!(MAX_ADVISORY_COMPRESSION_RATIO >= MEASURED_NPM_MAX_RATIO_CEILING) };
+    const { assert!(MAX_ADVISORY_COMPRESSION_RATIO >= MEASURED_CRATES_MAX_RATIO_CEILING) };
+    const { assert!(DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES >= MEASURED_NPM_UNCOMPRESSED_BYTES) };
+    const { assert!(MAX_ADVISORY_FINDINGS >= MEASURED_NPM_MAX_PACKAGE_ADVISORIES) };
+}
+
+#[test]
+fn zip64_directory_with_classic_entry_counts_at_the_sentinel_is_accepted() {
+    for sentinel_offsets in [false, true] {
+        let inspection =
+            inspect_archive(Cursor::new(zip64_bundle(sentinel_offsets)), Ecosystem::Npm)
+                .expect("ZIP64 inspection");
+        assert!(inspection.accepted_records >= MIN_FIXTURE_RECORDS);
+    }
+}
+
+fn zip64_bundle(sentinel_offsets: bool) -> Vec<u8> {
+    const END_BYTES: usize = 22;
+    const COUNT_OFFSET: usize = 8;
+    const CENTRAL_SIZE_OFFSET: usize = 12;
+    const CENTRAL_START_OFFSET: usize = 16;
+    const CENTRAL_END_OFFSET: usize = 20;
+    const ZIP64_RECORD_SIZE: u64 = 44;
+    const ZIP64_VERSION: u16 = 45;
+    const SINGLE_DISK: u32 = 1;
+    let mut bytes = valid_bundle();
+    let end = bytes.len() - END_BYTES;
+    let mut footer = bytes.split_off(end);
+    let central_size = u32::from_le_bytes(
+        footer[CENTRAL_SIZE_OFFSET..CENTRAL_START_OFFSET].try_into().expect("central size"),
+    );
+    let central_start = u32::from_le_bytes(
+        footer[CENTRAL_START_OFFSET..CENTRAL_END_OFFSET].try_into().expect("central start"),
+    );
+    let record_offset = bytes.len() as u64;
+    bytes.extend_from_slice(b"PK\x06\x06");
+    bytes.extend_from_slice(&ZIP64_RECORD_SIZE.to_le_bytes());
+    bytes.extend_from_slice(&ZIP64_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&ZIP64_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    bytes.extend_from_slice(&u64::from(central_size).to_le_bytes());
+    bytes.extend_from_slice(&u64::from(central_start).to_le_bytes());
+    bytes.extend_from_slice(b"PK\x06\x07");
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&record_offset.to_le_bytes());
+    bytes.extend_from_slice(&SINGLE_DISK.to_le_bytes());
+    footer[COUNT_OFFSET..CENTRAL_SIZE_OFFSET].copy_from_slice(&u32::MAX.to_le_bytes());
+    if sentinel_offsets {
+        footer[CENTRAL_SIZE_OFFSET..CENTRAL_END_OFFSET].copy_from_slice(&u64::MAX.to_le_bytes());
+    }
+    bytes.extend_from_slice(&footer);
+    bytes
+}
 
 struct Body {
     chunks: VecDeque<Vec<u8>>,

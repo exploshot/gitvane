@@ -1766,24 +1766,23 @@ impl RunServices {
             tokio::pin!(notified);
             notified.as_mut().enable();
             let mut value = slot.value.lock().await;
-            if let Some(Ok(output)) = value.as_ref() {
-                if let Some(root) = &slot.artifact_root {
-                    if !slot.artifact_persisted.load(Ordering::Acquire) {
-                        crate::agent_history::AgentHistoryService::new(
-                            Arc::clone(&self.store),
-                            root.clone(),
-                        )
-                        .record_artifact(
-                            run_id,
-                            None,
-                            slot.artifact_kind.clone(),
-                            output.text().as_str().as_bytes().to_vec(),
-                            now_ms()?,
-                        )
-                        .await?;
-                        slot.artifact_persisted.store(true, Ordering::Release);
-                    }
-                }
+            if let Some(Ok(output)) = value.as_ref()
+                && let Some(root) = &slot.artifact_root
+                && !slot.artifact_persisted.load(Ordering::Acquire)
+            {
+                crate::agent_history::AgentHistoryService::new(
+                    Arc::clone(&self.store),
+                    root.clone(),
+                )
+                .record_artifact(
+                    run_id,
+                    None,
+                    slot.artifact_kind.clone(),
+                    output.text().as_str().as_bytes().to_vec(),
+                    now_ms()?,
+                )
+                .await?;
+                slot.artifact_persisted.store(true, Ordering::Release);
             }
             if value.is_some() {
                 self.store.consume_agent_run_unread_output(run_id).await?;

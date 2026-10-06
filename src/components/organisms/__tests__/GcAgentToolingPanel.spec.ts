@@ -1,13 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
-import { AGENT_TOOLING_COPY as copy } from '@/constants/agentTooling'
+import { AGENT_TOOLING_COPY as copy, AGENT_TOOLING_REFUSAL_COPY } from '@/constants/agentTooling'
 import { useAgentToolingStore } from '@/stores/agentTooling'
-import type { RunToolGrantPreview, ToolCallRecord } from '@/types/generated/bindings'
+import type { IpcError, IpcAgentToolingRefusal, RunToolGrantPreview, ToolCallRecord } from '@/types/generated/bindings'
 
 const ipc = vi.hoisted(() => ({
+  AgentToolingApiError: class extends Error {
+    constructor(readonly ipcError: IpcError) { super(ipcError.message) }
+  },
   previewRunToolGrant: vi.fn(), approveRunToolGrant: vi.fn(), listRunToolCalls: vi.fn(),
   setMcpServerActivation: vi.fn(), getToolApprovalScope: vi.fn(), setToolApprovalScope: vi.fn(),
 }))
@@ -18,6 +21,7 @@ const runId = 'a'.repeat(32)
 const digestA = 'a'.repeat(64)
 const digestB = 'b'.repeat(64)
 const futureExpiryMs = 60_000
+const expiryStartMs = 1_000_000
 const preview: RunToolGrantPreview = {
   runId, fence: 1, server: 'gitvane', configurationDigest: digestA,
   roleTemplate: { role: 'author', tools: ['repository_status', 'commit_diff', 'commit_proposal'] },
@@ -34,6 +38,12 @@ function panel() {
   return { wrapper, store: useAgentToolingStore(pinia) }
 }
 
+function toolingRefusal(reason: IpcAgentToolingRefusal): Error {
+  return new ipc.AgentToolingApiError({
+    code: 'agent_tooling_denied', message: 'raw IPC text', refusal: { kind: 'agentTooling', reason },
+  } as IpcError)
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   ipc.getToolApprovalScope.mockResolvedValue('global')
@@ -46,6 +56,8 @@ beforeEach(() => {
     repositoryIdentity: 'repository', serverId, definitionDigest, active, updatedAtMs: Date.now(),
   }))
 })
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('agent tooling panel', () => {
   it('shows policy denial and defaults approval scope to Global', async () => {
@@ -72,6 +84,58 @@ describe('agent tooling panel', () => {
     await store.refreshPreview()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-tooling.grant-state"]').text()).toBe(copy.grantStale)
+    wrapper.unmount()
+  })
+
+  it('expires an issued grant when its deadline passes without another store action', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(expiryStartMs)
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('input[aria-label="Repository status"]').setValue(true)
+    await wrapper.get('[data-ui="agent-tooling.approve"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-tooling.grant-state"]').text()).toBe(copy.grantCurrent)
+    await vi.advanceTimersByTimeAsync(futureExpiryMs - 1)
+    expect(wrapper.get('[data-ui="agent-tooling.grant-state"]').text()).toBe(copy.grantCurrent)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.get('[data-ui="agent-tooling.grant-state"]').text()).toBe(copy.grantExpired)
+    expect(store.grant?.expiresAtMs).toBe(expiryStartMs + futureExpiryMs)
+    wrapper.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('restores the displayed approval scope when the change is refused', async () => {
+    ipc.setToolApprovalScope.mockRejectedValueOnce(toolingRefusal('denied'))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-tooling.scope-select"]').setValue('per_run')
+    await flushPromises()
+    expect(store.scope).toBe('global')
+    expect(wrapper.get('[data-ui="agent-tooling.scope-select"]').element).toHaveProperty('value', 'global')
+    expect(wrapper.get('[data-ui="agent-tooling.error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.denied)
+    expect(store.error?.refusal).toBe('denied')
+    wrapper.unmount()
+  })
+
+  it('renders distinct typed refusals for preview, audit and approval failures', async () => {
+    ipc.previewRunToolGrant.mockRejectedValueOnce(toolingRefusal('staleGrant'))
+    ipc.listRunToolCalls.mockRejectedValueOnce(toolingRefusal('timedOut'))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    expect(store.previewError?.refusal).toBe('staleGrant')
+    expect(wrapper.get('[data-ui="agent-tooling.preview-error"]').text()).toContain(AGENT_TOOLING_REFUSAL_COPY.staleGrant)
+    expect(store.auditError?.refusal).toBe('timedOut')
+    expect(wrapper.get('[data-ui="agent-tooling.audit"]').text()).toContain(AGENT_TOOLING_REFUSAL_COPY.timedOut)
+    await store.refreshPreview()
+    await flushPromises()
+    ipc.approveRunToolGrant.mockRejectedValueOnce(toolingRefusal('serverActivationRejected'))
+    await wrapper.get('input[aria-label="Repository status"]').setValue(true)
+    await wrapper.get('[data-ui="agent-tooling.approve"]').trigger('click')
+    await flushPromises()
+    expect(store.error?.refusal).toBe('serverActivationRejected')
+    expect(wrapper.get('[data-ui="agent-tooling.error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
+    expect(wrapper.text()).not.toContain('raw IPC text')
     wrapper.unmount()
   })
 

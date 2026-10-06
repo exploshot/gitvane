@@ -6,9 +6,9 @@ use agents::{
 };
 use git_engine::{
     CreateLocalReviewThreadRequest, GitEnvironmentPolicy, ListLocalReviewThreadsOutcome,
-    LocalPullRequestState, LocalReviewAuthor, LocalReviewThreadMutationOutcome,
-    OpenLocalPullRequestOutcome, create_local_review_thread, list_local_review_threads,
-    open_local_pull_request,
+    LocalPullRequest, LocalPullRequestState, LocalReviewAuthor, LocalReviewThread,
+    LocalReviewThreadMutationOutcome, OpenLocalPullRequestOutcome, create_local_review_thread,
+    list_local_review_threads, open_local_pull_request,
 };
 use git2::{Repository, Signature};
 use shared_errors::{AgentRunError, Error, MicroVmSessionId, Result};
@@ -17,7 +17,9 @@ use shared_types::agent_runtime::{
     RunState, WorktreeDisposition,
 };
 use shared_types::local_agent_review::{
-    LocalAgentReviewOutcome, LocalAgentSuggestionOutcome, StartLocalAgentReviewRequest,
+    LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
+    LocalAgentSuggestionOutcome, LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest,
+    StartLocalAgentReviewRequest,
 };
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::{
@@ -35,7 +37,7 @@ use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
-    accept_local_agent_suggestion, start_local_agent_review,
+    list_local_agent_reviews, settle_local_agent_suggestion, start_local_agent_review,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -66,6 +68,7 @@ const STATE_POLL: Duration = Duration::from_millis(20);
 const STATE_DEADLINE: Duration = Duration::from_secs(10);
 
 struct CommittingRunner {
+    revision_inputs: Arc<Mutex<Vec<String>>>,
     review_inputs: Arc<Mutex<Vec<String>>>,
 }
 
@@ -120,12 +123,18 @@ impl AgentRunner for CommittingRunner {
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let revision_inputs = Arc::clone(&self.revision_inputs);
         let review_inputs = Arc::clone(&self.review_inputs);
         Box::pin(async move {
             assert_eq!(context.required_isolation, IsolationClass::MicroVm);
             if context.task.starts_with(NEW_AUTHOR_PREFIX) {
                 commit_in_worktree(&context.worktree.canonical_path, AUTHOR_CONTENT);
             } else if context.task.starts_with(REVISION_AUTHOR_PREFIX) {
+                let instructions = context.input.instructions().as_str();
+                revision_inputs.lock().expect("revision inputs").push(instructions.to_owned());
+                assert!(instructions.contains(FEEDBACK_BODY));
+                assert!(instructions.contains(FILE));
+                assert!(instructions.contains(&FEEDBACK_LINE.to_string()));
                 commit_in_worktree(&context.worktree.canonical_path, REVISION_CONTENT);
             } else {
                 review_inputs
@@ -208,6 +217,7 @@ async fn completed_author(
     store: &store::SqlStore,
     path: &Path,
     task_ref: String,
+    instructions: &str,
 ) -> store::AgentRunRecord {
     let request = AgentRunRequest::new(
         AgentRunId::generate().expect("run ID"),
@@ -216,7 +226,7 @@ async fn completed_author(
         task_ref,
         IsolationClass::MicroVm,
         AgentRunInput::new(
-            BoundedText::new(INSTRUCTIONS.to_owned()).expect("instructions"),
+            BoundedText::new(instructions.to_owned()).expect("instructions"),
             vec![],
         )
         .expect("run input"),
@@ -239,8 +249,19 @@ async fn completed_author(
     .expect("author completion deadline")
 }
 
-#[tokio::test]
-async fn author_feedback_revision_and_staged_agent_review_complete_round_trip() {
+struct RoundTrip {
+    repository_path: String,
+    store: Arc<store::SqlStore>,
+    staged: LocalPullRequest,
+    with_feedback: LocalPullRequest,
+    feedback_thread: LocalReviewThread,
+    revised: LocalPullRequest,
+    report: LocalAgentReviewReport,
+    revision_inputs: Arc<Mutex<Vec<String>>>,
+    _scratch: tempfile::TempDir,
+}
+
+async fn reviewed_round_trip() -> RoundTrip {
     let scratch = tempfile::tempdir().expect("scratch");
     let path = scratch.path().join("repository");
     let repository = Repository::init(&path).expect("repository");
@@ -284,6 +305,7 @@ async fn author_feedback_revision_and_staged_agent_review_complete_round_trip() 
             Vec::new(),
         )
         .expect("guest profile");
+    let revision_inputs = Arc::new(Mutex::new(Vec::new()));
     let review_inputs = Arc::new(Mutex::new(Vec::new()));
     let services = RunServices::new(
         scope,
@@ -294,10 +316,15 @@ async fn author_feedback_revision_and_staged_agent_review_complete_round_trip() 
         launch,
     )
     .expect("run services")
-    .with_runner_for_test(Arc::new(CommittingRunner { review_inputs: Arc::clone(&review_inputs) }));
+    .with_runner_for_test(Arc::new(CommittingRunner {
+        revision_inputs: Arc::clone(&revision_inputs),
+        review_inputs: Arc::clone(&review_inputs),
+    }));
     services.reconcile().await.expect("startup reconciliation");
 
-    let author = completed_author(&services, &store, &path, format!("author:{base}:{TITLE}")).await;
+    let author =
+        completed_author(&services, &store, &path, format!("author:{base}:{TITLE}"), INSTRUCTIONS)
+            .await;
     let first_worktree = author.run.worktree_path.as_ref().expect("author worktree");
     assert_ne!(first_worktree, repository_path);
     assert!(Path::new(first_worktree).is_dir());
@@ -323,10 +350,20 @@ async fn author_feedback_revision_and_staged_agent_review_complete_round_trip() 
         GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("inline feedback");
-    let LocalReviewThreadMutationOutcome::Updated { pull_request: with_feedback, .. } = feedback
+    let LocalReviewThreadMutationOutcome::Updated {
+        pull_request: with_feedback,
+        thread: feedback_thread,
+    } = feedback
     else {
         panic!("inline feedback refused");
     };
+    let feedback_comment = feedback_thread.comments.first().expect("feedback comment");
+    let revision_instructions = format!(
+        "{INSTRUCTIONS}\nReview thread {} at {}: {}",
+        feedback_thread.id,
+        serde_json::to_string(&feedback_thread.anchor).expect("feedback anchor"),
+        feedback_comment.body
+    );
     let revision = completed_author(
         &services,
         &store,
@@ -337,6 +374,7 @@ async fn author_feedback_revision_and_staged_agent_review_complete_round_trip() 
             with_feedback.revision_oid,
             with_feedback.head_oid
         ),
+        &revision_instructions,
     )
     .await;
     assert_ne!(revision.run.worktree_path, author.run.worktree_path);
@@ -383,16 +421,74 @@ async fn author_feedback_revision_and_staged_agent_review_complete_round_trip() 
     drop(inputs);
     assert_eq!(report.suggestions.len(), 1);
     assert_eq!(report.suggestions[0].source_revision_oid.as_str(), revised.revision_oid);
-    assert!(matches!(
-        accept_local_agent_suggestion(
-            repository_path,
-            revised.id.as_str(),
-            &revised.revision_oid,
-            &report.suggestions[0],
+    RoundTrip {
+        repository_path: repository_path.to_owned(),
+        store,
+        staged,
+        with_feedback,
+        feedback_thread: *feedback_thread,
+        revised,
+        report,
+        revision_inputs,
+        _scratch: scratch,
+    }
+}
+
+#[tokio::test]
+async fn revision_runner_receives_created_human_feedback_and_anchor() {
+    let round_trip = reviewed_round_trip().await;
+    let revision_inputs = round_trip.revision_inputs.lock().expect("revision inputs");
+    assert_eq!(revision_inputs.len(), 1);
+    let comment = round_trip.feedback_thread.comments.first().expect("feedback comment");
+    assert_eq!(round_trip.feedback_thread.id, FEEDBACK_THREAD);
+    assert_eq!(comment.body, FEEDBACK_BODY);
+    assert_eq!(round_trip.feedback_thread.anchor.file_path, FILE);
+    assert_eq!(round_trip.feedback_thread.anchor.side, DiffSide::New);
+    assert_eq!(round_trip.feedback_thread.anchor.line_start, FEEDBACK_LINE);
+    assert_eq!(round_trip.feedback_thread.anchor.line_end, FEEDBACK_LINE);
+    assert_eq!(
+        revision_inputs[0],
+        format!(
+            "{INSTRUCTIONS}\nReview thread {} at {}: {}",
+            round_trip.feedback_thread.id,
+            serde_json::to_string(&round_trip.feedback_thread.anchor).expect("feedback anchor"),
+            comment.body
         )
-        .expect("accept suggestion"),
+    );
+    assert_ne!(round_trip.revised.revision_oid, round_trip.with_feedback.revision_oid);
+}
+
+#[tokio::test]
+async fn accepted_round_trip_suggestion_is_persisted_after_reload() {
+    let round_trip = reviewed_round_trip().await;
+    let repository_path = &round_trip.repository_path;
+    let staged = &round_trip.staged;
+    let revised = &round_trip.revised;
+    let report = &round_trip.report;
+    assert!(matches!(report.suggestions[0].state, LocalAgentSuggestionState::Pending));
+    let request = SettleLocalAgentSuggestionRequest {
+        repository_path: round_trip.repository_path.clone(),
+        local_pull_request_id: SharedLocalPullRequestId::new(revised.id.as_str()),
+        expected_revision_oid: LocalPullRequestRevisionOid::new(revised.revision_oid.clone()),
+        suggestion_id: report.suggestions[0].id.clone(),
+        accept: true,
+    };
+    assert!(matches!(
+        settle_local_agent_suggestion(&round_trip.store, repository_path, &request)
+            .await
+            .expect("accept suggestion"),
         LocalAgentSuggestionOutcome::Accepted
     ));
+    let reports = list_local_agent_reviews(&round_trip.store, repository_path, staged.id.as_str())
+        .await
+        .expect("reload reviews");
+    let LocalAgentReviewListOutcome::Available { reports } = reports else {
+        panic!("saved review unavailable");
+    };
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].suggestions.len(), 1);
+    assert_eq!(reports[0].suggestions[0].id, report.suggestions[0].id);
+    assert!(matches!(reports[0].suggestions[0].state, LocalAgentSuggestionState::Accepted));
     let reopened = open_local_pull_request(repository_path, &staged.id).expect("reopen local PR");
     let OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
         panic!("local PR missing");

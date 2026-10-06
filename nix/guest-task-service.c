@@ -351,6 +351,7 @@ static int execute(int channel, const struct task *task)
                 _exit(126);
             }
         }
+        if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
         execv(task->program, task->arguments);
         _exit(127);
     }

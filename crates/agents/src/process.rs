@@ -1,3 +1,4 @@
+use crate::microvm::task_protocol::FRAME_DRAIN;
 use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerTiming, spawn_owned,
 };
@@ -487,10 +488,10 @@ fn contained_events(
     let update_limit = task.limits().output_updates - 1;
     loop {
         context.checkpoint()?;
-        if started.elapsed() >= task.limits().max_runtime {
+        if started.elapsed() >= task.limits().max_runtime.saturating_add(FRAME_DRAIN) {
             return Err(WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Stream,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
+                reason: MicroVmRefusal::GuestTaskTimedOut,
             }));
         }
         let event = runtime.block_on(async {

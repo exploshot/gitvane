@@ -34,6 +34,8 @@ class GuestOutputTests(unittest.TestCase):
         self.assertIn('terminal_deadline_ms + TERMINAL_EXPIRY_SIGNAL_MS', service)
         self.assertIn('kill(-child, SIGKILL)', service)
         self.assertIn('waitpid(child, NULL, 0)', service)
+        child = service.split('if (child == 0) {', 1)[1].split('execv(task->program, task->arguments);', 1)[0]
+        self.assertIn('if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }', child)
         self.assertNotIn('write_all(channel,', service)
         self.assertIn('return LocalCheckStatus::TimedOut;', checks)
 

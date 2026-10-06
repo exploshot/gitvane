@@ -3,12 +3,22 @@ use shared_errors::Error;
 use shared_types::BranchFastForwardRequest;
 use std::{path::Path, process::Command};
 
+#[path = "../src/branch_fast_forward_tip.rs"]
+mod branch_fast_forward_tip;
+
 const BRANCH: &str = "topic";
 const TARGET: &str = "base";
 const AUTHOR: &str = "Fixture";
 const EMAIL: &str = "fixture@example.invalid";
 const FILE: &str = "file";
 const REFLOG_MESSAGE: &str = "gitvane: fast-forward branch";
+const CORRUPT_HEAD: &str = "not a symbolic ref or object ID";
+const BRANCH_REF: &str = "refs/heads/topic";
+const LINKED_WORKTREE: &str = "linked";
+const WORKTREE_ADMIN_DIR: &str = "worktrees";
+const HEAD_FILE: &str = "HEAD";
+const UNKNOWN_HEAD_DETAIL: &str = "HEAD cannot be determined";
+const CONCURRENT_MOVE_MESSAGE: &str = "concurrent move";
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
     let root = tempfile::tempdir().unwrap();
@@ -122,7 +132,7 @@ fn checked_out_main_worktree_is_refused_with_path() {
 #[test]
 fn checked_out_linked_worktree_is_refused_with_path() {
     let (root, _, _, _) = fixture();
-    let linked = root.path().join("linked");
+    let linked = root.path().join(LINKED_WORKTREE);
     let output = Command::new("git")
         .args(["worktree", "add"])
         .arg(&linked)
@@ -142,6 +152,48 @@ fn checked_out_linked_worktree_is_refused_with_path() {
 }
 
 #[test]
+fn corrupt_linked_worktree_head_is_refused_with_path() {
+    let (root, repo, seed, _) = fixture();
+    let linked = root.path().join(LINKED_WORKTREE);
+    let output = Command::new("git")
+        .args(["worktree", "add"])
+        .arg(&linked)
+        .arg(BRANCH)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let head = repo.commondir().join(WORKTREE_ADMIN_DIR).join(LINKED_WORKTREE).join(HEAD_FILE);
+    std::fs::write(head, CORRUPT_HEAD).unwrap();
+    let error = git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(TARGET), None),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::BranchFastForwardRefused { detail, .. }
+            if detail.contains(linked.to_str().unwrap())
+                && detail.contains(UNKNOWN_HEAD_DETAIL)
+    ));
+    assert_eq!(tip(&repo), seed);
+}
+
+#[test]
+fn moved_ref_is_refused_by_up_to_date_confirmation() {
+    let (_, repo, seed, advanced) = fixture();
+    repo.reference(BRANCH_REF, advanced, true, CONCURRENT_MOVE_MESSAGE).unwrap();
+    let error =
+        branch_fast_forward_tip::confirm_up_to_date(&repo, BRANCH_REF, BRANCH, seed).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::BranchFastForwardRefused { branch_name, detail }
+            if branch_name == BRANCH && detail.contains("moved")
+    ));
+    assert_eq!(tip(&repo), advanced);
+}
+
+#[test]
 fn missing_upstream_without_target_is_refused() {
     let (root, _, _, _) = fixture();
     let error =
@@ -155,7 +207,7 @@ fn missing_upstream_without_target_is_refused() {
 #[test]
 fn concurrent_move_is_refused_without_overwrite() {
     let (root, repo, seed, advanced) = fixture();
-    repo.reference("refs/heads/topic", advanced, true, "concurrent move").unwrap();
+    repo.reference(BRANCH_REF, advanced, true, CONCURRENT_MOVE_MESSAGE).unwrap();
     let error = git_engine::fast_forward_branch(
         root.path().to_str().unwrap(),
         &request(Some(TARGET), Some(seed)),

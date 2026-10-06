@@ -3,6 +3,7 @@ mod agent_worktrees;
 mod anchor_source;
 mod atomic_write;
 mod branch_fast_forward;
+mod branch_fast_forward_tip;
 mod branch_integration;
 mod branch_rename;
 mod branch_upstream;

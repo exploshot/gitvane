@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/git-engine': ('git-engine', 145),
+    'crates/git-engine': ('git-engine', 146),
     'crates/store': ('store', 95),
     'src-tauri': ('ngg', 74),
     'crates/providers': ('providers', 47),

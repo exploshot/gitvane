@@ -34,9 +34,9 @@ use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec,
     GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
-    RepositoryLeaseFence, RunContext, RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
-    start_owned_contained_worker,
+    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -78,6 +78,7 @@ const REVISION: u64 = 1;
 const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
 const CLI_OUTPUT: &[u8] = b"CLI output";
 const CLI_EXIT: &[u8] = &[3, 0, 0, 0, 0, 0];
+const CLI_FRAME_BURST: usize = SESSION_EVENT_QUEUE_CAPACITY + 8;
 const MANIFEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_BYTES: &[u8] = b"fake immutable guest base";
 const INITIAL_COMMIT: &str = "initial";
@@ -3089,7 +3090,10 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
     let mut guest_reply = guest_frame(GUEST_ACK);
     let mut output_frame = vec![1];
     output_frame.extend_from_slice(CLI_OUTPUT);
-    guest_reply.extend_from_slice(&guest_frame(&output_frame));
+    assert!(CLI_FRAME_BURST > SESSION_EVENT_QUEUE_CAPACITY);
+    for _ in 0..CLI_FRAME_BURST {
+        guest_reply.extend_from_slice(&guest_frame(&output_frame));
+    }
     guest_reply.extend_from_slice(&guest_frame(CLI_EXIT));
     *fixture.doorbell_reply.lock().expect("guest reply") = guest_reply;
     let requests = Arc::clone(&fixture.doorbell_requests);
@@ -3166,14 +3170,27 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0], expected);
     assert!(!log.lock().expect("log").contains(&"stdin"));
+    tokio::time::sleep(QUEUE_FILL_WAIT).await;
     let mut output = handle.take_output().await.expect("output");
-    let first = tokio::time::timeout(CONTAINED_WAIT, output.recv())
+    for _ in 0..CLI_FRAME_BURST {
+        let frame = tokio::time::timeout(CONTAINED_WAIT, output.recv())
+            .await
+            .expect("CLI output deadline")
+            .expect("CLI output read");
+        assert!(
+            matches!(frame, Some(RunnerOutputFrame::Stdout(bytes)) if bytes.as_slice() == CLI_OUTPUT)
+        );
+    }
+    let terminal = tokio::time::timeout(CONTAINED_WAIT, output.recv())
         .await
-        .expect("CLI output deadline")
-        .expect("CLI output read");
-    assert!(
-        matches!(first, Some(RunnerOutputFrame::Stdout(bytes)) if bytes.as_slice() == CLI_OUTPUT)
-    );
+        .expect("CLI terminal deadline")
+        .expect("CLI terminal read");
+    assert!(matches!(
+        terminal,
+        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: SUCCESS_EXIT_CODE }
+        ))))
+    ));
     runner.stop(&handle).await.expect("stop");
 }
 

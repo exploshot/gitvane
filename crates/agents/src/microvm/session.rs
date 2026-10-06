@@ -2077,7 +2077,6 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
 }
 
 fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
-    let _guard = lock(&inner.event_lock, &inner.description.session_id)?;
     let bytes = match &event {
         SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
             u64::try_from(bytes.as_slice().len())
@@ -2086,13 +2085,26 @@ fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
         SessionEvent::OutputTruncated { .. } => 0,
         _ => return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)),
     };
+    let mut stopped = inner.stopped_tx.subscribe();
+    if inner.stopping.load(Ordering::Acquire) || *stopped.borrow() {
+        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+    }
+    let permits = inner.runtime.block_on(async {
+        tokio::select! {
+            permits = inner.event_tx.reserve_many(OUTPUT_EVENT_RESERVATION + 1) => permits
+                .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id)),
+            _ = stopped.changed() => Err(failed(MicroVmStage::Stream, &inner.description.session_id)),
+        }
+    })?;
+    let _guard = lock(&inner.event_lock, &inner.description.session_id)?;
+    if inner.stopping.load(Ordering::Acquire) {
+        return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
+    }
     let previous = inner
         .output_bytes
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| total.checked_add(bytes))
         .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))?;
-    if previous.checked_add(bytes).is_none_or(|total| total > inner.limits.output_bytes)
-        || inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION
-    {
+    if previous.checked_add(bytes).is_none_or(|total| total > inner.limits.output_bytes) {
         return Err(failed(MicroVmStage::Stream, &inner.description.session_id));
     }
     let sequence = inner.next_sequence()?;
@@ -2104,10 +2116,12 @@ fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
         }
         _ => return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)),
     };
-    inner
-        .event_tx
-        .try_send(event)
-        .map_err(|_| failed(MicroVmStage::Stream, &inner.description.session_id))
+    let mut permits = permits;
+    let permit = permits
+        .next()
+        .ok_or_else(|| failed(MicroVmStage::Stream, &inner.description.session_id))?;
+    permit.send(event);
+    Ok(())
 }
 
 fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {

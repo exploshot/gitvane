@@ -1,0 +1,94 @@
+import json
+import shutil
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVICE = ROOT / 'nix/guest-task-service.c'
+COMMANDS = ROOT / 'nix/guest-commands.json'
+INPUT = b'Review the changes'
+SESSION = b'550e8400-e29b-41d4-a716-446655440000'
+RUNTIME_MS = 1000
+OUTPUT_UPDATES = 8
+MAX_REQUEST_BYTES = 524288
+
+
+def section(source, start, end):
+    return source[source.index(start):source.index(end, source.index(start))]
+
+
+def field(value):
+    return struct.pack('>H', len(value)) + value
+
+
+def cli_request(command_index, arguments):
+    header = b'GVT2' + bytes([command_index, len(arguments), 0])
+    header += struct.pack('>IIHH', len(INPUT), RUNTIME_MS, OUTPUT_UPDATES, len(SESSION))
+    return header + b''.join(field(argument.encode()) for argument in arguments) + SESSION + INPUT
+
+
+def check_guest_cli_resume(test_case):
+    compiler = shutil.which('cc')
+    test_case.assertIsNotNone(compiler)
+    source = SERVICE.read_text()
+    commands = json.loads(COMMANDS.read_text())
+    test_case.assertGreaterEqual(len(commands), 2)
+    paths = [command['path'] for command in commands]
+    command_array = ', '.join(['NULL'] + [json.dumps(path) for path in paths])
+    harness = '\n'.join([
+        '#define _GNU_SOURCE',
+        '#include <stdint.h>',
+        '#include <stddef.h>',
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <string.h>',
+        '#define MAX_ARGUMENTS 64',
+        '#define MAX_ENVIRONMENT 64',
+        '#define MAX_VALUE_BYTES 4096',
+        '#define MAX_INPUT_BYTES 262144',
+        '#define HEADER_BYTES 17',
+        '#define CLI_HEADER_BYTES 19',
+        '#define MAX_RESUME_SESSION_BYTES 256',
+        '#define RESUME_ARGUMENTS 2',
+        '#define MAX_OUTPUT_UPDATES 256',
+        '#define RESERVED_OUTPUT_UPDATES 2',
+        '#define MAX_RUNTIME_MS 86400000U',
+        '#define CLI_CLAUDE_PROGRAM "/bin/claude"',
+        '#define CLI_CODEX_PROGRAM "/bin/codex"',
+        f'static const char *const commands[] = {{ {command_array} }};',
+        section(source, 'struct task {', 'static uint16_t number16('),
+        section(source, 'static uint16_t number16(', 'static void put32('),
+        section(source, 'static int valid_environment(', 'static int residue('),
+        'int main(void) {',
+        f'    uint8_t bytes[{MAX_REQUEST_BYTES}];',
+        '    size_t length = fread(bytes, 1, sizeof(bytes), stdin);',
+        '    struct task task = {0};',
+        '    if (ferror(stdin) || parse_task(bytes, length, &task) != 0) { return 2; }',
+        '    for (size_t index = 0; index < MAX_ARGUMENTS + 2 && task.arguments[index] != NULL; index++) {',
+        '        puts(task.arguments[index]);',
+        '    }',
+        '    free_task(&task);',
+        '    return 0;',
+        '}',
+    ])
+    with tempfile.TemporaryDirectory() as directory:
+        program = Path(directory) / 'guest-cli-parser'
+        built = subprocess.run(
+            [compiler, '-std=c11', '-Werror', '-x', 'c', '-', '-o', str(program)],
+            input=harness, text=True, capture_output=True, check=False,
+        )
+        test_case.assertEqual(built.returncode, 0, built.stderr)
+        cases = [
+            ('/bin/codex', ['exec', '-'], ['exec', 'resume', SESSION.decode(), '-']),
+            ('/bin/claude', ['-p'], ['-p', '--resume', SESSION.decode()]),
+        ]
+        test_case.assertEqual(len(cases), 2)
+        for path, original, rewritten in cases:
+            with test_case.subTest(path=path):
+                request = cli_request(paths.index(path) + 1, original)
+                parsed = subprocess.run([str(program)], input=request, capture_output=True, check=False)
+                test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
+                test_case.assertEqual(parsed.stdout.decode().splitlines(), [path, *rewritten])
